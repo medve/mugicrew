@@ -19,24 +19,12 @@ ChatGPT desktop app already includes its CLI but your shell cannot find it:
 
     export PATH="/Applications/ChatGPT.app/Contents/Resources/codex-cli/bin:$PATH"
 
-Start in a scratch Git workspace, run `mugicrew init` and `mugicrew init workspace`
-(see the install guide), then add the following tables to the existing workspace
-config, merging tables rather than repeating existing headings:
-
-    [kind_profiles]
-    default = "openai"
-
-    [profiles.openai]
-    harness = "codex"
-    # model = "..."  # omit to use the configured Codex default
-
-Keep these tables last. Remove any per-kind mappings if you want **every** stage
-on Codex: an existing per-kind mapping beats the default. Swap the mapping to a
-Claude profile (or remove the mapping) to go back. Configuration stays
-provider-neutral, so a future mixed crew need not change the task state machine.
-Exercise `mugicrew doctor`, then open the TUI and take a small Signal through
-triage, research/spec, build, review and approval. Start with local landing and
-a disposable repository, not a production project.
+Start in a scratch Git Workspace and run `mugicrew init` and
+`mugicrew init workspace` with local landing. Follow the
+[one-provider Workspace preset](agent-profiles.md#use-one-provider-for-the-entire-workspace)
+with `default = "openai"`, then run `mugicrew doctor profiles` to verify
+routing. Run `mugicrew doctor`, then open the TUI and take a small Signal
+through triage, research/spec, build, review and approval.
 
 ## Instructions and permissions
 

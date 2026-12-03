@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +13,9 @@ import (
 	"jayulabs.org/mugicrew/claudecode"
 	"jayulabs.org/mugicrew/codex"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/loop"
+	"jayulabs.org/mugicrew/registry"
 )
 
 // harnesses are the harnesses mugicrew supports, by harness name (ADR 0125):
@@ -43,11 +46,57 @@ func resolveRecorded(root, name string) (agentprofile.Resolution, error) {
 	if name == "" {
 		return agentprofile.Resolution{Harness: builtinHarness}, nil
 	}
-	e, ok := cfglayer.Profiles(root).Winners[name]
+	return resolveDeclared(root, name, cfglayer.Profiles(root).Winners)
+}
+
+func resolveDeclared(root, name string, declared map[string]agentprofile.Entry) (agentprofile.Resolution, error) {
+	e, ok := declared[name]
 	if !ok {
 		return agentprofile.Resolution{}, fmt.Errorf("not declared")
 	}
 	return checkProfile(root, e)
+}
+
+// runDoctorProfiles validates the explicit default against the same mapping and
+// profile resolution used for new launches.
+func runDoctorProfiles(w io.Writer) int {
+	root, err := git.RepoRoot()
+	if err != nil {
+		fmt.Fprintln(w, err)
+		return 1
+	}
+	local, shared := loop.KindProfiles(root)
+	selected := loop.ResolveProfile(local, shared, "default")
+	if selected.Name == "" {
+		fmt.Fprintln(w, "Set kind_profiles.default to an explicit Workspace Agent Profile.")
+		return 1
+	}
+	declared := cfglayer.Profiles(root).Winners
+	profile, err := resolveDeclared(root, selected.Name, declared)
+	if err != nil {
+		fmt.Fprintf(w, "profile %q: %s\n", selected.Name, err)
+	}
+	valid := err == nil
+	localPath, sharedPath := cfglayer.LocalPath(root), cfglayer.SharedPath(root)
+	for _, kind := range registry.SessionKinds() {
+		mapping := loop.ResolveProfile(local, shared, string(kind))
+		if mapping.Name == selected.Name {
+			continue
+		}
+		path := sharedPath
+		if mapping.Source == "local" {
+			path = localPath
+		}
+		fmt.Fprintf(w, "%s: kind_profiles.%s in %s selects %q (default %q). Remove this override to inherit the default.\n",
+			kind, mapping.Key, displayPath(root, path), mapping.Name, selected.Name)
+		valid = false
+	}
+	if !valid {
+		return 1
+	}
+	fmt.Fprintf(w, "All session kinds use %s (%s) from %s.\n",
+		profile.Profile, profile.Harness, displayPath(root, declared[selected.Name].Path))
+	return 0
 }
 
 // checkProfile is the one reason builder resolveRecorded and ProfileReasons

@@ -116,6 +116,11 @@ func main() {
 			exit(1)
 		}
 	}
+	// The profile-only check stays inside the Workspace, even in an npm build
+	// that would otherwise check the registry and write to the release cache.
+	if len(args) == 2 && args[0] == "doctor" && args[1] == "profiles" {
+		exit(runDoctorCmd(args[1:], os.Stdout))
+	}
 	afterVerb = startReleaseNotice(args)
 	if len(args) > 0 && args[0] == "init" { // bootstraps the graph, so before the gate and the event log; like doctor it is no graph-required verb
 		exit(runInit(args[1:], os.Stdin, os.Stdout))
@@ -290,6 +295,7 @@ const usage = `usage: mugicrew [-C <dir>] [--watch | <verb> ...]
   mugicrew init workspace [--land-strategy local|push|gitlab] [--require-initiatives <bool>] [--external-ref <bool>] [--jira-site <host>] [--context name=[repo:|path:]dir]...  write the Workspace's shared settings to .mugicrew/config.toml in a linked worktree (never commits)
   mugicrew doctor                                           check the environment and Workspace are ready (read-only)
   mugicrew doctor fix                                       apply doctor's safe fixes, then re-check
+  mugicrew doctor profiles                                  check the Workspace's one-profile preset (read-only)
   mugicrew integrate                                        squash this effort branch onto its Checkpoint
   mugicrew rebase <chart-or-checkpoint-id>                  file a rebase of an open Chart or Checkpoint onto mainline
   mugicrew sequence next <path>                             print the number a clashing numbered file renumbers to, above mainline and every open branch

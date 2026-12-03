@@ -68,16 +68,21 @@ var doctorBD = func(dir string, args ...string) (string, error) {
 }
 
 // doctorUsage is what `mugicrew doctor` prints for an argument it does not know.
-const doctorUsage = "usage: mugicrew doctor [fix]\n  mugicrew doctor      check the environment and Workspace are ready (read-only)\n  mugicrew doctor fix  apply doctor's safe fixes, then re-check\n"
+const doctorUsage = `usage: mugicrew doctor [fix|profiles]
+  mugicrew doctor           check the environment and Workspace are ready (read-only)
+  mugicrew doctor fix       apply doctor's safe fixes, then re-check
+  mugicrew doctor profiles  check that every session kind uses the explicit Workspace default profile
+`
 
-// runDoctorCmd dispatches `mugicrew doctor [args]`: bare is the check, `fix` the
-// fix runner, anything else usage and exit 1.
+// runDoctorCmd handles the full check, the fix runner and the profile-only check.
 func runDoctorCmd(args []string, w io.Writer) int {
 	switch {
 	case len(args) == 0:
 		return runDoctor(w)
 	case len(args) == 1 && args[0] == "fix":
 		return runDoctorFix(w)
+	case len(args) == 1 && args[0] == "profiles":
+		return runDoctorProfiles(w)
 	}
 	fmt.Fprint(w, doctorUsage)
 	return 1

@@ -9,6 +9,53 @@ ADR 0093, ADR 0122, ADR 0123, ADR 0125, ADR 0309). If you map nothing, nothing c
 
 See [Codex setup and troubleshooting](codex.md) for routing all session kinds to Codex, login, instruction compatibility and debugging. Claude remains the upstream default when no profile is mapped.
 
+## Use one provider for the entire Workspace
+
+Merge this preset into the Workspace's machine-local
+`<git-common-dir>/mugicrew/config.toml` (normally `.git/mugicrew/config.toml`).
+Run `git rev-parse --path-format=absolute --git-common-dir` to find the common
+directory from any of the Workspace's worktrees. Create the file and directory
+if needed. Merge entries into tables you already have.
+
+```toml
+[kind_profiles]
+default = "openai"
+
+[profiles.openai]
+harness = "codex"
+
+[profiles.anthropic]
+harness = "claudecode"
+```
+
+Run `mugicrew doctor profiles` in the Workspace. The check requires Git and
+the selected CLI on `PATH`. It reports the winning profile declaration and
+checks the effective profile for every AFK and HITL session kind. If a kind
+resolves to a different profile, it gives the winning file and
+`kind_profiles.<kind>` key and exits with status 1. Remove the named key and
+run the check again.
+Removing a local key can expose a shared key for the same kind. Clear local
+overrides in the machine-local file and change shared overrides through a
+normal Workspace commit and Landing. An override naming the current default
+passes today, so clear those too if you want that kind to follow future
+default switches. The TUI's Settings → Kind profiles section shows per-kind
+mappings and their sources.
+
+To switch new sessions to Claude Code, change just `default` to
+`"anthropic"` and run the check again. To switch back, set it to
+`"openai"`. New launches read the edit without a restart. Where MugiCrew
+supports resume, it looks up the session's recorded profile and still needs
+that profile's CLI. See [Codex resume limitations](codex.md#instructions-and-permissions).
+
+MugiCrew's Workspace checks, workflow gates, worktree isolation, Landing
+strategy and approval settings apply to either provider. Each provider
+manages its own authentication, MCP servers, model IDs, native CLI settings,
+permissions and hooks. Use each CLI's native configuration, such as
+`.codex/config.toml` for Codex and `.claude/settings.json` for Claude Code.
+The preset leaves model selection to the selected CLI. The check validates
+routing, the winning profile's environment references and CLI availability.
+Authenticate with the selected CLI before launching a session.
+
 ## The catalog
 
 The catalog has two layers. Each is an `agent-profiles.toml` of
@@ -162,7 +209,8 @@ another layer, to `default` or to the built-in. A profile can't run when:
 
 - its name is not declared in any of the four files (a dropped OE layer
   declares nothing), or it is declared by a bad `[profiles.<name>]` table,
-- its `harness` is not `claudecode`, or `claude` is not on `PATH`, or
+- its `harness` is unsupported, or the matching `claude` or `codex` binary
+  is not on `PATH`, or
 - an `env` value names an unset `${VAR}`.
 
 What a refusal does depends on the launch:
@@ -179,8 +227,8 @@ What a refusal does depends on the launch:
 Each refusal logs `profile.unusable` at Warn
 `{bead, kind, profile, reason, launch=afk|hitl|resume}`. On AFK it also logs
 `effort.paused {cause: profile}`. A model or credential that the endpoint
-rejects after `claude` has started is not a refusal. It is an ordinary
-failure: `session.failed` on AFK, or an error in the HITL pane.
+rejects after the CLI has started is an ordinary failure. AFK logs
+`session.failed` and HITL shows the error in the pane.
 
 ## Pitfalls
 
