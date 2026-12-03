@@ -76,23 +76,13 @@ func TestLiveSleepInTreeAndAlive(t *testing.T) {
 		t.Skip("no lsof")
 	}
 	tree := t.TempDir()
-	// Alive matches argv[0]'s basename, so run a copy of sleep named claude.
-	bin := filepath.Join(tree, "claude")
-	src, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(bin, b, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(bin, "300")
+	// Exercise argv[0] matching with the original system executable. A copied
+	// macOS binary can receive SIGKILL after Start succeeds.
+	cmd := exec.Command("sleep", "300")
+	cmd.Args[0] = filepath.Join(tree, "claude")
 	cmd.Dir = tree
 	if err := cmd.Start(); err != nil {
-		t.Skipf("cannot run copied sleep: %v", err)
+		t.Fatalf("start liveness child: %v", err)
 	}
 	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
 	pids, err := InTree(tree, nil)
