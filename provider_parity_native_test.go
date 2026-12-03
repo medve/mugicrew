@@ -94,9 +94,9 @@ case " $* " in
       *'"initialize"'*) printf '%s\n' '{"id":1,"result":{}}';;
       *'"config/read"'*)
         if [ -f "$HOME/managed" ]; then
-          printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"private-routing-value"}}}'
+          printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"private-routing-value","forced_login_method":"chatgpt","chatgpt_base_url":"https://chatgpt.com/backend-api/","openai_base_url":"https://chatgpt.com/backend-api/codex"}}}'
         else
-          printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"openai","forced_login_method":"chatgpt","chatgpt_base_url":"https://chatgpt.com/backend-api/","openai_base_url":"https://chatgpt.com/backend-api/"}}}'
+          printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"openai","forced_login_method":"chatgpt","chatgpt_base_url":"https://chatgpt.com/backend-api/","openai_base_url":"https://chatgpt.com/backend-api/codex"}}}'
         fi
         break;;
     esac

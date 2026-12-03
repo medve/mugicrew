@@ -239,3 +239,5 @@ rejects after the CLI has started is an ordinary failure. AFK logs
   Claude Code ranks settings-file env above process env. For example, a user
   `ANTHROPIC_BASE_URL` there silently wins over a gateway profile. Remove the
   conflicting keys from that file.
+
+See the [sequential native cutover runbook](native-sequential-cutover.md) to verify a switch on a populated disposable queue.

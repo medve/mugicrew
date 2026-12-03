@@ -3,12 +3,15 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -18,6 +21,7 @@ import (
 )
 
 const parityChatGPTURL = "https://chatgpt.com/backend-api/"
+const parityCodexURL = parityChatGPTURL + "codex"
 
 // These overrides travel on both the inspection and the real command. They
 // constrain provider selection without changing permissions or loading a
@@ -26,7 +30,7 @@ var parityCodexRouting = []string{
 	"-c", `forced_login_method="chatgpt"`,
 	"-c", `model_provider="openai"`,
 	"-c", `chatgpt_base_url="` + parityChatGPTURL + `"`,
-	"-c", `openai_base_url="` + parityChatGPTURL + `"`,
+	"-c", `openai_base_url="` + parityCodexURL + `"`,
 }
 
 func parityNativeShim(args []string) int {
@@ -76,9 +80,7 @@ func parityNativeInvocation(args []string) (string, []string, error) {
 	}
 	switch os.Getenv("PARITY_NATIVE_CLI") {
 	case parityClaude.cli:
-		// auth status reports the login, but cannot attest all of the managed
-		// settings Claude can apply or reload once a session starts.
-		return "", nil, errors.New("Claude Code cannot verify effective managed routing before a model request")
+		return parityManagedClaude(binary, args)
 	case parityCodex.cli:
 		if err := parityCheckCodexArgs(args); err != nil {
 			return "", nil, err
@@ -235,7 +237,7 @@ func parityCheckCodexEffectiveConfig(binary string) error {
 func parityCodexRoute(config map[string]any, effective bool) error {
 	for key, expected := range map[string]string{
 		"model_provider": "openai", "forced_login_method": "chatgpt",
-		"chatgpt_base_url": parityChatGPTURL, "openai_base_url": parityChatGPTURL,
+		"chatgpt_base_url": parityChatGPTURL, "openai_base_url": parityCodexURL,
 	} {
 		if value, present := config[key]; (effective || present) && value != expected {
 			return fmt.Errorf("incompatible Codex %s", key)
@@ -250,4 +252,57 @@ func parityCodexRoute(config map[string]any, effective bool) error {
 		}
 	}
 	return nil
+}
+
+// Only the dedicated non-root Linux reviewer has both policy enforcement
+// and a verified binary. All other Claude launches retain the original refusal.
+func parityManagedClaude(binary string, args []string) (string, []string, error) {
+	refuse := errors.New("Claude Code cannot verify effective managed routing before a model request")
+	if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" || os.Geteuid() == 0 || binary != "/usr/local/bin/claude" {
+		return "", nil, refuse
+	}
+	const policy = "/etc/claude-code/managed-settings.json"
+	const want = `{"allowedProviders":["anthropic"],"enforceAnthropicSignIn":true,"forceLoginMethod":"claudeai"}`
+	for _, file := range []string{binary, policy} {
+		for path := file; ; path = filepath.Dir(path) {
+			info, err := os.Lstat(path)
+			if err != nil || info.Mode()&os.ModeSymlink != 0 || info.Mode().Perm()&0022 != 0 || info.Sys().(*syscall.Stat_t).Uid != 0 {
+				return "", nil, refuse
+			}
+			if path == "/" {
+				break
+			}
+		}
+	}
+	entries, err := os.ReadDir(filepath.Dir(policy))
+	if err != nil || len(entries) != 1 || entries[0].Name() != filepath.Base(policy) {
+		return "", nil, refuse
+	}
+	data, err := os.ReadFile(policy)
+	if err != nil || strings.TrimSpace(string(data)) != want {
+		return "", nil, refuse
+	}
+	f, err := os.Open(binary)
+	if err != nil {
+		return "", nil, refuse
+	}
+	h := sha256.New()
+	_, err = io.Copy(h, f)
+	f.Close()
+	if err != nil || fmt.Sprintf("%x", h.Sum(nil)) != "5b207a0c4799f8bc968e43015ea783449df6467bd5b4e44b565d199afaad1267" {
+		return "", nil, refuse
+	}
+	// Accept only the AFK adapter's Review command. No injected settings,
+	// model, provider or endpoint flags can enter through caller arguments.
+	statusOnly := slices.Equal(args, []string{"auth", "status"})
+	if !statusOnly && (len(args) != 12 || args[0] != "-p" || !slices.Equal(args[2:9], []string{"--output-format", "json", "--permission-mode", "acceptEdits", "--allowedTools", "Read,Grep,Glob,Bash,Write,Edit", "--session-id"}) || strings.HasPrefix(args[9], "-") || args[10] != "--name" || strings.HasPrefix(args[11], "-")) {
+		return "", nil, refuse
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	status, err := exec.CommandContext(ctx, binary, "auth", "status").Output()
+	if err != nil || !paritySubscription("claudecode", string(status)) {
+		return "", nil, errors.New("managed worker requires a first-party Claude subscription login")
+	}
+	return binary, args, nil
 }
