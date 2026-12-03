@@ -84,7 +84,7 @@ func TestLiveInstructions(t *testing.T) {
 
 func TestAFKApprovalMode(t *testing.T) {
 	b := Backend{Env: map[string]string{"MUGICREW_CODEX_APPROVE_FOR_ME": "1"}}
-	if !strings.Contains(strings.Join(b.runArgs(false), " "), "--approve-for-me") {
+	if args := strings.Join(b.runArgs(false), " "); !strings.Contains(args, "--approve-for-me") || strings.Contains(args, "--sandbox") {
 		t.Fatal("explicit opt-in ignored")
 	}
 	if strings.Contains(strings.Join(b.runArgs(true), " "), "--approve-for-me") {

@@ -43,12 +43,15 @@ func (b *Backend) options(readOnly bool) []string {
 // use Codex's normal per-request automatic reviewer, not bypass the sandbox.
 func (b *Backend) runArgs(readOnly bool) []string {
 	args := []string{"exec", "--json", "--color", "never"}
+	opts := b.options(readOnly)
 	if !readOnly && b.Env["MUGICREW_CODEX_APPROVE_FOR_ME"] == "1" {
 		args = append(args, "--approve-for-me", "-c", "approval_policy=\"on-request\"")
+		// --approve-for-me already selects workspace-write; Codex rejects --sandbox with it.
+		opts = opts[2:]
 	} else {
 		args = append(args, "-c", "approval_policy=\"never\"")
 	}
-	return append(args, b.options(readOnly)...)
+	return append(args, opts...)
 }
 
 func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
