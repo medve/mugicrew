@@ -94,3 +94,59 @@ func TestAFKApprovalMode(t *testing.T) {
 		t.Fatal("approval must be opt-in")
 	}
 }
+
+func TestSocketPermissionProfile(t *testing.T) {
+	socket := "/tmp/mugi-tests/dolt.sock"
+	mockVerify := func(got string) error {
+		if got != socket {
+			t.Fatalf("incorrect socket %s", got)
+		}
+		return nil
+	}
+	b := Backend{Env: map[string]string{"MUGICREW_CODEX_BEADS_SOCKET": socket, "BEADS_DOLT_SERVER_SOCKET": socket}}
+	args, err := b.socketProfileWith(b.runArgs(false), false, mockVerify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(args, " ")
+	for _, term := range []string{socket, "default_permissions", "network.allow_local_binding=false", "network.domains={}", "approval_policy=\"never\""} {
+		if !strings.Contains(got, term) {
+			t.Fatalf("missing %q in %s", term, got)
+		}
+	}
+	for _, term := range []string{"--sandbox", "--approve-for-me", "danger-full-access"} {
+		if strings.Contains(got, term) {
+			t.Fatalf("unexpected %q in %s", term, got)
+		}
+	}
+	args, err = b.socketProfileWith(b.runArgs(true), true, mockVerify)
+	if err != nil || strings.Contains(strings.Join(args, " "), socket) {
+		t.Fatal("read-only gained socket access")
+	}
+	b.Env["BEADS_DOLT_SERVER_SOCKET"] = "/elsewhere.sock"
+	if _, err = b.socketProfileWith(b.runArgs(false), false, mockVerify); err == nil {
+		t.Fatal("mismatched graph socket was accepted")
+	}
+	b.Env["BEADS_DOLT_SERVER_SOCKET"] = socket
+	b.Env["MUGICREW_CODEX_APPROVE_FOR_ME"] = "1"
+	if _, err = b.socketProfileWith(b.runArgs(false), false, mockVerify); err == nil {
+		t.Fatal("auto-approval was accepted")
+	}
+}
+
+func TestSocketPathRejectsNonSocket(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "not.sock")
+	if err := os.WriteFile(p, []byte("not a socket"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if verifySocketPath(p) == nil {
+		t.Fatal("regular file accepted")
+	}
+	if verifySocketPath(p+".missing") == nil {
+		t.Fatal("missing socket accepted")
+	}
+}

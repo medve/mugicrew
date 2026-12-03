@@ -10,6 +10,8 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -56,6 +58,10 @@ func (b *Backend) runArgs(readOnly bool) []string {
 
 func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
 	args := b.runArgs(inv.ReadOnly)
+	args, err := b.socketProfile(args, inv.ReadOnly)
+	if err != nil {
+		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
+	}
 	cmd := exec.Command("codex", append(args, "-")...)
 	cmd.Env = os.Environ()
 	for k, v := range b.Env {
@@ -88,6 +94,10 @@ func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result,
 
 func (b *Backend) LaunchCommand(inv contract.Invocation) (contract.LaunchCommand, error) {
 	argv := append([]string{"codex"}, b.options(inv.ReadOnly)...)
+	argv, err := b.socketProfile(argv, inv.ReadOnly)
+	if err != nil {
+		return nil, err
+	}
 	return contract.AgentCommand{Argv: append(argv, "--", inv.Prompt+notes), Env: b.Env}, nil
 }
 
@@ -96,7 +106,69 @@ func (b *Backend) ResumeCommand(id string, readOnly bool) (contract.AgentCommand
 		return contract.AgentCommand{}, errors.New("Codex assigns its own session ID. Run codex resume from this worktree to recover the interactive session.")
 	}
 	argv := append([]string{"codex", "resume"}, b.options(readOnly)...)
+	argv, err := b.socketProfile(argv, readOnly)
+	if err != nil {
+		return contract.AgentCommand{}, err
+	}
 	return contract.AgentCommand{Argv: append(argv, "--", id), SessionID: id, Env: b.Env}, nil
+}
+
+// socketProfile uses a native Codex permission profile for an explicitly
+// configured local Beads socket. It never permits TCP, other Unix sockets,
+// or broadening filesystem access, and it never combines with auto-review.
+func (b *Backend) socketProfile(args []string, readOnly bool) ([]string, error) {
+	return b.socketProfileWith(args, readOnly, verifySocketPath)
+}
+
+func (b *Backend) socketProfileWith(args []string, readOnly bool, verify func(string) error) ([]string, error) {
+	path := b.Env["MUGICREW_CODEX_BEADS_SOCKET"]
+	if path == "" || readOnly {
+		return args, nil
+	}
+	if b.Env["MUGICREW_CODEX_APPROVE_FOR_ME"] == "1" {
+		return nil, fmt.Errorf("Codex: Beads socket and automatic approval cannot be combined")
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
+		return nil, fmt.Errorf("Codex: Beads socket must be a clean absolute path")
+	}
+	if err := verify(path); err != nil {
+		return nil, err
+	}
+	if b.Env["BEADS_DOLT_SERVER_SOCKET"] != path {
+		return nil, fmt.Errorf("Codex: BEADS_DOLT_SERVER_SOCKET must match MUGICREW_CODEX_BEADS_SOCKET")
+	}
+	out := make([]string, 0, len(args)+16)
+	for i := 0; i < len(args); i++ {
+		if args[i] == "--sandbox" && i+1 < len(args) {
+			i++
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return append(out,
+		"-c", "default_permissions=\"mugicrew_local_beads\"",
+		"-c", "features.network_proxy=true",
+		"-c", "permissions.mugicrew_local_beads.extends=\":workspace\"",
+		"-c", "permissions.mugicrew_local_beads.network.enabled=true",
+		"-c", "permissions.mugicrew_local_beads.network.allow_local_binding=false",
+		"-c", "permissions.mugicrew_local_beads.network.allow_upstream_proxy=false",
+		"-c", "permissions.mugicrew_local_beads.network.enable_socks5=false",
+		"-c", "permissions.mugicrew_local_beads.network.domains={}",
+		"-c", "permissions.mugicrew_local_beads.network.unix_sockets={"+strconv.Quote(path)+"=\"allow\"}",
+	), nil
+}
+
+func verifySocketPath(path string) error {
+	// Absolute canonical paths avoid aliasing a different socket or policy entry.
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil || real != path {
+		return fmt.Errorf("Codex: Beads socket is missing or not canonical")
+	}
+	st, err := os.Lstat(path)
+	if err != nil || st.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("Codex: Beads path is not a Unix socket")
+	}
+	return nil
 }
 
 type tailBuffer struct{ buf []byte }

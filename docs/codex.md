@@ -72,3 +72,21 @@ missing terminal event or failed turn is reported as an error. The log's
 `session` is the Crew run ID; `provider_session` is the actual Codex thread ID.
 Use `codex resume THREAD_ID` from the relevant workspace to inspect it. The
 legacy MugiCrew transcript viewer is still Claude-specific.
+
+### Beads over a scoped Unix socket
+
+When AFK Codex cannot dial the local Dolt server, use Dolt's documented
+Unix-socket transport on a supported CLI. Bind Dolt to localhost and give it
+one socket in a private directory for this workspace. In the **machine-local**
+MugiCrew Codex profile, set both values to the same canonical absolute path:
+
+    env = { BEADS_DOLT_SERVER_SOCKET = "/absolute/private/location/beads.sock",
+            MUGICREW_CODEX_BEADS_SOCKET = "/absolute/private/location/beads.sock" }
+
+The adapter then selects a native Codex profile derived from workspace-write.
+It allows the one socket rather than general TCP, retains the normal
+filesystem policy and keeps automatic approval off. It refuses a missing,
+noncanonical or mismatched socket and cannot combine with automatic approval.
+Read-only discussions keep their original policy. Don't commit a local socket
+path or shared credentials. Test from a disposable graph first; Unix socket
+filtering depends on the CLI and OS, and this is not a grant to Git internals.
