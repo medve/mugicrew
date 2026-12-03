@@ -60,20 +60,27 @@ CGO_ENABLED=0 MUGICREW_PROVIDER_PARITY_NATIVE=claudecode go test . -run '^TestPr
 ```
 
 Use an already authenticated first-party subscription covered by your plan.
-The preflight checks `codex login status` or `claude auth status` in the
-fixture environment. Use native settings that keep the run on the
-subscription and limit tools and hooks to the disposable Workspace. The
-runner inherits no API-key, proxy, or gateway environment variables. It uses
-the selected CLI's existing `CODEX_HOME` or `CLAUDE_CONFIG_DIR` outside the
-fixture for authentication and native settings. It preserves native sandbox,
-hook trust, and permission checks. On a host where those checks prevent a
-stage, the stage fails with its boundary intact. Codex's workflow uses the
+The fixture's Codex shim checks local and effective routing and requires a
+ChatGPT login. It repeats the checks at each probe and workflow launch. A
+custom model provider, endpoint override, unexpected environment variable,
+or configuration the shim cannot verify stops the run before a model request.
+The shim uses the existing `CODEX_HOME` for authentication and native
+settings and pins the first-party provider and endpoint on the command.
+Use tools and hooks limited to the disposable Workspace. The fixture
+preserves native sandbox, hook trust, and permission checks. Codex's workflow uses the
 [scoped Beads socket](codex.md#beads-over-a-scoped-unix-socket) and requires
 versions of Codex, Beads and Dolt that support that route.
 
-Both runners clone the same seed and use the same lifecycle checks. In native
-mode, complete Signal triage and Survey in the CLI and exit each session
-normally. The real loop then runs the Chart, Spec, Build and Review work.
+The Claude Code native lane reports a blocker before starting the CLI.
+`claude auth status` identifies the login, and Claude Code can still apply
+managed routing settings when a session starts. The fixture has no pre-request
+check that establishes the effective route for those sessions. The Claude Code
+stub lane remains available.
+
+The native and stub runners clone the same seed and use the same lifecycle
+checks. If native preflight passes, complete Signal triage and Survey in the
+CLI and exit each session normally. The real loop then runs the Chart, Spec,
+Build and Review work.
 Read the packet for the reviewed pin and enter your explicit Checkpoint
 Approval in the native session. Exit normally so the fixture can verify the
 configured check and the local Landing. This runs the interactive CLI in the

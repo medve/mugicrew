@@ -1140,6 +1140,9 @@ func TestRunLoopStopForceWaitsWindow(t *testing.T) {
 // TestMain lets a test re-exec this binary as mugicrew itself: with
 // MUGICREW_TEST_MAIN set, the process runs main on its args instead of the tests.
 func TestMain(m *testing.M) {
+	if os.Getenv("MUGICREW_PARITY_NATIVE_SHIM") == "1" {
+		os.Exit(parityNativeShim(os.Args[1:]))
+	}
 	if os.Getenv("MUGICREW_TEST_MAIN") != "" {
 		version = os.Getenv("MUGICREW_TEST_VERSION") // the re-exec'd binary's stamps
 		sourceRoot = os.Getenv("MUGICREW_TEST_SOURCE_ROOT")

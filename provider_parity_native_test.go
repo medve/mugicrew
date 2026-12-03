@@ -42,6 +42,95 @@ func TestParitySubscriptionPreflight(t *testing.T) {
 	}
 }
 
+func TestParityNativeShimChecksRoutingAtEachLaunch(t *testing.T) {
+	dir := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newParityFixture(t, dir, self, self)
+	f.write(".git/mugicrew/parity-fixture", "", 0600)
+	home := filepath.Join(dir, "home")
+	f.installFakeNativeCodex()
+	config := filepath.Join(home, "config.toml")
+	if err := os.WriteFile(config, []byte("approval_policy = \"on-request\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := f.run("codex", "--sandbox", "read-only", "--", "probe"); err != nil || out != "model invocation reached" {
+		t.Fatalf("subscription launch did not reach the CLI: %s", parityFailure(err, out))
+	}
+	if err := os.WriteFile(filepath.Join(home, "managed"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := f.run("codex", "--sandbox", "read-only", "--", "probe")
+	if err == nil || strings.Contains(out, "model invocation reached") ||
+		strings.Contains(out, "private-routing-value") || !strings.Contains(out, "model_provider") {
+		t.Fatal("native shim did not refuse and redact the effective provider override")
+	}
+	if err := os.Remove(filepath.Join(home, "managed")); err != nil {
+		t.Fatal(err)
+	}
+	const secret = "fixture-secret-do-not-print"
+	custom := "[model_providers.gateway]\nexperimental_bearer_token = \"" + secret + "\"\n"
+	if err := os.WriteFile(config, []byte(custom), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out, err = f.run("codex", "--sandbox", "read-only", "--", "probe")
+	if err == nil || strings.Contains(out, "model invocation reached") ||
+		strings.Contains(out, secret) || !strings.Contains(out, "model_providers") {
+		t.Fatal("native shim did not refuse and redact custom routing before the model invocation")
+	}
+}
+
+func (f *parityFixture) installFakeNativeCodex() {
+	f.t.Helper()
+	f.env = append(f.env, "CODEX_HOME="+filepath.Join(f.dir, "home"), "PARITY_ALLOWED="+parityCanary)
+	binary := filepath.Join(f.dir, "fake-codex")
+	const fake = `#!/bin/sh
+case " $* " in
+  *" login status "*) printf '%s\n' 'Logged in using ChatGPT';;
+  *" app-server "*) while IFS= read -r line; do
+    case "$line" in
+      *'"initialize"'*) printf '%s\n' '{"id":1,"result":{}}';;
+      *'"config/read"'*)
+        if [ -f "$HOME/managed" ]; then
+          printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"private-routing-value"}}}'
+        else
+          printf '%s\n' '{"id":2,"result":{"config":{"model_provider":"openai","forced_login_method":"chatgpt","chatgpt_base_url":"https://chatgpt.com/backend-api/","openai_base_url":"https://chatgpt.com/backend-api/"}}}'
+        fi
+        break;;
+    esac
+  done;;
+  *' forced_login_method="chatgpt" '*' --sandbox read-only -- probe '*) printf '%s\n' 'model invocation reached';;
+  *) exit 9;;
+esac
+`
+	if err := os.WriteFile(binary, []byte(fake), 0700); err != nil {
+		f.t.Fatal(err)
+	}
+	f.installNativeShim("codex", binary)
+}
+
+func TestParityNativeShimRefusesUnverifiableClaudeRouting(t *testing.T) {
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newParityFixture(t, t.TempDir(), self, self)
+	f.write(".git/mugicrew/parity-fixture", "", 0600)
+	f.env = append(f.env, "PARITY_ALLOWED="+parityCanary, "CLAUDE_CONFIG_DIR="+filepath.Join(f.dir, "home"))
+	binary := filepath.Join(f.dir, "fake-claude")
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '%s\\n' 'model invocation reached'\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	f.installNativeShim("claude", binary)
+	out, err := f.run("claude", "-p", parityProbePrompt)
+	if err == nil || strings.Contains(out, "model invocation reached") ||
+		!strings.Contains(out, "cannot verify effective managed routing") {
+		t.Fatal("native shim did not refuse unverifiable Claude Code routing")
+	}
+}
+
 func paritySubscription(provider, status string) bool {
 	if provider == "codex" {
 		for _, line := range strings.Split(status, "\n") {
@@ -79,9 +168,9 @@ func TestParityNativeShimRecordsLaunch(t *testing.T) {
 	f.write(".git/mugicrew/parity-fixture", "", 0600)
 	worktree := filepath.Join(dir, "tmp", "survey")
 	f.must("git", "worktree", "add", "-b", "effort/parity-survey", worktree)
-	f.installNativeShim("codex", "/usr/bin/true")
-	f.env = append(f.env, "PARITY_ALLOWED="+parityCanary, "PARITY_OBSERVE_LAUNCH=1")
-	cmd := f.command(context.Background(), f.tool("codex"))
+	f.installFakeNativeCodex()
+	f.env = append(f.env, "PARITY_OBSERVE_LAUNCH=1")
+	cmd := f.command(context.Background(), f.tool("codex"), "--sandbox", "read-only", "--", "probe")
 	cmd.Dir = worktree
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("launch fixture CLI: %v\n%s", err, out)
@@ -124,13 +213,16 @@ func TestProviderParityNative(t *testing.T) {
 	f := cloneParityFixture(t, root, seed, initial)
 	f.native = true
 	f.configureNativeHome(provider)
+	// Authorize the native shim only inside the seeded, isolated Workspace.
+	f.write(".git/mugicrew/parity-fixture", "", 0600)
+	f.installNativeShim(cli, binary)
 	auth := []string{"login", "status"}
 	if cli == "claude" {
 		auth = []string{"auth", "status"}
 	}
 	// Keep stderr separate: warnings must not invalidate Claude's JSON status.
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	authCmd := f.command(ctx, binary, auth...)
+	authCmd := f.command(ctx, cli, auth...)
 	var status []byte
 	if cli == "codex" {
 		// Codex can write its login status to stderr.
@@ -141,7 +233,7 @@ func TestProviderParityNative(t *testing.T) {
 	cancel()
 	if err != nil || !paritySubscription(provider, string(status)) {
 		if err != nil {
-			t.Skipf("unavailable: %s %s failed (%s)", cli, strings.Join(auth, " "), parityFailure(err, ""))
+			t.Skipf("unavailable: %s %s failed (%s)", cli, strings.Join(auth, " "), parityFailure(err, string(status)+" "+string(authStderr(err))))
 		}
 		t.Skipf("unavailable: %s %s did not report an eligible first-party subscription login", cli, strings.Join(auth, " "))
 	}
@@ -169,7 +261,6 @@ func TestProviderParityNative(t *testing.T) {
 			t.Log("result: completed")
 		}
 	})
-	f.installNativeShim(cli, binary)
 	socket := filepath.Join(f.dir, "graph.sock")
 	var profileEnv []string
 	if provider == "codex" {
@@ -183,8 +274,6 @@ func TestProviderParityNative(t *testing.T) {
 	}
 	f.configureProfile(selected, profileEnv...)
 	f.env = append(f.env, "MUGICREW_PARITY_CHILD=native-probe")
-	// Authorize the re-exec only inside the seeded, isolated Workspace.
-	f.write(".git/mugicrew/parity-fixture", "", 0600)
 	f.nativeProbe(provider)
 	f.env = f.env[:len(f.env)-1]
 
@@ -250,22 +339,31 @@ func (f *parityFixture) configureNativeHome(provider string) {
 
 func (f *parityFixture) installNativeShim(cli, binary string) {
 	f.t.Helper()
-	f.env = append(f.env, "PARITY_NATIVE_BINARY="+binary)
+	f.env = append(f.env, "PARITY_NATIVE_BINARY="+binary, "PARITY_NATIVE_CLI="+cli,
+		"PARITY_TEST_BINARY="+f.self)
 	for _, name := range []string{parityCodex.cli, parityClaude.cli} {
 		script := "#!/bin/sh\nprintf '%s\\n' 'unselected provider invoked' >&2\nexit 65\n"
 		if name == cli {
 			script = fmt.Sprintf(`#!/bin/sh
-if [ "$PARITY_ALLOWED" != "%s" ]; then
+if [ "$PARITY_ALLOWED" != "%s" ] && [ "$*" != "login status" ] && [ "$*" != "auth status" ]; then
     printf '%%s\n' 'selected provider did not receive PARITY_ALLOWED' >&2
     exit 66
 fi
-%sexec "$PARITY_NATIVE_BINARY" "$@"
-`, parityCanary, parityObserveLaunch)
+MUGICREW_PARITY_NATIVE_SHIM=1 exec "$PARITY_TEST_BINARY" "$@"
+`, parityCanary)
 		}
 		if err := os.WriteFile(f.tool(name), []byte(script), 0700); err != nil {
 			f.t.Fatal(err)
 		}
 	}
+}
+
+func authStderr(err error) []byte {
+	var exit *exec.ExitError
+	if errors.As(err, &exit) {
+		return exit.Stderr
+	}
+	return nil
 }
 
 func (f parityFixture) installProjectInstructions() {
@@ -383,6 +481,9 @@ func parityFailure(err error, output string) string {
 	output = strings.ToLower(output)
 	reason := "no classified diagnostic"
 	for _, match := range []struct{ text, reason string }{
+		{"could not verify codex effective configuration", "Codex effective routing could not be verified"},
+		{"claude code cannot verify effective managed routing", "Claude Code cannot verify effective managed routing before a model request"},
+		{"native routing refused:", "the native shim could not establish subscription-only routing"},
 		{"allocating ephemeral port", "Dolt could not allocate a fixture loopback port"},
 		{"failed to initialize in-process app-server client: operation not permitted", "Codex app-server initialization denied by host"},
 		{"codex app-server initialization denied by host", "Codex app-server initialization denied by host"},
