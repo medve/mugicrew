@@ -1,0 +1,14 @@
+land_strategy = "local"
+
+[initiatives]
+required = false
+external_ref = false
+
+[approvals]
+auto_approve = false
+
+[kind_profiles]
+default = "codex"
+
+[profiles.codex]
+harness = "codex"
