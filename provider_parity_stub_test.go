@@ -33,6 +33,11 @@ func parityChild(mode string) int {
 	defer bd.PinGraph(filepath.Join(repo, ".beads"))()
 	var err error
 	switch mode {
+	case "native-probe":
+		if len(os.Args) != 2 {
+			return 2
+		}
+		return runParityProbe(os.Args[1])
 	case "hitl":
 		if len(os.Args) != 2 {
 			return 2

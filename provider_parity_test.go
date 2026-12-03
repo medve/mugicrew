@@ -30,6 +30,26 @@ func TestProviderParity(t *testing.T) {
 	if os.Getenv("MUGICREW_PROVIDER_PARITY") != "1" {
 		t.Skip("set MUGICREW_PROVIDER_PARITY=1 to run the disposable provider fixture")
 	}
+	root, seed, initial := seedParityFixture(t)
+
+	for _, scenario := range []struct{ profile, cli, harness, outcome string }{
+		{"openai", "codex", "codex", "landed"},
+		{"anthropic", "claude", "claudecode", "landed"},
+		{"openai", "codex", "codex", "gate failure"},
+		{"anthropic", "claude", "claudecode", "provider failure"},
+	} {
+		t.Run(scenario.profile+"/"+scenario.outcome, func(t *testing.T) {
+			f := cloneParityFixture(t, root, seed, initial)
+			f.installStubs(scenario.cli, scenario.outcome)
+			f.configureProfile(scenario.profile, scenario.harness)
+			f.initGraph()
+			f.lifecycle(initial, scenario.profile, scenario.outcome, f.fixtureSession)
+		})
+	}
+}
+
+func seedParityFixture(t *testing.T) (string, parityFixture, string) {
+	t.Helper()
 	// Keep temp paths canonical and short on macOS, including linked worktrees.
 	root, err := os.MkdirTemp("/tmp", "mugi-parity-")
 	if err != nil {
@@ -64,28 +84,22 @@ func TestProviderParity(t *testing.T) {
 	seed.write("check.sh", string(check), 0700)
 	seed.write(".gitignore", "/.beads/\n/.beads.gate.lock\n", 0600)
 	seed.write(".mugicrew/config.toml", "land_strategy = \"local\"\ngate_command = \"sh check.sh\"\n[approvals]\nauto_approve = false\n", 0600)
+	seed.installProjectInstructions()
 	seed.must("git", "add", ".")
 	seed.must("git", "commit", "-m", "Seed provider parity fixture")
 	initial := seed.must("git", "rev-parse", "main")
 
-	for _, scenario := range []struct{ profile, cli, harness, outcome string }{
-		{"openai", "codex", "codex", "landed"},
-		{"anthropic", "claude", "claudecode", "landed"},
-		{"openai", "codex", "codex", "gate failure"},
-		{"anthropic", "claude", "claudecode", "provider failure"},
-	} {
-		t.Run(scenario.profile+"/"+scenario.outcome, func(t *testing.T) {
-			f := newParityFixture(t, filepath.Join(root, strings.ReplaceAll(t.Name(), "/", "-")), binary, self)
-			f.must("git", "clone", "--no-local", "--", seed.repo, ".")
-			f.must("git", "remote", "remove", "origin")
-			f.equal("seed commit", initial, f.must("git", "rev-parse", "main"))
-			f.equal("Git remotes", "", f.must("git", "remote"))
-			f.installStubs(scenario.cli, scenario.outcome)
-			f.configureProfile(scenario.profile, scenario.harness)
-			f.initGraph()
-			f.lifecycle(initial, scenario.profile, scenario.outcome, f.fixtureSession)
-		})
-	}
+	return root, seed, initial
+}
+
+func cloneParityFixture(t *testing.T, root string, seed parityFixture, initial string) parityFixture {
+	t.Helper()
+	f := newParityFixture(t, filepath.Join(root, strings.ReplaceAll(t.Name(), "/", "-")), seed.tool("mugicrew"), seed.self)
+	f.must("git", "clone", "--no-local", "--", seed.repo, ".")
+	f.must("git", "remote", "remove", "origin")
+	f.equal("seed commit", initial, f.must("git", "rev-parse", "main"))
+	f.equal("Git remotes", "", f.must("git", "remote"))
+	return f
 }
 
 type parityFixture struct {
@@ -93,6 +107,7 @@ type parityFixture struct {
 	dir, repo, self string
 	path            string
 	env             []string
+	native          bool
 }
 
 func newParityFixture(t *testing.T, dir, binary, self string) parityFixture {
@@ -131,16 +146,9 @@ func newParityFixture(t *testing.T, dir, binary, self string) parityFixture {
 
 func (f parityFixture) command(ctx context.Context, name string, args ...string) *exec.Cmd {
 	if !filepath.IsAbs(name) {
-		for _, dir := range filepath.SplitList(f.path) {
-			candidate := filepath.Join(dir, name)
-			if filepath.IsAbs(candidate) {
-				if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() && info.Mode()&0111 != 0 {
-					name = candidate
-					break
-				}
-			}
-		}
-		if !filepath.IsAbs(name) {
+		if binary, err := parityExecutable(f.path, name); err == nil {
+			name = binary
+		} else {
 			name = filepath.Join(f.dir, "missing-tool", name)
 		}
 	}
@@ -164,6 +172,9 @@ func (f parityFixture) must(name string, args ...string) string {
 	f.t.Helper()
 	out, err := f.run(name, args...)
 	if err != nil {
+		if f.native {
+			f.t.Fatalf("%s %s: %s", filepath.Base(name), args[0], parityFailure(err, out))
+		}
 		f.t.Fatalf("%s %s: %v\n%s", filepath.Base(name), args[0], err, out)
 	}
 	return out
@@ -183,6 +194,9 @@ func (f parityFixture) write(name, contents string, mode os.FileMode) {
 func (f parityFixture) equal(what, want, got string) {
 	f.t.Helper()
 	if got != want {
+		if f.native {
+			f.t.Fatalf("%s did not match the fixture assertion", what)
+		}
 		f.t.Fatalf("%s = %q, want %q", what, got, want)
 	}
 }
@@ -207,7 +221,7 @@ func (f *parityFixture) installStubs(cli, outcome string) {
 	})
 }
 
-func (f *parityFixture) configureProfile(profile, harness string) {
+func (f *parityFixture) configureProfile(profile, harness string, profileEnv ...string) {
 	f.t.Helper()
 	config := fmt.Sprintf(`[kind_profiles]
 default = "%s"
@@ -221,10 +235,10 @@ harness = "claudecode"
 [profiles.%s.env]
 PARITY_ALLOWED = "${PARITY_REQUIRED}"
 `, profile, profile)
-	f.write(".git/mugicrew/config.toml", config, 0600)
+	f.write(".git/mugicrew/config.toml", config+strings.Join(profileEnv, "\n")+"\n", 0600)
 	out, err := f.run(f.tool("mugicrew"), "doctor", "profiles")
 	if err == nil || !strings.Contains(out, "PARITY_REQUIRED") {
-		f.t.Fatalf("doctor must reject the missing profile variable: %v\n%s", err, out)
+		f.t.Fatal("doctor must reject the missing profile variable")
 	}
 	f.env = append(f.env, "PARITY_REQUIRED="+parityCanary)
 	out = f.must(f.tool("mugicrew"), "doctor", "profiles")
@@ -234,15 +248,22 @@ PARITY_ALLOWED = "${PARITY_REQUIRED}"
 	f.report("Profile: selected %s; unset PARITY_REQUIRED reported by doctor", profile)
 }
 
-func (f parityFixture) initGraph() {
+func (f parityFixture) initGraph(serverArgs ...string) {
 	f.t.Helper()
-	f.must("bd", "init", "--server", "--prefix", "parity", "--non-interactive", "--stealth", "--skip-agents", "--skip-hooks")
-	f.t.Cleanup(func() {
-		out, err := f.run("bd", "dolt", "stop")
-		if err != nil {
-			f.t.Errorf("stop fixture Dolt server: %v\n%s", err, out)
-		}
-	})
+	args := []string{"init", "--server", "--prefix", "parity", "--non-interactive", "--stealth", "--skip-agents", "--skip-hooks"}
+	f.must("bd", append(args, serverArgs...)...)
+	if len(serverArgs) == 0 {
+		f.t.Cleanup(func() {
+			out, err := f.run("bd", "dolt", "stop")
+			if err != nil {
+				if f.native {
+					f.t.Errorf("stop fixture Dolt server: %s", parityFailure(err, out))
+				} else {
+					f.t.Errorf("stop fixture Dolt server: %v\n%s", err, out)
+				}
+			}
+		})
+	}
 	f.equal("fixture issue prefix", "parity", f.must("bd", "config", "get", "issue_prefix"))
 	var where struct{ Path string }
 	if err := json.Unmarshal([]byte(f.must("bd", "where", "--json")), &where); err != nil {
@@ -257,7 +278,12 @@ func (f parityFixture) initGraph() {
 
 func (f parityFixture) report(format string, args ...any) {
 	f.t.Helper()
-	if err := appendParityTrace(f.repo, fmt.Sprintf(format, args...)); err != nil {
+	line := fmt.Sprintf(format, args...)
+	if f.native {
+		f.t.Log(line)
+		return
+	}
+	if err := appendParityTrace(f.repo, line); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -295,9 +321,11 @@ func (f parityFixture) lifecycle(initial, profile, outcome string, hitl func(kin
 	chart, survey := f.bead("chart"), f.bead("survey")
 	f.equal("Signal status after triage", "closed", f.bead("signal").Status)
 	f.equal("Chart cut", initial, f.must("git", "rev-parse", "chart/"+chart.ID))
+	f.report("Signal closed and Chart created at the seed commit")
 	hitl("survey", survey.ID, "")
 	f.equal("Survey status", "closed", f.bead("survey").Status)
 	f.equal("Chart head after Survey", initial, f.must("git", "rev-parse", "chart/"+chart.ID))
+	f.report("Survey closed with the Chart pin intact")
 
 	f.startLoop()
 	if outcome == "provider failure" {
@@ -322,6 +350,7 @@ func (f parityFixture) lifecycle(initial, profile, outcome string, hitl func(kin
 	for _, kind := range []string{"chart", "spec", "build", "review"} {
 		f.equal(kind+" status", "closed", f.bead(kind).Status)
 	}
+	f.report("Chart, Spec, Build and Review closed")
 	build := f.bead("build")
 	if !f.hasEvent("reconcile.done", map[string]any{"bead": build.ID, "branch": "effort/" + build.ID}) {
 		f.t.Fatal("Build did not reconcile on its own effort branch")
@@ -342,6 +371,7 @@ func (f parityFixture) lifecycle(initial, profile, outcome string, hitl func(kin
 	// Supply the reviewed pin to the terminal driver only after the pre-Approval checks.
 	hitl("approval", approval.ID, pin)
 	f.equal("Approval decision", "approved", f.bead("approval").CloseReason)
+	f.report("Approval recorded at the reviewed pin")
 
 	wantGate, wantReason := "gate.passed", "landed: "
 	if outcome == "gate failure" {
@@ -440,7 +470,11 @@ func (f parityFixture) startLoop() {
 		case err := <-done:
 			if err != nil {
 				log, _ := os.ReadFile(path)
-				f.t.Errorf("fixture loop: %v\n%s", err, log)
+				if f.native {
+					f.t.Errorf("fixture loop: %s", parityFailure(err, string(log)))
+				} else {
+					f.t.Errorf("fixture loop: %v\n%s", err, log)
+				}
 			}
 		case <-time.After(45 * time.Second):
 			_ = cmd.Process.Kill()
@@ -464,9 +498,14 @@ func (f parityFixture) wait(stage string, found func() bool) {
 
 func (f parityFixture) hasEvent(message string, fields map[string]any) bool {
 	f.t.Helper()
+	return f.findEvent(message, fields) != nil
+}
+
+func (f parityFixture) findEvent(message string, fields map[string]any) map[string]any {
+	f.t.Helper()
 	data, err := os.ReadFile(filepath.Join(f.repo, ".git", "mugicrew", "events.jsonl"))
 	if errors.Is(err, os.ErrNotExist) {
-		return false
+		return nil
 	}
 	if err != nil {
 		f.t.Fatal(err)
@@ -487,11 +526,11 @@ func (f parityFixture) hasEvent(message string, fields map[string]any) bool {
 			}
 		}
 		if matches {
-			return true
+			return row
 		}
 	}
 	if err := scanner.Err(); err != nil {
 		f.t.Fatal(err)
 	}
-	return false
+	return nil
 }
