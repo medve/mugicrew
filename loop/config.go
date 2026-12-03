@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -26,8 +28,28 @@ type Setting struct {
 	Shared   int    // the checked-in value when Source is "local" and one is set; 0 otherwise
 }
 
-// Pool is the AFK pool size in force: PoolSetting(root).N.
-func Pool(root string) int { return PoolSetting(root).N }
+// Pool applies an optional machine-local dispatch cap without editing the saved
+// pool setting. A controller atomically writes a nonnegative integer to
+// afk-pool-cap beside the local config and removes it when the reservation ends.
+// Existing efforts finish normally. An unreadable or invalid cap holds new work.
+func Pool(root string) int {
+	configured := PoolSetting(root).N
+	local := cfglayer.LocalPath(root)
+	if local == "" {
+		return configured
+	}
+	path := filepath.Join(filepath.Dir(local), "afk-pool-cap")
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return configured
+	}
+	limit, parseErr := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil || parseErr != nil || limit < 0 {
+		slog.Warn("dispatch.invalid_pool_cap", "path", path)
+		return 0
+	}
+	return min(configured, limit)
+}
 
 // AutoExit is the resolved Auto-exit duration and where it came from, from one read.
 type AutoExit struct {

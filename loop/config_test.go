@@ -775,3 +775,31 @@ func TestLandStrategySettingAcceptsPush(t *testing.T) {
 		t.Errorf("setting = %+v, want the default with an unusable shared value", s)
 	}
 }
+
+func TestPoolCapPreservesSavedSize(t *testing.T) {
+	root := gitRepo(t)
+	writeLocal(t, root, "concurrency = 3\n")
+	path := filepath.Join(root, ".git", "mugicrew", "afk-pool-cap")
+	for _, tc := range []struct {
+		input string
+		want  int
+	}{
+		{"1\n", 1}, {"5", 3}, {"0", 0}, {"invalid", 0}, {"-1", 0},
+	} {
+		if err := os.WriteFile(path, []byte(tc.input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got := Pool(root); got != tc.want {
+			t.Fatalf("cap %q: got %d, want %d", tc.input, got, tc.want)
+		}
+	}
+	if err := SetLocalPool(root, 4); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if got := Pool(root); got != 4 {
+		t.Fatalf("released cap: got %d, want newly saved size 4", got)
+	}
+}
