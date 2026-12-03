@@ -98,3 +98,13 @@ metadata, and that workspace's shared object storage. Mainline and sibling
 refs, hooks and Git configuration aren't granted. Normal MugiCrew integration
 and human approval remain the orchestrator's job. Nested repositories that
 do not match this root do not get these grants.
+
+### AFK Research handoff
+
+Codex commits the research document on the leaf's assigned effort branch and
+returns the standard `Wrote <path>: <summary>` pointer. MugiCrew verifies the
+named Markdown document is the only changed file and is a regular committed
+file, integrates it via the stock Git route, and indexes the approved result
+on the parent Chart before closing the Research bead. The Codex process does
+not get write access to the Chart ref or workspace landing locks. This handoff
+does not change the existing Claude research workflow.
