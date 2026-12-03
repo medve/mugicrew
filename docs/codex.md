@@ -89,4 +89,12 @@ filesystem policy and keeps automatic approval off. It refuses a missing,
 noncanonical or mismatched socket and cannot combine with automatic approval.
 Read-only discussions keep their original policy. Don't commit a local socket
 path or shared credentials. Test from a disposable graph first; Unix socket
-filtering depends on the CLI and OS, and this is not a grant to Git internals.
+filtering depends on the CLI and OS. For an AFK Build that must commit,
+also explicitly set `MUGICREW_CODEX_PROJECT_ROOT` to the canonical workspace
+root in this machine-local profile. MugiCrew grants write access only after it
+verifies the subprocess is on that bead's linked `effort/<id>` worktree. It
+permits the assigned ref, its reflog and lock, the worktree's private Git
+metadata, and that workspace's shared object storage. Mainline and sibling
+refs, hooks and Git configuration aren't granted. Normal MugiCrew integration
+and human approval remain the orchestrator's job. Nested repositories that
+do not match this root do not get these grants.

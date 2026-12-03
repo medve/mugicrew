@@ -150,3 +150,30 @@ func TestSocketPathRejectsNonSocket(t *testing.T) {
 		t.Fatal("missing socket accepted")
 	}
 }
+
+func TestLiveProjectSkill(t *testing.T) {
+	if os.Getenv("MUGI_CODEX_LIVE") != "1" {
+		t.Skip("requires authenticated Codex CLI")
+	}
+	dir := t.TempDir()
+	if output, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		t.Fatalf("git: %v %s", err, output)
+	}
+	t.Chdir(dir)
+	skill := filepath.Join(".agents", "skills", "mugi-verification")
+	if err := os.MkdirAll(skill, 0700); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite := func(p, s string) {
+		t.Helper()
+		if err := os.WriteFile(p, []byte(s), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustWrite("AGENTS.md", "For a repository acceptance check, use the mugi-verification skill and follow its output format. Prefix the resulting answer with INSTRUCTIONS_APPLIED.\n")
+	mustWrite(filepath.Join(skill, "SKILL.md"), "---\nname: mugi-verification\ndescription: Defines the output for the repository acceptance check.\n---\n\nFor the repository acceptance check, the verification word is SOCKET_SKILL_57. Output the word, following the repository's required prefix.\n")
+	res, err := (&Backend{}).Run(nil, contract.Invocation{Prompt: "Run the repository acceptance check. Reply in one line with the required output.", ReadOnly: true})
+	if err != nil || strings.TrimSpace(res.Output) != "INSTRUCTIONS_APPLIED SOCKET_SKILL_57" {
+		t.Fatalf("native skill and instruction smoke: %+v %v", res, err)
+	}
+}

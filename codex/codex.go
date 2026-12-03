@@ -62,6 +62,11 @@ func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result,
 	if err != nil {
 		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
 	}
+	if !inv.ReadOnly && b.Env["MUGICREW_CODEX_BEADS_SOCKET"] != "" {
+		if cfg := b.effortGitProfile(inv.BeadID); cfg != "" {
+			args = append(args, "-c", cfg)
+		}
+	}
 	cmd := exec.Command("codex", append(args, "-")...)
 	cmd.Env = os.Environ()
 	for k, v := range b.Env {
@@ -160,6 +165,9 @@ func (b *Backend) socketProfileWith(args []string, readOnly bool, verify func(st
 
 func verifySocketPath(path string) error {
 	// Absolute canonical paths avoid aliasing a different socket or policy entry.
+	if path == "" {
+		return fmt.Errorf("Codex: Beads socket path is empty")
+	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil || real != path {
 		return fmt.Errorf("Codex: Beads socket is missing or not canonical")
@@ -169,6 +177,45 @@ func verifySocketPath(path string) error {
 		return fmt.Errorf("Codex: Beads path is not a Unix socket")
 	}
 	return nil
+}
+
+// effortGitProfile leaves all Git metadata read-only unless the operator
+// named this workspace and the dispatcher actually entered this bead's
+// linked effort worktree. It only adds the assigned ref, its locks/reflog,
+// this worktree's index/HEAD, and the workspace's shared object store.
+func (b *Backend) effortGitProfile(bead string) string {
+	root := b.Env["MUGICREW_CODEX_PROJECT_ROOT"]
+	if root == "" || !filepath.IsAbs(root) || filepath.Clean(root) != root || bead == "" || strings.ContainsAny(bead, "/\\") || bead == "." || bead == ".." {
+		return ""
+	}
+	canonical := func(path string) string {
+		real, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return ""
+		}
+		return real
+	}
+	readGit := func(args ...string) string {
+		out, err := exec.Command("git", args...).Output()
+		if err != nil {
+			return ""
+		}
+		return strings.TrimSpace(string(out))
+	}
+	branch := readGit("symbolic-ref", "--quiet", "HEAD")
+	if branch != "refs/heads/effort/"+bead {
+		return ""
+	}
+	common := canonical(readGit("rev-parse", "--path-format=absolute", "--git-common-dir"))
+	gd := canonical(readGit("rev-parse", "--absolute-git-dir"))
+	if common == "" || gd == "" || common != filepath.Join(canonical(root), ".git") || filepath.Dir(gd) != filepath.Join(common, "worktrees") {
+		return ""
+	}
+	nodes := []string{gd, filepath.Join(common, "objects"), filepath.Join(common, branch), filepath.Join(common, branch) + ".lock", filepath.Join(common, "logs", branch)}
+	for i, p := range nodes {
+		nodes[i] = strconv.Quote(p) + "=\"write\""
+	}
+	return "permissions.mugicrew_local_beads.filesystem={" + strings.Join(nodes, ",") + "}"
 }
 
 type tailBuffer struct{ buf []byte }
