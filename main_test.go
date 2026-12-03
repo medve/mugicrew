@@ -1140,11 +1140,6 @@ func TestRunLoopStopForceWaitsWindow(t *testing.T) {
 // TestMain lets a test re-exec this binary as mugicrew itself: with
 // MUGICREW_TEST_MAIN set, the process runs main on its args instead of the tests.
 func TestMain(m *testing.M) {
-	if mode := os.Getenv("MUGICREW_PARITY_CHILD"); mode != "" {
-		os.Exit(parityChild(mode))
-	}
-	parityToolPath = os.Getenv("PATH") // before the test-only bd fence
-
 	if os.Getenv("MUGICREW_TEST_MAIN") != "" {
 		version = os.Getenv("MUGICREW_TEST_VERSION") // the re-exec'd binary's stamps
 		sourceRoot = os.Getenv("MUGICREW_TEST_SOURCE_ROOT")
@@ -1161,6 +1156,26 @@ func TestMain(m *testing.M) {
 		time.Sleep(time.Minute)
 		os.Exit(0)
 	}
+	// Every test runs on the sealed floor behind the failing-bd fence: none reaches the live
+	// Bead Graph, and one that runs bd fails the binary with the leak verdict (ADR 0461).
+	guardDir, guardLog, restorePath := bdtest.FenceBd("root")
+	var code int
+	if mode := os.Getenv("MUGICREW_PARITY_CHILD"); mode != "" {
+		code = parityChild(mode)
+	} else {
+		code = runRootTests(m)
+	}
+	restorePath()
+	logged, _ := os.ReadFile(guardLog)
+	if msg := bdtest.LeakVerdict("root", string(logged)); msg != "" {
+		fmt.Fprintln(os.Stderr, msg)
+		code = 1
+	}
+	os.RemoveAll(guardDir)
+	os.Exit(code)
+}
+
+func runRootTests(m *testing.M) int {
 	// The nix sandbox has no git identity; integrate's own git commit-tree needs one.
 	for _, k := range []string{"GIT_AUTHOR", "GIT_COMMITTER"} {
 		os.Setenv(k+"_NAME", "t")
@@ -1174,21 +1189,9 @@ func TestMain(m *testing.M) {
 	// A command-less pane of a throwaway tmux server runs $SHELL; a login zsh hung up
 	// mid-startup dumps core, so every server these tests start takes a minimal sh.
 	os.Setenv("SHELL", "/bin/sh")
-	// Every test runs on the sealed floor behind the failing-bd fence: none reaches the live
-	// Bead Graph, and one that runs bd fails the binary with the leak verdict (ADR 0461).
 	bd.PinActor(bdtest.Actor) // never bd's actor probe; the process exits, so the restore is dropped
-	guardDir, guardLog, restorePath := bdtest.FenceBd("root")
-	restoreCore := bd.Use(bdtest.Floor())
-	code := m.Run()
-	restoreCore()
-	restorePath()
-	logged, _ := os.ReadFile(guardLog)
-	if msg := bdtest.LeakVerdict("root", string(logged)); msg != "" {
-		fmt.Fprintln(os.Stderr, msg)
-		code = 1
-	}
-	os.RemoveAll(guardDir)
-	os.Exit(code)
+	defer bd.Use(bdtest.Floor())()
+	return m.Run()
 }
 
 // spawnBin, set, makes this test binary spawn spawnBin detached, logging to

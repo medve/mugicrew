@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/bd/bdtest"
 	"jayulabs.org/mugicrew/claudecode"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
@@ -30,14 +31,20 @@ func parityChild(mode string) int {
 		fmt.Fprintln(os.Stderr, "fixture child requires its disposable Workspace marker")
 		return 1
 	}
-	defer bd.PinGraph(filepath.Join(repo, ".beads"))()
-	var err error
-	switch mode {
-	case "native-probe":
+	if mode == "native-probe" {
 		if len(os.Args) != 2 {
 			return 2
 		}
 		return runParityProbe(os.Args[1])
+	}
+	restore, err := bdtest.UseChildGraph(repo, parityPrefix)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer restore()
+	defer bd.PinGraph(filepath.Join(repo, ".beads"))()
+	switch mode {
 	case "hitl":
 		if len(os.Args) != 2 {
 			return 2

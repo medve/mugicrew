@@ -78,7 +78,7 @@ func TestProviderParityNative(t *testing.T) {
 		t.Fatal("MUGICREW_PROVIDER_PARITY_NATIVE must be codex or claudecode")
 	}
 	t.Logf("native %s on %s/%s", provider, runtime.GOOS, runtime.GOARCH)
-	binary, err := parityExecutable(parityToolPath, cli)
+	binary, err := parityExecutable(os.Getenv("PATH"), cli)
 	if err != nil {
 		t.Skipf("unavailable: %s CLI is missing from PATH", cli)
 	}

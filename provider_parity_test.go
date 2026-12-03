@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
+	"jayulabs.org/mugicrew/bd/bdtest"
 	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/loop"
 )
 
-var parityToolPath string
-
 const (
 	parityGreeting    = "Hello from MugiCrew"
 	parityCanary      = "provider-parity-fixture-canary"
+	parityPrefix      = "parity"
 	paritySignalTitle = "Update the greeting"
 )
 
@@ -124,7 +124,7 @@ func newParityFixture(t *testing.T, dir, binary, self string) parityFixture {
 	// Construct an allowlisted environment. In particular, neither provider nor
 	// Git or Beads can inherit the caller's credential or routing configuration.
 	dirs := []string{filepath.Join(dir, "bin")}
-	for _, entry := range filepath.SplitList(parityToolPath) {
+	for _, entry := range filepath.SplitList(os.Getenv("PATH")) {
 		if filepath.IsAbs(entry) {
 			dirs = append(dirs, entry)
 		}
@@ -248,10 +248,17 @@ PARITY_ALLOWED = "${PARITY_REQUIRED}"
 	f.report("Profile: selected %s; unset PARITY_REQUIRED reported by doctor", profile)
 }
 
-func (f parityFixture) initGraph(serverArgs ...string) {
+func (f *parityFixture) initGraph(serverArgs ...string) {
 	f.t.Helper()
-	args := []string{"init", "--server", "--prefix", "parity", "--non-interactive", "--stealth", "--skip-agents", "--skip-hooks"}
-	f.must("bd", append(args, serverArgs...)...)
+	path, err := bdtest.InitChildGraph(f.repo, f.env, parityPrefix, serverArgs...)
+	if err != nil {
+		if f.native {
+			f.t.Fatalf("init fixture graph: %s", parityFailure(err, err.Error()))
+		}
+		f.t.Fatalf("init fixture graph: %v", err)
+	}
+	f.path = path
+	f.env = append(f.env, "PATH="+path)
 	if len(serverArgs) == 0 {
 		f.t.Cleanup(func() {
 			out, err := f.run("bd", "dolt", "stop")
@@ -264,12 +271,6 @@ func (f parityFixture) initGraph(serverArgs ...string) {
 			}
 		})
 	}
-	f.equal("fixture issue prefix", "parity", f.must("bd", "config", "get", "issue_prefix"))
-	var where struct{ Path string }
-	if err := json.Unmarshal([]byte(f.must("bd", "where", "--json")), &where); err != nil {
-		f.t.Fatalf("decode fixture graph path: %v", err)
-	}
-	f.equal("fixture graph", filepath.Join(f.repo, ".beads"), where.Path)
 	// Check the same SQL interface that reads the graph identity at Landing.
 	f.must("bd", "sql", "--csv", "SELECT 1")
 	f.equal("clean fixture mainline", "", f.must("git", "status", "--porcelain"))

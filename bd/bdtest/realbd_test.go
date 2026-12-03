@@ -95,6 +95,80 @@ func TestRealBdSkipsWithoutTheEnv(t *testing.T) {
 	}
 }
 
+func TestUseChildGraphRefusesAForeignGraph(t *testing.T) {
+	tools := t.TempDir()
+	foreign := t.TempDir()
+	if err := os.WriteFile(filepath.Join(tools, "bd"), []byte(`#!/bin/sh
+case "$1" in
+where) printf '{"path":"%s"}\n' "$TEST_FOREIGN_GRAPH" ;;
+*) exit 2 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", tools)
+	t.Setenv("TEST_FOREIGN_GRAPH", foreign)
+	repo := t.TempDir()
+	graph := filepath.Join(repo, ".beads")
+	if err := os.Mkdir(graph, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEADS_DIR", graph)
+	dir, _, restoreFence := FenceBd("child")
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(restoreFence)
+	fenced := os.Getenv("PATH")
+	if restore, err := UseChildGraph(repo, "parity"); err == nil || !strings.Contains(err.Error(), "refusing to write") {
+		if restore != nil {
+			restore()
+		}
+		t.Fatalf("UseChildGraph = %v, want graph routing refusal", err)
+	}
+	if got := os.Getenv("PATH"); got != fenced {
+		t.Fatal("graph refusal lifted the fence")
+	}
+}
+
+func TestInitChildGraphGrantsOnlyTheFixturePath(t *testing.T) {
+	tools, repo := t.TempDir(), t.TempDir()
+	// Stand in for the external CLI. Bootstrap needs an explicit route, while
+	// normal discovery starts working only after init.
+	if err := os.WriteFile(filepath.Join(tools, "bd"), []byte(`#!/bin/sh
+if [ "$1" = --db ]; then
+    [ "$2" = "$BEADS_DIR/beads.db" ] || exit 2
+    shift 2
+else
+    [ -f "$BEADS_DIR/initialized" ] || exit 2
+fi
+case "$1" in
+where) printf '{"path":"%s"}\n' "$BEADS_DIR" ;;
+init) : > "$BEADS_DIR/initialized" ;;
+config) echo parity ;;
+*) exit 2 ;;
+esac
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", tools)
+	dir, _, restoreFence := FenceBd("parent")
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(restoreFence)
+	fenced := os.Getenv("PATH")
+	fixtureBin := t.TempDir()
+	childPath := fixtureBin + string(os.PathListSeparator) + fenced
+	graph := filepath.Join(repo, ".beads")
+	path, err := InitChildGraph(repo, []string{"PATH=" + childPath, "BEADS_DIR=" + graph}, "parity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fixtureBin + string(os.PathListSeparator) + tools; path != want {
+		t.Fatalf("fixture PATH = %q, want %q", path, want)
+	}
+	if os.Getenv("PATH") != fenced {
+		t.Fatal("provisioning a fixture lifted the parent fence")
+	}
+}
+
 // A floor installed over the process never seals the scratch guard: verifyScratch reaches the
 // CLI's bd where itself.
 func TestVerifyScratchReachesTheCLIUnderAFloor(t *testing.T) {

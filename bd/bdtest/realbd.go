@@ -16,7 +16,7 @@ const scratchPrefix = "bdct"
 
 var (
 	fenceMu  sync.Mutex
-	fenceOld string // the PATH before FenceBd put the fence first; RealBd restores it
+	fenceDir string
 )
 
 // FenceBd keeps a test package off the real bd: an executable named bd, first on PATH,
@@ -37,10 +37,29 @@ func FenceBd(pkg string) (dir, logPath string, restore func()) {
 	}
 	old := os.Getenv("PATH")
 	fenceMu.Lock()
-	fenceOld = old
+	previous := fenceDir
+	fenceDir = dir
 	fenceMu.Unlock()
 	os.Setenv("PATH", dir+string(os.PathListSeparator)+old)
-	return dir, logPath, func() { os.Setenv("PATH", old) }
+	return dir, logPath, func() {
+		os.Setenv("PATH", old)
+		fenceMu.Lock()
+		fenceDir = previous
+		fenceMu.Unlock()
+	}
+}
+
+func unfencedPath(path string) string {
+	fenceMu.Lock()
+	defer fenceMu.Unlock()
+	dirs := filepath.SplitList(path)
+	for i, dir := range dirs {
+		if dir == fenceDir && fenceDir != "" {
+			dirs = append(dirs[:i], dirs[i+1:]...)
+			break
+		}
+	}
+	return strings.Join(dirs, string(os.PathListSeparator))
 }
 
 // LeakVerdict is the message that fails the test binary for a fence log's content, or "" when
@@ -69,11 +88,8 @@ func RealBd(t *testing.T) (useCLI func()) {
 	if os.Getenv("MUGICREW_BD_TEST") == "" {
 		t.Skip("set MUGICREW_BD_TEST=1 to run a test against real bd on a scratch graph")
 	}
-	fenceMu.Lock()
-	old := fenceOld
-	fenceMu.Unlock()
-	if old != "" {
-		t.Setenv("PATH", old)
+	if path := unfencedPath(os.Getenv("PATH")); path != os.Getenv("PATH") {
+		t.Setenv("PATH", path)
 	}
 	if _, err := exec.LookPath("bd"); err != nil {
 		t.Skip("no bd on PATH")
@@ -120,14 +136,25 @@ func verifyScratch(dir, beadsDir string) error {
 	if err != nil {
 		return fmt.Errorf("bd where: %w", err)
 	}
-	gotReal, err1 := filepath.EvalSymlinks(got)
-	wantReal, err2 := filepath.EvalSymlinks(beadsDir)
-	if err1 != nil || err2 != nil || gotReal != wantReal {
-		return fmt.Errorf("bd resolves to %q, not the scratch graph %q: refusing to write", got, beadsDir)
+	if err := checkScratchRoute(got, beadsDir); err != nil {
+		return err
 	}
 	prefix, err := bd.RunIn(dir, "config", "get", "issue_prefix")
-	if err != nil || strings.TrimSpace(prefix) != scratchPrefix {
-		return fmt.Errorf("scratch issue_prefix = %q (%v), want %q: refusing to write", prefix, err, scratchPrefix)
+	return checkScratchPrefix(prefix, err, scratchPrefix)
+}
+
+func checkScratchPrefix(got string, err error, want string) error {
+	if err != nil || strings.TrimSpace(got) != want {
+		return fmt.Errorf("scratch issue_prefix = %q (%v), want %q: refusing to write", got, err, want)
+	}
+	return nil
+}
+
+func checkScratchRoute(got, want string) error {
+	gotReal, gotErr := filepath.EvalSymlinks(got)
+	wantReal, wantErr := filepath.EvalSymlinks(want)
+	if gotErr != nil || wantErr != nil || gotReal != wantReal {
+		return fmt.Errorf("bd resolves to %q, not the scratch graph %q: refusing to write", got, want)
 	}
 	return nil
 }
