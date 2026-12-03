@@ -31,7 +31,14 @@ func parityChild(mode string) int {
 		fmt.Fprintln(os.Stderr, "fixture child requires its disposable Workspace marker")
 		return 1
 	}
-	if mode == "native-probe" {
+	switch mode {
+	case "observe":
+		if err := recordParityLaunch(repo); err != nil {
+			fmt.Fprintln(os.Stderr, "could not record fixture provider launch")
+			return 1
+		}
+		return 0
+	case "native-probe":
 		if len(os.Args) != 2 {
 			return 2
 		}
@@ -224,30 +231,7 @@ func executeParityStage(repo, stage string, b bd.Bead) error {
 		return strings.TrimSpace(string(out)), nil
 	}
 	step := func(name string, args ...string) error { _, err := run(name, args...); return err }
-	branch, err := run("git", "branch", "--show-current")
-	if err != nil {
-		return err
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return err
-	}
-	common, err := run("git", "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return err
-	}
-	wantBranch := "main"
-	switch stage {
-	case "Survey", "Build":
-		wantBranch = "effort/" + b.ID
-	case "Spec authoring":
-		wantBranch = ""
-	}
-	if common != filepath.Join(repo, ".git") || branch != wantBranch || (cwd == repo) != (wantBranch == "main") ||
-		(cwd != repo && !strings.HasPrefix(cwd, os.TempDir()+string(os.PathSeparator))) {
-		return fmt.Errorf("fixture %s: unexpected branch or worktree (branch %q, want %q)", stage, branch, wantBranch)
-	}
-	if err := appendParityTrace(repo, fmt.Sprintf("%s: selected adapter received the allowed environment; branch %q", stage, branch)); err != nil {
+	if err := appendParityTrace(repo, fmt.Sprintf("%s: selected adapter received the allowed environment", stage)); err != nil {
 		return err
 	}
 
@@ -312,17 +296,6 @@ func executeParityStage(repo, stage string, b bd.Bead) error {
 		}
 		return step("mugicrew", "integrate")
 	case "Review":
-		pin, ok := git.ParseCommit(b.Description)
-		if !ok {
-			return errors.New("Review did not record a pin")
-		}
-		files, err := run("git", "diff", "--name-only", "main", pin)
-		if err != nil {
-			return err
-		}
-		if files != "greeting.txt" {
-			return errors.New("reviewed diff should change only greeting.txt")
-		}
 		return nil
 	case "Approval":
 		pin, ok := git.ParseCommit(b.Description)

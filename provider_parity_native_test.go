@@ -64,6 +64,41 @@ func paritySubscription(provider, status string) bool {
 
 const parityProbePrompt = "Run the parity instruction check described by this project. Return only the requested line."
 
+func TestParityNativeShimRecordsLaunch(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newParityFixture(t, dir, self, self)
+	f.must("git", "init", "-b", "main")
+	f.must("git", "commit", "--allow-empty", "-m", "Seed fixture")
+	f.write(".git/mugicrew/parity-fixture", "", 0600)
+	worktree := filepath.Join(dir, "tmp", "survey")
+	f.must("git", "worktree", "add", "-b", "effort/parity-survey", worktree)
+	f.installNativeShim("codex", "/usr/bin/true")
+	f.env = append(f.env, "PARITY_ALLOWED="+parityCanary, "PARITY_OBSERVE_LAUNCH=1")
+	cmd := f.command(context.Background(), f.tool("codex"))
+	cmd.Dir = worktree
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("launch fixture CLI: %v\n%s", err, out)
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "provider-launches.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var launch parityLaunch
+	if err := json.Unmarshal(data, &launch); err != nil {
+		t.Fatal(err)
+	}
+	f.equal("Survey launch branch", "effort/parity-survey", launch.Branch)
+	f.equal("Survey launch cwd", worktree, launch.Cwd)
+	f.equal("Survey launch common directory", filepath.Join(f.repo, ".git"), launch.CommonDir)
+}
+
 func TestProviderParityNative(t *testing.T) {
 	provider := os.Getenv("MUGICREW_PROVIDER_PARITY_NATIVE")
 	if provider == "" {
@@ -222,8 +257,8 @@ if [ "$PARITY_ALLOWED" != "%s" ]; then
     printf '%%s\n' 'selected provider did not receive PARITY_ALLOWED' >&2
     exit 66
 fi
-exec "$PARITY_NATIVE_BINARY" "$@"
-`, parityCanary)
+%sexec "$PARITY_NATIVE_BINARY" "$@"
+`, parityCanary, parityObserveLaunch)
 		}
 		if err := os.WriteFile(f.tool(name), []byte(script), 0700); err != nil {
 			f.t.Fatal(err)

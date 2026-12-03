@@ -48,6 +48,26 @@ func TestProviderParity(t *testing.T) {
 	}
 }
 
+func TestParityReviewedPinRejectsGateChange(t *testing.T) {
+	f := newParityFixture(t, t.TempDir(), "/usr/bin/true", "")
+	f.must("git", "init", "-b", "main")
+	f.write("greeting.txt", "Hello\n", 0600)
+	f.write("check.sh", "exit 1\n", 0700)
+	f.must("git", "add", ".")
+	f.must("git", "commit", "-m", "Seed fixture")
+	initial := f.must("git", "rev-parse", "HEAD")
+	f.write("greeting.txt", parityGreeting+"\n", 0600)
+	f.must("git", "commit", "-am", "Change the greeting")
+	if err := f.checkReviewedFiles(initial, f.must("git", "rev-parse", "HEAD")); err != nil {
+		t.Fatal(err)
+	}
+	f.write("check.sh", "exit 0\n", 0700)
+	f.must("git", "commit", "-a", "--amend", "--no-edit")
+	if err := f.checkReviewedFiles(initial, f.must("git", "rev-parse", "HEAD")); err == nil {
+		t.Fatal("accepted a reviewed pin that also changes the gate script")
+	}
+}
+
 func seedParityFixture(t *testing.T) (string, parityFixture, string) {
 	t.Helper()
 	// Keep temp paths canonical and short on macOS, including linked worktrees.
@@ -110,6 +130,17 @@ type parityFixture struct {
 	native          bool
 }
 
+type parityLaunch struct {
+	Branch, Cwd, CommonDir string
+}
+
+// The same observer runs immediately before either lane starts its selected CLI.
+// It leaves the CLI's stdin, stdout and arguments untouched.
+const parityObserveLaunch = `if [ "$PARITY_OBSERVE_LAUNCH" = 1 ]; then
+    MUGICREW_PARITY_CHILD=observe "$PARITY_TEST_BINARY" || exit 67
+fi
+`
+
 func newParityFixture(t *testing.T, dir, binary, self string) parityFixture {
 	t.Helper()
 	f := parityFixture{t: t, dir: dir, repo: filepath.Join(dir, "repo"), self: self}
@@ -139,7 +170,7 @@ func newParityFixture(t *testing.T, dir, binary, self string) parityFixture {
 		"GIT_COMMITTER_NAME=Parity Fixture", "GIT_COMMITTER_EMAIL=parity@example.invalid",
 		"BEADS_ACTOR=parity-fixture", "BEADS_DIR=" + filepath.Join(f.repo, ".beads"),
 		"BD_DISABLE_METRICS=1", "MUGICREW_POLL_INTERVAL=1s",
-		"PARITY_ROOT=" + f.repo,
+		"PARITY_ROOT=" + f.repo, "PARITY_TEST_BINARY=" + self,
 	}
 	return f
 }
@@ -206,12 +237,16 @@ func (f *parityFixture) installStubs(cli, outcome string) {
 	// Both shims shadow any native binaries on PATH. Calling the unselected one
 	// is an error and leaves evidence even if the caller ignores its exit code.
 	for _, name := range []string{"codex", "claude"} {
-		script := fmt.Sprintf("#!/bin/sh\nMUGICREW_PARITY_CHILD=%s exec \"$PARITY_TEST_BINARY\" \"$@\"\n", name)
+		script := "#!/bin/sh\n"
+		if name == cli {
+			script += parityObserveLaunch
+		}
+		script += fmt.Sprintf("MUGICREW_PARITY_CHILD=%s exec \"$PARITY_TEST_BINARY\" \"$@\"\n", name)
 		if err := os.WriteFile(f.tool(name), []byte(script), 0700); err != nil {
 			f.t.Fatal(err)
 		}
 	}
-	f.env = append(f.env, "PARITY_TEST_BINARY="+f.self, "PARITY_CLI="+cli, "PARITY_OUTCOME="+outcome)
+	f.env = append(f.env, "PARITY_CLI="+cli, "PARITY_OUTCOME="+outcome)
 	f.t.Cleanup(func() {
 		data, _ := os.ReadFile(filepath.Join(f.dir, "provider.trace"))
 		f.t.Logf("fixture evidence (%s)\n%s", outcome, data)
@@ -275,6 +310,7 @@ func (f *parityFixture) initGraph(serverArgs ...string) {
 	f.must("bd", "sql", "--csv", "SELECT 1")
 	f.equal("clean fixture mainline", "", f.must("git", "status", "--porcelain"))
 	f.write(".git/mugicrew/parity-fixture", "", 0600)
+	f.env = append(f.env, "PARITY_OBSERVE_LAUNCH=1")
 }
 
 func (f parityFixture) report(format string, args ...any) {
@@ -297,6 +333,77 @@ func appendParityTrace(repo, message string) error {
 	defer file.Close()
 	_, err = fmt.Fprintln(file, message)
 	return err
+}
+
+func recordParityLaunch(repo string) error {
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	branch, err := exec.Command("git", "branch", "--show-current").Output()
+	if err != nil {
+		return err
+	}
+	paths, err := exec.Command("git", "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-toplevel").Output()
+	if err != nil {
+		return err
+	}
+	common, top, _ := strings.Cut(strings.TrimSuffix(string(paths), "\n"), "\n")
+	if top != cwd {
+		return errors.New("fixture provider did not launch from a worktree root")
+	}
+	log, err := os.OpenFile(filepath.Join(filepath.Dir(repo), "provider-launches.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	return json.NewEncoder(log).Encode(parityLaunch{
+		Branch: strings.TrimSuffix(string(branch), "\n"), Cwd: cwd, CommonDir: common,
+	})
+}
+
+type parityStagePlacement struct {
+	stage, branch string
+}
+
+// Each phase emits one launch per session in lifecycle order. The next phase
+// starts at the first observation the current phase did not consume.
+func (f parityFixture) checkLaunches(offset int, want ...parityStagePlacement) int {
+	f.t.Helper()
+	data, err := os.ReadFile(filepath.Join(f.dir, "provider-launches.jsonl"))
+	if err != nil {
+		f.t.Fatal("unable to read fixture provider launches")
+	}
+	lines := bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n"))
+	if len(lines) != offset+len(want) {
+		f.t.Fatalf("observed %d provider launches, want %d", len(lines), offset+len(want))
+	}
+	for i, stage := range want {
+		var got parityLaunch
+		if err := json.Unmarshal(lines[offset+i], &got); err != nil {
+			f.t.Fatalf("invalid launch observation for %s", stage.stage)
+		}
+		f.equal(stage.stage+" Git common directory", filepath.Join(f.repo, ".git"), got.CommonDir)
+		f.equal(stage.stage+" branch", stage.branch, got.Branch)
+		if stage.branch == "main" {
+			f.equal(stage.stage+" worktree", f.repo, got.Cwd)
+		} else if !strings.HasPrefix(got.Cwd, filepath.Join(f.dir, "tmp")+string(os.PathSeparator)) {
+			f.t.Fatalf("%s did not launch in the fixture's temporary worktree directory", stage.stage)
+		}
+		f.report("%s launched in the expected fixture worktree", stage.stage)
+	}
+	return len(lines)
+}
+
+func (f parityFixture) checkReviewedFiles(initial, pin string) error {
+	changes, err := f.run("git", "diff", "--no-renames", "--name-status", "-z", initial, pin, "--")
+	if err != nil {
+		return errors.New("could not read the reviewed pin's changed files")
+	}
+	if changes != "M\x00greeting.txt\x00" {
+		return errors.New("reviewed pin must modify only greeting.txt")
+	}
+	return nil
 }
 
 // A native run can provide its own terminal driver for the HITL sessions.
@@ -326,8 +433,12 @@ func (f parityFixture) lifecycle(initial, profile, outcome string, hitl func(kin
 	hitl("survey", survey.ID, "")
 	f.equal("Survey status", "closed", f.bead("survey").Status)
 	f.equal("Chart head after Survey", initial, f.must("git", "rev-parse", "chart/"+chart.ID))
+	nextLaunch := f.checkLaunches(0, parityStagePlacement{"Signal", "main"}, parityStagePlacement{"Survey", "effort/" + survey.ID})
 	f.report("Survey closed with the Chart pin intact")
 
+	afkPlacements := func(build parityBead) []parityStagePlacement {
+		return []parityStagePlacement{{"Spec authoring", ""}, {"Spec slicing", "main"}, {"Build", "effort/" + build.ID}}
+	}
 	f.startLoop()
 	if outcome == "provider failure" {
 		f.wait("Build session failure", func() bool {
@@ -337,6 +448,7 @@ func (f parityFixture) lifecycle(initial, profile, outcome string, hitl func(kin
 		if f.bead("build").Status == "closed" || f.bead("approval").ID != "" {
 			f.t.Fatal("provider failure advanced the workflow past Build")
 		}
+		f.checkLaunches(nextLaunch, afkPlacements(f.bead("build"))...)
 		f.report("Build stopped: fixture provider failed (exit 17); no Approval")
 		return
 	}
@@ -353,6 +465,7 @@ func (f parityFixture) lifecycle(initial, profile, outcome string, hitl func(kin
 	}
 	f.report("Chart, Spec, Build and Review closed")
 	build := f.bead("build")
+	nextLaunch = f.checkLaunches(nextLaunch, append(afkPlacements(build), parityStagePlacement{"Review", "main"})...)
 	if !f.hasEvent("reconcile.done", map[string]any{"bead": build.ID, "branch": "effort/" + build.ID}) {
 		f.t.Fatal("Build did not reconcile on its own effort branch")
 	}
@@ -361,8 +474,14 @@ func (f parityFixture) lifecycle(initial, profile, outcome string, hitl func(kin
 		f.t.Fatal("fixture Approval must use manual mode")
 	}
 	pin, _ := git.ParseCommit(approval.Description)
-	f.equal("reviewed pin", f.must("git", "rev-parse", "checkpoint/"+cp.ID), pin)
+	reviewPin, _ := git.ParseCommit(f.bead("review").Description)
+	f.equal("Approval pin matches Review", pin, reviewPin)
+	f.equal("reviewed pin", f.must("git", "rev-parse", "checkpoint/"+cp.ID), reviewPin)
 	f.equal("Checkpoint parent", initial, f.must("git", "rev-parse", pin+"^"))
+	if err := f.checkReviewedFiles(initial, reviewPin); err != nil {
+		f.t.Fatal(err)
+	}
+	f.report("Reviewed pin modifies only greeting.txt")
 	f.equal("mainline before Approval", initial, f.must("git", "rev-parse", "main"))
 	f.equal("mainline greeting before Approval", "Hello", f.must("git", "show", "main:greeting.txt"))
 	if f.landing(cp.ID).ID != "" {
@@ -371,6 +490,7 @@ func (f parityFixture) lifecycle(initial, profile, outcome string, hitl func(kin
 
 	// Supply the reviewed pin to the terminal driver only after the pre-Approval checks.
 	hitl("approval", approval.ID, pin)
+	f.checkLaunches(nextLaunch, parityStagePlacement{"Approval", "main"})
 	f.equal("Approval decision", "approved", f.bead("approval").CloseReason)
 	f.report("Approval recorded at the reviewed pin")
 
