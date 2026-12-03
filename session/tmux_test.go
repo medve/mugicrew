@@ -1153,6 +1153,26 @@ func TestStartRefusesWithoutTmux(t *testing.T) {
 	}
 }
 
+func TestStartResolvesArgvAfterPlacement(t *testing.T) {
+	stubServer(t)
+	workDir := t.TempDir()
+	swapSeam(t, &git.RepoRoot, func() (string, error) { return workDir, nil })
+	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	refused := errors.New("project instructions could not be resolved")
+	cmd := contract.AgentCommand{
+		Argv: []string{"codex"},
+		ResolveArgv: func(cwd string) ([]string, error) {
+			if cwd != workDir {
+				t.Fatalf("resolved argv from %q, want %q", cwd, workDir)
+			}
+			return nil, refused
+		},
+	}
+	if err := Start(bd.Bead{ID: "ws-sig", Kind: contract.KindSignal}, cmd); !errors.Is(err, refused) {
+		t.Fatalf("Start returned %v, want %v", err, refused)
+	}
+}
+
 // A fresh launch deletes the bead's leftover Drafts before tmux runs (ADR 0059
 // §6): gone reads as never launched, and a repo-root leaf (a Signal triage) is
 // never an orphan to drop. A failed delete launches nothing.

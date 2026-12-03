@@ -696,7 +696,11 @@ func runInteractive(ac contract.AgentCommand, resolve func() (string, func(), er
 		return err
 	}
 	defer teardown()
-	cmd := exec.Command(ac.Argv[0], ac.Argv[1:]...)
+	args, err := ac.ArgvIn(cwd)
+	if err != nil {
+		return err
+	}
+	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = cwd
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	if len(ac.Env) > 0 {

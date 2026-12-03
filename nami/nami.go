@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path"
 	"slices"
 	"strings"
 
@@ -67,11 +68,17 @@ func (Nami) Run(ctx contract.Ctx, bead contract.Bead) error {
 // between the agent's Write and this close converges on re-dispatch (no duplicate
 // doc, no double close).
 func runResearch(ctx contract.Ctx, bead contract.Bead) error {
-	inv, err := contract.NewInvocation(bead.ID, contexts.FocusUnder(researchPrompt(bead.ID), bead.ID, bd.Show))
+	prompt := researchPrompt(bead.ID)
+	capability, ok := ctx.Harness().(interface{ HostIntegratesResearch() bool })
+	hostPublishes := ok && capability.HostIntegratesResearch()
+	if hostPublishes {
+		prompt = hostResearchPrompt(bead.ID)
+	}
+	inv, err := contract.NewInvocation(bead.ID, contexts.FocusUnder(prompt, bead.ID, bd.Show))
 	if err != nil {
 		return err
 	}
-	_, reason, _, open, err := bd.RunSession(ctx, inv, bd.Show)
+	fresh, reason, _, open, err := bd.RunSession(ctx, inv, bd.Show)
 	if err != nil || !open {
 		return err // errored Run leaves the bead open for the next tick; closed (swept, or by a prior run): done
 	}
@@ -90,7 +97,56 @@ func runResearch(ctx contract.Ctx, bead contract.Bead) error {
 		}
 		return fmt.Errorf("research %s: final line is not a %q pointer: %q", bead.ID, researchDocPointer, reason)
 	}
+	if hostPublishes {
+		if err := publishHostResearch(fresh, reason); err != nil {
+			return err
+		}
+	}
 	return bd.Close(bead.ID, reason)
+}
+
+func hostResearchPrompt(id string) string {
+	tmpl, _, _ := strings.Cut(researchTmpl, "Then run `mugicrew integrate`")
+	tmpl = strings.ReplaceAll(tmpl, "then integrate, index it on the Chart, and emit", "then emit")
+	tmpl += "Do not run mugicrew integrate or edit the Chart or close the bead. The dispatcher will validate, integrate and index your committed document. Finish with exactly this final line: %[2]s\n"
+	return fmt.Sprintf(tmpl, id, researchDocPointer)
+}
+
+func publishHostResearch(b bd.Bead, reason string) error {
+	rest := strings.TrimPrefix(reason, bd.ResearchedReason)
+	doc, gist, _ := strings.Cut(rest, ": ")
+	if b.Parent == "" || path.IsAbs(doc) || path.Clean(doc) != doc ||
+		strings.HasPrefix(doc, "../") || strings.ContainsAny(doc, "\\\r\n\t") || strings.TrimSpace(gist) == "" {
+		return fmt.Errorf("research %s: invalid document pointer", b.ID)
+	}
+	id, err := git.CurrentEffort()
+	if err != nil || id != b.ID {
+		return fmt.Errorf("research %s: not in its assigned effort worktree", b.ID)
+	}
+	chart, err := bd.Show(b.Parent)
+	if err != nil {
+		return err
+	}
+	if !chart.Open() && chartLanded(b.ID) {
+		return fmt.Errorf("research %s: Chart already landed; let backstop carry this finding", b.ID)
+	}
+	if !slices.ContainsFunc(contract.ChartSections(strings.Split(chart.Description, "\n")), func(s contract.Section) bool { return s.Name == "Decisions-so-far" }) {
+		return fmt.Errorf("research %s: Chart has no Decisions-so-far section", b.ID)
+	}
+	ref := git.BranchName("chart", b.Parent)
+	diff, err := exec.Command("git", "diff", "--name-status", "--no-renames", "-z", ref+"...HEAD", "--").Output()
+	if err != nil || (string(diff) != "A\x00"+doc+"\x00" && string(diff) != "M\x00"+doc+"\x00") {
+		return fmt.Errorf("research %s: effort must change only the named document", b.ID)
+	}
+	listing, err := exec.Command("git", "--literal-pathspecs", "ls-tree", "HEAD", "--", doc).Output()
+	if err != nil || !strings.HasPrefix(string(listing), "100644 blob ") {
+		return fmt.Errorf("research %s: expected a regular committed research document", b.ID)
+	}
+	var output strings.Builder
+	if code := integrateVerb(&output); code != contract.ExitIntegrated {
+		return fmt.Errorf("research %s: integrate exited %d: %s", b.ID, code, strings.TrimSpace(output.String()))
+	}
+	return bd.EditChartBody(b.Parent, "Decisions-so-far", fmt.Sprintf("- %s: %s (%s)", b.ID, gist, doc), false)
 }
 
 // chartLanded says the Chart parenting bead has landed on mainline (its trailer is

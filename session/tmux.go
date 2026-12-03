@@ -565,14 +565,21 @@ func Start(b bd.Bead, ac contract.AgentCommand) error {
 	if err != nil {
 		return err
 	}
-	argv, err := writeArgvFile(ac.Argv)
+	cwd, wt, teardown, err := placeTree(b)
 	if err != nil {
 		os.Remove(env)
 		return err
 	}
-	cwd, wt, teardown, err := placeTree(b)
+	args, err := ac.ArgvIn(cwd)
 	if err != nil {
-		removeFiles(env, argv)
+		os.Remove(env)
+		teardown()
+		return err
+	}
+	argv, err := writeArgvFile(args)
+	if err != nil {
+		os.Remove(env)
+		teardown()
 		return err
 	}
 	// A fresh launch means no session: gone reads as never launched (ADR 0038 §1),

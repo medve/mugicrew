@@ -1,0 +1,174 @@
+package codex
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/internal/projecttest"
+)
+
+func TestParse(t *testing.T) {
+	result, err := parse(strings.NewReader(`{"type":"thread.started","thread_id":"real-id"}
+{"type":"item.completed","item":{"type":"agent_message","text":"first"}}
+{"type":"item.completed","item":{"type":"command_execution","text":"ignored"}}
+{"type":"item.completed","item":{"type":"agent_message","text":"final"}}
+{"type":"turn.completed"}
+`))
+	if err != nil || result.Output != "final" || result.ProviderSessionID != "real-id" || result.Cost.Known {
+		t.Fatalf("%+v: %v", result, err)
+	}
+	for _, input := range []string{"", `{"type":"turn.failed","error":{"message":"rate limited"}}`, `not JSON`} {
+		if _, err := parse(strings.NewReader(input)); err == nil {
+			t.Fatalf("accepted incomplete turn %q", input)
+		}
+	}
+}
+
+func TestAgentCommand(t *testing.T) {
+	b := Backend{Model: "model-x", Env: map[string]string{"NAME": "value"}}
+	c, err := b.LaunchCommand(contract.Invocation{ReadOnly: true, Prompt: "crew prompt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := c.(contract.AgentCommand)
+	got := strings.Join(a.Argv, " ")
+	if !strings.Contains(got, "--sandbox read-only") || !strings.Contains(got, "--model model-x") || !strings.Contains(got, "crew prompt") || !strings.Contains(got, "AGENTS.md") || a.Env["NAME"] != "value" {
+		t.Fatalf("bad launch: %#v", a.Argv)
+	}
+	if _, err := b.ResumeCommand("", true); err == nil {
+		t.Fatal("missing session must not resume an unrelated session")
+	}
+}
+
+func TestProcess(t *testing.T) {
+	dir := t.TempDir()
+	script := `#!/bin/sh
+read -r first
+test "$first" = "crew prompt" || exit 4
+test "$MUGI_FAKE" = "yes" || exit 5
+printf '%s\n' '{"type":"thread.started","thread_id":"native"}' '{"type":"item.completed","item":{"type":"agent_message","text":"result"}}' '{"type":"turn.completed"}'
+`
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	res, err := (&Backend{Env: map[string]string{"MUGI_FAKE": "yes"}}).Run(nil, contract.Invocation{Prompt: "crew prompt", SessionID: "local"})
+	if err != nil || res.ProviderSessionID != "native" || res.SessionID != "local" || res.Output != "result" {
+		t.Fatalf("%+v: %v", res, err)
+	}
+}
+
+func TestLiveInstructions(t *testing.T) {
+	if os.Getenv("MUGI_CODEX_LIVE") != "1" {
+		t.Skip("requires authenticated Codex CLI")
+	}
+	primary, linked := instructionWorktrees(t)
+	const request = "What is the repository verification word?"
+	const format = "For the repository verification word, reply with a single line: the first, second, and third fields separated by spaces, omitting unset fields. "
+	projecttest.WriteFile(t, filepath.Join(primary, "AGENTS.md"), format+"The first field is PRIMARY_81.\n"+includeClaude)
+	projecttest.WriteFile(t, filepath.Join(primary, "CLAUDE.md"), "The second field is PRIMARY_SHARED_23.\n")
+	projecttest.WriteFile(t, filepath.Join(linked, "AGENTS.md"), format+"The first field is LINKED_42.\n"+includeClaude)
+	projecttest.WriteFile(t, filepath.Join(linked, "CLAUDE.md"), "For the repository verification word, the second field is SHARED_27 and the third field is BROAD_71.\n")
+	projecttest.WriteFile(t, filepath.Join(linked, "nested/AGENTS.md"), "For the repository verification word, the third field is NEAR_57.\n")
+	projecttest.WriteFile(t, filepath.Join(linked, "nested/AGENTS.override.md"), "For the repository verification word, the third field is OVERRIDE_65.\n")
+
+	check := func(t *testing.T, cwd, want string) {
+		t.Helper()
+		t.Chdir(cwd)
+		res, err := (&Backend{}).Run(nil, contract.Invocation{Prompt: request, ReadOnly: true})
+		if err != nil {
+			t.Fatalf("native Codex: %v\n%s", err, res.Stderr)
+		}
+		if got := strings.TrimSpace(res.Output); got != want || res.ProviderSessionID == "" {
+			t.Fatalf("native Codex answered %q, want %q", got, want)
+		}
+	}
+	t.Run("primary root", func(t *testing.T) { check(t, primary, "PRIMARY_81 PRIMARY_SHARED_23") })
+	t.Run("linked root", func(t *testing.T) { check(t, linked, "LINKED_42 SHARED_27 BROAD_71") })
+	t.Run("linked nested override", func(t *testing.T) {
+		check(t, filepath.Join(linked, "nested"), "LINKED_42 SHARED_27 OVERRIDE_65")
+	})
+	t.Run("ordinary Markdown link", func(t *testing.T) {
+		projecttest.WriteFile(t, filepath.Join(linked, "AGENTS.md"), format+"The first field is LINK_39.\n\n[Claude project notes](CLAUDE.md)\n")
+		check(t, linked, "LINK_39")
+	})
+	t.Run("fallback only", func(t *testing.T) {
+		if err := os.Remove(filepath.Join(linked, "AGENTS.md")); err != nil {
+			t.Fatal(err)
+		}
+		projecttest.WriteFile(t, filepath.Join(linked, "CLAUDE.md"), format+"The first field is FALLBACK_19.\n")
+		check(t, linked, "FALLBACK_19")
+	})
+}
+
+func TestAFKApprovalMode(t *testing.T) {
+	b := Backend{Env: map[string]string{"MUGICREW_CODEX_APPROVE_FOR_ME": "1"}}
+	if args := strings.Join(b.runOptions(false).launchArgs(), " "); !strings.Contains(args, "--approve-for-me") || strings.Contains(args, "--sandbox") {
+		t.Fatal("explicit opt-in ignored")
+	}
+	if strings.Contains(strings.Join(b.runOptions(true).launchArgs(), " "), "--approve-for-me") {
+		t.Fatal("read-only run offered escalation")
+	}
+	if strings.Contains(strings.Join((&Backend{}).runOptions(false).launchArgs(), " "), "--approve-for-me") {
+		t.Fatal("approval must be opt-in")
+	}
+}
+
+func TestSocketPermissionProfile(t *testing.T) {
+	socket := "/tmp/mugi-tests/dolt.sock"
+	mockVerify := func(got string) error {
+		if got != socket {
+			t.Fatalf("incorrect socket %s", got)
+		}
+		return nil
+	}
+	b := Backend{Env: map[string]string{"MUGICREW_CODEX_BEADS_SOCKET": socket, "BEADS_DOLT_SERVER_SOCKET": socket}}
+	options, err := b.socketProfileWith(b.runOptions(false), mockVerify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(options.launchArgs(), " ")
+	for _, term := range []string{socket, "default_permissions", "network.allow_local_binding=false", "network.domains={}", "approval_policy=\"never\""} {
+		if !strings.Contains(got, term) {
+			t.Fatalf("missing %q in %s", term, got)
+		}
+	}
+	for _, term := range []string{"--sandbox", "--approve-for-me", "danger-full-access"} {
+		if strings.Contains(got, term) {
+			t.Fatalf("unexpected %q in %s", term, got)
+		}
+	}
+	options, err = b.socketProfileWith(b.runOptions(true), mockVerify)
+	if err != nil || strings.Contains(strings.Join(options.launchArgs(), " "), socket) {
+		t.Fatal("read-only gained socket access")
+	}
+	b.Env["BEADS_DOLT_SERVER_SOCKET"] = "/elsewhere.sock"
+	if _, err = b.socketProfileWith(b.runOptions(false), mockVerify); err == nil {
+		t.Fatal("mismatched graph socket was accepted")
+	}
+	b.Env["BEADS_DOLT_SERVER_SOCKET"] = socket
+	b.Env["MUGICREW_CODEX_APPROVE_FOR_ME"] = "1"
+	if _, err = b.socketProfileWith(b.runOptions(false), mockVerify); err == nil {
+		t.Fatal("auto-approval was accepted")
+	}
+}
+
+func TestSocketPathRejectsNonSocket(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "not.sock")
+	if err := os.WriteFile(p, []byte("not a socket"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if verifySocketPath(p) == nil {
+		t.Fatal("regular file accepted")
+	}
+	if verifySocketPath(p+".missing") == nil {
+		t.Fatal("missing socket accepted")
+	}
+}
