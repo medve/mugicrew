@@ -24,7 +24,7 @@ skipping its Claim step: the TUI claimed this bead when it launched you.
    facts you can verify and applicable decisions the owner already made.
    Continue work covered by those answers. If every question is settled this
    way, proceed to the next step without a repeat interview.
-   For outstanding decisions, follow crew docs grilling.md and domain-modeling.md.
+   For outstanding decisions, follow crew doc grilling.md and crew doc domain-modeling.md.
    Explain the remaining choice and its consequence, and collect independent
    questions in one round. Conflicting evidence, new scope and permissions
    required for the specific action still need the appropriate owner.
