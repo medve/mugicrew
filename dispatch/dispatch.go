@@ -758,6 +758,11 @@ type sessionHarness struct {
 	attrs []any
 }
 
+func (h sessionHarness) HostIntegratesResearch() bool {
+	v, ok := h.Harness.(interface{ HostIntegratesResearch() bool })
+	return ok && v.HostIntegratesResearch()
+}
+
 // Run pre-assigns the session id so session.started carries it (a killed session
 // still leaves a pointer to its transcript), then records session.ended, or
 // session.failed at Error, with the harness's evidence (ADR 0029 §4) and, when

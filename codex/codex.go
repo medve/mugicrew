@@ -26,6 +26,9 @@ type Backend struct {
 
 var _ contract.Harness = (*Backend)(nil)
 
+// HostIntegratesResearch keeps publication outside the agent sandbox.
+func (*Backend) HostIntegratesResearch() bool { return true }
+
 const legacyInstructions = "project_doc_fallback_filenames=[\"CLAUDE.md\"]"
 const notes = "\n\nFor this Codex run, keep the repository's native AGENTS.md instructions. Also read applicable CLAUDE.md and scoped .claude/rules instructions in the current workspace where present; do not treat provider-specific hooks as installed. If this harness has no Read tool, use a single read-only cat on the exact Crew doc path instead of the Claude-specific Read instruction.\n"
 
