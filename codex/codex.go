@@ -30,52 +30,96 @@ var _ contract.Harness = (*Backend)(nil)
 func (*Backend) HostIntegratesResearch() bool { return true }
 
 const legacyInstructions = "project_doc_fallback_filenames=[\"CLAUDE.md\"]"
-const notes = "\n\nFor this Codex run, keep the repository's native AGENTS.md instructions. Also read applicable CLAUDE.md and scoped .claude/rules instructions in the current workspace where present; do not treat provider-specific hooks as installed. If this harness has no Read tool, use a single read-only cat on the exact Crew doc path instead of the Claude-specific Read instruction.\n"
+const notes = "\n\nFor this Codex run, keep the repository's native AGENTS.md instructions. Also read applicable scoped .claude/rules instructions in the current workspace where present; do not treat provider-specific hooks as installed. If this harness has no Read tool, use a single read-only cat on the exact Crew doc path instead of the Claude-specific Read instruction.\n"
 
-func (b *Backend) options(readOnly bool) []string {
+type launchOptions struct {
+	sandbox    string
+	model      string
+	autoReview bool
+	overrides  []string
+}
+
+func (b *Backend) options(readOnly bool) launchOptions {
 	sandbox := "workspace-write"
 	if readOnly {
 		sandbox = "read-only"
 	}
-	args := []string{"--sandbox", sandbox, "-c", legacyInstructions}
-	if b.Model != "" {
-		args = append(args, "--model", b.Model)
+	return launchOptions{sandbox: sandbox, model: b.Model, overrides: []string{legacyInstructions}}
+}
+
+func (o launchOptions) launchArgs() []string {
+	var args []string
+	if o.autoReview {
+		// --approve-for-me selects workspace-write and conflicts with --sandbox.
+		args = append(args, "--approve-for-me")
+	} else if o.sandbox != "" {
+		args = append(args, "--sandbox", o.sandbox)
+	}
+	if o.model != "" {
+		args = append(args, "--model", o.model)
+	}
+	return append(args, configArgs(o.overrides)...)
+}
+
+// The probes accept these launch flags as config overrides.
+func (o launchOptions) probeArgs() []string {
+	args := configArgs(o.overrides)
+	if o.sandbox != "" {
+		args = append(args, "-c", "sandbox_mode="+strconv.Quote(o.sandbox))
+	}
+	if o.model != "" {
+		args = append(args, "-c", "model="+strconv.Quote(o.model))
+	}
+	if o.autoReview {
+		args = append(args, "-c", `approvals_reviewer="auto_review"`)
+	}
+	return args
+}
+
+func configArgs(overrides []string) []string {
+	args := make([]string, 0, 2*len(overrides))
+	for _, override := range overrides {
+		args = append(args, "-c", override)
 	}
 	return args
 }
 
 // Keep the default non-escalating. An explicitly opted-in write profile can
 // use Codex's normal per-request automatic reviewer, not bypass the sandbox.
-func (b *Backend) runArgs(readOnly bool) []string {
-	args := []string{"exec", "--json", "--color", "never"}
+func (b *Backend) runOptions(readOnly bool) launchOptions {
 	opts := b.options(readOnly)
-	if !readOnly && b.Env["MUGICREW_CODEX_APPROVE_FOR_ME"] == "1" {
-		args = append(args, "--approve-for-me", "-c", "approval_policy=\"on-request\"")
-		// --approve-for-me already selects workspace-write; Codex rejects --sandbox with it.
-		opts = opts[2:]
-	} else {
-		args = append(args, "-c", "approval_policy=\"never\"")
+	opts.autoReview = !readOnly && b.Env["MUGICREW_CODEX_APPROVE_FOR_ME"] == "1"
+	policy := "never"
+	if opts.autoReview {
+		policy = "on-request"
 	}
-	return append(args, opts...)
+	opts.overrides = append(opts.overrides, "approval_policy="+strconv.Quote(policy))
+	return opts
 }
 
 func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
-	args := b.runArgs(inv.ReadOnly)
-	args, err := b.socketProfile(args, inv.ReadOnly)
+	options, err := b.socketProfile(b.runOptions(inv.ReadOnly))
 	if err != nil {
 		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
 	}
 	if !inv.ReadOnly && b.Env["MUGICREW_CODEX_BEADS_SOCKET"] != "" {
 		if cfg := b.effortGitProfile(inv.BeadID); cfg != "" {
-			args = append(args, "-c", cfg)
+			options.overrides = append(options.overrides, cfg)
 		}
 	}
-	cmd := exec.Command("codex", append(args, "-")...)
-	cmd.Env = os.Environ()
-	for k, v := range b.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
+	exe, err := b.executableIn(".")
+	if err != nil {
+		return contract.Result{SessionID: inv.SessionID, Exit: -1}, fmt.Errorf("start codex exec: %w", err)
 	}
-	cmd.Stdin = strings.NewReader(inv.Prompt + notes)
+	args := append([]string{"exec", "--json", "--color", "never"}, options.launchArgs()...)
+	loader := instructionLoader{cwd: ".", exe: exe, env: b.commandEnv(), configArgs: options.probeArgs()}
+	prompt, err := loader.projectPrompt(inv.Prompt)
+	if err != nil {
+		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
+	}
+	cmd := exec.Command(exe, append(args, "-")...)
+	cmd.Env = loader.env
+	cmd.Stdin = strings.NewReader(prompt)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stderr := &tailBuffer{}
 	cmd.Stderr = stderr
@@ -100,70 +144,121 @@ func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result,
 	return res, errors.Join(runErr, parseErr)
 }
 
+func (b *Backend) commandEnv() []string {
+	env := os.Environ()
+	for k, v := range b.Env {
+		env = append(env, k+"="+v)
+	}
+	return env
+}
+
+// Resolve from the child PATH without changing the launcher's environment.
+// As with exec.LookPath, a match through a relative entry is unsafe to use.
+func (b *Backend) executableIn(cwd string) (string, error) {
+	path, ok := b.Env["PATH"]
+	if !ok {
+		path = os.Getenv("PATH")
+	}
+	cwd, err := filepath.Abs(cwd)
+	if err != nil {
+		return "", err
+	}
+	for _, dir := range filepath.SplitList(path) {
+		candidate := filepath.Join(dir, "codex")
+		absolute := filepath.IsAbs(candidate)
+		if !absolute {
+			candidate = filepath.Join(cwd, candidate)
+		}
+		exe, err := exec.LookPath(candidate)
+		if err != nil {
+			continue
+		}
+		if !absolute {
+			return "", &exec.Error{Name: "codex", Err: exec.ErrDot}
+		}
+		return exe, nil
+	}
+	return "", &exec.Error{Name: "codex", Err: exec.ErrNotFound}
+}
+
 func (b *Backend) LaunchCommand(inv contract.Invocation) (contract.LaunchCommand, error) {
-	argv := append([]string{"codex"}, b.options(inv.ReadOnly)...)
-	argv, err := b.socketProfile(argv, inv.ReadOnly)
+	options, err := b.socketProfile(b.options(inv.ReadOnly))
 	if err != nil {
 		return nil, err
 	}
-	return contract.AgentCommand{Argv: append(argv, "--", inv.Prompt+notes), Env: b.Env}, nil
+	argv := append([]string{"codex"}, options.launchArgs()...)
+	argv = append(argv, "--", inv.Prompt+notes)
+	return contract.AgentCommand{
+		Argv: argv,
+		Env:  b.Env,
+		ResolveArgv: func(cwd string) ([]string, error) {
+			exe, err := b.executableIn(cwd)
+			if err != nil {
+				return nil, err
+			}
+			loader := instructionLoader{cwd: cwd, exe: exe, env: b.commandEnv(), configArgs: options.probeArgs()}
+			prompt, err := loader.projectPrompt(inv.Prompt)
+			if err != nil {
+				return nil, err
+			}
+			args := append([]string(nil), argv...)
+			// Keep the executable that supplied the native diagnostic in the pane argv.
+			args[0] = exe
+			args[len(args)-1] = prompt
+			return args, nil
+		},
+	}, nil
 }
 
 func (b *Backend) ResumeCommand(id string, readOnly bool) (contract.AgentCommand, error) {
 	if id == "" {
 		return contract.AgentCommand{}, errors.New("Codex assigns its own session ID. Run codex resume from this worktree to recover the interactive session.")
 	}
-	argv := append([]string{"codex", "resume"}, b.options(readOnly)...)
-	argv, err := b.socketProfile(argv, readOnly)
+	options, err := b.socketProfile(b.options(readOnly))
 	if err != nil {
 		return contract.AgentCommand{}, err
 	}
+	argv := append([]string{"codex", "resume"}, options.launchArgs()...)
 	return contract.AgentCommand{Argv: append(argv, "--", id), SessionID: id, Env: b.Env}, nil
 }
 
 // socketProfile uses a native Codex permission profile for an explicitly
 // configured local Beads socket. It never permits TCP, other Unix sockets,
 // or broadening filesystem access, and it never combines with auto-review.
-func (b *Backend) socketProfile(args []string, readOnly bool) ([]string, error) {
-	return b.socketProfileWith(args, readOnly, verifySocketPath)
+func (b *Backend) socketProfile(options launchOptions) (launchOptions, error) {
+	return b.socketProfileWith(options, verifySocketPath)
 }
 
-func (b *Backend) socketProfileWith(args []string, readOnly bool, verify func(string) error) ([]string, error) {
+func (b *Backend) socketProfileWith(options launchOptions, verify func(string) error) (launchOptions, error) {
 	path := b.Env["MUGICREW_CODEX_BEADS_SOCKET"]
-	if path == "" || readOnly {
-		return args, nil
+	if path == "" || options.sandbox == "read-only" {
+		return options, nil
 	}
 	if b.Env["MUGICREW_CODEX_APPROVE_FOR_ME"] == "1" {
-		return nil, fmt.Errorf("Codex: Beads socket and automatic approval cannot be combined")
+		return launchOptions{}, fmt.Errorf("Codex: Beads socket and automatic approval cannot be combined")
 	}
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
-		return nil, fmt.Errorf("Codex: Beads socket must be a clean absolute path")
+		return launchOptions{}, fmt.Errorf("Codex: Beads socket must be a clean absolute path")
 	}
 	if err := verify(path); err != nil {
-		return nil, err
+		return launchOptions{}, err
 	}
 	if b.Env["BEADS_DOLT_SERVER_SOCKET"] != path {
-		return nil, fmt.Errorf("Codex: BEADS_DOLT_SERVER_SOCKET must match MUGICREW_CODEX_BEADS_SOCKET")
+		return launchOptions{}, fmt.Errorf("Codex: BEADS_DOLT_SERVER_SOCKET must match MUGICREW_CODEX_BEADS_SOCKET")
 	}
-	out := make([]string, 0, len(args)+16)
-	for i := 0; i < len(args); i++ {
-		if args[i] == "--sandbox" && i+1 < len(args) {
-			i++
-			continue
-		}
-		out = append(out, args[i])
-	}
-	return append(out,
-		"-c", "default_permissions=\"mugicrew_local_beads\"",
-		"-c", "features.network_proxy=true",
-		"-c", "permissions.mugicrew_local_beads.extends=\":workspace\"",
-		"-c", "permissions.mugicrew_local_beads.network.enabled=true",
-		"-c", "permissions.mugicrew_local_beads.network.allow_local_binding=false",
-		"-c", "permissions.mugicrew_local_beads.network.allow_upstream_proxy=false",
-		"-c", "permissions.mugicrew_local_beads.network.enable_socks5=false",
-		"-c", "permissions.mugicrew_local_beads.network.domains={}",
-		"-c", "permissions.mugicrew_local_beads.network.unix_sockets={"+strconv.Quote(path)+"=\"allow\"}",
-	), nil
+	options.sandbox = ""
+	options.overrides = append(options.overrides,
+		"default_permissions=\"mugicrew_local_beads\"",
+		"features.network_proxy=true",
+		"permissions.mugicrew_local_beads.extends=\":workspace\"",
+		"permissions.mugicrew_local_beads.network.enabled=true",
+		"permissions.mugicrew_local_beads.network.allow_local_binding=false",
+		"permissions.mugicrew_local_beads.network.allow_upstream_proxy=false",
+		"permissions.mugicrew_local_beads.network.enable_socks5=false",
+		"permissions.mugicrew_local_beads.network.domains={}",
+		"permissions.mugicrew_local_beads.network.unix_sockets={"+strconv.Quote(path)+"=\"allow\"}",
+	)
+	return options, nil
 }
 
 func verifySocketPath(path string) error {

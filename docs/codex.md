@@ -40,17 +40,55 @@ a disposable repository, not a production project.
 
 ## Instructions and permissions
 
-Codex runs from the same workspace or task worktree as the existing workflow.
-It reads `AGENTS.md` and `AGENTS.override.md` using its own instruction mechanism;
-`CLAUDE.md` is configured as a fallback. Crew prompts also ask Codex to read any
-applicable legacy `CLAUDE.md` and scoped `.claude/rules` where present. Put
-shared requirements in `AGENTS.md`, including rules a Claude-specific hook
-used to enforce. Claude plugins, custom hooks, slash commands, permissions
+Codex runs from the session's worktree. Under native instruction discovery,
+each directory from the checkout root to the starting directory contributes
+the first available file in the order `AGENTS.override.md`, `AGENTS.md`, then
+MugiCrew's configured `CLAUDE.md` fallback. Instructions from a closer
+directory take precedence over broader ones.
+[Codex instruction discovery](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+
+To keep one source of shared rules, put them in `CLAUDE.md` and add this
+standalone Markdown comment to `AGENTS.md`. Use `AGENTS.override.md` instead
+if you want the include to remain active in a directory with an override.
+
+```markdown
+<!-- mugicrew:include ./CLAUDE.md -->
+```
+
+The comment must occupy a line of its own outside lists, quotes, and code
+blocks. In a new AFK or HITL session, MugiCrew uses Codex's native
+`debug prompt-input` diagnostic to verify that Codex loaded the checkout's
+instructions before resolving includes. Includes stay inactive when the project
+is untrusted, `project_doc_max_bytes` is zero, or the diagnostic cannot confirm
+the complete ordered checkout instructions. A possible instruction file in an
+ancestor above the checkout makes the source ambiguous because Codex can use
+different project root markers. MugiCrew reads each selected source and
+include target through Codex's native sandbox using the launch's configuration.
+If a selected source cannot be read, all includes stay inactive. An unreadable
+include target stays inactive on its own.
+Included text inherits the scope of the native file
+that started the include. That native file wins within its scope. Within the
+included guidance, later files in depth-first directive order take precedence.
+A lower-priority file's directives are inactive. With only `CLAUDE.md` in a directory, the
+native fallback loads it without a directive. An ordinary Markdown link such
+as `[Shared rules](CLAUDE.md)` is a link for readers and does not import rules.
+
+Paths are relative to the file containing the directive. Both the reference
+and its resolved target must name `CLAUDE.md`. Use paths without spaces.
+MugiCrew resolves them in the checkout where the session starts, including
+when it is a linked worktree.
+Repeated includes within the same scope load once. Missing files, cycles,
+paths that leave the checkout, and files assigned to both native and included
+scopes or included from more than one scope stop the launch. The adapter
+excludes Git metadata and `.codex` directories. Use UTF-8 text. Included text
+and its source labels have a combined 32 KiB limit.
+
+Crew prompts also ask Codex to read applicable scoped `.claude/rules`.
+Claude plugins, custom hooks, slash commands, permissions
 and MCP configuration are not automatically interchangeable. Configure trusted
 Codex hooks and integrations separately. Codex workspace trust is not changed.
-Repository skills shared with Codex belong in `.agents/skills/<name>/SKILL.md`;
-commit them so they are also present in each linked effort worktree. A skill
-installed only in Claude is not automatically installed in Codex.
+For one versioned skill discoverable by both harnesses, see
+[Share a project skill](project-skills.md).
 
 AFK runs use `codex exec --json` in workspace-write (or read-only when
 requested), without escalation. If a workspace's worktree, Git admin data or

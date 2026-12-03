@@ -5,6 +5,8 @@ run a bead kind on a different model or endpoint, declare Agent Profiles in
 the OE's catalog or in mugicrew's `config.toml` and map kinds to them (root
 ADR 0093, ADR 0122, ADR 0123, ADR 0125, ADR 0309). If you map nothing, nothing changes.
 
+For a Workspace that uses Claude Code, see [Sharing project instructions through a native import](claude-instructions.md).
+
 ## Codex mode in this fork
 
 See [Codex setup and troubleshooting](codex.md) for routing all session kinds to Codex, login, instruction compatibility and debugging. Claude remains the upstream default when no profile is mapped.

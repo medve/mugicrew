@@ -228,7 +228,15 @@ func TestRunInteractiveSetsCwdAndArgv(t *testing.T) {
 	var got *exec.Cmd
 	interactiveExec = func(cmd *exec.Cmd) error { got = cmd; return nil }
 
-	ac := contract.AgentCommand{Argv: []string{"mugicrew", "signal", "triage", "sig1"}}
+	ac := contract.AgentCommand{
+		Argv: []string{"mugicrew", "signal", "triage"},
+		ResolveArgv: func(cwd string) ([]string, error) {
+			if cwd != "/repo/root" {
+				t.Fatalf("resolved argv from %q, want the repo root", cwd)
+			}
+			return []string{"mugicrew", "signal", "triage", "sig1"}, nil
+		},
+	}
 	if err := runInteractive(ac, cwdAt("/repo/root"), bd.Bead{ID: "sig1"}, ""); err != nil {
 		t.Fatalf("runInteractive: %v", err)
 	}

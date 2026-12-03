@@ -436,13 +436,29 @@ type LaunchCommand interface {
 // Profile's expanded env, which the launcher hands the agent through its process
 // environment, never argv (ADR 0125).
 type AgentCommand struct {
-	Argv      []string
-	SessionID string            // the pre-assigned agent session id, "" if the argv carries none
-	Env       map[string]string // KEY=VAL on top of the launcher's environment
-	Profile   string            // the Agent Profile it runs on, "" = the built-in; set by the launcher, not the harness
+	Argv        []string
+	ResolveArgv func(cwd string) ([]string, error) // optional, called after the launcher places a new session
+	SessionID   string                             // the pre-assigned agent session id, "" if the argv carries none
+	Env         map[string]string                  // KEY=VAL on top of the launcher's environment
+	Profile     string                             // the Agent Profile it runs on, "" = the built-in; set by the launcher, not the harness
 }
 
 func (AgentCommand) isLaunchCommand() {}
+
+// ArgvIn resolves the agent command for the session's starting directory.
+func (c AgentCommand) ArgvIn(cwd string) ([]string, error) {
+	if c.ResolveArgv != nil {
+		argv, err := c.ResolveArgv(cwd)
+		if err != nil {
+			return nil, err
+		}
+		if len(argv) == 0 {
+			return nil, fmt.Errorf("launch command has empty argv")
+		}
+		return argv, nil
+	}
+	return c.Argv, nil
+}
 
 // mugicrew integrate's exit codes. They live here, not in session, so prompt
 // packages that session's tests import can splice IntegrateExits; session
