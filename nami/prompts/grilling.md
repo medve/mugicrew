@@ -19,10 +19,16 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order,
 skipping its Claim step: the TUI claimed this bead when it launched you.
 
 1. **Orient on the Chart** this bead is a child of.
-2. **Interview** the human relentlessly until the bead's question is answered.
-   Read crew doc grilling.md and crew doc domain-modeling.md, and follow them.
-   Never stand in for the human's side of the exchange: a grilling that answers
-   its own questions has failed.
+2. **Resolve each question** against the current task, its Chart decisions and
+   the primary sources they cite. Record the source, scope and answer for
+   facts you can verify and applicable decisions the owner already made.
+   Continue work covered by those answers. If every question is settled this
+   way, proceed to the next step without a repeat interview.
+   For outstanding decisions, follow crew docs grilling.md and domain-modeling.md.
+   Explain the remaining choice and its consequence, and collect independent
+   questions in one round. Conflicting evidence, new scope and permissions
+   required for the specific action still need the appropriate owner.
+   A recommendation or previous agent response alone cannot grant approval.
 3. **Capture durable decisions as docs**, committed in this tree on your own
    effort branch effort/%[1]s, cut from the chart branch. Commit them with
    `git commit -m "docs(%[1]s): <subject>"`.
