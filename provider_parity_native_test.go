@@ -104,14 +104,16 @@ func TestProviderParityNative(t *testing.T) {
 	if provider == "" {
 		t.Skip("set MUGICREW_PROVIDER_PARITY_NATIVE to codex or claudecode")
 	}
-	profile, cli := "openai", "codex"
+	var selected parityProviderFixture
 	switch provider {
-	case "codex":
-	case "claudecode":
-		profile, cli = "anthropic", "claude"
+	case parityCodex.harness:
+		selected = parityCodex
+	case parityClaude.harness:
+		selected = parityClaude
 	default:
 		t.Fatal("MUGICREW_PROVIDER_PARITY_NATIVE must be codex or claudecode")
 	}
+	profile, cli := selected.profile, selected.cli
 	t.Logf("native %s on %s/%s", provider, runtime.GOOS, runtime.GOARCH)
 	binary, err := parityExecutable(os.Getenv("PATH"), cli)
 	if err != nil {
@@ -179,7 +181,7 @@ func TestProviderParityNative(t *testing.T) {
 			`MUGICREW_CODEX_PROJECT_ROOT = "${MUGICREW_CODEX_PROJECT_ROOT}"`,
 		}
 	}
-	f.configureProfile(profile, provider, profileEnv...)
+	f.configureProfile(selected, profileEnv...)
 	f.env = append(f.env, "MUGICREW_PARITY_CHILD=native-probe")
 	// Authorize the re-exec only inside the seeded, isolated Workspace.
 	f.write(".git/mugicrew/parity-fixture", "", 0600)
@@ -249,7 +251,7 @@ func (f *parityFixture) configureNativeHome(provider string) {
 func (f *parityFixture) installNativeShim(cli, binary string) {
 	f.t.Helper()
 	f.env = append(f.env, "PARITY_NATIVE_BINARY="+binary)
-	for _, name := range []string{"codex", "claude"} {
+	for _, name := range []string{parityCodex.cli, parityClaude.cli} {
 		script := "#!/bin/sh\nprintf '%s\\n' 'unselected provider invoked' >&2\nexit 65\n"
 		if name == cli {
 			script = fmt.Sprintf(`#!/bin/sh

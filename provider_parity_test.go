@@ -26,24 +26,46 @@ const (
 	paritySignalTitle = "Update the greeting"
 )
 
+type parityProviderFixture struct {
+	profile string
+	harness string
+	cli     string
+}
+
+var (
+	parityCodex    = parityProviderFixture{profile: "openai", harness: "codex", cli: "codex"}
+	parityClaude   = parityProviderFixture{profile: "anthropic", harness: "claudecode", cli: "claude"}
+	parityProfiles = fmt.Sprintf(`
+[profiles.%s]
+harness = %q
+
+[profiles.%s]
+harness = %q
+`, parityCodex.profile, parityCodex.harness, parityClaude.profile, parityClaude.harness)
+)
+
 func TestProviderParity(t *testing.T) {
 	if os.Getenv("MUGICREW_PROVIDER_PARITY") != "1" {
 		t.Skip("set MUGICREW_PROVIDER_PARITY=1 to run the disposable provider fixture")
 	}
 	root, seed, initial := seedParityFixture(t)
 
-	for _, scenario := range []struct{ profile, cli, harness, outcome string }{
-		{"openai", "codex", "codex", "landed"},
-		{"anthropic", "claude", "claudecode", "landed"},
-		{"openai", "codex", "codex", "gate failure"},
-		{"anthropic", "claude", "claudecode", "provider failure"},
+	for _, scenario := range []struct {
+		provider parityProviderFixture
+		outcome  string
+	}{
+		{parityCodex, "landed"},
+		{parityClaude, "landed"},
+		{parityCodex, "gate failure"},
+		{parityClaude, "provider failure"},
 	} {
-		t.Run(scenario.profile+"/"+scenario.outcome, func(t *testing.T) {
+		provider := scenario.provider
+		t.Run(provider.profile+"/"+scenario.outcome, func(t *testing.T) {
 			f := cloneParityFixture(t, root, seed, initial)
-			f.installStubs(scenario.cli, scenario.outcome)
-			f.configureProfile(scenario.profile, scenario.harness)
+			f.installStubs(provider.cli, scenario.outcome)
+			f.configureProfile(provider)
 			f.initGraph()
-			f.lifecycle(initial, scenario.profile, scenario.outcome, f.fixtureSession)
+			f.lifecycle(initial, provider.profile, scenario.outcome, f.fixtureSession)
 		})
 	}
 }
@@ -236,7 +258,7 @@ func (f *parityFixture) installStubs(cli, outcome string) {
 	f.t.Helper()
 	// Both shims shadow any native binaries on PATH. Calling the unselected one
 	// is an error and leaves evidence even if the caller ignores its exit code.
-	for _, name := range []string{"codex", "claude"} {
+	for _, name := range []string{parityCodex.cli, parityClaude.cli} {
 		script := "#!/bin/sh\n"
 		if name == cli {
 			script += parityObserveLaunch
@@ -256,20 +278,14 @@ func (f *parityFixture) installStubs(cli, outcome string) {
 	})
 }
 
-func (f *parityFixture) configureProfile(profile, harness string, profileEnv ...string) {
+func (f *parityFixture) configureProfile(provider parityProviderFixture, profileEnv ...string) {
 	f.t.Helper()
 	config := fmt.Sprintf(`[kind_profiles]
-default = "%s"
-
-[profiles.openai]
-harness = "codex"
-
-[profiles.anthropic]
-harness = "claudecode"
-
+default = %q
+%s
 [profiles.%s.env]
 PARITY_ALLOWED = "${PARITY_REQUIRED}"
-`, profile, profile)
+`, provider.profile, parityProfiles, provider.profile)
 	f.write(".git/mugicrew/config.toml", config+strings.Join(profileEnv, "\n")+"\n", 0600)
 	out, err := f.run(f.tool("mugicrew"), "doctor", "profiles")
 	if err == nil || !strings.Contains(out, "PARITY_REQUIRED") {
@@ -277,10 +293,10 @@ PARITY_ALLOWED = "${PARITY_REQUIRED}"
 	}
 	f.env = append(f.env, "PARITY_REQUIRED="+parityCanary)
 	out = f.must(f.tool("mugicrew"), "doctor", "profiles")
-	if !strings.Contains(out, profile) || !strings.Contains(out, harness) || strings.Contains(out, parityCanary) {
+	if !strings.Contains(out, provider.profile+" ("+provider.harness+")") || strings.Contains(out, parityCanary) {
 		f.t.Fatal("doctor did not report the selected provider safely")
 	}
-	f.report("Profile: selected %s; unset PARITY_REQUIRED reported by doctor", profile)
+	f.report("Profile: selected %s; unset PARITY_REQUIRED reported by doctor", provider.profile)
 }
 
 func (f *parityFixture) initGraph(serverArgs ...string) {

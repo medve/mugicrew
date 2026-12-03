@@ -14,27 +14,14 @@ import (
 	"jayulabs.org/mugicrew/registry"
 )
 
-const presetProfiles = `
-[profiles.openai]
-harness = "codex"
-
-[profiles.anthropic]
-harness = "claudecode"
-`
-
 func TestDoctorProfilesSelectsOneProvider(t *testing.T) {
 	root := profilePresetRepo(t)
-	writePresetFile(t, root, ".mugicrew/config.toml", presetProfiles)
-	for _, tc := range []struct {
-		name, binary, harness string
-	}{
-		{"openai", "codex", "codex"},
-		{"anthropic", "claude", "claudecode"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			writePresetFile(t, root, ".git/mugicrew/config.toml", "[kind_profiles]\ndefault = \""+tc.name+"\"\n")
-			out, err := doctorProfilesIn(t, root, tc.binary)
-			if err != nil || !strings.Contains(out, tc.name+" ("+tc.harness+")") {
+	writePresetFile(t, root, ".mugicrew/config.toml", parityProfiles)
+	for _, provider := range []parityProviderFixture{parityCodex, parityClaude} {
+		t.Run(provider.profile, func(t *testing.T) {
+			writePresetFile(t, root, ".git/mugicrew/config.toml", "[kind_profiles]\ndefault = \""+provider.profile+"\"\n")
+			out, err := doctorProfilesIn(t, root, provider.cli)
+			if err != nil || !strings.Contains(out, provider.profile+" ("+provider.harness+")") {
 				t.Fatalf("doctor profiles = %v\n%s", err, out)
 			}
 		})
@@ -48,7 +35,7 @@ func TestDoctorProfilesReportsWinningOverrides(t *testing.T) {
 	const localFile = ".git/mugicrew/config.toml"
 	const sharedFile = ".mugicrew/config.toml"
 	writePresetFile(t, root, localFile, localDefault+"build = \"local-override\"\n")
-	writePresetFile(t, root, sharedFile, sharedDefault+"build = \"shared-override\"\nsignal = \"anthropic\"\n"+presetProfiles)
+	writePresetFile(t, root, sharedFile, sharedDefault+"build = \"shared-override\"\nsignal = \"anthropic\"\n"+parityProfiles)
 
 	out, err := doctorProfilesIn(t, root, "codex")
 	if err == nil || !strings.Contains(out, "build: kind_profiles.build in "+localFile+" selects \"local-override\"") ||
@@ -63,7 +50,7 @@ func TestDoctorProfilesReportsWinningOverrides(t *testing.T) {
 		t.Fatalf("doctor profiles after clearing local build = %v\n%s", err, out)
 	}
 
-	writePresetFile(t, root, sharedFile, sharedDefault+presetProfiles)
+	writePresetFile(t, root, sharedFile, sharedDefault+parityProfiles)
 	out, err = doctorProfilesIn(t, root, "codex")
 	if err != nil {
 		t.Fatalf("doctor profiles after clearing shared overrides = %v\n%s", err, out)
@@ -99,7 +86,7 @@ func TestDoctorProfilesRefusesUnrunnableDefault(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := profilePresetRepo(t)
-			writePresetFile(t, root, ".mugicrew/config.toml", "[kind_profiles]\ndefault = \"anthropic\"\n"+presetProfiles)
+			writePresetFile(t, root, ".mugicrew/config.toml", "[kind_profiles]\ndefault = \"anthropic\"\n"+parityProfiles)
 			writePresetFile(t, root, ".git/mugicrew/config.toml", tc.local)
 			out, err := doctorProfilesIn(t, root, tc.binary)
 			if err == nil || !strings.Contains(out, tc.reason) {
@@ -112,7 +99,7 @@ func TestDoctorProfilesRefusesUnrunnableDefault(t *testing.T) {
 func TestWorkspaceDefaultSwitchRoutesNewSessions(t *testing.T) {
 	root := profilePresetRepo(t)
 	t.Setenv("OE_ROOT", root)
-	writePresetFile(t, root, ".mugicrew/config.toml", presetProfiles)
+	writePresetFile(t, root, ".mugicrew/config.toml", parityProfiles)
 	codexPath := presetProviderPath(t, "codex")
 	claudePath := presetProviderPath(t, "claude")
 	for _, tc := range []struct {
