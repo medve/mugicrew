@@ -4,7 +4,7 @@
 
 `mugicrew` is a local-first agentic software engineering interface. It helps you refine and scope vague ideas and implement them in a systematic way. Your ability to build is only limited by your own ability to make effective decisions.
 
-You can run `mugicrew` on any codebase with little to no modification. Just run `mugicrew init` in your workspace to set up your local issue tracker and you're ready to go. `mugicrew` will use your existing harness (note: beta currently only supports Claude Code). You don't have to replace your existing workflow either—you can try `mugicrew` for one feature or commit while using your existing workflows for others. `mugicrew` just offers another paradigm for working on your codebase. It works especially well with monorepo or nested repo setups.
+You can run `mugicrew` on any codebase with little to no modification. Just run `mugicrew init` in your workspace to set up your local issue tracker and you're ready to go. `mugicrew` will use your existing harness (this fork supports Claude Code and a Codex CLI backend). You don't have to replace your existing workflow either—you can try `mugicrew` for one feature or commit while using your existing workflows for others. `mugicrew` just offers another paradigm for working on your codebase. It works especially well with monorepo or nested repo setups.
 
 `mugicrew` will always be free and open source.
 
@@ -32,6 +32,7 @@ shared `.mugicrew/config.toml`; see
 - [Install](docs/install.md): prerequisites, `mugicrew init`, `mugicrew doctor`, GitLab, Jira and backup setup
 - [Upgrading](docs/upgrading.md): upgrading across the Errand rename
 - [Workspace configuration](docs/configuration.md): contexts, Require Initiatives, the land gate, poll intervals, TUI key notes
+- [Codex mode in this fork](docs/codex.md)
 - [Agent Profiles](docs/agent-profiles.md): running bead kinds on other models or endpoints
 - [GitLab land strategy](docs/gitlab.md): landing through GitLab merge requests
 - [Bd store mode](docs/bd-store.md): moving an embedded bd store to server mode

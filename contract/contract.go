@@ -292,13 +292,14 @@ func NewSessionID() string {
 // exit, signal, result summary, stderr tail — returned on failure as well as
 // success so the caller can record it (ADR 0029 §4).
 type Result struct {
-	Output    string
-	SessionID string
-	Exit      int    // process exit code; -1 when killed by a signal or never started
-	Signal    string // the killing signal, when there was one
-	Summary   Summary
-	Stderr    string // the last 4 KiB of stderr, cut at a line boundary
-	Cost      Cost   // top-level attrs, not part of Summary (ADR 0029 amendment)
+	ProviderSessionID string // provider-assigned ID, if different from the Crew run ID
+	Output            string
+	SessionID         string
+	Exit              int    // process exit code; -1 when killed by a signal or never started
+	Signal            string // the killing signal, when there was one
+	Summary           Summary
+	Stderr            string // the last 4 KiB of stderr, cut at a line boundary
+	Cost              Cost   // top-level attrs, not part of Summary (ADR 0029 amendment)
 }
 
 // Cost is the Session cost of one agent session, shaped like the end-event attr contract (ADR

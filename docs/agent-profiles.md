@@ -5,6 +5,10 @@ run a bead kind on a different model or endpoint, declare Agent Profiles in
 the OE's catalog or in mugicrew's `config.toml` and map kinds to them (root
 ADR 0093, ADR 0122, ADR 0123, ADR 0125, ADR 0309). If you map nothing, nothing changes.
 
+## Codex mode in this fork
+
+See [Codex setup and troubleshooting](codex.md) for routing all session kinds to Codex, login, instruction compatibility and debugging. Claude remains the upstream default when no profile is mapped.
+
 ## The catalog
 
 The catalog has two layers. Each is an `agent-profiles.toml` of
@@ -23,7 +27,7 @@ a new name adds to the catalog.
 
 ```toml
 [profiles.sonnet]
-harness = "claudecode"            # required; mugicrew supports only claudecode
+harness = "claudecode"            # required; claudecode or codex
 model   = "sonnet"                # optional; empty or absent = claude's own default
 env     = { MAX_THINKING_TOKENS = "8000" }   # optional
 ```
@@ -38,7 +42,7 @@ so an edit takes effect on the next launch without a restart.
 neither file needs to hold a secret. If `VAR` is unset, the profile can't run
 (see Refusals). If it is set but empty (`VAR=`), it expands to empty.
 
-Profile env reaches `claude` through process env only, never argv or
+Profile env reaches the backend through process env only, never argv or
 `--settings`: AFK through the child's environment, HITL through the 0600 pane
 env file. Credentials therefore never show in `ps` or the tmux start command.
 

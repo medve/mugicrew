@@ -10,6 +10,7 @@ import (
 	"jayulabs.org/mugicrew/agentprofile"
 	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/claudecode"
+	"jayulabs.org/mugicrew/codex"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/loop"
 )
@@ -21,6 +22,7 @@ var harnesses = map[string]struct {
 	binary string
 	build  func(r agentprofile.Resolution) contract.Harness
 }{
+	"codex": {"codex", func(r agentprofile.Resolution) contract.Harness { return &codex.Backend{Model: r.Model, Env: r.Env} }},
 	"claudecode": {"claude", func(r agentprofile.Resolution) contract.Harness {
 		return &claudecode.Backend{Model: r.Model, Env: r.Env}
 	}},

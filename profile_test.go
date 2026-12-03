@@ -186,11 +186,11 @@ func TestProfileReasons(t *testing.T) {
 	got := profileReasons("/ws", map[string]agentprofile.Entry{
 		"ok":  {Profile: agentprofile.Profile{Name: "ok", Harness: "claudecode"}, Path: "/ws/agent-profiles.toml"},
 		"env": {Profile: agentprofile.Profile{Name: "env", Harness: "claudecode", Env: map[string]string{"K": "${DEEPSEEK_API_KEY}"}}, Path: "/ws/.mugicrew/config.toml"},
-		"odd": {Profile: agentprofile.Profile{Name: "odd", Harness: "codex"}, Path: "/elsewhere/agent-profiles.toml"},
+		"odd": {Profile: agentprofile.Profile{Name: "odd", Harness: "unknown"}, Path: "/elsewhere/agent-profiles.toml"},
 		"bad": {Profile: agentprofile.Profile{Name: "bad"}, Path: "/ws/.mugicrew/config.toml", Err: errors.New("unknown key modle")},
 	})
 	if len(got) != 3 || !strings.Contains(got["env"], "DEEPSEEK_API_KEY") || !strings.HasSuffix(got["env"], " (from .mugicrew/config.toml)") ||
-		got["odd"] != "unsupported harness codex (from /elsewhere/agent-profiles.toml)" ||
+		got["odd"] != "unsupported harness unknown (from /elsewhere/agent-profiles.toml)" ||
 		got["bad"] != "declared unusable: unknown key modle (from .mugicrew/config.toml)" {
 		t.Errorf("reasons = %v", got)
 	}

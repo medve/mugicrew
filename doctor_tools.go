@@ -12,6 +12,7 @@ import (
 	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/loop"
+	"jayulabs.org/mugicrew/registry"
 	"jayulabs.org/mugicrew/selfexe"
 	"jayulabs.org/mugicrew/session"
 )
@@ -61,6 +62,23 @@ func jiraGate(root string) bool {
 	return site != ""
 }
 
+// needsHarness considers actual session kinds; a Codex-only workspace
+// should not require Claude just because it is the built-in fallback.
+func needsHarness(root, want string) bool {
+	local, shared := loop.KindProfiles(root)
+	entries := cfglayer.Profiles(root).Winners
+	for _, kind := range registry.SessionKinds() {
+		name := loop.ResolveProfile(local, shared, string(kind)).Name
+		if name == "" && want == builtinHarness {
+			return true
+		}
+		if e, ok := entries[name]; ok && e.Profile.Harness == want {
+			return true
+		}
+	}
+	return false
+}
+
 var prereqs = []prereq{
 	{name: "bd", bin: "bd", verArgs: []string{"version"}, field: 2, floor: "1.3.0",
 		linux: "brew install beads or npm install -g @beads/bd", macos: "brew install beads"},
@@ -70,9 +88,10 @@ var prereqs = []prereq{
 	{name: "tmux", bin: "tmux", verArgs: []string{"-V"}, field: 1, floor: "3.4",
 		warnBelow: "3.5", warnDetail: "the F1 menu ignores the mouse", warnHint: "build tmux from source or use a newer distro release for mouse-picking in the F1 menu",
 		linux: "apt install tmux (dnf/yum install tmux); 3.5's mouse-picking in the F1 menu needs a source build or a newer distro release", macos: "brew install tmux", why: "; HITL sessions cannot open without it"},
-	{name: "claude", bin: harnesses[builtinHarness].binary, verArgs: []string{"--version"}, field: 0, floor: "2.1.78",
+	{name: "claude", bin: "claude", gated: func(root string) bool { return needsHarness(root, builtinHarness) }, verArgs: []string{"--version"}, field: 0, floor: "2.1.78",
 		linux: "curl -fsSL https://claude.ai/install.sh | bash", macos: "curl -fsSL https://claude.ai/install.sh | bash",
 		why: "; no crewmate session can start without it"},
+	{name: "codex", bin: "codex", gated: func(root string) bool { return needsHarness(root, "codex") }, linux: "install the Codex CLI and run codex login", macos: "install the Codex CLI and run codex login"},
 	{name: "glab", bin: "glab", gated: gitlabGate, linux: "tested 1.107.0; brew install glab", macos: "tested 1.107.0; brew install glab"},
 	{name: "acli", bin: "acli", gated: jiraGate, linux: "tested 1.3.39; see docs/install.md#acli", macos: "tested 1.3.39; brew tap atlassian/homebrew-acli && brew install acli"},
 }

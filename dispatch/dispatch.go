@@ -771,6 +771,9 @@ func (h sessionHarness) Run(ctx contract.Ctx, inv contract.Invocation) (contract
 	start := time.Now()
 	res, err := h.Harness.Run(ctx, inv)
 	attrs = append(attrs, "exit", res.Exit, "dur_ms", time.Since(start).Milliseconds(), "result", res.Summary)
+	if res.ProviderSessionID != "" {
+		attrs = append(attrs, "provider_session", res.ProviderSessionID)
+	}
 	if res.Signal != "" {
 		attrs = append(attrs, "signal", res.Signal)
 	}
