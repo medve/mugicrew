@@ -80,6 +80,8 @@ func TestCtxForKindResolution(t *testing.T) {
 		{"dropped layer", deepseekCatalog + "typo = 1\n", "[kind_profiles]\nbuild = \"deepseek\"\n", "", nil, "not declared"},
 		{"unsupported harness", deepseekCatalog, "[kind_profiles]\nbuild = \"pi\"\n", "", nil, "unsupported harness"},
 		{"no fallback to default", deepseekCatalog, "[kind_profiles]\nbuild = \"opus\"\ndefault = \"deepseek\"\n", "", nil, "not declared"},
+		{"empty kind overrides valid default", deepseekCatalog, "[kind_profiles]\nbuild = \"\"\ndefault = \"deepseek\"\n", "", nil, "kind_profiles.build is empty"},
+		{"empty default refuses launch", "", "[kind_profiles]\ndefault = \"\"\n", "", nil, "kind_profiles.default is empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := profileWorkspace(t, tc.catalog, tc.mapping)
@@ -163,7 +165,7 @@ func TestCtxForKind(t *testing.T) {
 // unrunnable name is an error.
 func TestCtxForProfile(t *testing.T) {
 	t.Setenv("DEEPSEEK_API_KEY", "sk-123")
-	root := profileWorkspace(t, deepseekCatalog, "[kind_profiles]\ndefault = \"opus\"\n")
+	root := profileWorkspace(t, deepseekCatalog, "[kind_profiles]\ndefault = \"\"\n")
 	ctx, err := ctxForProfile(root, "deepseek")
 	if err != nil || ctx.Harness().(*claudecode.Backend).Model != "deepseek-chat" {
 		t.Errorf("recorded deepseek = %+v, %v; want the deepseek backend", ctx, err)

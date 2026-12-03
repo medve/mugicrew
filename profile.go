@@ -151,13 +151,15 @@ func profileReasons(root string, declared map[string]agentprofile.Entry) map[str
 }
 
 // ctxForKind assembles the ctx an effort or HITL launch of kind runs with (ADR
-// 0125): a backend built for its resolved profile, and the profile
-// name ("" = the built-in), named on an error too. An unrunnable profile is the
-// error.
+// 0125). It returns the selected profile name even on error. A successful
+// resolution with an empty name uses the built-in.
 func ctxForKind(root string, kind contract.Kind) (contract.Ctx, string, error) {
-	name := loop.KindProfile(root, kind).Name
-	ctx, err := ctxForProfile(root, name)
-	return ctx, name, err
+	mapping := loop.KindProfile(root, kind)
+	if mapping.Key != "" && mapping.Name == "" {
+		return nil, mapping.Name, fmt.Errorf("kind_profiles.%s is empty", mapping.Key)
+	}
+	ctx, err := ctxForProfile(root, mapping.Name)
+	return ctx, mapping.Name, err
 }
 
 // ctxForProfile assembles the ctx for profile name from the current merged profiles,

@@ -325,7 +325,7 @@ func editLocal(root string, refuseMalformed bool, edit func(cfg map[string]any))
 
 // ProfileMapping is the Agent Profile name a kind maps to and where it came from.
 type ProfileMapping struct {
-	Name   string // the catalog profile name; "" is the unnamed built-in
+	Name   string // the configured profile name; "" with no Key is the unnamed built-in
 	Source string // "local" | "config.toml" | "default" (nothing mapped)
 	Key    string // the [kind_profiles] key that set it: the kind or "default"; "" for the built-in
 }
