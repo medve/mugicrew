@@ -48,6 +48,9 @@ shared requirements in `AGENTS.md`, including rules a Claude-specific hook
 used to enforce. Claude plugins, custom hooks, slash commands, permissions
 and MCP configuration are not automatically interchangeable. Configure trusted
 Codex hooks and integrations separately. Codex workspace trust is not changed.
+Repository skills shared with Codex belong in `.agents/skills/<name>/SKILL.md`;
+commit them so they are also present in each linked effort worktree. A skill
+installed only in Claude is not automatically installed in Codex.
 
 AFK runs use `codex exec --json` in workspace-write (or read-only when
 requested), without escalation. If a workspace's worktree, Git admin data or
