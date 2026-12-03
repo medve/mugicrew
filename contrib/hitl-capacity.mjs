@@ -7,6 +7,16 @@ export function workerPanes(rows) {
   });
 }
 
+// The queue renders priority, title and ID as separate fields. A title
+// can mention the IDs of previous efforts.
+export function queueRowId(line) {
+  const fields = line.split(' · ');
+  for (let i = fields.length - 1; i >= 2; i--) {
+    const match = /^([a-z][a-z0-9]*-[a-z0-9]+(?:\.\d+)*)(?=\s|$)/.exec(fields[i]);
+    if (match) return match[1];
+  }
+}
+
 export function isBusy(waiting, screen) {
   if (!['ask', 'turn'].includes(waiting)) return true;
   const footer = screen.split('\n').map(line => line.trim()).filter(Boolean).slice(-6);
