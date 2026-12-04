@@ -136,14 +136,6 @@ func buildBase(dir, workspace, id, cp string) (string, error) {
 	if status != "" {
 		return "", fmt.Errorf("clean the assigned effort index and worktree before dispatch")
 	}
-	// An ignored local instruction or hook would be absent from the replica.
-	ignored, err := buildGit(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
-	if err != nil {
-		return "", err
-	}
-	if ignored != "" {
-		return "", fmt.Errorf("assigned checkout contains ignored local files; inspect it before dispatch")
-	}
 	flags, err := buildGit(dir, "ls-files", "-v", "-z", "--stage")
 	if err != nil {
 		return "", err

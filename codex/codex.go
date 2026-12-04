@@ -30,6 +30,8 @@ var _ contract.Harness = (*Backend)(nil)
 // HostIntegratesResearch keeps publication outside the agent sandbox.
 func (*Backend) HostIntegratesResearch() bool { return true }
 
+func (b *Backend) BuildGuidancePatterns() string { return b.Env["MUGICREW_CODEX_BUILD_GUIDANCE"] }
+
 // HostIntegratesBuild selects the controller-owned AFK path on Linux.
 func (b *Backend) HostIntegratesBuild() bool {
 	return runtime.GOOS == "linux" && b.Env["MUGICREW_CODEX_HOST_BUILD"] == "1"

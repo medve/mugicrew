@@ -78,6 +78,13 @@ func runHostBuild(ctx contract.Ctx, id string, b bd.Bead) error {
 	if err := validateBuildPaths(worker, packet.Paths); err != nil {
 		return err
 	}
+	patterns := ""
+	if h, ok := ctx.Harness().(interface{ BuildGuidancePatterns() string }); ok {
+		patterns = h.BuildGuidancePatterns()
+	}
+	if err := buildGuidance(dir, workspace, worker, patterns); err != nil {
+		return err
+	}
 	before, err := buildManifest(worker)
 	if err != nil {
 		return err

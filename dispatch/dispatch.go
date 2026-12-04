@@ -759,6 +759,13 @@ type sessionHarness struct {
 	attrs []any
 }
 
+func (h sessionHarness) BuildGuidancePatterns() string {
+	if v, ok := h.Harness.(interface{ BuildGuidancePatterns() string }); ok {
+		return v.BuildGuidancePatterns()
+	}
+	return ""
+}
+
 func (h sessionHarness) HostIntegratesBuild() bool {
 	v, ok := h.Harness.(interface{ HostIntegratesBuild() bool })
 	return ok && v.HostIntegratesBuild()
