@@ -30,7 +30,7 @@ var _ contract.Harness = (*Backend)(nil)
 func (*Backend) HostIntegratesResearch() bool { return true }
 
 const legacyInstructions = "project_doc_fallback_filenames=[\"CLAUDE.md\"]"
-const notes = "\n\nFor this Codex run, keep the repository's native AGENTS.md instructions. Also read applicable scoped .claude/rules instructions in the current workspace where present; do not treat provider-specific hooks as installed. If this harness has no Read tool, use a single read-only cat on the exact Crew doc path instead of the Claude-specific Read instruction.\n"
+const notes = "\n\nFor this Codex run, keep the repository's native AGENTS.md instructions. A plain Markdown link to CLAUDE.md is a reference, not an instruction to import it. Follow explicit instructions to read additional guidance. Also read applicable scoped .claude/rules instructions in the current workspace where present; do not treat provider-specific hooks as installed. If this harness has no Read tool, use a single read-only cat on the exact Crew doc path instead of the Claude-specific Read instruction.\n"
 
 type launchOptions struct {
 	sandbox    string
