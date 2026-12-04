@@ -88,7 +88,7 @@ func readDecision(output string, p reviewPacket) (reviewDecision, error) {
 			return d, fmt.Errorf("changes verdict requires 1-24 findings")
 		}
 	case "hold":
-		return d, fmt.Errorf("review held: %.400s %.400s", d.Standards, d.Spec)
+		// Keep an explicit hold on the graph until its evidence changes.
 	default:
 		return d, fmt.Errorf("unknown review verdict")
 	}
@@ -142,6 +142,19 @@ Packet:
 	}
 	if pin != a.Pin || string(stable) != string(body) || fresh.Parent != a.CheckpointID {
 		return fmt.Errorf("review inputs changed; retry on current revision")
+	}
+	if d.Verdict == "hold" {
+		reason := "Review held at " + pin + "\nStandards: " + d.Standards + "\nSpec: " + d.Spec
+		for _, f := range d.Findings {
+			reason += "\n" + f.Title + ": " + f.Description
+		}
+		if err := bd.AddComment(fresh.ID, reason); err != nil {
+			return err
+		}
+		if err := bd.Pause(fresh.ID, bd.PausedFailing); err != nil {
+			return err
+		}
+		return fmt.Errorf("review held at %s; see the recorded evidence", pin)
 	}
 	drafts, err := bd.Drafts(fresh.ID)
 	if err != nil {

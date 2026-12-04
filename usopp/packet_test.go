@@ -26,7 +26,7 @@ func TestPacketReviewRejectsIncompleteResults(t *testing.T) {
 		{"missing findings", func(d *reviewDecision) { d.Findings = nil }, false},
 		{"changes without findings", func(d *reviewDecision) { d.Verdict = "changes" }, false},
 		{"contradictory", func(d *reviewDecision) { d.Findings = []reviewFinding{{"x", "y"}} }, false},
-		{"hold", func(d *reviewDecision) { d.Verdict = "hold" }, false},
+		{"hold", func(d *reviewDecision) { d.Verdict = "hold" }, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			d := clean
@@ -70,7 +70,7 @@ func TestOfflineReviewDispatch(t *testing.T) {
 			ctx := stubCtx{h: &packetHarness{verdict: verdict}}
 			err := (Usopp{}).Run(ctx, contract.Bead{ID: "ws-rev", Kind: contract.KindReview})
 			if verdict == "hold" {
-				if err == nil || !f.Bead("ws-rev").Open() || len(approvals(t)) != 0 {
+				if err == nil || !f.Bead("ws-rev").Open() || len(approvals(t)) != 0 || !f.Bead("ws-rev").HasLabel("paused:failing") {
 					t.Fatalf("invalid hold: %v", err)
 				}
 				return
