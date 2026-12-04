@@ -11,6 +11,7 @@ import (
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contexts"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
 )
 
 var buildID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,126}$`)
@@ -58,7 +59,7 @@ func slicePaths(body string) ([]string, error) {
 
 func packetFor(id, base string, b bd.Bead) (buildPacket, error) {
 	var p buildPacket
-	if b.ID != id || !buildID.MatchString(id) || !buildID.MatchString(b.Parent) || b.Kind != contract.KindBuild || b.Status != "in_progress" || b.Assignee == "" || bd.ClaimedElsewhere(b.Assignee) {
+	if b.ID != id || !buildID.MatchString(id) || !buildID.MatchString(b.Parent) || (b.Kind != contract.KindBuild && b.Kind != contract.KindCritique) || b.Status != "in_progress" || b.Assignee == "" || bd.ClaimedElsewhere(b.Assignee) {
 		return p, fmt.Errorf("expected this controller's claimed Build and its Checkpoint parent")
 	}
 	cp, err := bd.Show(b.Parent)
@@ -94,8 +95,10 @@ func packetFor(id, base string, b bd.Bead) (buildPacket, error) {
 	if len(drafts) > 0 || len(pivots) > 0 {
 		return p, fmt.Errorf("resolve existing Build drafts or pivots before dispatch")
 	}
-	if contexts.RepoOf(cp) != "" {
-		return p, fmt.Errorf("nested repository Builds require a separate host/child handoff")
+	if b.Kind == contract.KindCritique {
+		if _, ok := git.ParseBase(b.Description); ok {
+			return p, fmt.Errorf("pinned rebase critiques require the normal conflict route")
+		}
 	}
 	p = buildPacket{Slice: textOf(b), Checkpoint: cp.ID, Base: base, Branch: "effort/" + id, Context: contexts.Focus("", cp)}
 	hasSlice := strings.TrimSpace(b.AcceptanceCriteria) != ""
@@ -114,7 +117,7 @@ func packetFor(id, base string, b bd.Bead) (buildPacket, error) {
 	}
 	if name := bd.ContextOf(cp); name != "" {
 		dir := contexts.Contexts(".")[name]
-		if dir == "" || len(contexts.OutOfScope(p.Paths, path.Clean(dir))) != 0 {
+		if dir == "" || (contexts.RepoOf(cp) == "" && len(contexts.OutOfScope(p.Paths, path.Clean(dir))) != 0) {
 			return p, fmt.Errorf("resolve Build paths outside Checkpoint context %q", name)
 		}
 	}
@@ -189,7 +192,7 @@ func (p buildPacket) prompt() (string, error) {
 	if len(data) > 64<<10 {
 		return "", fmt.Errorf("reduce the Build packet to 64 KiB; nothing was truncated")
 	}
-	return fmt.Sprintf(`Implement only the Build in this controller packet. The latest approved amendment for an FR wins. This private checkout starts at the packet's Base. Edit only Paths, as regular files. Read project instructions, follow project review and approval requirements, use crew doc tdd.md, run the affected tests and full suite, then self-review using code-review.md. Remove test artifacts. Leave the edits uncommitted. Do not use bd, Dolt, remotes, staging, commits or mugicrew commands. The controller owns all graph and Git publication. If any required check, human decision, independent review, sequence reservation, pivot or other action is outstanding, finish with HOLD followed by the reason. Only after completing the slice and checks, finish with these three lines. Replace the bracketed fields with concise evidence (up to 1024 bytes each).
+	return fmt.Sprintf(`Implement only the Build in this controller packet. The latest approved amendment for an FR wins. This private checkout starts at the packet's Base. Edit only Paths, as regular files. Read project instructions, follow project review and approval requirements, use crew doc tdd.md, run the affected tests and full suite, then self-review using code-review.md. Remove test artifacts. Leave the edits uncommitted. Do not use bd, Dolt, remotes, staging, commits or mugicrew commands. The controller owns all graph and Git publication. If there are no edits and work is blocked, finish with HOLD and the reason. If you have made valid scoped edits but verification or independent review is pending, preserve the draft by returning the same three lines below, replacing READY with CHECKPOINT and describing the missing checks. The dispatcher retains the effort commit and keeps the checkpoint unchanged. Only after completing the slice and checks, finish with these three lines. Replace the bracketed fields with concise evidence (up to 1024 bytes each).
 Checks: <checks run and results>
 Review: <self-review findings and required review outcome>
 READY %s %s

@@ -14,7 +14,6 @@ import (
 	"syscall"
 
 	"jayulabs.org/mugicrew/git"
-	"jayulabs.org/mugicrew/session"
 )
 
 // All argv is controller-owned. No worker response is interpreted as Git
@@ -33,7 +32,7 @@ func buildGit(dir string, args ...string) (string, error) {
 	return strings.TrimSuffix(string(out), "\n"), nil
 }
 
-func checkBuildGit() error {
+func checkBuildGit(dir string) error {
 	// A host hook, filter, signing program or filesystem monitor can execute
 	// checkout code outside the worker sandbox. Leave these for the operator.
 	for _, key := range []string{"GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"} {
@@ -41,7 +40,7 @@ func checkBuildGit() error {
 			return fmt.Errorf("remove Git routing override %s for the assigned Build", key)
 		}
 	}
-	keys, err := buildGit(".", "config", "--name-only", "--list")
+	keys, err := buildGit(dir, "config", "--name-only", "--list")
 	if err != nil {
 		return err
 	}
@@ -56,7 +55,7 @@ func checkBuildGit() error {
 
 		return fmt.Errorf("inspect %s with a human; this Build handoff requires a plain local Git checkout", key)
 	}
-	hooks, err := buildGit(".", "rev-parse", "--git-path", "hooks")
+	hooks, err := buildGit(dir, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
 	if err != nil {
 		return err
 	}
@@ -79,16 +78,11 @@ func checkBuildGit() error {
 	return nil
 }
 
-func buildBase(id, cp string) (string, error) {
-	dir, err := os.Getwd()
-	if err != nil {
-		return "", err
-	}
-	top, err := git.WorktreeTop()
+func buildBase(dir, workspace, id, cp string) (string, error) {
+	top, err := buildGit(dir, "rev-parse", "--show-toplevel")
 	if err != nil || dir != top {
-		return "", fmt.Errorf("start at the assigned worktree root")
+		return "", fmt.Errorf("expected the assigned effort root")
 	}
-	workspace := os.Getenv(session.DispatchWorkspaceEnv)
 	if !filepath.IsAbs(workspace) {
 		return "", fmt.Errorf("run the Build through worktree dispatch so the originating repository is known")
 	}
@@ -112,11 +106,11 @@ func buildBase(id, cp string) (string, error) {
 	if err != nil || !os.SameFile(expected, repo) {
 		return "", fmt.Errorf("effort does not belong to the dispatch repository")
 	}
-	admin, err := buildGit(".", "rev-parse", "--absolute-git-dir")
+	admin, err := buildGit(dir, "rev-parse", "--absolute-git-dir")
 	if err != nil || filepath.Dir(admin) != filepath.Join(common, "worktrees") {
 		return "", fmt.Errorf("expected a linked effort checkout; primary and nested host/child checkouts are unsupported")
 	}
-	ref, err := buildGit(".", "symbolic-ref", "--quiet", "HEAD")
+	ref, err := buildGit(dir, "symbolic-ref", "--quiet", "HEAD")
 	if err != nil || ref != "refs/heads/effort/"+id {
 		return "", fmt.Errorf("expected effort/%s; detached and nested host/child Builds are unsupported", id)
 	}
@@ -125,17 +119,17 @@ func buildBase(id, cp string) (string, error) {
 			return "", fmt.Errorf("resolve Git state %s before dispatch", state)
 		}
 	}
-	head, err := git.Repo("").Head("HEAD")
+	head, err := git.Repo(dir).Head("HEAD")
 	if err != nil {
 		return "", err
 	}
 	for _, ref := range []string{git.CutRef(id), "refs/heads/checkpoint/" + cp} {
-		value, err := git.Repo("").Head(ref)
+		value, err := git.Repo(dir).Head(ref)
 		if err != nil || value != head {
 			return "", fmt.Errorf("reconcile existing effort commits or moved base: HEAD must equal %s", ref)
 		}
 	}
-	status, err := buildGit(".", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
+	status, err := buildGit(dir, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
 		return "", err
 	}
@@ -143,14 +137,14 @@ func buildBase(id, cp string) (string, error) {
 		return "", fmt.Errorf("clean the assigned effort index and worktree before dispatch")
 	}
 	// An ignored local instruction or hook would be absent from the replica.
-	ignored, err := buildGit(".", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
+	ignored, err := buildGit(dir, "ls-files", "--others", "--ignored", "--exclude-standard", "--directory", "-z")
 	if err != nil {
 		return "", err
 	}
 	if ignored != "" {
 		return "", fmt.Errorf("assigned checkout contains ignored local files; inspect it before dispatch")
 	}
-	flags, err := buildGit(".", "ls-files", "-v", "-z", "--stage")
+	flags, err := buildGit(dir, "ls-files", "-v", "-z", "--stage")
 	if err != nil {
 		return "", err
 	}
@@ -165,13 +159,13 @@ func buildBase(id, cp string) (string, error) {
 // A private checkout lets the controller re-read Beads and run integration
 // from its original, untouched worktree. The clone's admin dir lives outside
 // the writable checkout. No checkout-local config or remote is inherited.
-func newBuildCheckout(dir, branch, base string) (string, error) {
-	common, err := git.CommonDir()
+func newBuildCheckout(source, dir, branch, base string) (string, error) {
+	common, err := git.CommonDirOf(source)
 	if err != nil {
 		return "", err
 	}
 	worker := filepath.Join(dir, "worker")
-	_, err = buildGit(".", "clone", "--no-checkout", "--local", "--shared", "--template=", "--separate-git-dir="+filepath.Join(dir, "admin"), "--single-branch", "--no-tags", "--branch", branch, "--", common, worker)
+	_, err = buildGit(source, "clone", "--no-checkout", "--local", "--shared", "--template=", "--separate-git-dir="+filepath.Join(dir, "admin"), "--single-branch", "--no-tags", "--branch", branch, "--", common, worker)
 	if err != nil {
 		return "", err
 	}

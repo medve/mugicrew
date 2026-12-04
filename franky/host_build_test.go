@@ -312,3 +312,56 @@ func TestBuildPathAuthority(t *testing.T) {
 		t.Error("accepted oversized path")
 	}
 }
+
+func TestNestedCritiqueWritesOnlyTheDeclaredChild(t *testing.T) {
+	b := openBuild()
+	b.Kind = contract.KindCritique
+	b.Labels = []string{"kind:critique"}
+	b.Description = "Correct the regression.\nBuild path: slice.txt"
+	f := cpGraph(t, true, b)
+	f.Mutate("ws-cp", func(cp *bd.Bead) { cp.Labels = append(cp.Labels, "context:child", "repo:child") })
+	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Correct the fixture"; s.CloseReason = bd.SlicedReason + " ws-cp" })
+	main, _ := buildRepo(t, b, "[context.child]\nrepo = \"child\"\n")
+	projecttest.WriteFile(t, filepath.Join(main, ".gitignore"), "child/\n")
+	projecttest.Commit(t, main)
+	child := filepath.Join(main, "child")
+	if err := os.Mkdir(child, 0755); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.Git(t, child, "init", "--template=", "-b", "main")
+	projecttest.Git(t, child, "config", "user.name", "Fixture")
+	projecttest.Git(t, child, "config", "user.email", "fixture@example.invalid")
+	projecttest.WriteFile(t, filepath.Join(child, "slice.txt"), "child baseline\n")
+	projecttest.Commit(t, child)
+	projecttest.Git(t, child, "branch", "checkpoint/"+b.Parent)
+	t.Setenv(session.DispatchWorkspaceEnv, main)
+	d, err := route.Route(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, cleanup, err := session.CutTree(b.ID, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(cleanup)
+	t.Chdir(wt)
+	base, err := git.Repo(child).Head("main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &buildWorker{edit: func(i contract.Invocation) (contract.Result, error) {
+		projecttest.WriteFile(t, filepath.Join(i.BuildWorktree, "slice.txt"), "fixed\n")
+		return contract.Result{Output: "Checks: read fixture\nReview: verified fix\nREADY " + b.ID + " " + base}, nil
+	}}
+	if err := (Franky{}).Run(stubCtx{h: h}, contract.Bead{ID: b.ID, Kind: b.Kind}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := buildGit(child, "show", "checkpoint/"+b.Parent+":slice.txt")
+	if err != nil || got != "fixed" {
+		t.Fatalf("child file %q, %v", got, err)
+	}
+	got, err = buildGit(main, "show", "checkpoint/"+b.Parent+":slice.txt")
+	if err != nil || got != "old" {
+		t.Fatalf("host file %q, %v", got, err)
+	}
+}

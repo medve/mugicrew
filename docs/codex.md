@@ -192,8 +192,8 @@ the packet, and publishes a pinned squash through the normal integration
 lock and held/landed checks. Jinbe's Review, human Approval, verification and
 Landing follow their ordinary routes.
 
-This path supports a single local repository. A detached host with a nested
-child repository, a Surgery on the Checkpoint, pre-existing effort commits,
+This path supports a local repository or its declared child. An ambiguous nested
+child assignment, a Surgery on the Checkpoint, pre-existing effort commits,
 unpublished drafts, Git hooks or transforms that require host execution, and
 a moved base require inspection. A hold after an effort commit leaves the
 branch available for the operator. Inspect the reason in the reconcile output
@@ -213,3 +213,9 @@ check the Build trailer, effort cleanup, mainline tip and subsequent Review.
 The filesystem probe runs independently of the graph and model:
 
     MUGI_CODEX_SANDBOX_TEST=1 CGO_ENABLED=0 go test ./codex -run '^TestLiveBuildWorktreeBoundary$' -count=1 -v
+
+For a nested repository the host resolves the Checkpoint's declared child,
+verifies its registered effort checkout, and applies the same file validation
+and pinned integration in that child. An ordinary unpinned Critique can use
+the same handoff. Saved edits awaiting verification stay on the effort
+branch and do not advance the Checkpoint.

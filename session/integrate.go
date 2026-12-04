@@ -56,12 +56,12 @@ func IntegrateIn(c Child, b bd.Bead, by eventlog.IntegrateBy, w io.Writer) int {
 
 // IntegrateBuildAt retains the stock integration rules with a fixed base for
 // a worker result. The caller has verified the effort commit at that base.
-func IntegrateBuildAt(b bd.Bead, base, head string, w io.Writer) int {
-	if b.Kind != contract.KindBuild || base == "" || head == "" {
+func IntegrateBuildAt(c Child, b bd.Bead, base, head string, w io.Writer) int {
+	if (b.Kind != contract.KindBuild && b.Kind != contract.KindCritique) || base == "" || head == "" {
 		fmt.Fprintln(w, "expected a Build with a validated base")
 		return ExitTransient
 	}
-	return integrateAt(Child{}, b, eventlog.ByAgent, w, base, head)
+	return integrateAt(c, b, eventlog.ByAgent, w, base, head)
 }
 
 func integrateAt(c Child, b bd.Bead, by eventlog.IntegrateBy, w io.Writer, base, head string) int {
