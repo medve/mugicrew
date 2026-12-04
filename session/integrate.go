@@ -51,6 +51,20 @@ func Integrate(b bd.Bead, by eventlog.IntegrateBy, w io.Writer) int {
 // lands on the child's container; the land lock and the events stay the
 // Workspace's (the zero Child is Integrate itself).
 func IntegrateIn(c Child, b bd.Bead, by eventlog.IntegrateBy, w io.Writer) int {
+	return integrateAt(c, b, by, w, "", "")
+}
+
+// IntegrateBuildAt retains the stock integration rules with a fixed base for
+// a worker result. The caller has verified the effort commit at that base.
+func IntegrateBuildAt(b bd.Bead, base, head string, w io.Writer) int {
+	if b.Kind != contract.KindBuild || base == "" || head == "" {
+		fmt.Fprintln(w, "expected a Build with a validated base")
+		return ExitTransient
+	}
+	return integrateAt(Child{}, b, eventlog.ByAgent, w, base, head)
+}
+
+func integrateAt(c Child, b bd.Bead, by eventlog.IntegrateBy, w io.Writer, base, head string) int {
 	d, err := route.Route(b)
 	if err == nil && d.Container == "" {
 		err = fmt.Errorf("integrate: %s bead %s integrates onto no container", b.Kind, b.ID)
@@ -82,7 +96,13 @@ func IntegrateIn(c Child, b bd.Bead, by eventlog.IntegrateBy, w io.Writer) int {
 		}
 		sha, retries, err = integrateReplace(c.Repo, d.Container, d.Tip)
 	} else {
-		sha, retries, err = integrateGit(c.Repo, d.Container, b.ID, git.IntegrateSubject(string(b.Kind), b.ID, b.Title, subjectContext(b)), git.TrailerFor(string(b.Kind), b.ID))
+		subject := git.IntegrateSubject(string(b.Kind), b.ID, b.Title, subjectContext(b))
+		trailer := git.TrailerFor(string(b.Kind), b.ID)
+		if base == "" {
+			sha, retries, err = integrateGit(c.Repo, d.Container, b.ID, subject, trailer)
+		} else {
+			sha, err = c.Repo.IntegrateBuildAt(d.Container, b.ID, subject, trailer, base, head)
+		}
 	}
 	eventlog.RecordIntegrate(b, d.Container, sha, retries, by, err, c.attrs()...)
 	var conflict *git.IntegrateConflict

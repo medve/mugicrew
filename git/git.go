@@ -2791,6 +2791,32 @@ func (r Repo) Integrate(container, id, subject, trailer string) (sha string, ret
 	})
 }
 
+// IntegrateBuildAt is the pinned case of a squash: the validated commit is
+// already a direct child of base. Use the same held/landed checks and land
+// lock, verifying the effort ref and advancing the cut in the container CAS.
+func (r Repo) IntegrateBuildAt(container, id, subject, trailer, base, head string) (string, error) {
+	return r.withContainerTip(container, base, func(ref string) (string, error) {
+		branch, err := r.run("symbolic-ref", "--quiet", "HEAD")
+		effortRef := "refs/heads/" + EffortBranch(id)
+		if err != nil || branch != effortRef || r.rebaseInProgress() {
+			return "", fmt.Errorf("expected a clean attached effort/%s", id)
+		}
+		parents, err := r.run("show", "-s", "--format=%P", head)
+		if err != nil || parents != base {
+			return "", fmt.Errorf("effort commit does not have the validated Checkpoint base")
+		}
+		sha, err := r.run("commit-tree", head+"^{tree}", "-p", base, "-m", subject, "-m", trailer)
+		if err != nil {
+			return "", err
+		}
+		tx := strings.Join([]string{"verify " + effortRef, head, "update " + CutRef(id), head, base, "update " + ref, sha, base, ""}, "\x00")
+		if _, err := runRawStdin(tx, nil, r.args("update-ref", "--no-deref", "--stdin", "-z")...); err != nil {
+			return "", fmt.Errorf("Build effort, cut or Checkpoint update refused: %w", err)
+		}
+		return sha, nil
+	})
+}
+
 // OwnWorkStart resolves, at read time, the commit where the effort's own work starts,
 // and the recorded cut (refs/mugicrew/cut/<id>). With no cut ref both are "" and the
 // caller keeps its legacy fallback; a rev-parse failure other than "no such ref" is
@@ -2903,14 +2929,7 @@ func (r Repo) rebaseStop(container string, err error) error {
 // behind a land refuses (ADR 0102). Only a tip that actually moved is errMoved; any
 // other update-ref failure (a ref lock, a permission) is returned as itself.
 func (r Repo) casLocked(container, tip string, next func() (string, error)) (string, error) {
-	return withLandLock(func() (string, error) {
-		ref := "refs/heads/" + container
-		if err := r.integrateRefusal(container); err != nil {
-			return "", err
-		}
-		if cur, err := r.run("rev-parse", ref); err != nil || cur != tip {
-			return "", cmp.Or(err, errMoved)
-		}
+	return r.withContainerTip(container, tip, func(ref string) (string, error) {
 		sha, err := next()
 		if err != nil {
 			return "", err
@@ -2922,6 +2941,21 @@ func (r Repo) casLocked(container, tip string, next func() (string, error)) (str
 			return "", err
 		}
 		return sha, nil
+	})
+}
+
+// withContainerTip serializes a container publication with landing and checks
+// the captured tip after acquiring the lock.
+func (r Repo) withContainerTip(container, tip string, publish func(ref string) (string, error)) (string, error) {
+	return withLandLock(func() (string, error) {
+		ref := "refs/heads/" + container
+		if err := r.integrateRefusal(container); err != nil {
+			return "", err
+		}
+		if cur, err := r.run("rev-parse", ref); err != nil || cur != tip {
+			return "", cmp.Or(err, errMoved)
+		}
+		return publish(ref)
 	})
 }
 

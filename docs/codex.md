@@ -130,7 +130,8 @@ filesystem policy and keeps automatic approval off. It refuses a missing,
 noncanonical or mismatched socket and cannot combine with automatic approval.
 Read-only discussions keep their original policy. Don't commit a local socket
 path or shared credentials. Test from a disposable graph first; Unix socket
-filtering depends on the CLI and OS. For an AFK Build that must commit,
+filtering depends on the CLI and OS. Linux AFK Builds use the controller
+handoff below. For a direct worker that must commit,
 also explicitly set `MUGICREW_CODEX_PROJECT_ROOT` to the canonical workspace
 root in this machine-local profile. MugiCrew grants write access only after it
 verifies the subprocess is on that bead's linked `effort/<id>` worktree. It
@@ -149,3 +150,66 @@ file, integrates it via the stock Git route, and indexes the approved result
 on the parent Chart before closing the Research bead. The Codex process does
 not get write access to the Chart ref or workspace landing locks. This handoff
 does not change the existing Claude research workflow.
+
+### Linux AFK Build handoff
+
+Set `MUGICREW_CODEX_HOST_BUILD = "1"` in the environment of the Codex Build profile and dispatch through the loop or Run
+Now. The controller needs access to its local Beads graph. The worker uses its
+ordinary Codex CLI login. No socket profile or project-root grant is needed
+for this handoff.
+
+Give the claimed Build its slice and acceptance criteria, and put one literal
+repository-relative file path per line in its **description**. For example:
+
+    Build path: parser/value.go
+    Build path: parser/value_test.go
+
+The controller accepts up to 32 existing or new nonexecutable regular files
+in existing directories, up to 2 MiB per file. Hidden paths, symlink targets,
+deletions, and changes to instruction or review-control files require operator
+attention. A labelled Checkpoint also enforces its declared context. A missing
+path list holds the Build before the worker runs.
+
+The controller verifies the registered effort worktree, its claim, Checkpoint
+and cut ref. The effort starts clean at the Checkpoint tip. The worker gets a
+private local checkout on the assigned branch and a packet of at most 64 KiB
+containing the slice, its comments, context, and the effective Spec with
+completed pivot amendments in filing order. Its Git admin directory and the
+controller's graph and publish intent stay outside the writable checkout.
+The private checkout also omits versioned Beads and Dolt directories.
+Linux workspace-write excludes shared temp directories. A private temporary
+directory inside the checkout is available for tests. The adapter disables
+apps, plugins, web search and configured MCP servers for the invocation. It
+checks the effective server list before launch. Checkout-specific hook or
+integration configurations require operator inspection. Codex retains its native
+project trust policy.
+
+The worker reports checks and review, then returns the Build ID and base with
+its ready verdict. Missing evidence, outstanding human review, a pivot or an
+unavailable check calls for a hold. Check and review descriptions are worker
+reports. The controller verifies the actual file contents and scope, re-reads
+the packet, and publishes a pinned squash through the normal integration
+lock and held/landed checks. Jinbe's Review, human Approval, verification and
+Landing follow their ordinary routes.
+
+This path supports a single local repository. A detached host with a nested
+child repository, a Surgery on the Checkpoint, pre-existing effort commits,
+unpublished drafts, Git hooks or transforms that require host execution, and
+a moved base require inspection. A hold after an effort commit leaves the
+branch available for the operator. Inspect the reason in the reconcile output
+before retrying.
+
+Run the disposable lifecycle smoke with a real embedded Beads graph and a
+deterministic Codex CLI stand-in:
+
+    MUGICREW_BD_TEST=1 CGO_ENABLED=0 go test ./franky -run '^TestDisposableBuildLifecycle$' -count=1 -v
+
+On the worker host, the same smoke can use the authenticated native CLI:
+
+    MUGICREW_BD_TEST=1 MUGI_CODEX_BUILD_LIVE=1 CGO_ENABLED=0 go test ./franky -run '^TestDisposableBuildLifecycle$' -count=1 -v
+
+Both versions dispatch the compiled MugiCrew binary against a fresh graph and
+check the Build trailer, effort cleanup, mainline tip and subsequent Review.
+The filesystem probe runs independently of the graph and model:
+
+    MUGI_CODEX_SANDBOX_TEST=1 CGO_ENABLED=0 go test ./codex -run '^TestLiveBuildWorktreeBoundary$' -count=1 -v

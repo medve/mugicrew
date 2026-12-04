@@ -1217,3 +1217,34 @@ func TestNoopIntegrateMovesTheCutRefAndKeepsTheEffort(t *testing.T) {
 		t.Errorf("effort tip %s, want %s", tip, head)
 	}
 }
+
+func TestPinnedBuildRefusesStateChanges(t *testing.T) {
+	for _, change := range []string{"effort", "cut", "checkpoint", "held", "landed"} {
+		t.Run(change, func(t *testing.T) {
+			main := integrateRepo(t)
+			base := mustGit(t, "rev-parse", "HEAD")
+			mustGit(t, "update-ref", CutRef("b1"), base)
+			commitFile(t, "slice.txt", "validated\n")
+			head := mustGit(t, "rev-parse", "HEAD")
+			switch change {
+			case "effort":
+				commitFile(t, "unexpected.txt", "unvalidated\n")
+			case "cut":
+				mustGit(t, "update-ref", CutRef("b1"), head)
+			case "checkpoint":
+				siblingMoves(t, "sibling.txt", "different base\n")
+			case "held":
+				mustGit(t, "worktree", "add", filepath.Join(t.TempDir(), "held"), integCP)
+			case "landed":
+				mustGit(t, "-C", main, "commit", "--allow-empty", "-m", "land", "-m", "Checkpoint: cp")
+			}
+			before := mustGit(t, "show-ref")
+			if _, err := Repo("").IntegrateBuildAt(integCP, "b1", "validated build", "Build: b1", base, head); err == nil {
+				t.Fatal("stale or held Build published")
+			}
+			if after := mustGit(t, "show-ref"); after != before {
+				t.Fatalf("refusal changed refs:\n%s\n%s", before, after)
+			}
+		})
+	}
+}

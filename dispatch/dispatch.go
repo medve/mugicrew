@@ -658,7 +658,8 @@ var reconcileInWorktree = func(worktree, beadID, effortID string, out io.Writer)
 func reconcileCmd(self, worktree, beadID, effortID string, out io.Writer) *exec.Cmd {
 	cmd := exec.Command(self, "reconcile", beadID)
 	cmd.Dir = worktree
-	cmd.Env = append(os.Environ(), eventlog.EffortEnv+"="+effortID, PublishEnv+"="+intentPath(effortID))
+	workspace, _ := os.Getwd()
+	cmd.Env = append(os.Environ(), session.DispatchWorkspaceEnv+"="+workspace, eventlog.EffortEnv+"="+effortID, PublishEnv+"="+intentPath(effortID))
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd
@@ -756,6 +757,11 @@ func (c sessionCtx) Harness() contract.Harness { return sessionHarness{c.Ctx.Har
 type sessionHarness struct {
 	contract.Harness
 	attrs []any
+}
+
+func (h sessionHarness) HostIntegratesBuild() bool {
+	v, ok := h.Harness.(interface{ HostIntegratesBuild() bool })
+	return ok && v.HostIntegratesBuild()
 }
 
 func (h sessionHarness) HostIntegratesResearch() bool {

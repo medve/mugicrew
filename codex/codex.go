@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,6 +29,11 @@ var _ contract.Harness = (*Backend)(nil)
 
 // HostIntegratesResearch keeps publication outside the agent sandbox.
 func (*Backend) HostIntegratesResearch() bool { return true }
+
+// HostIntegratesBuild selects the controller-owned AFK path on Linux.
+func (b *Backend) HostIntegratesBuild() bool {
+	return runtime.GOOS == "linux" && b.Env["MUGICREW_CODEX_HOST_BUILD"] == "1"
+}
 
 const legacyInstructions = "project_doc_fallback_filenames=[\"CLAUDE.md\"]"
 const notes = "\n\nFor this Codex run, keep the repository's native AGENTS.md instructions. Also read applicable scoped .claude/rules instructions in the current workspace where present; do not treat provider-specific hooks as installed. If this harness has no Read tool, use a single read-only cat on the exact Crew doc path instead of the Claude-specific Read instruction.\n"
@@ -98,26 +104,56 @@ func (b *Backend) runOptions(readOnly bool) launchOptions {
 }
 
 func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
-	options, err := b.socketProfile(b.runOptions(inv.ReadOnly))
-	if err != nil {
-		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
-	}
-	if !inv.ReadOnly && b.Env["MUGICREW_CODEX_BEADS_SOCKET"] != "" {
-		if cfg := b.effortGitProfile(inv.BeadID); cfg != "" {
-			options.overrides = append(options.overrides, cfg)
+	cwd := "."
+	var options launchOptions
+	var err error
+	if inv.BuildWorktree != "" {
+		if inv.ReadOnly || !filepath.IsAbs(inv.BuildWorktree) {
+			return contract.Result{Exit: -1, SessionID: inv.SessionID}, errors.New("expected a writable controller Build checkout")
+		}
+		cwd = inv.BuildWorktree
+		// These integrations can depend on trust bound to the original checkout.
+		// A private replica must never silently omit a required review hook.
+		for _, name := range []string{".codex/config.toml", ".codex/hooks.json", ".mcp.json", ".claude/settings.json", ".claude/settings.local.json"} {
+			if _, err := os.Lstat(filepath.Join(cwd, name)); !errors.Is(err, os.ErrNotExist) {
+				return contract.Result{SessionID: inv.SessionID, Exit: -1}, fmt.Errorf("inspect checkout-specific integration %s before running a private Build", name)
+			}
+		}
+		options = buildOptions(b)
+	} else {
+		options, err = b.socketProfile(b.runOptions(inv.ReadOnly))
+		if err != nil {
+			return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
+		}
+		if !inv.ReadOnly && b.Env["MUGICREW_CODEX_BEADS_SOCKET"] != "" {
+			if cfg := b.effortGitProfile(inv.BeadID); cfg != "" {
+				options.overrides = append(options.overrides, cfg)
+			}
 		}
 	}
-	exe, err := b.executableIn(".")
+	exe, err := b.executableIn(cwd)
 	if err != nil {
 		return contract.Result{SessionID: inv.SessionID, Exit: -1}, fmt.Errorf("start codex exec: %w", err)
 	}
-	args := append([]string{"exec", "--json", "--color", "never"}, options.launchArgs()...)
-	loader := instructionLoader{cwd: ".", exe: exe, env: b.commandEnv(), configArgs: options.probeArgs()}
+	loader := instructionLoader{cwd: cwd, exe: exe, env: b.commandEnv(), configArgs: options.probeArgs()}
+	if inv.BuildWorktree != "" {
+		tmp, err := os.MkdirTemp(cwd, ".mugicrew-worker-tmp-")
+		if err != nil {
+			return contract.Result{Exit: -1, SessionID: inv.SessionID}, err
+		}
+		defer os.RemoveAll(tmp)
+		loader.env = append(buildEnv(loader.env), "TMPDIR="+tmp)
+		if err := localBuildTools(&loader, &options); err != nil {
+			return contract.Result{Exit: -1, SessionID: inv.SessionID}, err
+		}
+	}
 	prompt, err := loader.projectPrompt(inv.Prompt)
 	if err != nil {
 		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
 	}
+	args := append([]string{"exec", "--json", "--color", "never"}, options.launchArgs()...)
 	cmd := exec.Command(exe, append(args, "-")...)
+	cmd.Dir = cwd
 	cmd.Env = loader.env
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}

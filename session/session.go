@@ -25,6 +25,9 @@ import (
 	"jayulabs.org/mugicrew/route"
 )
 
+// DispatchWorkspaceEnv identifies the workspace which cut a reconcile child's worktree.
+const DispatchWorkspaceEnv = "MUGICREW_DISPATCH_WORKSPACE"
+
 // Placement resolves bead b's launch cwd and its teardown, per route.Route: a
 // Worktree kind gets a fresh worktree of the routed container branch, a Detached
 // land step one detached at its tip (teardown =

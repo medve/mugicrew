@@ -250,10 +250,12 @@ type Ctx interface {
 // session id (the event log's session.started carries it before the run, ADR
 // 0029 §4); the backend mints one when it is empty.
 type Invocation struct {
-	Prompt    string
-	BeadID    string
-	SessionID string
-	ReadOnly  bool // drop the edit tools from the session (registry Entry.ReadOnly, ADR 0191)
+	// BuildWorktree is the private checkout for a controller-integrated Build.
+	BuildWorktree string
+	Prompt        string
+	BeadID        string
+	SessionID     string
+	ReadOnly      bool // drop the edit tools from the session (registry Entry.ReadOnly, ADR 0191)
 }
 
 // preamble is the Crewmate preamble (CREWMATE.md): static text, no fmt verbs,

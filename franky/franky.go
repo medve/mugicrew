@@ -42,6 +42,17 @@ func (Franky) Run(ctx contract.Ctx, bead contract.Bead) error {
 	if err != nil {
 		return err
 	}
+	if bead.Kind == contract.KindBuild || b.Kind == contract.KindBuild {
+		if h, ok := ctx.Harness().(interface{ HostIntegratesBuild() bool }); ok && h.HostIntegratesBuild() {
+			if bead.Kind != b.Kind {
+				return fmt.Errorf("Build %s on hold: assigned kind changed", bead.ID)
+			}
+			if err := runHostBuild(ctx, bead.ID, b); err != nil {
+				return fmt.Errorf("Build %s on hold: %w", bead.ID, err)
+			}
+			return nil
+		}
+	}
 	switch b.Kind {
 	case contract.KindBuild, contract.KindCritique:
 		return runImplement(ctx, b)
