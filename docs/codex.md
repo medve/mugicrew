@@ -149,3 +149,12 @@ file, integrates it via the stock Git route, and indexes the approved result
 on the parent Chart before closing the Research bead. The Codex process does
 not get write access to the Chart ref or workspace landing locks. This handoff
 does not change the existing Claude research workflow.
+
+### Checkpoint review without a Beads connection
+
+Set `MUGICREW_CODEX_HOST_REVIEW = "1"` in the environment of a Codex
+profile mapped to `review`. The dispatcher supplies the pinned commit and
+effective requirements. Codex reviews the repository read-only and returns
+findings. The dispatcher checks the revision and records critiques under the
+original review. A missing or incomplete verdict leaves the review open.
+Other kinds continue using their configured profiles.

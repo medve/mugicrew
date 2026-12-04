@@ -758,6 +758,11 @@ type sessionHarness struct {
 	attrs []any
 }
 
+func (h sessionHarness) HostRecordsReview() bool {
+	v, ok := h.Harness.(interface{ HostRecordsReview() bool })
+	return ok && v.HostRecordsReview()
+}
+
 func (h sessionHarness) HostIntegratesResearch() bool {
 	v, ok := h.Harness.(interface{ HostIntegratesResearch() bool })
 	return ok && v.HostIntegratesResearch()

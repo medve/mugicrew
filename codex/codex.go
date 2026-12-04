@@ -26,6 +26,8 @@ type Backend struct {
 
 var _ contract.Harness = (*Backend)(nil)
 
+func (b *Backend) HostRecordsReview() bool { return b.Env["MUGICREW_CODEX_HOST_REVIEW"] == "1" }
+
 // HostIntegratesResearch keeps publication outside the agent sandbox.
 func (*Backend) HostIntegratesResearch() bool { return true }
 

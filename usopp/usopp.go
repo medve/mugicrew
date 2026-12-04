@@ -137,6 +137,9 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 	if err != nil {
 		return err
 	}
+	if h, ok := ctx.Harness().(interface{ HostRecordsReview() bool }); ok && h.HostRecordsReview() {
+		return runPacketReview(ctx, args)
+	}
 	prompt := reviewPrompt(args)
 	if focus != "" {
 		prompt += "\n\n" + focus
