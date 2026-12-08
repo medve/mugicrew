@@ -2209,6 +2209,10 @@ func runIntegrate(argv []string) int {
 	case session.CalledByAgent():
 		by = eventlog.ByAgent
 	}
+	if by == eventlog.ByAgent && os.Getenv(eventlog.EffortEnv) != "" && session.BuildKind(b.Kind) {
+		fmt.Fprintln(os.Stderr, "the Build controller integrates your committed work after receiving the verification result")
+		return session.ExitTransient
+	}
 	return session.IntegrateIn(child, b, by, os.Stdout)
 }
 

@@ -444,7 +444,15 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 	branch := d.Branch
 	e.out.Branch = branch
 	effortTree := d.Placement == route.Worktree
-	wt, teardown, err := session.CutTree(b.ID, d)
+	var wt string
+	var teardown func()
+	nativeBuild := effortTree && session.BuildKind(b.Kind)
+	if nativeBuild {
+		wt, teardown, err = session.ResumeLimitedBuildTree(b)
+	}
+	if wt == "" && err == nil {
+		wt, teardown, err = session.CutTree(b.ID, d)
+	}
 	if err != nil {
 		// Contention interlock: git refuses a second checkout of a
 		// branch a listed worktree holds (ADR 0056) — that refusal IS the
@@ -476,7 +484,11 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 	e.started()
 	hold := bd.UnderHold(b.ID, func() bool { return liveness.Holding(b.ID) })
 	if err := preSpawn(b.ID); err != nil { // nothing spawned; an effort tree still needs the backstop's teardown
-		if effortTree {
+		if nativeBuild {
+			held, treeErr := finishBuildTree(b, wt, teardown, hold, false)
+			e.out.Stranded = held
+			return false, errors.Join(err, treeErr)
+		} else if effortTree {
 			backstop(b, wt, true, teardown, out, hold, e.attrs...)
 		}
 		return false, err
@@ -488,7 +500,20 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 		err = rerr
 	}
 	e.out.Limit = e.intent.Limit
-	if effortTree { // the backstop owns an effort tree's teardown (Spec D6)
+	if nativeBuild {
+		held, treeErr := finishBuildTree(b, wt, teardown, hold, e.out.Limit != nil)
+		if held && e.intent.Close != nil {
+			e.intent.Close = nil
+			if treeErr == nil {
+				treeErr = fmt.Errorf("Build %s was held before completion could publish", b.ID)
+			}
+		}
+		if treeErr != nil {
+			e.child = false
+			err = errors.Join(err, treeErr)
+		}
+		e.out.Stranded = held && err != nil
+	} else if effortTree { // the backstop owns an effort tree's teardown (Spec D6)
 		var kept bool
 		e.out.Stranded, kept = backstop(b, wt, err != nil, teardown, out, hold, e.attrs...)
 		if kept { // a handed close (a pivoted: one) would strand the live ref on a closed bead; keep it open to retry
@@ -518,6 +543,7 @@ func preSpawn(id string) error {
 // backstop is session.Backstop, a var so the cut-and-backstop wiring is testable
 // without a subprocess.
 var backstop = session.Backstop
+var finishBuildTree = session.FinishBuildTree
 
 // PublishEnv is eventlog.PublishEnv; see there.
 const PublishEnv = eventlog.PublishEnv

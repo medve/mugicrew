@@ -1327,14 +1327,13 @@ func TestLandedContainerBranchDeleted(t *testing.T) {
 	}
 }
 
-// A Build or Critique runs in a tree on its own effort/<id>, cut (or reused) at its
-// Checkpoint, and the integrate backstop owns that tree after the reconcile (Spec
-// D2, D6): it is told whether the effort failed, its stranded verdict
-// reaches the Outcome. A chart-conflict's effort is cut at its pinned Tip.
+// A Build or Critique keeps its own effort branch but uses the verified Build
+// tail. Other effort kinds keep their integrate backstop. A chart-conflict's
+// effort is cut at its pinned Tip.
 func TestEffortRouteCutsEffortTreeAndRunsBackstop(t *testing.T) {
-	origNW, origNE, origRe, origBs := git.NewWorktree, git.NewEffortWorktree, reconcileInWorktree, backstop
+	origNW, origNE, origRe, origBs, origFinish := git.NewWorktree, git.NewEffortWorktree, reconcileInWorktree, backstop, finishBuildTree
 	defer func() {
-		git.NewWorktree, git.NewEffortWorktree, reconcileInWorktree, backstop = origNW, origNE, origRe, origBs
+		git.NewWorktree, git.NewEffortWorktree, reconcileInWorktree, backstop, finishBuildTree = origNW, origNE, origRe, origBs, origFinish
 	}()
 	boom := errors.New("boom")
 	cases := []struct {
@@ -1345,9 +1344,9 @@ func TestEffortRouteCutsEffortTreeAndRunsBackstop(t *testing.T) {
 		cut      string
 		backstop string // "" for none
 	}{
-		{"build integrated", bd.Bead{ID: "b1", Kind: contract.KindBuild, Parent: "cp"}, nil, false, "effort b1@checkpoint/cp", "b1 failed=false"},
-		{"critique stranded", bd.Bead{ID: "k1", Kind: contract.KindCritique, Parent: "cp"}, nil, true, "effort k1@checkpoint/cp", "k1 failed=false"},
-		{"build failed", bd.Bead{ID: "b1", Kind: contract.KindBuild, Parent: "cp"}, boom, false, "effort b1@checkpoint/cp", "b1 failed=true"},
+		{"build integrated", bd.Bead{ID: "b1", Kind: contract.KindBuild, Parent: "cp"}, nil, false, "effort b1@checkpoint/cp", "b1 verified tail"},
+		{"critique stranded", bd.Bead{ID: "k1", Kind: contract.KindCritique, Parent: "cp"}, boom, true, "effort k1@checkpoint/cp", "k1 verified tail"},
+		{"build failed", bd.Bead{ID: "b1", Kind: contract.KindBuild, Parent: "cp"}, boom, false, "effort b1@checkpoint/cp", "b1 verified tail"},
 		{"charting", bd.Bead{ID: "c1", Kind: contract.KindChart}, nil, false, "effort c1@chart/c1", "c1 failed=false"},
 		{"research", bd.Bead{ID: "r1", Kind: contract.KindResearch, Parent: "c1"}, nil, false, "effort r1@chart/c1", "r1 failed=false"},
 		{"chart-conflict", bd.Bead{ID: "cc1", Kind: contract.KindChartConflict, Parent: "c1", Description: "Tip: t1p"}, nil, false, "effort cc1@t1p", "cc1 failed=false"},
@@ -1374,6 +1373,10 @@ func TestEffortRouteCutsEffortTreeAndRunsBackstop(t *testing.T) {
 				ran = fmt.Sprintf("%s failed=%v", b.ID, failed)
 				return c.stranded, c.stranded
 			}
+			finishBuildTree = func(b bd.Bead, _ string, _ func(), _ bd.Serializer, _ bool) (bool, error) {
+				ran = b.ID + " verified tail"
+				return c.stranded, nil
+			}
 			o, _ := Dispatch(nil, &fakeCrew{}, c.b, io.Discard, NewEffortID(), nil)
 			if cut != c.cut || ran != c.backstop {
 				t.Errorf("cut %q, backstop %q; want %q, %q", cut, ran, c.cut, c.backstop)
@@ -1390,7 +1393,7 @@ func TestEffortRouteCutsEffortTreeAndRunsBackstop(t *testing.T) {
 
 // A backstop that keeps effort/<id> (a transient integrate, or a conflict) keeps
 // its bead open, so the loop re-dispatches it and the roll-forward integrate
-// retries (Spec FR 18): a close the flow handed over (a pivoting Build's
+// retries (Spec FR 18): a close the flow handed over (a pivoting Conflict's
 // pivoted:) is dropped from the publish, while its Drafts and edges still publish,
 // and the claim is released back to bd ready.
 func TestKeptEffortBranchKeepsBeadOpen(t *testing.T) {
@@ -1403,8 +1406,8 @@ func TestKeptEffortBranchKeepsBeadOpen(t *testing.T) {
 				return writeIntent(intentPath(effortID), intent{Edges: []bd.Edge{{From: "cp", To: "pv", Type: "blocks"}}, Close: &bd.Closing{ID: id, Reason: "pivoted: pv"}})
 			}
 			backstop = func(bd.Bead, string, bool, func(), io.Writer, bd.Serializer, ...any) (bool, bool) { return false, kept }
-			f := bdtest.New(t, bdtest.Claimed(bd.Bead{ID: "b1", Kind: contract.KindBuild, Parent: "cp"}), bd.Bead{ID: "cp", Status: "open"}, bd.Bead{ID: "pv", Status: "open"})
-			if _, err := Dispatch(nil, &fakeCrew{}, bd.Bead{ID: "b1", Kind: contract.KindBuild, Parent: "cp"}, io.Discard, NewEffortID(), nil); err != nil {
+			f := bdtest.New(t, bdtest.Claimed(bd.Bead{ID: "b1", Kind: contract.KindConflict, Parent: "cp"}), bd.Bead{ID: "cp", Status: "open"}, bd.Bead{ID: "pv", Status: "open"})
+			if _, err := Dispatch(nil, &fakeCrew{}, bd.Bead{ID: "b1", Kind: contract.KindConflict, Parent: "cp"}, io.Discard, NewEffortID(), nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := f.Bead("cp").BlockedBy; !slices.Equal(got, []string{"pv"}) {
@@ -1484,7 +1487,7 @@ func TestSweptMemberRetiresNonSignalDrafts(t *testing.T) {
 		swept bool
 	}{
 		{"repo root", bd.Bead{ID: "rv1", Kind: contract.KindReview, Parent: "cp"}, true},
-		{"worktree", bd.Bead{ID: "b1", Kind: contract.KindBuild, Parent: "cp"}, true},
+		{"worktree", bd.Bead{ID: "b1", Kind: contract.KindConflict, Parent: "cp"}, true},
 		{"chart child", bd.Bead{ID: "sv1", Kind: contract.KindSurvey, Parent: "cp"}, true},
 		{"not swept", bd.Bead{ID: "rv1", Kind: contract.KindReview, Parent: "cp"}, false},
 	} {
@@ -1609,7 +1612,7 @@ func TestPreSpawnPauseReRead(t *testing.T) {
 		name string
 		b    bd.Bead
 	}{
-		{"worktree", bd.Bead{ID: "b1", Kind: contract.KindBuild, Parent: "cp"}},
+		{"worktree", bd.Bead{ID: "b1", Kind: contract.KindConflict, Parent: "cp"}},
 		{"repo-root", bd.Bead{ID: "sp1", Kind: contract.KindSpec}},
 	}
 	// A read error is bd down for the rest of the effort, so its release re-read

@@ -423,6 +423,8 @@ func (r Repo) reuseEffort(id, container, pin string) {
 // rebases from instead of guessing it from the container.
 const cutRefPrefix = "refs/mugicrew/cut/"
 
+const verifiedReplacePrefix = "refs/mugicrew/verified-replace/"
+
 // CutRef is the ref holding id's recorded cut point.
 func CutRef(id string) string { return cutRefPrefix + id }
 
@@ -453,7 +455,8 @@ func (r Repo) CommitsSinceCut(id, branch, container string) (n int, ok bool, err
 // dropCut deletes the cut ref of branch when it is an effort branch; absent is no error.
 func (r Repo) dropCut(branch string) error {
 	if id, ok := strings.CutPrefix(branch, effortPrefix); ok {
-		_, err := r.run("update-ref", "-d", cutRefPrefix+id)
+		updates := fmt.Sprintf("delete %s\ndelete %s\n", cutRefPrefix+id, verifiedReplacePrefix+id)
+		_, err := runRawStdin(updates, nil, r.args("update-ref", "--stdin")...)
 		return err
 	}
 	return nil
@@ -1226,6 +1229,9 @@ func CutBranch(name, base string) (created bool, err error) {
 // the CURRENT worktree, so this is correct inside a per-effort linked worktree
 // too, where the state lives under .git/worktrees/<name>/.
 func rebaseInProgress() bool { return Repo("").rebaseInProgress() }
+
+// RebaseInProgress reports whether the worktree still holds an interrupted rebase.
+func (r Repo) RebaseInProgress() bool { return r.rebaseInProgress() }
 
 func (r Repo) rebaseInProgress() bool {
 	for _, name := range []string{"rebase-merge", "rebase-apply"} {
@@ -2791,6 +2797,84 @@ func (r Repo) Integrate(container, id, subject, trailer string) (sha string, ret
 	})
 }
 
+// ErrVerificationStale means the Checkpoint moved beyond the verified tree.
+var ErrVerificationStale = errors.New("Checkpoint moved; verify on its current base")
+
+// IntegrateVerifiedBuild squashes the exact reviewed tree without rebasing it
+// after verification. The container CAS still owns the held and landed checks.
+func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, pin, base string) (string, int, error) {
+	effort, err := r.CurrentEffort()
+	if err != nil || effort != id {
+		return "", 0, fmt.Errorf("expected the checkout for effort/%s", id)
+	}
+	head, err := r.Head("HEAD")
+	if err != nil || head != verified {
+		return "", 0, fmt.Errorf("verification did not name the current effort HEAD")
+	}
+	dirty, err := Dirty(string(r))
+	if err != nil {
+		return "", 0, err
+	}
+	if dirty {
+		return "", 0, errors.New("verification requires a clean committed effort tree")
+	}
+	return r.integrateLoop(container, func(tip string) (string, error) {
+		if pin != "" {
+			if !r.IsAncestor(base, head) || head == pin {
+				return "", errors.New("expected a verified Critique rewrite on its pinned base")
+			}
+			proof := verifiedReplacePrefix + id
+			if tip == head {
+				if published, err := r.Head(proof); err != nil || published != head {
+					return "", errors.New("Checkpoint has no matching publication for this verified Critique rewrite")
+				}
+				_, _ = r.run("update-ref", cutRefPrefix+id, head)
+				return "", nil
+			}
+			if tip != pin {
+				// The old replace route could replay commits added since the pin.
+				// A replay changes the tree, so it needs fresh verification.
+				return "", ErrVerificationStale
+			}
+			sha, err := r.casLockedRecording(container, tip, proof, func() (string, error) { return head, nil })
+			if err == nil {
+				_, _ = r.run("update-ref", cutRefPrefix+id, head)
+			}
+			return sha, err
+		}
+		tree, err := r.Head(head + "^{tree}")
+		if err != nil {
+			return "", err
+		}
+		priorTree, err := r.Head(tip + "^{tree}")
+		if err != nil {
+			return "", err
+		}
+		if tree == priorTree {
+			// A prior dispatch may have integrated before its close reached Beads.
+			n, err := r.CommitsByTrailer(r.Mainline(), tip, trailer)
+			if err != nil {
+				return "", err
+			}
+			if n == 0 {
+				return "", errors.New("no effort changes or existing integration on the Checkpoint")
+			}
+			_, _ = r.run("update-ref", cutRefPrefix+id, head)
+			return "", nil
+		}
+		if !r.IsAncestor(tip, head) {
+			return "", ErrVerificationStale
+		}
+		sha, err := r.casLocked(container, tip, func() (string, error) {
+			return r.run("commit-tree", tree, "-p", tip, "-m", subject, "-m", trailer)
+		})
+		if err == nil {
+			_, _ = r.run("update-ref", cutRefPrefix+id, head)
+		}
+		return sha, err
+	})
+}
+
 // OwnWorkStart resolves, at read time, the commit where the effort's own work starts,
 // and the recorded cut (refs/mugicrew/cut/<id>). With no cut ref both are "" and the
 // caller keeps its legacy fallback; a rev-parse failure other than "no such ref" is
@@ -2903,6 +2987,12 @@ func (r Repo) rebaseStop(container string, err error) error {
 // behind a land refuses (ADR 0102). Only a tip that actually moved is errMoved; any
 // other update-ref failure (a ref lock, a permission) is returned as itself.
 func (r Repo) casLocked(container, tip string, next func() (string, error)) (string, error) {
+	return r.casLockedRecording(container, tip, "", next)
+}
+
+// casLockedRecording can write a receipt ref in the same update-ref transaction
+// so a crash cannot leave a published rewrite with no evidence of which bead wrote it.
+func (r Repo) casLockedRecording(container, tip, receipt string, next func() (string, error)) (string, error) {
 	return withLandLock(func() (string, error) {
 		ref := "refs/heads/" + container
 		if err := r.integrateRefusal(container); err != nil {
@@ -2915,7 +3005,13 @@ func (r Repo) casLocked(container, tip string, next func() (string, error)) (str
 		if err != nil {
 			return "", err
 		}
-		if _, err := r.run("update-ref", ref, sha, tip); err != nil {
+		if receipt == "" {
+			_, err = r.run("update-ref", ref, sha, tip)
+		} else {
+			updates := fmt.Sprintf("update %s %s %s\nupdate %s %s\n", ref, sha, tip, receipt, sha)
+			_, err = runRawStdin(updates, nil, r.args("update-ref", "--stdin")...)
+		}
+		if err != nil {
 			if cur, rerr := r.run("rev-parse", ref); rerr == nil && cur != tip {
 				return "", errMoved // CAS lost: a writer outside the lock moved the tip
 			}
