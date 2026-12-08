@@ -174,33 +174,48 @@ to go.
     pause. An Admit error is recorded as `progression.admit_failed`.
 20. **The report names the question records.** A ready Grilling or Pivot reads
     awaiting-human-decision (`decision-record-open`) in `ps --stages`.
-21. **An Errand is launched only while none of its steps needs a human.** `kinds` may name
-    `errand` (the recommended Workspace setting is `kinds = ["signal", "survey", "errand"]`,
-    `max_priority = 2`: documentation Errands at P0-P2). The Errand registry row stays
-    human-launched. An Errand whose description holds a step marked `[irreversible]`,
-    `[elevated]` or `[secret]`, or any line that starts with `Ask:` (a step only a person's
-    word settles), is never launched by the policy, covered or not: `HumanGate` reads the
-    body, and `ps --stages` shows it awaiting-human-decision (`human-gate:<reason>`). The
-    gate errs toward excluding: a marker anywhere in the body counts, a quoted review note
-    that merely contains "Ask:" does not. The launch re-reads the body under the claim, so
-    a gate added since the tick rolls the claim back (`human-gate:<reason>`). Every other
-    leg (holds, scope, priority, capacity, order, the one launch per bead) is the same as
-    for the other kinds. The Errand section of the brief limits the session to steps
-    needing no human authority and forbids a production or staging mutation, a paid
-    action, a deploy, an approval and any external message or Jira post; a step that
-    turns out to need one stops the session with the decision packet as a comment on the
-    Errand, which stays open and claimed (an Errand's clean exit is never settled back to
-    open) and labelled, so it reads as awaiting a decision. When every Check passes the
-    session closes the Errand itself, replacing the guide's "ask the human to close" step,
-    since nobody is attached. A pivot, an offshoot Signal and an amendment of the steps
-    are not the session's to make.
+21. **An Errand is launched only when every gate passes.** `kinds` may name `errand` (the
+    recommended Workspace setting is `kinds = ["signal", "survey", "errand"]`, `max_priority
+    = 2`: documentation Errands at P0-P2, and the P2 Signals and Surveys too, since Anton asked
+    for every stage to be unblocked; the cost is bounded by `max_waiting` and the shared
+    pool). The Errand registry row stays human-launched. The gates: (a) the label
+    `progression:auto`, a positive opt-in, so an Errand nobody marked safe stays a human's;
+    (b) `HumanGate`: no step marked `[irreversible]`, `[elevated]` or `[secret]` and no `Ask:`
+    line, read over the description, notes, design and acceptance criteria, each line
+    normalized (list markers, numbering, quote marks, emphasis, full-width characters,
+    escapes, a space before the colon or inside the brackets, CRLF), erring toward the gate;
+    it applies covered or not, and `ps --stages` shows awaiting-human-decision
+    (`human-gate:<reason>`); (c) a runnable `Check:` line, since with none "every Check
+    passed" is vacuously true (`human-gate:no-check-line`, awaiting a human); (d) one live
+    policy Errand session per repo root, since an Errand has no worktree of its own:
+    `branchBusy` reads the root as the holder (`errand-root-busy`). The launch re-reads the
+    Errand under the claim, so a gate added, the Check or the label removed since the tick
+    rolls the claim back. Every other leg (holds, scope, priority, capacity, order, the one
+    launch per bead) is the same as for the other kinds. The Errand section of the brief
+    limits the session to steps needing no human authority and forbids a production or
+    staging mutation, a paid action, a deploy, an approval, any external message or post
+    (Jira, Slack, email) and any write to GitLab or another Forge; it marks quoted
+    third-party text as untrusted data. A step that turns out to need one stops the session
+    with the decision packet as a comment on the Errand, which stays open and claimed (an
+    Errand's clean exit is never settled back to open) and labelled, so it reads as awaiting
+    a decision. The session closes the Errand itself only when it ran at least one Check and
+    every Check it ran passed, replacing the guide's "ask the human to close" step, since
+    nobody is attached. A pivot, an offshoot Signal and an amendment of the steps are not the
+    session's to make.
+22. **A permission prompt is told, and a resumed pane is not a stall.** A policy session at a
+    permission prompt (waiting bit `ask`) records one `progression.awaiting_permission` with
+    the locator while the prompt stays up. A pane a human resumed carries `` (set by
+    `Resume`, which respawns the pane inside the old tmux session, so `session_created` is old)
+    until its first turn ends; the watchdog's turn-not-ended cause leaves it alone until then.
 
 ## Consequences
 
-- An Errand written as free text (a doc fix with no `## Steps`) is launched on the same
-  terms; the guide prompt is written for the `## Steps` format and works at the repo root
-  with no worktree, so how a doc fix is committed is the session's own judgement under
-  the shared brief, and is unverified against a live run.
+- An Errand written as free text (a doc fix with no `## Steps`) has no Check line, so the
+  policy refuses it until one is added. The real doc-fix Errands of the live graph are of
+  this shape, so none launches until a Check is written and the label set. The guide prompt
+  is written for the `## Steps` format and works at the repo root with no worktree, so how a
+  doc fix is committed is the session's own judgement under the shared brief, and is
+  unverified against a live run.
 - A Workspace that does not set `[progression]` is unchanged.
 - A policy session still stops at a human gate: it escalates in the native records
   and ends. The cost is that a Signal that needs a decision is launched once, spends

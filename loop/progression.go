@@ -345,6 +345,16 @@ func (e ProgressionEnv) HITLStage(b bd.Bead) (st Stage, eligible bool) {
 	if !e.inScope(b) {
 		return Stage{Status: StatusReadyNotDispatched, Cause: "human-launch-only:outside-scope"}, false
 	}
+	if b.Kind == contract.KindErrand {
+		// no Check: line: nothing to verify, so a session could report every Check passed of any
+		// work; no opt-in label: nobody marked this Errand safe to run alone.
+		if !HasCheckLine(b) {
+			return Stage{Status: StatusAwaitingHumanDecision, Cause: "human-gate:no-check-line"}, false
+		}
+		if !b.HasLabel(ProgressionAutoLabel) {
+			return Stage{Status: StatusReadyNotDispatched, Cause: "human-launch-only:no-progression-auto-label"}, false
+		}
+	}
 	if e.Limited {
 		return Stage{Status: StatusResourceWait, Cause: "provider-limit"}, false
 	}
@@ -357,33 +367,30 @@ func (e ProgressionEnv) HITLStage(b bd.Bead) (st Stage, eligible bool) {
 	if e.Free <= 0 {
 		return Stage{Status: StatusResourceWait, Cause: "capacity-full"}, false
 	}
+	if id := e.errandSessionLive(b); id != "" { // one live policy Errand session per repo root
+		return Stage{Status: StatusResourceWait, Cause: "errand-root-busy", Holders: []string{id}}, false
+	}
 	return Stage{Status: StatusReadyNotDispatched, Cause: "eligible"}, true
 }
 
-// HumanGate is why an Errand's body needs a human, "" when it does not: a step marked
-// [irreversible], [elevated] or [secret] (crew doc errand-body.md's markers), or an
-// Ask: line, a step nothing can probe and only a person's word settles. It reads the
-// whole description, not just the ## Steps part, and errs toward the gate: any line
-// that starts with Ask: or any marker anywhere counts. Another kind has no gate here.
-// Pure.
-func HumanGate(b bd.Bead) string {
+// errandSessionLive is the id of another policy-launched Errand whose session is live (an
+// Errand works at the repo root, with no worktree of its own, so two would share one
+// checkout), "" when there is none or b is not an Errand.
+func (e ProgressionEnv) errandSessionLive(b bd.Bead) string {
 	if b.Kind != contract.KindErrand {
 		return ""
 	}
-	for _, line := range strings.Split(strings.ToLower(b.Description), "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.Contains(line, "[irreversible]"):
-			return "irreversible-step"
-		case strings.Contains(line, "[elevated]"):
-			return "elevated-step"
-		case strings.Contains(line, "[secret]"):
-			return "secret-step"
-		case strings.HasPrefix(line, "ask:"):
-			return "ask-step"
+	ids := make([]string, 0, 1)
+	for id, x := range e.Open {
+		if id != b.ID && x.Kind == contract.KindErrand && x.HasLabel(ProgressionLaunchedLabel) && e.Sessions[id].State == session.Alive {
+			ids = append(ids, id)
 		}
 	}
-	return ""
+	slices.Sort(ids)
+	if len(ids) == 0 {
+		return ""
+	}
+	return ids[0]
 }
 
 // holdStage is the legs every open stage shares, AFK or HITL: a pause (the human's, or

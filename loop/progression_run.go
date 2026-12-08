@@ -13,6 +13,7 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/dispatch"
 	"jayulabs.org/mugicrew/eventlog"
+	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/session"
 )
@@ -43,6 +44,34 @@ var (
 			return "", false
 		}
 		return h.Path, true
+	}
+	// errandRootHolder is the repo root when another policy-launched Errand's session is live:
+	// an Errand works at the root checkout with no worktree of its own, so the policy gives a
+	// root one at a time (ADR 0471 item 21). ("", false) when none is. A session table or a
+	// bead that cannot be read holds the Errand, as an unreadable ancestor does: a launch
+	// never runs on a guess.
+	errandRootHolder = func(b bd.Bead) (root string, busy bool) {
+		root, err := git.RepoRoot()
+		if err != nil {
+			root = "."
+		}
+		sessions, err := readSessions()
+		if err != nil {
+			return root, true
+		}
+		for id, s := range sessions {
+			if id == b.ID || s.State != session.Alive {
+				continue
+			}
+			x, err := bd.Show(id)
+			if err != nil {
+				return root, true
+			}
+			if x.Kind == contract.KindErrand && x.HasLabel(ProgressionLaunchedLabel) {
+				return root, true
+			}
+		}
+		return "", false
 	}
 )
 
@@ -335,8 +364,8 @@ func stillLaunchable(id string) string {
 	if causes := bd.PausedCauses(cur); len(causes) > 0 {
 		return "paused:" + causes[0]
 	}
-	if why := HumanGate(cur); why != "" { // the body may have gained a gated step since the tick read it
-		return "human-gate:" + why
+	if why := errandLaunchGate(cur); why != "" { // an Errand's body or labels may have changed since the tick read it
+		return why
 	}
 	if cur.Status != "in_progress" {
 		return "status:" + cur.Status
@@ -351,12 +380,18 @@ func stillLaunchable(id string) string {
 	return ""
 }
 
-// branchBusy is whether another worktree holds b's branch. It records one
-// progression.waiting (resource wait, cause branch-busy, the holder's path) when the
-// holder first appears or changes, and nothing while it stays the same, so the bead is
-// read, never written, until it is free or its holder changes.
+// branchBusy is whether another worktree holds b's branch or, for an Errand (it has no
+// branch), the repo root already has a live policy Errand session. It records one
+// progression.waiting (resource wait, cause branch-busy or errand-root-busy, the holder's
+// path) when the holder first appears or changes, and nothing while it stays the same, so
+// the bead is read, never written, until it is free or its holder changes.
 func (l *Loop) branchBusy(b bd.Bead) bool {
 	path, busy := branchHolder(b)
+	cause := "branch-busy"
+	if !busy && b.Kind == contract.KindErrand { // an Errand has no branch: its holder is the repo root
+		path, busy = errandRootHolder(b)
+		cause = "errand-root-busy"
+	}
 	l.mu.Lock()
 	if l.busy == nil {
 		l.busy = map[string]string{}
@@ -364,12 +399,18 @@ func (l *Loop) branchBusy(b bd.Bead) bool {
 	prev, had := l.busy[b.ID]
 	if busy {
 		l.busy[b.ID] = path
+		if cause == "errand-root-busy" { // the status report says the same: noteWait must not tell it twice
+			if l.waits == nil {
+				l.waits = map[string]string{}
+			}
+			l.waits[b.ID] = string(StatusResourceWait) + "/" + cause
+		}
 	} else {
 		delete(l.busy, b.ID)
 	}
 	l.mu.Unlock()
 	if busy && (!had || prev != path) {
-		slog.Info("progression.waiting", append(eventlog.BeadAttrs(b), "status", string(StatusResourceWait), "cause", "branch-busy", "holders", path)...)
+		slog.Info("progression.waiting", append(eventlog.BeadAttrs(b), "status", string(StatusResourceWait), "cause", cause, "holders", path)...)
 	}
 	return busy
 }
@@ -418,7 +459,8 @@ func (l *Loop) pruneWaits(keep map[string]bool) {
 	}
 }
 
-// noticeTurns is the awaiting-decision step: every policy session whose turn ended with no
+// noticeTurns is the awaiting-decision step. A policy session at a permission prompt is
+// one progression.awaiting_permission while the prompt stays up. Every policy session whose turn ended with no
 // closing line armed is a decision waiting on the human, recorded as exactly one
 // progression.awaiting_decision per (bead, session, turn), the turn being the session's
 // @turnat stamp, so a later tick on the same turn is quiet and a new turn ending is a new
@@ -428,8 +470,9 @@ func (l *Loop) pruneWaits(keep map[string]bool) {
 // restart loses only the dedupe memory: it re-announces each turn still waiting, once.
 func (l *Loop) noticeTurns(env ProgressionEnv) {
 	type endedTurn struct {
-		b bd.Bead
-		s session.Info
+		b   bd.Bead
+		s   session.Info
+		ask bool // a permission prompt is up, not an ended turn
 	}
 	var fresh []endedTurn
 	l.mu.Lock()
@@ -439,11 +482,17 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 			delete(l.noticed, id)
 			continue
 		}
-		if s.State != session.Alive || s.Waiting != session.WaitTurn || s.Armed() {
-			delete(l.noticed, id) // not on an ended turn: the next end is a new turn
+		ask := s.State == session.Alive && s.Waiting == session.WaitAsk
+		if !ask && (s.State != session.Alive || s.Waiting != session.WaitTurn || s.Armed()) {
+			delete(l.noticed, id) // not on an ended turn or a prompt: the next one is new
 			continue
 		}
+		// A prompt has no stamp of its own: it is told once while it stays up, and again
+		// when the session has left it and a prompt comes up anew.
 		key := fmt.Sprintf("%s@%d", s.Session, s.TurnAt.UnixNano())
+		if ask {
+			key = s.Session + "|permission-prompt"
+		}
 		if l.noticed[id] == key {
 			continue
 		}
@@ -451,7 +500,7 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 			l.noticed = map[string]string{}
 		}
 		l.noticed[id] = key
-		fresh = append(fresh, endedTurn{b, s})
+		fresh = append(fresh, endedTurn{b, s, ask})
 	}
 	for id := range l.noticed {
 		if _, ok := env.Sessions[id]; !ok { // the session is gone: forget its turn
@@ -461,6 +510,10 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 	l.mu.Unlock()
 	for _, t := range fresh {
 		attrs := append(eventlog.BeadAttrs(t.b), "session", t.s.Session, "locator", sessionLocator(t.b.ID))
+		if t.ask { // nobody is attached to answer it: the session sits until a human attaches
+			slog.Warn("progression.awaiting_permission", attrs...)
+			continue
+		}
 		if lim, ok := l.sessionLimited(t.s); ok {
 			l.limited(t.b, lim, attrs)
 			continue
@@ -546,6 +599,9 @@ func (l *Loop) watch(env ProgressionEnv) {
 			}
 		case s.Waiting == session.NotWaiting && !s.Closing && !s.Armed():
 			delete(l.turnFirst, id)
+			if s.Resumed && s.TurnAt.IsZero() { // a resumed pane waits for its human until its first turn ends
+				continue
+			}
 			since = s.TurnAt
 			if s.Created.After(since) {
 				since = s.Created

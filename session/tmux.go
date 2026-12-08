@@ -607,10 +607,13 @@ func Start(b bd.Bead, ac contract.AgentCommand) error {
 // dead pane in its kept worktree. No -k: tmux refuses to respawn a live pane, so a
 // stale "exited" read can't kill a running agent. The session and its @ tags stay;
 // the bar is set afresh for b, so a session launched by an older mugicrew gets it,
-// and the waiting bit and Closing mark are unset.
+// and the waiting bit and Closing mark are unset, and @resumed is set.
 func respawnArgs(sess, cwd string, pane []string, b bd.Bead) []string {
 	args := []string{"respawn-pane", "-t", exact(sess) + ":", "-c", literal(cwd)}
-	return append(append(append(appendPane(append(args, "--"), pane), ";"), setArgs(sess, bar(b))...), unmarkArgs(sess)...)
+	args = append(append(append(appendPane(append(args, "--"), pane), ";"), setArgs(sess, bar(b))...), unmarkArgs(sess)...)
+	// A resumed pane waits for its human to type: the loop's stall watch must not read its
+	// quiet as a turn that never ended, until its first turn ends (@turnat, set by the hook).
+	return append(args, ";", "set-option", "-t", exact(sess)+":", "@resumed", "1")
 }
 
 // unmarkArgs is the ;-led set-option argv unsetting session sess's waiting bit,
@@ -1180,6 +1183,7 @@ type Info struct {
 	TurnMsg           string    // that turn's last assistant message, cut to TurnMsgMax runes, @turnmsg
 	Created           time.Time // when tmux created the session, #{session_created}: a clock a loop restart cannot reset
 	Activity          time.Time // the last output in its window, #{window_activity}; zero when tmux gave none
+	Resumed           bool      // a pane a human resumed (Resume): @resumed, cleared by the next launch; the agent waits for the human until it ends a turn
 }
 
 // Waiting is a session's waiting bit, its @waiting option (ADR 0099 §3): what the
@@ -1212,7 +1216,7 @@ func Live(sessions map[string]Info) int {
 }
 
 // listFormat is the list-sessions -F row parseList reads, tab-separated.
-const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}\t#{@turnat}\t#{@turnmsg}\t#{session_created}\t#{window_activity}"
+const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}\t#{@turnat}\t#{@turnmsg}\t#{session_created}\t#{window_activity}\t#{@resumed}"
 
 // Sessions reads the repo's mugicrew tmux server's session table, keyed by bead id
 // — the only liveness source (ADR 0036 §1, §4–5). No tmux, or a server that isn't
@@ -1276,7 +1280,7 @@ func parseList(out string) map[string]Info {
 	m := map[string]Info{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 14 || f[0] == "" {
+		if len(f) != 15 || f[0] == "" {
 			continue
 		}
 		s := Info{Session: f[1], Worktree: f[2], Profile: f[9], State: Alive}
@@ -1308,6 +1312,7 @@ func parseList(out string) map[string]Info {
 		if n, err := strconv.ParseInt(f[13], 10, 64); err == nil && n > 0 {
 			s.Activity = time.Unix(n, 0)
 		}
+		s.Resumed = f[14] != ""
 		m[f[0]] = s
 	}
 	return m

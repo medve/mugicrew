@@ -5,22 +5,28 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/eventlog/eventlogtest"
 	"jayulabs.org/mugicrew/liveness"
+	"jayulabs.org/mugicrew/session"
 )
 
 // Errand bodies in the shapes the real graph holds (read from the live workspace,
 // 2026-12-08, copied and shortened here; the live graph is never touched). A doc-fix
-// Errand is free text with a quoted review note and no steps; the gated ones carry the
-// ## Steps format of crew doc errand-body.md with an [irreversible] marker or an Ask:.
+// Errand is free text with a quoted review note and no steps and no Check line; the
+// gated ones carry the ## Steps format of crew doc errand-body.md with an [irreversible]
+// marker or an Ask:.
 const (
-	// amw-f7b.5.11, .12, .13 and amw-yiw.15.17, .18, .19 are this shape.
-	errandDocFix = "In docs/research/gateway-candidates.md lines 79 and 84, the library is cited as libs/go/x/identity.go. " +
+	// amw-f7b.5.11, .12, .13 and amw-yiw.15.17, .18, .19 are this shape: no Check line.
+	errandDocFixFreeText = "In docs/research/gateway-candidates.md lines 79 and 84, the library is cited as libs/go/x/identity.go. " +
 		"Other docs cite apps/gate/vendor/x/identity.go. Verify the real path and correct the citations.\n\n" +
-		"Source: !5385 214fad37 4420029825\n> reviewer-bot: Cross-document path inconsistency. Ask: which path is right?\n" +
-		"> Ask: is the library extracted?\nhttps://gitlab.example/-/merge_requests/5385#note_1\n"
+		"Source: !5385 214fad37 4420029825\n> reviewer-bot: Cross-document path inconsistency, lines 79 and 84.\n" +
+		"https://gitlab.example/-/merge_requests/5385#note_1\n"
+	// the same fix once it carries a runnable Check, the shape the policy launches.
+	errandDocFix = errandDocFixFreeText + "\n## Steps\n\n1. Correct the citations.\nDo: edit lines 79 and 84.\nCheck: grep -c 'libs/go/x/identity.go' docs/research/gateway-candidates.md prints 0.\n"
 	// amw-ov7.7: a step marked [irreversible] (an unedited operator note), no Ask.
 	errandIrreversible = "Initiative: CLW-3734: search\n\n## Steps\n\n" +
 		"1. Start the manual job on protected master.\nDo: play the job; note the job ID.\nCheck: glab api jobs/<id> shows the name.\n" +
@@ -36,27 +42,30 @@ const (
 		"2. Record the answer.\n   Do: wait for the reply.\n   Ask: Has she answered both questions?\n"
 )
 
+// errandBead is an Errand carrying the opt-in label, as the policy needs.
 func errandBead(id, desc string, prio int, extra ...func(*bd.Bead)) bd.Bead {
-	b := bd.Bead{ID: id, Kind: contract.KindErrand, Status: "open", Priority: prio, Created: t0, Parent: "ini", Description: desc, Labels: []string{"kind:errand"}}
+	b := bd.Bead{ID: id, Kind: contract.KindErrand, Status: "open", Priority: prio, Created: t0, Parent: "ini", Description: desc, Labels: []string{"kind:errand", ProgressionAutoLabel}}
 	for _, f := range extra {
 		f(&b)
 	}
 	return b
 }
 
+func unlabelled(b *bd.Bead) { b.Labels = []string{"kind:errand"} }
+
 // The gate reads the body: any [irreversible], [elevated] or [secret] step, or an Ask:
-// line, needs a human; a free-text doc fix, a quoted review note (even one that says
-// "Ask:") and a body with only Do/Check steps do not.
+// line, needs a human; a free-text doc fix and a body with only Do/Check steps do not.
 func TestHumanGateRealErrandShapes(t *testing.T) {
 	for _, c := range []struct{ name, body, want string }{
-		{"doc fix (f7b.5.11 shape)", errandDocFix, ""},
+		{"doc fix (f7b.5.11 shape)", errandDocFixFreeText, ""},
+		{"doc fix with a Check", errandDocFix, ""},
 		{"irreversible step (ov7.7 shape)", errandIrreversible, "irreversible-step"},
 		{"irreversible step with an Ask (dcy.6 shape)", errandIrreversibleAsk, "irreversible-step"},
 		{"Ask steps only (vqd shape)", errandAskOnly, "ask-step"},
 		{"elevated step", "## Steps\n\n1. Install it.   [elevated]\nDo: sudo make install\nCheck: which x\n", "elevated-step"},
 		{"secret step", "## Steps\n\n1. Store the token.   [secret]\nDo: read it hidden\nCheck: file mode\n", "secret-step"},
-		{"marker in any case", "1. Drop it.   [IRREVERSIBLE]\n", "irreversible-step"},
 		{"Do and Check steps only", "## Steps\n\n1. Edit the doc.\nDo: fix line 4\nCheck: grep line 4\n", ""},
+		{"prose that merely contains the word", "Do: ask the owner whether the task: rename is done. Check: grep\n", ""},
 		{"empty body", "", ""},
 	} {
 		if got := HumanGate(errandBead("e", c.body, 2)); got != c.want {
@@ -65,6 +74,82 @@ func TestHumanGateRealErrandShapes(t *testing.T) {
 	}
 	if got := HumanGate(bd.Bead{Kind: contract.KindSignal, Description: errandAskOnly}); got != "" {
 		t.Errorf("a Signal has no Errand gate, got %q", got)
+	}
+}
+
+// Each evasion of the documented grammar the independent review found (bullets, numbering,
+// emphasis, a quote mark, a space before the colon or inside the brackets, full-width
+// characters, escapes, CRLF, a marker in the notes, design or acceptance criteria field)
+// still gates the Errand.
+func TestHumanGateSurvivesFormatEvasions(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		body string
+		edit func(*bd.Bead)
+		want string
+	}{
+		{"canonical marker", "1. Do it.   [irreversible]\nDo: x\nCheck: y\n", nil, "irreversible-step"},
+		{"marker with inner space", "1. Do it.   [ irreversible ]\nDo: x\nCheck: y\n", nil, "irreversible-step"},
+		{"marker with colon", "1. Do it.   [irreversible:]\nDo: x\nCheck: y\n", nil, "irreversible-step"},
+		{"paren marker", "1. Do it.   (irreversible)\nDo: x\nCheck: y\n", nil, "irreversible-step"},
+		{"escaped marker", "1. Do it.   \\[irreversible\\]\nDo: x\nCheck: y\n", nil, "irreversible-step"},
+		{"fullwidth marker", "1. Do it.   ［irreversible］\nDo: x\nCheck: y\n", nil, "irreversible-step"},
+		{"emphasised marker", "1. Do it.   **[irreversible]**\nDo: x\nCheck: y\n", nil, "irreversible-step"},
+		{"upper case marker", "1. Do it.   [IRREVERSIBLE]\n", nil, "irreversible-step"},
+		{"zero-width char in the marker", "1. Do it.   [irrever​sible]\n", nil, "irreversible-step"},
+		{"elevated with inner space", "1. Do it.   [ elevated ]\n", nil, "elevated-step"},
+		{"secret in round brackets", "1. Do it.   (secret)\n", nil, "secret-step"},
+		{"canonical Ask", "1. Do it.\nDo: x\n   Ask: is it done?\n", nil, "ask-step"},
+		{"bulleted Ask", "1. Do it.\nDo: x\n- Ask: is it done?\n", nil, "ask-step"},
+		{"starred bullet Ask", "1. Do it.\nDo: x\n* Ask: is it done?\n", nil, "ask-step"},
+		{"numbered Ask", "1. Do it.\nDo: x\n2. Ask: is it done?\n", nil, "ask-step"},
+		{"numbered with paren Ask", "1. Do it.\nDo: x\n2) Ask: is it done?\n", nil, "ask-step"},
+		{"bullet then number Ask", "- 2. Ask: is it done?\n", nil, "ask-step"},
+		{"bold Ask", "1. Do it.\nDo: x\n**Ask:** is it done?\n", nil, "ask-step"},
+		{"italic Ask", "1. Do it.\nDo: x\n_Ask_: is it done?\n", nil, "ask-step"},
+		{"Ask after Do on one line", "1. Do it.\nDo: ping the owner. Ask: is it done?\n", nil, "ask-step"},
+		{"quoted Ask", "1. Do it.\n> Ask: is it done?\n", nil, "ask-step"},
+		{"space before colon", "1. Do it.\nAsk : is it done?\n", nil, "ask-step"},
+		{"fullwidth colon", "1. Do it.\nAsk： is it done?\n", nil, "ask-step"},
+		{"fullwidth letters", "1. Do it.\nＡｓｋ: is it done?\n", nil, "ask-step"},
+		{"tabs and runs of spaces", "1. Do it.\n\t  Ask \t :   is it done?\n", nil, "ask-step"},
+		{"CRLF Ask", "1. Do it.\r\nDo: x\r\nAsk: is it done?\r\n", nil, "ask-step"},
+		{"upper case Ask", "1. Do it.\nASK: is it done?\n", nil, "ask-step"},
+		{"marker only in notes", "1. Do it.\nDo: x\nCheck: y\n", func(b *bd.Bead) { b.Notes = "step 1 [irreversible]" }, "irreversible-step"},
+		{"Ask only in design", "1. Do it.\nDo: x\nCheck: y\n", func(b *bd.Bead) { b.Design = "Ask: confirm with the owner" }, "ask-step"},
+		{"marker only in acceptance criteria", "1. Do it.\nDo: x\nCheck: y\n", func(b *bd.Bead) { b.AcceptanceCriteria = "[secret]" }, "secret-step"},
+	} {
+		b := errandBead("e", c.body, 2)
+		if c.edit != nil {
+			c.edit(&b)
+		}
+		if got := HumanGate(b); got != c.want {
+			t.Errorf("%s: HumanGate = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// An Errand with no runnable Check: line has nothing to verify: it is never launched, and
+// it reads awaiting a human. Check: lines are read in the same normalized form.
+func TestHasCheckLine(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"canonical", "1. Edit.\nDo: x\nCheck: grep y\n", true},
+		{"indented", "1. Edit.\n   Check: grep y\n", true},
+		{"bold and bulleted", "- **Check:** grep y\n", true},
+		{"space before colon", "Check : grep y\n", true},
+		{"full-width colon", "Check： grep y\n", true},
+		{"empty Check", "Check:\n", false},
+		{"free-text doc fix (f7b.5.11 shape)", errandDocFixFreeText, false},
+		{"only a Do", "1. Edit.\nDo: x\n", false},
+		{"Check inside a Do line is not a Check line", "Do: edit it. Check: grep y\n", false},
+		{"empty", "", false},
+	} {
+		if got := HasCheckLine(errandBead("e", c.body, 2)); got != c.want {
+			t.Errorf("%s: HasCheckLine = %v, want %v", c.name, got, c.want)
+		}
 	}
 }
 
@@ -83,55 +168,78 @@ func TestProgressionErrandIsOptIn(t *testing.T) {
 	if st, ok := env.HITLStage(h.g.Bead("doc")); ok || st.Cause != "human-launch-only:kind-not-covered" {
 		t.Errorf("default kinds: %+v eligible=%v", st, ok)
 	}
-	// An unknown kind is still unusable, an Errand is not.
-	p := ProgressionSetting(".")
-	if !p.Enabled || slices.Contains(p.Kinds, contract.KindErrand) {
+	if p := ProgressionSetting("."); !p.Enabled || slices.Contains(p.Kinds, contract.KindErrand) {
 		t.Errorf("default policy %+v", p)
 	}
 }
 
 const errandOn = "concurrency = 3\n[progression]\nenabled = true\nkinds = [\"signal\", \"survey\", \"errand\"]\nmax_priority = 2\n"
 
-// With errand covered, a doc-fix Errand at P0-P2 is launched under the same holds,
-// order and brief as the other kinds; a gated Errand never is, whatever its priority,
-// and is classified awaiting-human-decision in ps --stages.
-func TestProgressionLaunchesDocFixErrandsAndNeverGatedOnes(t *testing.T) {
+// With errand covered, a labelled doc-fix Errand with a Check at P0-P2 is launched under
+// the same holds, order and brief as the other kinds; one with a human step, no Check or
+// no opt-in label never is, whatever its priority.
+func TestProgressionLaunchesLabelledErrandsWithAChecksOnly(t *testing.T) {
 	h := newProg(t, errandOn, with(progBase,
-		errandBead("doc-p2", errandDocFix, 2),
-		errandBead("doc-p0", errandDocFix, 0, func(b *bd.Bead) { b.Created = t0.Add(1) }),
+		errandBead("doc-p0", errandDocFix, 0),
 		errandBead("doc-p3", errandDocFix, 3, func(b *bd.Bead) { b.Parent = "" }), // outside any Initiative: its own P3 counts
 		errandBead("irrev", errandIrreversible, 0),
 		errandBead("irrev-ask", errandIrreversibleAsk, 1),
 		errandBead("ask", errandAskOnly, 1),
+		errandBead("no-check", errandDocFixFreeText, 0),
+		errandBead("no-label", errandDocFix, 0, unlabelled),
 	)...)
 	h.progress()
-	if got := h.startedIDs(); !slices.Equal(got, []string{"doc-p0", "doc-p2"}) {
-		t.Fatalf("started %v, want the P0 then the P2 doc fix, and no gated or P3 Errand", got)
+	if got := h.startedIDs(); !slices.Equal(got, []string{"doc-p0"}) {
+		t.Fatalf("started %v, want the one labelled doc fix with a Check at P0, and no other Errand", got)
 	}
 	p := h.prompts["doc-p0"]
 	stage, brief, closing := strings.Index(p, "STAGE PROMPT"), strings.Index(p, "Policy-launched session"), strings.Index(p, contract.ClosingPhrase)
 	if stage < 0 || brief < stage || closing < brief || !strings.Contains(p, "Errand without a human") {
 		t.Errorf("an Errand prompt is the stage prompt, the shared brief with the Errand section, then the closing line last (stage %d brief %d closing %d)", stage, brief, closing)
 	}
-	for _, id := range []string{"doc-p0", "doc-p2"} {
-		if b := h.g.Bead(id); b.Status != "in_progress" || !b.HasLabel(ProgressionLaunchedLabel) {
-			t.Errorf("%s = %s %v, want claimed and labelled", id, b.Status, b.Labels)
-		}
+	if b := h.g.Bead("doc-p0"); b.Status != "in_progress" || !b.HasLabel(ProgressionLaunchedLabel) {
+		t.Errorf("doc-p0 = %s %v, want claimed and labelled", b.Status, b.Labels)
 	}
 	env := h.env()
-	for id, cause := range map[string]string{"irrev": "human-gate:irreversible-step", "irrev-ask": "human-gate:irreversible-step", "ask": "human-gate:ask-step"} {
+	for id, want := range map[string]Stage{
+		"irrev":     {Status: StatusAwaitingHumanDecision, Cause: "human-gate:irreversible-step"},
+		"irrev-ask": {Status: StatusAwaitingHumanDecision, Cause: "human-gate:irreversible-step"},
+		"ask":       {Status: StatusAwaitingHumanDecision, Cause: "human-gate:ask-step"},
+		"no-check":  {Status: StatusAwaitingHumanDecision, Cause: "human-gate:no-check-line"},
+		"no-label":  {Status: StatusReadyNotDispatched, Cause: "human-launch-only:no-progression-auto-label"},
+		"doc-p3":    {Status: StatusReadyNotDispatched, Cause: "human-launch-only:priority-P3-over-P2"},
+	} {
 		st, ok := env.HITLStage(h.g.Bead(id))
-		if ok || st.Status != StatusAwaitingHumanDecision || st.Cause != cause {
-			t.Errorf("%s = %+v eligible=%v, want awaiting-human-decision %s", id, st, ok, cause)
+		if ok || st.Status != want.Status || st.Cause != want.Cause {
+			t.Errorf("%s = %+v eligible=%v, want %s %s", id, st, ok, want.Status, want.Cause)
 		}
 	}
-	if st, ok := env.HITLStage(h.g.Bead("doc-p3")); ok || st.Cause != "human-launch-only:priority-P3-over-P2" {
-		t.Errorf("a P3 Errand = %+v eligible=%v", st, ok)
+}
+
+// The opt-in label and the marker gate are two separate gates: an Errand with the label
+// but a human step stays a human's, and an Errand with no human step but no label too.
+func TestProgressionErrandNeedsTheLabelAndTheCleanBody(t *testing.T) {
+	h := newProg(t, errandOn, with(progBase,
+		errandBead("labelled-gated", errandIrreversible, 0),
+		errandBead("unlabelled-clean", errandDocFix, 0, unlabelled),
+	)...)
+	h.progress()
+	if got := h.startedIDs(); len(got) != 0 {
+		t.Fatalf("started %v, want neither", got)
+	}
+	// Adding the label to the clean one makes it launchable, and only that one.
+	if err := bd.AddLabel("unlabelled-clean", ProgressionAutoLabel); err != nil {
+		t.Fatal(err)
+	}
+	h.progress()
+	if got := h.startedIDs(); !slices.Equal(got, []string{"unlabelled-clean"}) {
+		t.Errorf("started %v, want the clean Errand once labelled", got)
 	}
 }
 
 // A gated Errand is awaiting-human-decision in ps --stages even with the policy off or
-// the kind not covered: the gate is a fact about the body.
+// the kind not covered: the marker gate is a fact about the body. An Errand with no Check
+// line is a human's too once the kind is covered.
 func TestStagesShowGatedErrandsAsHumanDecisions(t *testing.T) {
 	for _, config := range []string{"", policyOn, errandOn} {
 		h := newProg(t, config, with(progBase, errandBead("irrev", errandIrreversible, 0), errandBead("doc", errandDocFix, 0))...)
@@ -143,37 +251,160 @@ func TestStagesShowGatedErrandsAsHumanDecisions(t *testing.T) {
 			t.Errorf("config %q: gated Errand = %+v", config, r.Stage)
 		}
 		if r := stageOf(rows, "doc"); r.Status == StatusAwaitingHumanDecision {
-			t.Errorf("config %q: a doc-fix Errand is no human decision: %+v", config, r.Stage)
+			t.Errorf("config %q: a doc-fix Errand with a Check is no human decision: %+v", config, r.Stage)
 		}
 	}
 }
 
-// A step added to the body after the tick read it (an Ask: or a marker) rolls the claim
-// back: the session never starts, and the bead is released and unlabelled.
-func TestProgressionErrandGainingAGateAfterTheClaimRollsBack(t *testing.T) {
-	h := newProg(t, errandOn, with(progBase, errandBead("doc", errandDocFix, 1))...)
-	claimBead = func(b bd.Bead) (*liveness.Hold, error) {
-		if err := bd.Claim(b.ID); err != nil {
-			return nil, err
+// A change to the Errand after the tick read it (a gated step, its Check removed, its
+// opt-in label removed) rolls the claim back: the session never starts, and the bead is
+// released and unlabelled.
+func TestProgressionErrandChangedAfterTheClaimRollsBack(t *testing.T) {
+	for _, c := range []struct {
+		name, reason string
+		edit         func(*bd.Bead)
+	}{
+		{"gains a gated step", "human-gate:irreversible-step", func(x *bd.Bead) {
+			x.Description += "\n3. Approve the change.   [irreversible]\n   Ask: yes?\n"
+		}},
+		{"gains an Ask only in the notes", "human-gate:ask-step", func(x *bd.Bead) { x.Notes = "- Ask : is it right?" }},
+		{"loses its Check", "human-gate:no-check-line", func(x *bd.Bead) { x.Description = errandDocFixFreeText }},
+		{"loses its opt-in label", "human-launch-only:no-progression-auto-label", func(x *bd.Bead) { unlabelled(x) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newProg(t, errandOn, with(progBase, errandBead("doc", errandDocFix, 1))...)
+			claimBead = func(b bd.Bead) (*liveness.Hold, error) {
+				if err := bd.Claim(b.ID); err != nil {
+					return nil, err
+				}
+				h.g.Mutate("doc", c.edit)
+				return nil, nil
+			}
+			h.progress()
+			if got := h.startedIDs(); len(got) != 0 {
+				t.Fatalf("started %v after the Errand changed under the claim", got)
+			}
+			if b := h.g.Bead("doc"); b.Status == "in_progress" || b.HasLabel(ProgressionLaunchedLabel) {
+				t.Errorf("doc = %s %v, want released and unlabelled", b.Status, b.Labels)
+			}
+			var reason string
+			for _, e := range *h.evs {
+				if e.Name == "progression.rolled_back" {
+					reason, _ = e.Attrs["reason"].(string)
+				}
+			}
+			if reason != c.reason {
+				t.Errorf("rolled_back reason = %q, want %q", reason, c.reason)
+			}
+		})
+	}
+}
+
+// An Errand works at the repo root with no worktree of its own, so the policy gives a root
+// one live Errand session at a time. The second Errand is held before any write, one
+// progression.waiting (errand-root-busy, the root as the holder) is recorded however
+// many ticks it waits, and it launches once the first session is gone. A Signal is not held.
+func TestProgressionOneLivePolicyErrandSessionPerRoot(t *testing.T) {
+	h := newProg(t, errandOn, with(progBase,
+		errandBead("first", errandDocFix, 0),
+		errandBead("second", errandDocFix, 1),
+		sig("sg", 1, 0),
+	)...)
+	h.progress()
+	if got := h.startedIDs(); !slices.Equal(got, []string{"first", "sg"}) {
+		t.Fatalf("started %v, want the first Errand and the Signal, not the second Errand", got)
+	}
+	for _, c := range h.g.Calls() {
+		if strings.Contains(c, "second") && (strings.HasPrefix(c, "Claim") || strings.HasPrefix(c, "AddLabels")) {
+			t.Errorf("the held Errand was written: %s", c)
 		}
-		h.g.Mutate("doc", func(x *bd.Bead) { x.Description += "\n3. Approve the change.   [irreversible]\n   Ask: yes?\n" })
-		return nil, nil
 	}
 	h.progress()
-	if got := h.startedIDs(); len(got) != 0 {
-		t.Fatalf("started %v after the body gained a gated step", got)
-	}
-	if b := h.g.Bead("doc"); b.Status == "in_progress" || b.HasLabel(ProgressionLaunchedLabel) {
-		t.Errorf("doc = %s %v, want released and unlabelled", b.Status, b.Labels)
-	}
-	var reason string
+	h.progress()
+	var waits []eventlogtest.Event
 	for _, e := range *h.evs {
-		if e.Name == "progression.rolled_back" {
-			reason, _ = e.Attrs["reason"].(string)
+		if e.Name == "progression.waiting" && e.Attrs["bead"] == "second" && e.Attrs["cause"] == "errand-root-busy" {
+			waits = append(waits, e)
 		}
 	}
-	if reason != "human-gate:irreversible-step" {
-		t.Errorf("rolled_back reason = %q", reason)
+	if len(waits) != 1 || waits[0].Attrs["status"] != string(StatusResourceWait) || waits[0].Attrs["holders"] == "" || waits[0].Attrs["holders"] == "." {
+		t.Fatalf("errand-root-busy events = %v, want one, with the root as the holder", waits)
+	}
+	if st, ok := h.env().HITLStage(h.g.Bead("second")); ok || st.Status != StatusResourceWait || st.Cause != "errand-root-busy" || !slices.Equal(st.Holders, []string{"first"}) {
+		t.Errorf("ps --stages verdict of the held Errand = %+v eligible=%v", st, ok)
+	}
+	h.mu.Lock()
+	delete(h.sessions, "first") // the first session ends
+	h.mu.Unlock()
+	h.progress()
+	if got := h.startedIDs(); !slices.Equal(got, []string{"first", "sg", "second"}) {
+		t.Errorf("started %v, want the second Errand once the first session ended", got)
+	}
+}
+
+// A policy session at a permission prompt is told once while the prompt stays up, as
+// progression.awaiting_permission with the locator, and again for a later prompt; an ended
+// turn is a different event.
+func TestProgressionPermissionPromptIsToldOnce(t *testing.T) {
+	h := newProg(t, policyOn, with(progBase, sig("a", 0, 0))...)
+	h.progress()
+	set := func(w session.Waiting) {
+		h.mu.Lock()
+		h.sessions["a"] = session.Info{State: session.Alive, Session: "sess-a", Waiting: w}
+		h.mu.Unlock()
+	}
+	set(session.WaitAsk)
+	for range 4 {
+		h.progress()
+	}
+	var evs []eventlogtest.Event
+	for _, e := range *h.evs {
+		if e.Name == "progression.awaiting_permission" {
+			evs = append(evs, e)
+		}
+	}
+	if len(evs) != 1 || evs[0].Attrs["bead"] != "a" || evs[0].Attrs["session"] != "sess-a" || evs[0].Attrs["locator"] != "tmux:a" {
+		t.Fatalf("awaiting_permission events = %v, want exactly one with the bead, session and locator", evs)
+	}
+	if n := countEvents(*h.evs, "progression.awaiting_decision"); n != 0 {
+		t.Errorf("a permission prompt is not an ended turn: %d awaiting_decision events", n)
+	}
+	set(session.NotWaiting) // answered: working again
+	h.progress()
+	set(session.WaitAsk) // a later prompt
+	h.progress()
+	if n := countEvents(*h.evs, "progression.awaiting_permission"); n != 2 {
+		t.Errorf("awaiting_permission events = %d after a second prompt, want 2", n)
+	}
+}
+
+// A pane a human resumed waits for them to type: its quiet before its first turn ends is no
+// stalled turn, though the session's tmux creation is old. Once a turn has ended the clock
+// is ordinary again.
+func TestProgressionWatchdogLeavesAFreshlyResumedSessionAlone(t *testing.T) {
+	pinClock(t, t0.Add(10*time.Hour))
+	old := t0.Add(10*time.Hour - 3*time.Hour)
+	quiet := t0.Add(10*time.Hour - 30*time.Minute)
+	h := newProg(t, policyOn, with(progBase, live("a"))...)
+	h.sessions["a"] = session.Info{State: session.Alive, Session: "sess-a", Created: old, Activity: quiet, Resumed: true}
+	h.progress()
+	if evs := stalledEvents(*h.evs); len(evs) != 0 {
+		t.Fatalf("stalled events = %v for a resumed session before its first turn, want none", evs)
+	}
+	// Not resumed, the same clocks are a stalled turn: the suppression is the flag's alone.
+	h.mu.Lock()
+	h.sessions["a"] = session.Info{State: session.Alive, Session: "sess-a", Created: old, Activity: quiet}
+	h.mu.Unlock()
+	h.progress()
+	if evs := stalledEvents(*h.evs); len(evs) != 1 || evs[0].Attrs["cause"] != "turn-not-ended" {
+		t.Fatalf("stalled events = %v for the same clocks without the flag, want one turn-not-ended", evs)
+	}
+	// Resumed, with a first turn ended long ago and working since: the ordinary clock.
+	h2 := newProg(t, policyOn, with(progBase, live("b"))...)
+	h2.sessions["b"] = session.Info{State: session.Alive, Session: "sess-b", Created: old, Activity: quiet, Resumed: true, TurnAt: t0.Add(10*time.Hour - 2*time.Hour)}
+	h2.progress()
+	if evs := stalledEvents(*h2.evs); len(evs) != 1 {
+		t.Errorf("stalled events = %v after the resumed session ended a turn, want the ordinary stall", evs)
 	}
 }
 
