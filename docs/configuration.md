@@ -128,6 +128,61 @@ Accepted consequences:
 
 See ADR 0447 (`docs/adr/0447-mugicrew-pending-background-work-holds-waiting-back-for-a-grace-period.md`).
 
+## Authorized progression
+
+A Signal or a Survey is a HITL stage: the loop's AFK path never dispatches it, and a
+human presses launch (ADR 0006, ADR 0129). `[progression]` is an opt-in policy that
+lets the loop launch the eligible ones itself, on the Workspace's say-so. It is off
+unless `enabled = true`.
+
+```toml
+[progression]
+enabled = true
+kinds = ["signal", "survey"]  # the default; these are the only kinds a policy can cover
+max_priority = 1              # launch P0 and P1 (effective priority); default 1
+max_sessions = 1              # policy-launched sessions alive at once; default 1
+initiatives = ["amw-uuf"]     # optional: only beads under one of these ids
+labels = ["area:corpus"]      # optional: only beads carrying one of these labels
+```
+
+The machine-local layer wins over the checked-in one as a whole table. A malformed
+table, a mistyped value or a kind outside `signal` and `survey` logs `config.unusable`
+and reads off. A Grilling, Pivot, Remnant or Checkup asks a human for the decision
+itself, so an unattended session would have nothing to do: they are never covered.
+
+A covered bead is launched when it is ready and none of these holds it: a manual
+pause (its own or a container's), a failure pause, an open blocker (a human decision,
+an outside owner or a prerequisite), an earlier policy launch, the priority threshold
+or scope, a usage limit, a full pool, or `auto_exit = "0"`. Capacity is the AFK pool
+(`concurrency`, and the machine-local `afk-pool-cap`) minus the AFK efforts and the
+live sessions. Beads launch in effective-priority order, oldest first, and a bead that
+cannot launch never holds back an unrelated one.
+
+The launch takes the loop's one claim (`dispatch.Claim`), then writes
+`progression:launched`, then starts the session in tmux with the stage prompt, the
+policy brief and the closing line. The label is the fence: a session that ends without
+closing its bead (it raised a decision) leaves it open and labelled, the loop never
+launches it again, and `mugicrew ps --stages` reads it as awaiting a human decision.
+Clear it with `bd label remove <id> progression:launched`; a manual launch ignores it.
+
+Launching a session does not authorize what it proposes. The brief tells it the
+autonomy boundary, to research before it asks, and to raise a decision as a packet:
+a comment on the Signal, or a grilling defog bead in a Survey. The session still needs
+the agent's own tool permissions: one that stops on a permission prompt shows as
+awaiting a human decision.
+
+`mugicrew ps --stages [--json]` lists every open leaf stage with one status and cause:
+`ready-not-dispatched`, `running`, `awaiting-human-decision`, `awaiting-external-owner`,
+`awaiting-prerequisite`, `provider-or-resource-wait`, `manual-hold`,
+`operational-failure` (`verification-incomplete` is reserved for the verification
+repair). The loop's events keep the evidence stages apart: `progression.launched`
+(dispatch accepted), `progression.started` (a later tick saw the session alive),
+`progression.stalled` (a turn ended with no closing line, so its Drafts are not
+published), `progression.ended` (with the bead's outcome) and `progression.waiting`
+(the one cause that holds a ready bead, logged on change).
+
+See ADR 0470 (`docs/adr/0470-mugicrew-policy-authorized-launch-of-eligible-signal-and-survey-sessions.md`).
+
 ## The personal layer
 
 `<os.UserConfigDir()>/mugicrew/config.toml` (`~/.config/mugicrew/config.toml` on

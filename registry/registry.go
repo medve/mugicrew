@@ -39,11 +39,11 @@ type Entry struct {
 // crewmates' kinds stay omitted (YAGNI). A tail kind's owner has no crew() entry yet, so the loop skips
 // it and the bead sits open until its package lands.
 var table = map[contract.Kind]Entry{
-	contract.KindSignal:        {Owner: "luffy", Mode: HITL, Container: false}, // ADR 0129: Luffy triages; HITL, so the loop never dispatches a Signal (ADR 0006)
+	contract.KindSignal:        {Owner: "luffy", Mode: HITL, Container: false}, // ADR 0129: Luffy triages; HITL, so the loop never dispatches a Signal (ADR 0006); an opt-in [progression] policy may launch its session (ADR 0470)
 	contract.KindGrilling:      {Owner: "nami", Mode: HITL, Container: false},
 	contract.KindResearch:      {Owner: "nami", Mode: AFK, Container: false},
 	contract.KindChart:         {Owner: "nami", Mode: AFK, Container: true},
-	contract.KindSurvey:        {Owner: "nami", Mode: HITL, Container: false}, // the Chart's charting leaf: a human launches it, never the loop
+	contract.KindSurvey:        {Owner: "nami", Mode: HITL, Container: false}, // the Chart's charting leaf: a human launches it, or the [progression] policy (ADR 0470); never the AFK loop
 	contract.KindChartConflict: {Owner: "nami", Mode: AFK, Container: false},  // ADR 0011/0030, 0079/0080: Chart-land conflict, resolved by Nami's AFK arm
 	contract.KindSpec:          {Owner: "zoro", Mode: AFK, Container: false},  // FR1: an open Spec is an AFK leaf Zoro reconciles to a Checkpoint skeleton
 	contract.KindRemnant:       {Owner: "zoro", Mode: HITL, Container: false}, // the landed-early container's stranded work: a human launches it, never the loop; Zoro owns a Checkpoint's, RemnantOwner resolves Nami for a Chart's

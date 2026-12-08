@@ -5,11 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/loop"
+	"jayulabs.org/mugicrew/looplock"
 	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/tui"
 )
@@ -30,15 +33,27 @@ type psRow struct {
 	Liveness  string `json:"liveness"`   // alive | dead
 }
 
+const psUsage = "usage: mugicrew ps [--stages] [--json]"
+
 // runPs is `mugicrew ps [--json]`: a one-shot snapshot of every active AFK effort
 // and whether anything is running for it (ADR 0032 §1). Observe-only — it never
 // writes to bd, and a dead effort is rendered, not an error (ADR 0031).
 func runPs(argv []string, w io.Writer) error {
-	asJSON := len(argv) == 1 && argv[0] == "--json"
-	if len(argv) > 0 && !asJSON {
-		return errors.New("usage: mugicrew ps [--json]")
+	var asJSON, stages bool
+	for _, a := range argv {
+		switch a {
+		case "--json":
+			asJSON = true
+		case "--stages":
+			stages = true
+		default:
+			return errors.New(psUsage)
+		}
 	}
 	inheritGraph()
+	if stages {
+		return runPsStages(w, asJSON)
+	}
 	loop.StampModeSnapshots()
 	all, err := bd.InProgress()
 	if err != nil {
@@ -90,4 +105,48 @@ func effortCommand(b bd.Bead) string {
 		return "mugicrew reconcile " + b.ID
 	}
 	return "claude -p … --name " + b.ID
+}
+
+// loopLimited reports whether the running loop holds claude dispatch for a usage
+// limit, read from its lock body; no readable lock is not limited. A var so the verb
+// is testable with no live loop.
+var loopLimited = func() bool {
+	common, err := git.CommonDir()
+	if err != nil {
+		return false
+	}
+	path, err := looplock.Resolve(common)
+	if err != nil {
+		return false
+	}
+	st, err := looplock.Read(path)
+	return err == nil && st.State == looplock.Limited
+}
+
+// stageRows is loop.Stages, a var so the verb is testable with no live graph.
+var stageRows = loop.Stages
+
+// runPsStages is `mugicrew ps --stages [--json]`: every open leaf stage in the closed
+// status vocabulary (ready-not-dispatched, running, awaiting-human-decision, ...) with
+// the one cause that puts it there, so a stage the loop will not start reads as what it
+// is, never as "queued" or "resumed". Observe-only.
+func runPsStages(w io.Writer, asJSON bool) error {
+	rows, err := stageRows(loopLimited())
+	if err != nil {
+		return err
+	}
+	if rows == nil {
+		rows = []loop.StageRow{}
+	}
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rows)
+	}
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tKIND\tP\tMODE\tSTATUS\tCAUSE\tHOLDERS\tTITLE")
+	for _, r := range rows {
+		fmt.Fprintf(tw, "%s\t%s\tP%d\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Kind, r.Priority, r.Mode, r.Status, r.Cause, strings.Join(r.Holders, ","), r.Title)
+	}
+	return tw.Flush()
 }

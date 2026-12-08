@@ -1,0 +1,72 @@
+package contract
+
+import (
+	"strings"
+	"testing"
+)
+
+// A policy-launched session is told the autonomy boundary, the research-before-asking
+// rule, the decision packet and where an open decision goes, whatever its kind.
+func TestProgressionBriefCarriesTheBoundary(t *testing.T) {
+	for _, kind := range []Kind{KindSignal, KindSurvey} {
+		flat := strings.Join(strings.Fields(ProgressionBrief(kind)), " ")
+		for _, want := range []string{
+			// launching is not authorization
+			"Launching this session authorizes the session, not the actions it proposes",
+			"Classify each decision on its own",
+			// proceed autonomously
+			"Proceed without asking", "Research and diagnostics this task's scope permits",
+			"Reuse of an established decision that applies, with its provenance",
+			"Routine, reversible technical choices inside the approved scope",
+			"task-branch publication", "bounded recovery",
+			// never alone
+			"Never decide alone", "Product behavior, scope or acceptance criteria",
+			"New business, pricing, billing or access rules",
+			"Waiving a verification or accepting a known failure",
+			"Broader permissions or sensitive-data access",
+			"Paid actions, deployed mutations or irreversible operations outside an existing grant",
+			"Silence, a timeout or a broad \"continue\" is never approval",
+			// material technical risk
+			"Escalate material risk, even when it looks technical",
+			"A new service, infrastructure, persistent store or cross-service contract",
+			"simplest adequate option",
+			// research before asking
+			"Research before you ask", "the task and all its comments", "merge request discussions",
+			"authority, scope and conditions match", "record where it came from",
+			"Code shows what is implemented, not what was intended",
+			"The newest comment does not automatically replace an older decision",
+			"Missing access is an evidence gap", "Reconcile conflicting sources",
+			// decision packet
+			"Impact on the user or the operator", "The exact decision needed",
+			"Sources checked, and any conflicts between them", "The simplest adequate option",
+			"The alternatives and what each gains", "Risks, complexity, cost and reversibility",
+			"Your recommendation and why", "What continues without the decision",
+			// escalation shape
+			"Never end a turn with a question in plain text", "A decision blocks only what depends on it",
+		} {
+			if !strings.Contains(flat, want) {
+				t.Errorf("%s brief lacks %q", kind, want)
+			}
+		}
+	}
+	if !strings.Contains(ProgressionBrief(KindSignal), "bd comments add <signal-id>") || strings.Contains(ProgressionBrief(KindSignal), "grilling** defog bead") {
+		t.Error("the Signal section names the Signal comment, not a defog bead")
+	}
+	if !strings.Contains(ProgressionBrief(KindSurvey), "**grilling** defog bead whose body is the") || strings.Contains(ProgressionBrief(KindSurvey), "bd comments add") {
+		t.Error("the Survey section names the grilling bead, not a Signal comment")
+	}
+}
+
+// The brief follows the stage prompt and the closing line stays last, so Auto-exit
+// still arms on the closing phrase.
+func TestWithProgressionBriefKeepsTheClosingLineLast(t *testing.T) {
+	h := &recordingHarness{}
+	inv := Invocation{BeadID: "mc-x", Prompt: "KIND BODY"}
+	if _, err := WithProgressionBrief(WithClosingLine(harnessCtx{h}), KindSignal).Harness().LaunchCommand(inv); err != nil {
+		t.Fatal(err)
+	}
+	p := h.inv.Prompt
+	if !strings.HasPrefix(p, "KIND BODY\n\n"+ProgressionBrief(KindSignal)) || !strings.HasSuffix(p, ClosingLine()) {
+		t.Errorf("prompt = %q", p)
+	}
+}

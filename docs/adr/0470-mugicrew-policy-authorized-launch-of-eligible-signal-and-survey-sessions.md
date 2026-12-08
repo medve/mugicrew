@@ -1,0 +1,133 @@
+# ADR 0470: mugicrew a Workspace policy authorizes the loop to launch an eligible Signal or Survey session
+
+Status: Accepted
+Date: 2026-12-08
+
+Amends: ADR 0006 (mugicrew-signal-intake) "Activation is human-gated"; ADR 0129
+(mugicrew-luffy-triages-signals…) §1 and §6, and the registry comments that say the
+loop never dispatches a Signal or a Survey.
+Builds on: ADR 0346 (mugicrew-an-approval-is-afk-while-workspace-auto-approve-is-on)
+for the shape: an opt-in Workspace setting changes who starts a stage, without
+changing its owner. ADR 0052 (claim is a status CAS), ADR 0154 (the per-effort
+hold), ADR 0111 (Auto-exit), ADR 0410 (effective priority).
+
+Spec: the loop launches eligible technical interactive stages without a human
+pressing launch, while a material decision still reaches the human before any action
+that depends on it.
+
+## Context
+
+On 2026-12-08 two P0 continuations sat open for hours: a Signal (amw-uuf.11) and a
+Survey (amw-0m2.7.1). Both are HITL, so the loop skipped them (ADR 0006, 0129), and
+the operator started each by hand with a brief. A queued item read as resumed, and a
+completed interactive turn left its Drafts unpublished or its successor idle.
+
+ADR 0346 handled the same shape for an Approval: the registry row stays HITL, and a
+live setting turns it AFK. That does not fit here. An AFK Run is a headless session
+with no pane, and a Signal's triage and a Survey's charting are interview sessions
+whose prompts wait for the human's yes. What the operator did by hand is the
+existing tmux HITL launch with an initial prompt; only the pressing of launch needs
+to go.
+
+## Decision
+
+1. **A second, opt-in step of the tick.** `[progression]` in the layered
+   `config.toml` (ADR 0112's layering; the local layer wins as a whole table) has
+   `enabled` (default off), `kinds` (a subset of `signal` and `survey`; default both),
+   `max_priority` (default 1, so P0 and P1; compared with the effective priority, ADR
+   0410), `max_sessions` (default 1), and the optional `initiatives` and `labels`
+   scopes. A malformed table, a mistyped value or an unknown kind warns
+   `config.unusable` and reads off. The registry rows and `ModeOf` do not change: the
+   AFK path still never dispatches a Signal or a Survey, `IsAFKLeaf` still says so,
+   and the AFK pool's count is untouched. After the AFK dispatch the tick calls
+   `progress`, which launches a covered, ready bead itself. Off, the step returns
+   at once and a Workspace is exactly as it was.
+2. **Which kinds.** Only Signal and Survey. A Grilling is a human's decision by
+   definition, a Pivot and a Remnant settle scope or the fate of landed work, and a
+   Checkup repairs the graph under a fence: an unattended session has nothing safe to
+   do in any of them. Each can be added later by naming its brief section.
+3. **Eligibility is one verdict with one cause**, the first failing leg in order: a
+   live session; a pause (the human's `paused:manual`, one inherited from a
+   container, or a failure's); an open blocker over a blocks edge, on the bead or on
+   its Chart or Checkpoint; an earlier policy launch (`progression:launched`); the
+   kind, the priority threshold and the scope; a Plan usage limit (`limitHeld`);
+   Auto-exit off; a full pool; the policy's own session cap. Beads that pass launch in
+   effective priority, then own priority, then age, oldest first. Each bead is judged
+   alone, so a blocked or held one never holds back an unrelated one.
+4. **Capacity is real.** Free slots are `Pool(".")` (the shared and machine-local
+   settings, and the `afk-pool-cap` a controller writes) minus the AFK efforts the
+   tick holds, this tick's picks included, minus every alive tmux session. A pool of
+   zero or an unreadable session table launches nothing. A wait for capacity or the
+   provider is recorded and the bead stays queued.
+5. **One claim.** The launch takes `dispatch.Claim`, the claim the loop takes for an
+   AFK bead (the per-bead hold, then the status CAS, ADR 0052, ADR 0154), through the
+   `claimBead` seam, in one function, `claimForProgression`. It runs after the
+   refusals (no owner, an unrunnable profile) and before any write. A bead the TUI, a
+   reconcile or the AFK path holds refuses at the CAS and starts nothing. The hold is
+   released once the session exists: a HITL bead's liveness is the tmux session table
+   (ADR 0036). A failed start releases the claim and the label; three in a row pause
+   the bead `paused:failing` (ADR 0078).
+6. **One automatic launch per bead.** `progression:launched` is written after the
+   claim, before the session starts. A session that ends without closing its bead has
+   raised a decision (item 8): the bead is open and labelled, the loop does not launch
+   it again, and a human clears the label or launches it by hand, which ignores it.
+7. **The brief.** The launch wraps the stage prompt with `contract.WithProgressionBrief`
+   (the closing line stays last, so Auto-exit still arms). The shared brief encodes what
+   may proceed without asking, what is never decided alone, the material technical risks
+   to escalate, research before asking (and reuse of an earlier answer only when its
+   authority, scope and conditions match, with provenance), and the decision packet.
+   Its per-kind sections list the outcomes the session may take alone and the native
+   record for an open decision. The agent's tool permissions are untouched: a permission
+   prompt sets the pane's waiting bit and reads as awaiting a human decision.
+8. **Launching authorizes the session, not its proposals.** A Signal session may
+   ACCEPT (the Signal's own priority is copied, never changed) and DUPLICATE. FAST LANE
+   (approval is Spec acceptance, ADR 0035), INITIATIVE, REROUTE, REJECT and choosing an
+   Initiative need the human's yes: the session records the packet in one comment on
+   the Signal and leaves it open. A Survey session maps the fog and seeds defog beads;
+   a decision for a human is a grilling defog bead whose body is the packet, which
+   blocks only the beads that depend on it. Narrowing or widening the Destination,
+   splitting, handing back, rejecting, marking a duplicate and finishing in place need
+   assent, so each is a grilling bead that asks.
+9. **A finished turn is verified, not assumed.** The closing line arms Auto-exit,
+   whose clean exit publishes the Drafts and settles the claim, as for a human's
+   session. The loop remembers each launch to keep the evidence stages apart as events:
+   `progression.launched` (dispatch accepted), `progression.started` (a later tick sees
+   the session alive), `progression.stalled` (a turn ended with no closing line for
+   ten minutes, or the pane exited, so nothing is published), `progression.ended` (with
+   the bead's status). A ready covered bead that does not launch logs
+   `progression.waiting` with its one cause on each change. A successor that becomes
+   ready is judged on the next tick like any other, so a queued item is never reported
+   as resumed.
+10. **A status report.** `mugicrew ps --stages [--json]` classifies every open leaf
+    stage with one status and cause: ready-not-dispatched, running,
+    awaiting-human-decision, awaiting-external-owner, awaiting-prerequisite,
+    provider-or-resource-wait, manual-hold, operational-failure. The words come from
+    the same verdicts the tick uses (`Judge` for an AFK stage, the policy verdict for
+    a HITL one). `verification-incomplete` is reserved for the verification repair.
+
+## Consequences
+
+- A Workspace that does not set `[progression]` is unchanged.
+- A policy session still stops at a human gate: it escalates in the native records
+  and ends. The cost is that a Signal that needs a decision is launched once, spends
+  one session, and then waits for the human like any other.
+- A session that ends a turn with no closing line holds its Drafts until a human
+  exits it. The loop names the blocker; it does not force the exit, since a forced
+  clean exit publishes whatever Drafts exist.
+- An interactive session counts against the capacity a policy launch may take, but the
+  AFK pick still ignores interactive sessions (spec §6.3), so the AFK path never
+  starves. Total agent concurrency can exceed the pool by the live sessions, as it
+  already does with a human's sessions.
+
+## Considered Options
+
+- **Turn the registry rows AFK while a setting is on (ADR 0346's mechanism).**
+  Rejected: an AFK Run is headless, and these prompts are interviews. It would also
+  put a Signal in the AFK pool's count and in `IsAFKLeaf`'s fence.
+- **A headless harness path.** Rejected for now: it would fork the prompts and lose
+  the pane, the transcript and the Auto-exit publication the operator already uses.
+- **Force the exit of a stalled turn.** Rejected: a forced exit publishes Drafts the
+  turn may have meant to hold. Recorded as `progression.stalled`; the choice to force
+  stays with the human.
+- **A first-class question record.** Rejected as larger than the problem: a Survey has
+  the grilling bead, and a Signal has the comment, the label and the status report.
