@@ -95,7 +95,16 @@ func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result,
 	// to twice the tail so a chatty stderr can't grow without limit.
 	stderr := &tailWriter{n: 2 * stderrTail}
 	cmd.Stderr = stderr
-	out, err := cmd.Output()
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	err := cmd.Start()
+	if err == nil {
+		if inv.OnStart != nil {
+			inv.OnStart(cmd.Process.Pid)
+		}
+		err = cmd.Wait()
+	}
+	out := stdout.Bytes()
 	res, perr := parseResult(out, err != nil)
 	res.SessionID = inv.SessionID // the id session.started logged, whatever stdout says
 	res.Stderr = tail(stderr.b, stderrTail)

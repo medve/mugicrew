@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"jayulabs.org/mugicrew/contract"
@@ -170,5 +171,27 @@ func TestSocketPathRejectsNonSocket(t *testing.T) {
 	}
 	if verifySocketPath(p+".missing") == nil {
 		t.Fatal("missing socket accepted")
+	}
+}
+
+// The backend reports the pid of the session it started, once, while the process still runs and
+// leading its own process group, so a signalled dispatcher can stop exactly that group (ADR 0470).
+func TestRunReportsTheSessionPid(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "codex"), []byte("#!/bin/sh\nsleep 0.2\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(t.TempDir())
+	var pids []int
+	var leader bool
+	inv := contract.Invocation{Prompt: "p", BeadID: "mc-1", ReadOnly: true, OnStart: func(pid int) {
+		pids = append(pids, pid)
+		pg, err := syscall.Getpgid(pid)
+		leader = err == nil && pg == pid
+	}}
+	b := &Backend{Env: map[string]string{"PATH": dir + string(os.PathListSeparator) + os.Getenv("PATH")}}
+	b.Run(nil, inv) // the fake prints no events: only the pid report is under test
+	if len(pids) != 1 || !leader {
+		t.Errorf("OnStart pids = %v, leads its own group = %v; want one pid that leads its group", pids, leader)
 	}
 }

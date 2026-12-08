@@ -591,6 +591,7 @@ func TestClaimForRunReleasesOnSignal(t *testing.T) {
 	exited := make(chan int, 1)
 	orig := runExit
 	runExit = func(code int) { exited <- code }
+	t.Cleanup(liveSessions.reset) // the handler marks the process as stopping
 	t.Cleanup(func() { runExit = orig })
 	done, err := ClaimForRun(bd.Bead{ID: "mc-a", Kind: contract.KindSignal})
 	if err != nil {
@@ -700,11 +701,13 @@ func armHandRun(t *testing.T, id string) (*bdtest.Fake, <-chan int, func()) {
 		t.Fatal(err)
 	}
 	t.Cleanup(done)
+	t.Cleanup(liveSessions.reset) // the stub exit leaves the process running: reopen it for launches
 	return f, exited, done
 }
 
 // sessionChild starts a process in its own process group (as a provider session is, ADR 0050)
-// as the test process's child, the way a launched session is the hand-run's.
+// as the test process's child and registers it the way sessionHarness does. The channel
+// closes once it has ended and been reaped.
 // trapTerm makes it survive SIGTERM. The channel closes once the process has ended.
 func sessionChild(t *testing.T, trapTerm bool) (*exec.Cmd, <-chan struct{}) {
 	t.Helper()
@@ -717,8 +720,9 @@ func sessionChild(t *testing.T, trapTerm bool) (*exec.Cmd, <-chan struct{}) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
+	liveSessions.start(cmd.Process.Pid) // what sessionHarness does on the backend's OnStart
 	exit := make(chan struct{})
-	go func() { cmd.Wait(); close(exit) }()
+	go func() { cmd.Wait(); liveSessions.end(cmd.Process.Pid); close(exit) }()
 	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); <-exit })
 	return cmd, exit
 }
@@ -809,13 +813,11 @@ func TestInterruptedBoundsAHungRelease(t *testing.T) {
 	old := ReleaseTimeout
 	ReleaseTimeout = 100 * time.Millisecond
 	t.Cleanup(func() { ReleaseTimeout = old })
-	abort := abortPids
-	abortPids = func(string) []int { return nil }
-	t.Cleanup(func() { abortPids = abort })
+	t.Cleanup(liveSessions.reset) // interrupted marks the process as stopping
 	block := make(chan struct{})
 	t.Cleanup(func() { close(block) })
 	start := time.Now()
-	code := interrupted(newEffort(bd.Bead{ID: "mc-x"}, "e1"), "mc-x", syscall.SIGINT, func() { <-block })
+	code := interrupted(newEffort(bd.Bead{ID: "mc-x"}, "e1"), syscall.SIGINT, func() { <-block })
 	if code != 128+int(syscall.SIGINT) || time.Since(start) > 2*time.Second {
 		t.Errorf("interrupted = %d after %s, want 130 within the timeout", code, time.Since(start))
 	}
@@ -893,4 +895,189 @@ func TestStaleDispatchDetachesItsRealTree(t *testing.T) {
 		t.Errorf("the stale tree lost its uncommitted work: %q, %v", data, err)
 	}
 	gitOut(workspace, "worktree", "add", filepath.Join(t.TempDir(), "next"), nativeEffort) // the newer execution's cut
+}
+
+// A helper process the hand-run itself starts while it unwinds (a bd or git call, in its own
+// group as bd/bd.go and git/git.go start them) is not a session: it is neither signalled nor
+// waited for, so a session that died is not reported as a survivor and the claim is released.
+func TestHelperChildIsNotASurvivingSession(t *testing.T) {
+	old := StopGrace
+	StopGrace = 600 * time.Millisecond
+	t.Cleanup(func() { StopGrace = old })
+	evs := eventlogtest.Capture(t)
+	f, exited, _ := armHandRun(t, "mc-z")
+	_, ended := sessionChild(t, false)
+	go func() {
+		<-ended
+		cmd := exec.Command("sleep", "2")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		if cmd.Start() == nil {
+			t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) })
+			cmd.Wait()
+		}
+	}()
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	waitExit(t, exited, 10*time.Second)
+	if got := f.Bead("mc-z"); got.Status != "open" || got.Assignee != "" {
+		t.Errorf("after the signal = %s/%q: the claim was kept with no session alive", got.Status, got.Assignee)
+	}
+	if slices.Contains(eventlogtest.Names(*evs), "claim.kept") {
+		t.Errorf("events = %v: a helper child was reported as a surviving session", eventlogtest.Names(*evs))
+	}
+}
+
+// An in-flight helper in its own group (a bd or git write, ADR 0050) survives the handler: only
+// registered sessions are sent SIGTERM.
+func TestInFlightHelperIsNotTerminated(t *testing.T) {
+	_, exited, _ := armHandRun(t, "mc-y")
+	marker := filepath.Join(t.TempDir(), "got-term")
+	cmd := exec.Command("sh", "-c", `trap 'touch `+marker+`; exit 0' TERM; sleep 30 & wait`)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); cmd.Wait() })
+	time.Sleep(300 * time.Millisecond) // the trap is set
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	waitExit(t, exited, 10*time.Second)
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the in-flight helper (not a session) was sent SIGTERM by the handler")
+	}
+}
+
+// Only this process's own sessions are stopped: another live process, a different execution of
+// the same bead for instance, is left alone.
+func TestHandRunSignalLeavesAnotherExecutionAlone(t *testing.T) {
+	_, exited, _ := armHandRun(t, "mc-o2")
+	marker := filepath.Join(t.TempDir(), "got-term")
+	other := exec.Command("sh", "-c", `trap 'touch `+marker+`; exit 0' TERM; sleep 30 & wait`)
+	other.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := other.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { syscall.Kill(-other.Process.Pid, syscall.SIGKILL); other.Wait() })
+	time.Sleep(300 * time.Millisecond)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	waitExit(t, exited, 10*time.Second)
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("a process this run never started was sent SIGTERM")
+	}
+}
+
+// sessionHarness registers the group the backend reports through Invocation.OnStart and drops
+// it when the backend returns; after the stop began it launches nothing, and a session that
+// starts in that window is terminated at once.
+func TestSessionHarnessRegistersItsSessionGroup(t *testing.T) {
+	t.Cleanup(liveSessions.reset)
+	var during, after []int
+	live := func() []int {
+		liveSessions.mu.Lock()
+		defer liveSessions.mu.Unlock()
+		var out []int
+		for pg := range liveSessions.groups {
+			out = append(out, pg)
+		}
+		return out
+	}
+	h := sessionHarness{Harness: startFunc(func(inv contract.Invocation) (contract.Result, error) {
+		inv.OnStart(4242424) // a pid no process has: only the registry is under test
+		during = live()
+		return contract.Result{}, nil
+	})}
+	inv, _ := contract.NewInvocation("mc-r1", "prompt")
+	if _, err := h.Run(nil, inv); err != nil {
+		t.Fatal(err)
+	}
+	after = live()
+	if !slices.Equal(during, []int{4242424}) || len(after) != 0 {
+		t.Errorf("registered during the run %v, after %v; want [4242424] then none", during, after)
+	}
+
+	liveSessions.stop(0)
+	if _, err := h.Run(nil, inv); !errors.Is(err, ErrStopping) {
+		t.Errorf("a launch after the stop began = %v, want ErrStopping", err)
+	}
+}
+
+// startFunc is a Harness whose Run is fn, with the rest of the interface unused.
+type startFunc func(contract.Invocation) (contract.Result, error)
+
+func (f startFunc) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
+	return f(inv)
+}
+func (startFunc) LaunchCommand(contract.Invocation) (contract.LaunchCommand, error) {
+	return nil, errors.New("unused")
+}
+func (startFunc) ResumeCommand(string, bool) (contract.AgentCommand, error) {
+	return contract.AgentCommand{}, errors.New("unused")
+}
+
+// The handler stops listening after its first signal, so a second one takes the default action
+// and ends the process even while the first is still waiting on a stubborn session. Run in a
+// child process: the default action ends it.
+func TestHandRunSecondSignalEndsTheProcess(t *testing.T) {
+	if os.Getenv("MUGICREW_TEST_SECOND_SIGNAL") == "" {
+		cmd := exec.Command(os.Args[0], "-test.run=^TestHandRunSecondSignalEndsTheProcess$", "-test.v")
+		cmd.Env = append(os.Environ(), "MUGICREW_TEST_SECOND_SIGNAL=1")
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan error, 1)
+		go func() { ended <- cmd.Wait() }()
+		t.Cleanup(func() { cmd.Process.Kill() })
+		ready := make(chan bool, 1)
+		go func() {
+			buf := make([]byte, 4096)
+			var seen strings.Builder
+			for {
+				n, err := stdout.Read(buf)
+				seen.Write(buf[:n])
+				if strings.Contains(seen.String(), "READY-FOR-SIGNAL") {
+					ready <- true
+					return
+				}
+				if err != nil {
+					ready <- false
+					return
+				}
+			}
+		}()
+		select {
+		case ok := <-ready:
+			if !ok {
+				t.Fatal("the child never became ready")
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("the child never became ready")
+		}
+		cmd.Process.Signal(syscall.SIGINT)
+		time.Sleep(700 * time.Millisecond) // the first signal is being handled: waiting on the stubborn session
+		cmd.Process.Signal(syscall.SIGINT)
+		select {
+		case err := <-ended:
+			if err == nil {
+				t.Fatal("the child exited cleanly: the first signal's wait finished before the second signal")
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("a second SIGINT did not end the process: the handler was still listening")
+		}
+		return
+	}
+	StopGrace = 30 * time.Second
+	armHandRun(t, "mc-second")
+	runExit = os.Exit     // the real exit, after armHandRun's stub
+	sessionChild(t, true) // survives SIGTERM, so the first signal waits the whole grace
+	time.Sleep(200 * time.Millisecond)
+	os.Stdout.WriteString("READY-FOR-SIGNAL\n")
+	time.Sleep(60 * time.Second)
 }

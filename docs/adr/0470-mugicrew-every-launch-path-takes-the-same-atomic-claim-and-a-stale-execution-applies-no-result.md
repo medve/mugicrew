@@ -75,15 +75,25 @@ Two gaps, not one:
      a plain `kill` does not strand an `in_progress` bead for `mugicrew recover`. The session
      the hand-run launched lives for the whole run in its own process group (ADR 0050), so the
      signal never reaches it, and releasing the claim under it would let a second launch start
-     beside it. The handler therefore SIGTERMs the group of every live effort process for the
-     bead (as `mugicrew abort` does) and waits `StopGrace` (2s) for it to end. Only then does
-     it release the claim, bounded by `ReleaseTimeout` (3s, as `AbandonTimeout`), and exit
-     128+signal. A session that survives SIGTERM keeps the claim in place and the handler
-     records `claim.kept`: the process table reads the bead live, so a second launch is
-     refused and `mugicrew recover` refuses it until the session ends. The handler stops
-     listening after the first signal, so a second one takes its default action. SIGHUP is
-     not registered when the caller ignored it (`nohup`): registering would re-enable it.
-     SIGKILL and a power loss cannot be handled, and still leave an orphan (ADR 0391).
+     beside it. Each backend therefore reports the pid of the session it starts
+     (`contract.Invocation.OnStart`; the session leads its own group), and `sessionHarness`
+     registers that group for the run and drops it when the backend returns. On a signal the
+     handler marks the process as stopping, which refuses any further launch (a session that
+     starts in that window is terminated at once), SIGTERMs only the registered groups and
+     waits `StopGrace` (2s) for those groups to end. It does not scan the process table and
+     does not signal anything else: the bd, git and Forge calls the hand-run has in flight
+     keep their own groups so that they survive Ctrl-C (ADR 0050), and another execution's
+     processes are not its to stop. Only then does it release the claim, bounded by
+     `ReleaseTimeout` (3s, as `AbandonTimeout`), and exit 128+signal. A session that survives
+     SIGTERM keeps the claim in place and the handler records `claim.kept`; the claim is then
+     read live only as far as the process table can attribute the survivor to the bead: a
+     claude session carries `--name <bead>` in its argv and a worktree-route session has its
+     tree as cwd (ADR 0391), but a codex session on a repo-root route has neither, so
+     `mugicrew recover` may read that claim as an orphan while the session still runs. The
+     handler stops listening after the first signal, so a second one takes its default action.
+     SIGHUP is not registered when the caller ignored it (`nohup`): registering would
+     re-enable it. SIGKILL and a power loss cannot be handled, and still leave an orphan
+     (ADR 0391).
 3. **An execution is fenced, in the session and in its dispatcher.**
    - The session wrapper every provider session runs through (`sessionHarness`) knows
      the claim token its session runs under (the dispatcher's, handed to the reconcile

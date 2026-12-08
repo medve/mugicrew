@@ -823,6 +823,23 @@ func (h sessionHarness) Run(ctx contract.Ctx, inv contract.Invocation) (contract
 	if inv.SessionID == "" {
 		inv.SessionID = contract.NewSessionID()
 	}
+	if err := liveSessions.refuse(); err != nil { // a signalled hand-run starts nothing more (fence.go)
+		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
+	}
+	var pgid int
+	prev := inv.OnStart
+	inv.OnStart = func(pid int) { // the backend's session leads its own group (ADR 0050)
+		pgid = pid
+		liveSessions.start(pid)
+		if prev != nil {
+			prev(pid)
+		}
+	}
+	defer func() {
+		if pgid != 0 {
+			liveSessions.end(pgid)
+		}
+	}()
 	attrs := append(h.attrs, "session", inv.SessionID)
 	slog.Info("session.started", attrs...)
 	start := time.Now()

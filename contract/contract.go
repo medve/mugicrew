@@ -254,6 +254,11 @@ type Invocation struct {
 	BeadID    string
 	SessionID string
 	ReadOnly  bool // drop the edit tools from the session (registry Entry.ReadOnly, ADR 0191)
+	// OnStart, when set, is called by a backend with the pid of the session process it has
+	// just started, which leads its own process group (ADR 0050), so the dispatcher knows
+	// which group to stop on a signal (ADR 0470). A backend that cannot start the process
+	// never calls it. Called once, before the backend waits on the process.
+	OnStart func(pid int)
 }
 
 // preamble is the Crewmate preamble (CREWMATE.md): static text, no fmt verbs,

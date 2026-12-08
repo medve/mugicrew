@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"os/signal"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -114,9 +113,10 @@ var runExit = os.Exit
 //
 // The returned done releases what the run took and leaves a claim a newer execution
 // holds alone; it is a no-op when no claim was taken. On SIGINT, SIGTERM and SIGHUP (SIGHUP
-// only when the caller did not ignore it, as under nohup) the process first SIGTERMs the
-// session it launched, which runs in its own process group, then releases the claim and exits
-// 128+signal; a session that survives keeps the claim for mugicrew recover (see interrupted).
+// only when the caller did not ignore it, as under nohup) the process first stops launching and
+// SIGTERMs the group of each session it started (they run in their own process groups), then
+// releases the claim and exits 128+signal; a session that survives keeps the claim in place (see
+// interrupted).
 // SIGKILL still leaves an orphan for mugicrew recover, ADR 0391. It
 // exports the effort id and token to the environment, for the session it launches.
 func ClaimForRun(b bd.Bead) (done func(), err error) {
@@ -172,7 +172,7 @@ func ClaimForRun(b bd.Bead) (done func(), err error) {
 		select {
 		case s := <-sigs:
 			signal.Stop(sigs) // a second signal takes its default action and ends the process
-			runExit(interrupted(e, b.ID, s.(syscall.Signal), release))
+			runExit(interrupted(e, s.(syscall.Signal), release))
 		case <-stop:
 		}
 	}()
@@ -190,21 +190,25 @@ func ClaimForRun(b bd.Bead) (done func(), err error) {
 // never traps the process (as AbandonTimeout does for an abandon).
 var ReleaseTimeout = AbandonTimeout
 
-// StopGrace is how long a signalled hand-run waits for its session to die after SIGTERM.
+// StopGrace is how long a signalled hand-run waits for its sessions to die after SIGTERM.
 var StopGrace = 2 * time.Second
 
 // interrupted is what a hand-run does on SIGINT, SIGTERM or SIGHUP, and the exit code it
 // ends with. The session it launched lives in its own process group (ADR 0050), so the
-// signal never reaches it: the hand-run first SIGTERMs that group the way Abort does and
-// waits StopGrace for it to end. Releasing the claim with the session still running would
-// hand the bead back to a second launch while the first still works on it, so a session
-// that survives keeps the claim in place (the process table then reads it live, and
-// mugicrew recover refuses it until it ends). Otherwise the claim is released, bounded by
-// ReleaseTimeout.
-func interrupted(e *effort, id string, s syscall.Signal, release func()) int {
+// signal never reaches it: the hand-run first stops launching, SIGTERMs the group of each
+// provider session it started and waits StopGrace for those groups to end. Releasing the
+// claim with a session still running would hand the bead back to a second launch while the
+// first still works on it, so a session that survives keeps the claim in place. Otherwise the
+// claim is released, bounded by ReleaseTimeout.
+//
+// A kept claim protects the bead only while the process table can attribute the survivor to
+// it: a claude session carries --name <bead> in its argv, a worktree-route session has its
+// tree as cwd (ADR 0391). A codex session on a repo-root route has neither, so recover may
+// read that claim as an orphan while the session still runs.
+func interrupted(e *effort, s syscall.Signal, release func()) int {
 	slog.Warn("claim.signalled", append(slices.Clip(e.attrs), "signal", s.String())...)
-	if left := stopSession(id); len(left) > 0 {
-		slog.Warn("claim.kept", append(slices.Clip(e.attrs), "pids", left, "why", "a live session survived SIGTERM; mugicrew recover once it ends")...)
+	if left := liveSessions.stop(StopGrace); len(left) > 0 {
+		slog.Warn("claim.kept", append(slices.Clip(e.attrs), "pgids", left, "why", "a live session survived SIGTERM; mugicrew recover once it ends")...)
 		return 128 + int(s)
 	}
 	finished := make(chan struct{})
@@ -217,62 +221,94 @@ func interrupted(e *effort, id string, s syscall.Signal, release func()) int {
 	return 128 + int(s)
 }
 
-// stopSession SIGTERMs the process group of every live process this one started (the
-// provider session and whatever it spawned; a session's argv carries no bead id, so the
-// process table by id cannot find it) and of any effort process the table reads for id,
-// waits up to StopGrace for them to go, and returns those still alive.
-func stopSession(id string) []int {
-	self := os.Getpid()
-	live := func() []int {
-		pids := slices.DeleteFunc(slices.Concat(sessionProcs(self), abortPids(id)), func(pid int) bool { return pid == self })
-		slices.Sort(pids)
-		return slices.Compact(pids)
-	}
-	pids := live()
-	for _, pid := range pids {
-		term := killGroup
-		if pg, err := syscall.Getpgid(pid); err == nil && pg == syscall.Getpgrp() {
-			term = func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) } // never our own group
-		}
-		if err := term(pid); err != nil && !errors.Is(err, syscall.ESRCH) {
-			slog.Warn("claim.stop_failed", "pid", pid, "err", err.Error())
-		}
-	}
-	for deadline := time.Now().Add(StopGrace); len(pids) > 0 && time.Now().Before(deadline); {
-		time.Sleep(25 * time.Millisecond)
-		pids = live()
-	}
-	return pids
+// ErrStopping is a launch refused because the process is being signalled to end.
+var ErrStopping = errors.New("not launched: the process is stopping")
+
+// sessionSet is the process groups of the provider sessions this process started, each
+// registered by sessionHarness when its backend reports the pid (contract.Invocation.OnStart)
+// and dropped when the backend returns. It is how a signalled hand-run knows exactly which
+// groups to stop: not the bd, git and Forge calls it has in flight (their own groups survive
+// Ctrl-C on purpose, ADR 0050), not its own helpers, and not another execution's processes.
+type sessionSet struct {
+	mu       sync.Mutex
+	groups   map[int]struct{}
+	stopping bool
 }
 
-// sessionProcs are the live descendants of pid (children, their children, and so on), read
-// off one `ps` pass so it holds on Linux and macOS alike. A zombie is not alive, the ps
-// process itself is not counted, and an unreadable table reads as none. A var so tests stub it.
-var sessionProcs = func(pid int) []int {
-	cmd := exec.Command("ps", "-A", "-o", "pid=,ppid=,stat=")
-	out, err := cmd.Output()
-	if err != nil {
-		return nil
+var liveSessions sessionSet
+
+// start registers pgid, the leader pid of a session just started. A session that starts
+// after the stop began is terminated at once.
+func (s *sessionSet) start(pgid int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.groups == nil {
+		s.groups = map[int]struct{}{}
 	}
-	kids := map[int][]int{}
-	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.Fields(line)
-		if len(f) < 3 || strings.HasPrefix(f[2], "Z") {
-			continue
+	s.groups[pgid] = struct{}{}
+	if s.stopping {
+		termGroup(pgid)
+	}
+}
+
+func (s *sessionSet) end(pgid int) {
+	s.mu.Lock()
+	delete(s.groups, pgid)
+	s.mu.Unlock()
+}
+
+// refuse is the error of a launch attempted after the stop began, nil otherwise.
+func (s *sessionSet) refuse() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopping {
+		return ErrStopping
+	}
+	return nil
+}
+
+// reset reopens the set for launches (tests: a real process exits instead).
+func (s *sessionSet) reset() {
+	s.mu.Lock()
+	s.stopping, s.groups = false, nil
+	s.mu.Unlock()
+}
+
+// stop refuses further launches, SIGTERMs every registered group and waits up to grace for the
+// set to empty (a backend drops its group when its process has been reaped). It returns the
+// groups still alive.
+func (s *sessionSet) stop(grace time.Duration) []int {
+	s.mu.Lock()
+	s.stopping = true
+	for pgid := range s.groups {
+		termGroup(pgid)
+	}
+	s.mu.Unlock()
+	alive := func() []int {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		var out []int
+		for pgid := range s.groups {
+			if syscall.Kill(-pgid, 0) == nil {
+				out = append(out, pgid)
+			}
 		}
-		p, err1 := strconv.Atoi(f[0])
-		pp, err2 := strconv.Atoi(f[1])
-		if err1 != nil || err2 != nil || p == cmd.Process.Pid {
-			continue
-		}
-		kids[pp] = append(kids[pp], p)
+		slices.Sort(out)
+		return out
 	}
-	var all []int
-	for queue := kids[pid]; len(queue) > 0; queue = queue[1:] {
-		all = append(all, queue[0])
-		queue = append(queue, kids[queue[0]]...)
+	left := alive()
+	for deadline := time.Now().Add(grace); len(left) > 0 && time.Now().Before(deadline); {
+		time.Sleep(25 * time.Millisecond)
+		left = alive()
 	}
-	return all
+	return left
+}
+
+// termGroup SIGTERMs process group pgid, never this process's own.
+func termGroup(pgid int) {
+	if pgid > 1 && pgid != syscall.Getpgrp() {
+		syscall.Kill(-pgid, syscall.SIGTERM)
+	}
 }
 
 // refusal is the error of a launch that found b held: who holds it and what to do.
