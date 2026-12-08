@@ -253,3 +253,36 @@ func TieDrafts(id string, kinds ...contract.Kind) error {
 	}
 	return nil
 }
+
+// createBead is core.Create plus the Draft rule for a creator that is already closed: a
+// Draft (deferred, drafted-by:<creator>) is published only when its creator closes
+// (Publish), so one filed after that close would never open. It is then published at once,
+// as Publish would have: open (a kind-prefixed title stripped) and without its drafted-by
+// label. Every filing path goes through here, so signal offshoot, errand new and the other
+// drafted-by callers share it. A failed creator read leaves the Draft as filed (the id is
+// still returned; the Draft is visible and publishable by hand).
+func createBead(spec CreateSpec) (string, error) {
+	id, err := core.Create(spec)
+	if err != nil || !spec.Deferred {
+		return id, err
+	}
+	var label string
+	for _, l := range spec.Labels {
+		if strings.HasPrefix(l, contract.DraftedBy("")) {
+			label = l
+			break
+		}
+	}
+	if label == "" {
+		return id, nil
+	}
+	creator, err := core.Show(strings.TrimPrefix(label, contract.DraftedBy("")))
+	if err != nil || creator.Status != "closed" {
+		return id, nil
+	}
+	if err := core.Batch(publishOpsAll([]Bead{{ID: id, Title: spec.Title}}, nil, nil)); err != nil {
+		return id, err
+	}
+	_ = core.RemoveLabel([]string{id}, label)
+	return id, nil
+}

@@ -1302,3 +1302,44 @@ func TestOnOwnCheckpointFailedReadIsHeld(t *testing.T) {
 		t.Error("an id with no dotted ancestor read integrated")
 	}
 }
+
+// A hyphenated id is matched by dotted prefix only: amw-ab.1 has the ancestor amw-ab, never
+// amw or amw-a, so a tip carried by checkpoint/amw and checkpoint/amw-a still reads held.
+func TestEffortRefsHyphenatedIdIgnoresUnrelatedPrefixCheckpoints(t *testing.T) {
+	newRepo(t)
+	base := mustGit(t, "rev-parse", "HEAD")
+	mustGit(t, "branch", EffortBranch("amw-ab.1"), base)
+	mustGit(t, "checkout", "-q", EffortBranch("amw-ab.1"))
+	mustGit(t, "commit", "-q", "--allow-empty", "-m", "work")
+	for _, cp := range []string{"amw", "amw-a"} {
+		mustGit(t, "branch", "checkpoint/"+cp, EffortBranch("amw-ab.1"))
+	}
+	mustGit(t, "checkout", "-q", "main")
+	got, _, err := Repo("").BranchRefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Held("amw-ab.1") {
+		t.Error("amw-ab.1 integrated, want held: only checkpoint/amw and checkpoint/amw-a carry its tip")
+	}
+}
+
+// A nested id reaches its Checkpoint through any dotted ancestor: x.1.2 with only checkpoint/x
+// (no checkpoint/x.1) carrying its tip reads integrated.
+func TestEffortRefsNestedIdFindsAnOuterCheckpoint(t *testing.T) {
+	newRepo(t)
+	base := mustGit(t, "rev-parse", "HEAD")
+	mustGit(t, "branch", EffortBranch("x.1.2"), base)
+	mustGit(t, "update-ref", cutRefPrefix+"x.1.2", base)
+	mustGit(t, "checkout", "-q", EffortBranch("x.1.2"))
+	mustGit(t, "commit", "-q", "--allow-empty", "-m", "work")
+	mustGit(t, "branch", "checkpoint/x", EffortBranch("x.1.2"))
+	mustGit(t, "checkout", "-q", "main")
+	got, _, err := Repo("").BranchRefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Held("x.1.2") {
+		t.Error("x.1.2 held, want integrated: checkpoint/x carries its tip")
+	}
+}
