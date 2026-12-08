@@ -1116,6 +1116,7 @@ func (l *Loop) countFailure(b bd.Bead, effortID string, o dispatch.Outcome, err 
 	case o.Cut == dispatch.CutBusy || o.Cut == dispatch.CutHeld: // nothing ran
 	case o.Limit != nil: // a Plan usage limit hit blames no bead (Spec D4)
 	case o.Stranded: // a backstop conflict is paused integrate-conflict, not failing (Spec FR 43)
+	case o.VerifyRetry: // the one native verification retry is bounded by its own label (ADR 0468)
 	case err == nil:
 		l.resetCount(&l.failing, b.ID)
 	case o.Aborted: // the human's stop, not the bead's failure

@@ -3,6 +3,7 @@ package dispatch
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -31,6 +32,13 @@ func planConflict(t *testing.T) (workspace string, f *bdtest.Fake, tip string) {
 }
 
 func runConflict(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker) error {
+	t.Helper()
+	_, err := runConflictOutcome(t, f, worker)
+	return err
+}
+
+// runConflictOutcome is runConflict returning what Dispatch tells the loop.
+func runConflictOutcome(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker) (Outcome, error) {
 	t.Helper()
 	workspace, err := os.Getwd()
 	if err != nil {
@@ -62,8 +70,7 @@ func runConflict(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker) error {
 		}()
 		return Reconcile(harnessCtx{&worker}, franky.Franky{}, b, intentPath(id))
 	}
-	_, err = Dispatch(nil, franky.Franky{}, b, io.Discard, NewEffortID(), nil)
-	return err
+	return Dispatch(nil, franky.Franky{}, b, io.Discard, NewEffortID(), nil)
 }
 
 // resolve is the resolver's own work: commit the rewrite and publish it with the
@@ -164,6 +171,9 @@ func TestNativeConflictVerificationExhaustionLeavesOneRecordAndEvent(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	if n := len(commentsWith(t, conflictID, "Not built:")); n != 1 {
+		t.Fatalf("Not built records = %d, want exactly 1", n)
+	}
 	var record string
 	for _, c := range cs {
 		if strings.HasPrefix(c.Text, "Not built:") {
@@ -185,4 +195,86 @@ func TestNativeConflictVerificationExhaustionLeavesOneRecordAndEvent(t *testing.
 		t.Fatalf("effort.paused events = %d, want 1 (%v)", paused, eventlogtest.Names(*evs))
 	}
 	assertNativeReviewDue(t, false)
+}
+
+// A Conflict that failed once and verifies on its native retry closes resolved,
+// is unpaused and drops both verification labels.
+func TestNativeConflictRetryThenVerifiedClearsHoldAndLabels(t *testing.T) {
+	workspace, graph, tip := planConflict(t)
+	var head string
+	worker := nativeBuildWorker{run: func() (contract.Result, error) {
+		head = resolve(t, tip)
+		return contract.Result{Output: `{"build_result":"retry","cause":"local-check","detail":"suite not run after the rewrite"}`}, nil
+	}}
+	if err := runConflict(t, graph, worker); err == nil {
+		t.Fatal("first run reported success")
+	}
+	if b := graph.Bead(conflictID); b.Status != "open" || !b.HasLabel(retryUsedLabel) || !b.HasLabel(incompleteLabel) {
+		t.Fatalf("after the retry = %+v", b)
+	}
+	// An operator-visible hold from an earlier attempt must not survive a verified close.
+	if err := bd.Pause(conflictID, bd.PausedNotBuilt); err != nil {
+		t.Fatal(err)
+	}
+	worker.run = func() (contract.Result, error) {
+		if readHead(t, ".", "HEAD") != head {
+			t.Fatal("the retry did not resume the saved rewrite")
+		}
+		return report(head), nil
+	}
+	if err := runConflict(t, graph, worker); err != nil {
+		t.Fatal(err)
+	}
+	b := graph.Bead(conflictID)
+	if b.Status != "closed" || b.CloseReason != bd.ResolvedReason || b.HasLabel(incompleteLabel) || bd.PausedBy(b, bd.PausedNotBuilt) {
+		t.Fatalf("verified retry = %+v", b)
+	}
+	if got := readHead(t, workspace, nativeCP); got != head {
+		t.Fatalf("Checkpoint = %s, want %s", got, head)
+	}
+	assertNativeReviewDue(t, true)
+}
+
+// A resolver that left the pinned Base out of the Checkpoint has not resolved the
+// rebase, whatever its checks say about the tree it published.
+func TestNativeConflictRequiresThePinnedBaseOnTheCheckpoint(t *testing.T) {
+	workspace, f := planNativeBuild(t, nativeCheckpoint())
+	f.Mutate(nativeBuildID, func(b *bd.Bead) { b.Status, b.CloseReason = "closed", bd.BuiltReason })
+	tip := readHead(t, workspace, nativeCP)
+	projecttest.WriteFile(t, filepath.Join(workspace, "suite"), "mainline moved")
+	projecttest.Commit(t, workspace)
+	mainTip := readHead(t, workspace, "main")
+	f.Seed(bd.Bead{ID: conflictID, Kind: contract.KindConflict, Parent: nativeCPID, Status: "open",
+		Description: "rebase conflict: the Checkpoint would not rebase onto mainline.\nBase: " + mainTip + "\nTip: " + tip})
+	hold(t, conflictID)
+	worker := nativeBuildWorker{run: func() (contract.Result, error) {
+		return report(resolve(t, tip)), nil // publishes a rewrite that never rebased onto Base
+	}}
+	if err := runConflict(t, f, worker); err == nil {
+		t.Fatal("a rewrite that omits the pinned Base was accepted")
+	}
+	if b := f.Bead(conflictID); b.Status != "open" || !b.HasLabel(incompleteLabel) || !b.HasLabel(retryUsedLabel) {
+		t.Fatalf("Conflict = %+v", b)
+	}
+	if got := commentsWith(t, conflictID, "Verification retry: "); len(got) != 1 || !strings.Contains(got[0], "pinned Base") {
+		t.Fatalf("retry text = %q", got)
+	}
+	assertNativeReviewDue(t, false)
+}
+
+func TestNativeConflictRejectsNoChangeClaim(t *testing.T) {
+	_, graph, tip := planConflict(t)
+	worker := nativeBuildWorker{run: func() (contract.Result, error) {
+		return withEvidence(report(resolve(t, tip)), "commit "+tip), nil
+	}}
+	if err := runConflict(t, graph, worker); err == nil {
+		t.Fatal("a Conflict result with no_change was accepted")
+	}
+	b := graph.Bead(conflictID)
+	if b.Status != "open" || !b.HasLabel(incompleteLabel) || !b.HasLabel(retryUsedLabel) {
+		t.Fatalf("Conflict = %+v", b)
+	}
+	if got := commentsWith(t, conflictID, "Verification retry: "); len(got) != 1 || !strings.Contains(got[0], "no_change") {
+		t.Fatalf("retry text = %q", got)
+	}
 }

@@ -650,6 +650,14 @@ func SurgeriesOf(checkpointID string) ([]Bead, error) {
 	return out, nil
 }
 
+// Verification labels (ADR 0468). RetryUsed records the one native verification
+// retry a Build, Critique or Conflict was granted; Incomplete marks required
+// verification that has not passed on a published revision, until a close.
+const (
+	VerificationRetryUsedLabel  = "build:verification-retry-used"
+	VerificationIncompleteLabel = "build:verification-incomplete"
+)
+
 // Pause causes (ADR 0055 §2): each is its own additive paused:<cause> label, so
 // a bead may carry several (ADR 0070 §3). Only foreign-hold and profile clear
 // themselves; failing is lifted by the human or a successful run-now (ADR 0078);

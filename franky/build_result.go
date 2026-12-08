@@ -17,15 +17,6 @@ import (
 	"jayulabs.org/mugicrew/session"
 )
 
-const (
-	verificationRetryUsed = "build:verification-retry-used"
-	// verificationIncomplete marks a Build or Critique whose required verification
-	// has not passed on a published revision. It is set on every unverified outcome
-	// and cleared only by a verified integration, so the state never reads as an
-	// ordinary wait.
-	verificationIncomplete = "build:verification-incomplete"
-)
-
 // noChangeClaim is the worker's statement that the Checkpoint already holds this
 // slice's scope (for example a sibling delivered it). The controller accepts it
 // only when the verified tree equals the Checkpoint tip's tree.
@@ -177,6 +168,14 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	integrate := integrateVerifiedBuild
 	if report.NoChange != nil {
 		integrate = integrateVerifiedNoChange
+		// The claim must name where the scope lives, and that place must exist on the
+		// Checkpoint, before the tree comparison in Git is allowed to publish nothing.
+		if err := verifyNoChangeEvidence(fresh, wt, report.NoChange.Evidence); err != nil {
+			if !bd.Paused(fresh) {
+				return retryBuild(fresh, "checkpoint-moved", err.Error())
+			}
+			return holdBuild(fresh, "integration", "no-change-evidence", err.Error())
+		}
 	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
 		if (errors.Is(err, git.ErrVerificationStale) || errors.Is(err, git.ErrContended)) && !bd.Paused(fresh) {
@@ -191,8 +190,14 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 			}
 		}
 	}
-	if fresh.HasLabel(verificationIncomplete) {
-		if err := bd.RemoveLabel(fresh.ID, verificationIncomplete); err != nil {
+	if report.NoChange != nil {
+		// The acceptance stays visible beside the evidence it rested on.
+		if err := bd.AddComment(fresh.ID, "No change: "+strings.TrimSpace(report.NoChange.Evidence)); err != nil {
+			return err
+		}
+	}
+	if fresh.HasLabel(bd.VerificationIncompleteLabel) {
+		if err := bd.RemoveLabel(fresh.ID, bd.VerificationIncompleteLabel); err != nil {
 			return err
 		}
 	}
@@ -203,9 +208,14 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 // Build gives. A Conflict rewrites the Checkpoint and publishes through its own
 // mugicrew integrate (a replace-CAS the backstop still settles), so Franky
 // binds the report to that published revision instead of publishing a second
-// time. An unbound, stale or unpublished HEAD takes the Build's one-retry
-// budget, then the same single hold record.
+// time. A result that is invalid for a Conflict (a no_change claim), or an
+// unbound, stale or unpublished HEAD, takes the one native retry every
+// verification failure shares (retryBuild); the failure after it is the single
+// hold record.
 func completeConflict(fresh bd.Bead, report buildResult) error {
+	if report.NoChange != nil {
+		return retryBuild(fresh, "invalid-verification-result", "a Conflict cannot report no_change: its rewrite is verified on the HEAD it published")
+	}
 	wt, err := os.Getwd()
 	if err != nil {
 		return err
@@ -221,23 +231,33 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 			return err
 		}
 	}
-	if fresh.HasLabel(verificationIncomplete) {
-		if err := bd.RemoveLabel(fresh.ID, verificationIncomplete); err != nil {
+	if fresh.HasLabel(bd.VerificationIncompleteLabel) {
+		if err := bd.RemoveLabel(fresh.ID, bd.VerificationIncompleteLabel); err != nil {
 			return err
 		}
 	}
 	return finish(fresh)
 }
 
+// retryAdvice tells the next worker what to do for a retry whose cause the worker
+// did not write itself.
+var retryAdvice = map[string]string{
+	"checkpoint-moved":     " Re-sync this effort onto the current Checkpoint tip, rerun every required check on the new HEAD and report that HEAD. If the Checkpoint already holds this slice's whole scope, report verified with no_change evidence naming the delivering commit or closed sibling Build.",
+	"unbound-verification": " Report the HEAD that is committed, clean and, for a Conflict, already published by mugicrew integrate.",
+}
+
 // The marker lives with the bead so a loop restart cannot grant another
 // automatic continuation. Explicit operator retries remain available.
 func retryBuild(b bd.Bead, cause, detail string) error {
-	markIncomplete(b)
-	if b.HasLabel(verificationRetryUsed) {
+	session.MarkVerificationIncomplete(b)
+	if b.HasLabel(bd.VerificationRetryUsedLabel) {
 		return holdBuild(b, "retry-exhausted", cause, "automatic verification retry exhausted: "+detail)
 	}
-	if err := bd.AddLabel(b.ID, verificationRetryUsed); err != nil {
+	if err := bd.AddLabel(b.ID, bd.VerificationRetryUsedLabel); err != nil {
 		return holdBuild(b, "retry-unrecorded", cause, fmt.Sprintf("could not record a bounded verification retry: %v", err))
+	}
+	if advice, ok := retryAdvice[cause]; ok {
+		detail += advice
 	}
 	slog.Info("effort.retry_scheduled", append(eventlog.BeadAttrs(b), "cause", cause)...)
 	return errors.Join(fmt.Errorf("verification needs a native retry: %s", detail),
@@ -245,41 +265,19 @@ func retryBuild(b bd.Bead, cause, detail string) error {
 }
 
 func markIncomplete(b bd.Bead) {
-	if b.HasLabel(verificationIncomplete) {
+	if b.HasLabel(bd.VerificationIncompleteLabel) {
 		return
 	}
-	if err := bd.AddLabel(b.ID, verificationIncomplete); err != nil {
-		slog.Warn("effort.label_failed", append(eventlog.BeadAttrs(b), "label", verificationIncomplete, "error", err.Error())...)
+	if err := bd.AddLabel(b.ID, bd.VerificationIncompleteLabel); err != nil {
+		slog.Warn("effort.label_failed", append(eventlog.BeadAttrs(b), "label", bd.VerificationIncompleteLabel, "error", err.Error())...)
 	}
 }
 
-// holdRecords name, per hold reason, what was attempted and what unblocks it.
-// Every hold writes one comment and one effort.paused event, and the pause keeps
-// the loop from re-dispatching, so neither repeats per tick.
-var holdRecords = map[string][2]string{
-	"retry-exhausted":  {"one automatic native retry on the retained effort", "an operator or a changed input: fix the cause, then run-now or lift paused:not-built"},
-	"retry-unrecorded": {"none: the retry budget could not be recorded", "an operator: repair Beads, then run-now or lift paused:not-built"},
-	"needs-human":      {"none: the worker reported a boundary only a person can cross", "the named human decision or access, then run-now or lift paused:not-built"},
-	"integration":      {"verified publication of the attested tree", "an operator: resolve the Checkpoint state named above, then run-now or lift paused:not-built"},
-}
-
-// holdBuild pauses the Build and leaves one actionable record: cause, evidence,
-// attempted action, outcome, the exact remaining blocker and the next trigger.
-// The saved effort branch and checkout are untouched, so no work is lost.
 func holdBuild(b bd.Bead, reason, cause, detail string) error {
-	markIncomplete(b)
-	rec := holdRecords[reason]
-	pauseErr := bd.Pause(b.ID, bd.PausedNotBuilt)
-	record := fmt.Sprintf("Not built: %s\nVerification incomplete; retained work is preserved on effort/%s.\nCause: %s (%s)\nEvidence: %s\nAttempted: %s\nOutcome: held as paused:not-built; not completed, not integrated\nBlocker: %s\nNext trigger: %s",
-		detail, b.ID, cause, reason, detail, rec[0], detail, rec[1])
-	commentErr := bd.AddComment(b.ID, record)
-	if pauseErr == nil {
-		slog.Warn("effort.paused", append(eventlog.BeadAttrs(b), "cause", bd.PausedNotBuilt, "reason", reason, "verification", "incomplete",
-			"note", detail, "attempted", rec[0], "next_trigger", rec[1])...)
-	}
-	return errors.Join(errors.New(detail), pauseErr, commentErr)
+	return session.HoldBuild(b, reason, cause, detail)
 }
 
 var integrateVerifiedBuild = session.IntegrateVerifiedBuild
 var integrateVerifiedNoChange = session.IntegrateVerifiedNoChange
+var verifyNoChangeEvidence = session.VerifyNoChangeEvidence
 var verifyConflictResolution = session.VerifyConflictResolution

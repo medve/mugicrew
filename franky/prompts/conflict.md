@@ -87,8 +87,9 @@ siblings integrated since the pinned Tip; until it does, your bead stays open
 {{.Exits}}
 
 If you can't resolve a replay conflict: `git rebase --abort`, note why on your
-bead (`bd comments add {{.BeadID}} "<why>"`), leave it open and return. On any
-other note-and-stop exit, return; Franky's backstop retries or pauses it.
+bead (`bd comments add {{.BeadID}} "<why>"`), leave it open and return the
+`hold` result under "Report verification". On any other note-and-stop exit,
+return; Franky's backstop retries or pauses it.
 
 ## Report verification
 
@@ -111,7 +112,8 @@ HEAD again. Return one JSON object as your last line, naming that final HEAD:
 - When progress needs access, approval or a human decision, return
   `{"build_result":"hold","detail":"<specific blocker and required action>"}`.
 
-A missing, failed, partial or stale result keeps the Conflict open with its
+A Conflict result never carries `no_change`. A missing, failed, partial or stale
+result keeps the Conflict open with its
 work saved; it is never closed resolved.
 
 ## Every bead you file is a Draft

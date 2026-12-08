@@ -1,0 +1,329 @@
+package dispatch
+
+import (
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/eventlog/eventlogtest"
+	"jayulabs.org/mugicrew/internal/projecttest"
+)
+
+func commentsWith(t *testing.T, id, prefix string) []string {
+	t.Helper()
+	cs, err := bd.Comments(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []string
+	for _, c := range cs {
+		if strings.HasPrefix(c.Text, prefix) {
+			out = append(out, c.Text)
+		}
+	}
+	return out
+}
+
+func countEvents(evs []eventlogtest.Event, name string) (n int) {
+	for _, e := range evs {
+		if e.Name == name {
+			n++
+		}
+	}
+	return n
+}
+
+// deliverSibling lands the scope on the Checkpoint as a sibling Build would: a
+// squash commit with the sibling's trailer, and the sibling closed built.
+func deliverSibling(t *testing.T, workspace string, graph interface{ Seed(...bd.Bead) }) string {
+	t.Helper()
+	wt := filepath.Join(t.TempDir(), "sibling")
+	projecttest.Git(t, workspace, "worktree", "add", "--detach", wt, nativeCP)
+	projecttest.WriteFile(t, filepath.Join(wt, "scope.txt"), "scope delivered by the sibling")
+	projecttest.Git(t, wt, "add", "-A")
+	projecttest.Git(t, wt, "commit", "-q", "-m", "feat(ws-sibling): deliver the scope\n\nBuild: ws-sibling")
+	sha := readHead(t, wt, "HEAD")
+	projecttest.Git(t, workspace, "update-ref", "refs/heads/"+nativeCP, sha)
+	projecttest.Git(t, workspace, "worktree", "remove", "--force", wt)
+	graph.Seed(bd.Bead{ID: "ws-sibling", Kind: contract.KindBuild, Parent: nativeCPID, Status: "closed", CloseReason: bd.BuiltReason})
+	return sha
+}
+
+func withEvidence(res contract.Result, evidence string) contract.Result {
+	res.Output = strings.Replace(res.Output, `"self_review"`, `"no_change":{"evidence":`+quote(evidence)+`},"self_review"`, 1)
+	return res
+}
+
+func quote(s string) string { return `"` + strings.ReplaceAll(s, `"`, `\"`) + `"` }
+
+// The CLW-3437 shape: a sibling delivered the scope, this leaf adds nothing and has
+// no trailer of its own. The acceptance is recorded where an operator reads it.
+func TestNativeBuildNoChangeAfterSiblingDeliveredScope(t *testing.T) {
+	evs := eventlogtest.Capture(t)
+	workspace, graph := planNativeBuild(t, nativeCheckpoint())
+	graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Status = "open" })
+	tip := deliverSibling(t, workspace, graph)
+	worker := nativeBuildWorker{run: func() (contract.Result, error) {
+		if readHead(t, ".", "HEAD") != tip {
+			t.Fatal("the leaf was not cut at the sibling's delivered tip")
+		}
+		return withEvidence(report(tip), "ws-sibling delivered the scope; Checkpoint head "+tip), nil
+	}}
+	if _, err := runNativeBuild(t, graph, worker, nil); err != nil {
+		t.Fatal(err)
+	}
+	if b := graph.Bead(nativeBuildID); b.Status != "closed" || b.CloseReason != bd.BuiltReason || b.HasLabel(incompleteLabel) {
+		t.Fatalf("sibling-delivered no-change Build = %+v", b)
+	}
+	if got := readHead(t, workspace, nativeCP); got != tip {
+		t.Fatal("a synthetic commit was published")
+	}
+	if got := commentsWith(t, nativeBuildID, "No change: "); len(got) != 1 || !strings.Contains(got[0], "ws-sibling") {
+		t.Fatalf("No change comments = %q", got)
+	}
+	found := false
+	for _, e := range *evs {
+		if e.Name == "integrate.done" && e.Attrs["no_change"] == true {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("integrate.done lacks no_change=true: %v", eventlogtest.Names(*evs))
+	}
+	assertNativeReviewDue(t, true)
+}
+
+// A sibling bead id alone is evidence too, when it is a closed member that delivered work.
+func TestNativeBuildNoChangeEvidenceMustBeCheckedAndReachable(t *testing.T) {
+	for _, name := range []string{"no identifier", "commit off the Checkpoint", "open sibling", "own bead id", "sibling of another Checkpoint"} {
+		t.Run(name, func(t *testing.T) {
+			workspace, graph := planNativeBuild(t, nativeCheckpoint())
+			tip := deliverSibling(t, workspace, graph)
+			offTree := readHead(t, workspace, tip+"^{tree}")
+			off := strings.TrimSpace(gitOut(t, workspace, "commit-tree", offTree, "-m", "unreachable"))
+			graph.Seed(bd.Bead{ID: "ws-open", Kind: contract.KindBuild, Parent: nativeCPID, Status: "open"},
+				bd.Bead{ID: "ws-other", Kind: contract.KindBuild, Parent: "ws-elsewhere", Status: "closed", CloseReason: bd.BuiltReason})
+			evidence := map[string]string{
+				"no identifier":                 "the scope is already there",
+				"commit off the Checkpoint":     "commit " + off,
+				"open sibling":                  "ws-open delivered it",
+				"own bead id":                   nativeBuildID + " delivered it",
+				"sibling of another Checkpoint": "ws-other delivered it",
+			}[name]
+			worker := nativeBuildWorker{run: func() (contract.Result, error) {
+				return withEvidence(report(tip), evidence), nil
+			}}
+			if _, err := runNativeBuild(t, graph, worker, nil); err == nil {
+				t.Fatal("unchecked no_change evidence was accepted")
+			}
+			b := graph.Bead(nativeBuildID)
+			if b.Status != "open" || bd.Paused(b) || !b.HasLabel(retryUsedLabel) || !b.HasLabel(incompleteLabel) {
+				t.Fatalf("a refused claim must be one native retry: %+v", b)
+			}
+			if got := commentsWith(t, nativeBuildID, "Verification retry: "); len(got) != 1 || !strings.Contains(got[0], "no_change") {
+				t.Fatalf("retry text = %q, want guidance on no_change", got)
+			}
+			if got := commentsWith(t, nativeBuildID, "No change: "); len(got) != 0 {
+				t.Fatalf("a refused claim was recorded as accepted: %q", got)
+			}
+			assertNativeReviewDue(t, false)
+		})
+	}
+}
+
+// M1: a tree that equals the tip with no claim, a HEAD that is not the attested one
+// and a dirty tree are retryable once, with guidance, and then exactly one hold record.
+func TestNativeBuildStaleOrUnprovenVerificationRetriesOnceThenHoldsOnce(t *testing.T) {
+	for _, name := range []string{"unclaimed no-op", "changed head"} {
+		t.Run(name, func(t *testing.T) {
+			evs := eventlogtest.Capture(t)
+			workspace, graph := planNativeBuild(t, nativeCheckpoint())
+			base := readHead(t, workspace, nativeCP)
+			var retained, attested string
+			edited := false
+			worker := nativeBuildWorker{run: func() (contract.Result, error) {
+				head := readHead(t, ".", "HEAD")
+				if attested == "" {
+					attested = head
+				}
+				retained = head
+				if name == "changed head" && !edited {
+					edited = true
+					retained = editBuild(t, "second revision")
+				}
+				if name == "changed head" {
+					return report(attested), nil
+				}
+				return report(head), nil
+			}}
+			if _, err := runNativeBuild(t, graph, worker, nil); err == nil {
+				t.Fatal("expected a retryable refusal")
+			}
+			b := graph.Bead(nativeBuildID)
+			if bd.Paused(b) || !b.HasLabel(retryUsedLabel) {
+				t.Fatalf("first refusal must be the granted retry: %+v", b.Labels)
+			}
+			if got := commentsWith(t, nativeBuildID, "Verification retry: "); len(got) != 1 || !strings.Contains(got[0], "no_change") || !strings.Contains(got[0], "Re-sync") {
+				t.Fatalf("retry comment = %q", got)
+			}
+			if _, err := runNativeBuild(t, graph, worker, nil); err == nil {
+				t.Fatal("second refusal reported success")
+			}
+			b = requireUnfinished(t, graph, workspace, base, "")
+			_ = retained
+			if !bd.PausedBy(b, bd.PausedNotBuilt) {
+				t.Fatalf("exhaustion must pause: %+v", b.Labels)
+			}
+			if got := commentsWith(t, nativeBuildID, "Not built:"); len(got) != 1 {
+				t.Fatalf("Not built records = %d, want exactly 1: %q", len(got), got)
+			}
+			if n := countEvents(*evs, "effort.paused"); n != 1 {
+				t.Fatalf("effort.paused events = %d, want 1", n)
+			}
+		})
+	}
+}
+
+// L2: a no-change acceptance passes the same held refusal a squash gets.
+func TestNativeBuildNoChangeRefusesAHeldCheckpoint(t *testing.T) {
+	workspace, graph := planNativeBuild(t, nativeCheckpoint())
+	tip := readHead(t, workspace, nativeCP)
+	projecttest.Git(t, workspace, "worktree", "add", filepath.Join(t.TempDir(), "held"), nativeCP)
+	worker := nativeBuildWorker{run: func() (contract.Result, error) {
+		return withEvidence(report(tip), "commit "+tip), nil
+	}}
+	if _, err := runNativeBuild(t, graph, worker, nil); err == nil {
+		t.Fatal("no-change was accepted on a Checkpoint another checkout holds")
+	}
+	b := graph.Bead(nativeBuildID)
+	if b.Status != "open" || !bd.PausedBy(b, bd.PausedNotBuilt) {
+		t.Fatalf("held Checkpoint = %+v", b)
+	}
+	if got := commentsWith(t, nativeBuildID, "No change: "); len(got) != 0 {
+		t.Fatalf("a refused no-change was recorded: %q", got)
+	}
+}
+
+// A pinned Critique rewrite cannot use the claim: its tree equals the Tip's, but
+// the rewrite is the work.
+func TestNativePinnedCritiqueRefusesNoChange(t *testing.T) {
+	workspace, graph := planNativeBuild(t, nativeCheckpoint())
+	pin := readHead(t, workspace, nativeCP)
+	projecttest.WriteFile(t, filepath.Join(workspace, "mainline.txt"), "new mainline work")
+	projecttest.Commit(t, workspace)
+	base := readHead(t, workspace, "HEAD")
+	graph.Mutate(nativeBuildID, func(b *bd.Bead) {
+		b.Kind = contract.KindCritique
+		b.Description = "Base: " + base + "\nTip: " + pin
+	})
+	worker := nativeBuildWorker{run: func() (contract.Result, error) {
+		projecttest.Git(t, ".", "rebase", base)
+		return withEvidence(report(readHead(t, ".", "HEAD")), "commit "+pin), nil
+	}}
+	if _, err := runNativeBuild(t, graph, worker, nil); err == nil {
+		t.Fatal("a pinned Critique rewrite used no_change")
+	}
+	if b := graph.Bead(nativeBuildID); b.Status != "open" {
+		t.Fatalf("pinned Critique closed: %+v", b)
+	}
+	if got := readHead(t, workspace, nativeCP); got != pin {
+		t.Fatal("the Checkpoint moved")
+	}
+}
+
+// L5: a valid verdict close ends the incomplete record; a worker closing its own
+// Build is a hold with one record and one event.
+func TestNativeBuildCloseClearsIncompleteAndWorkerCloseIsOneHold(t *testing.T) {
+	t.Run("verdict close", func(t *testing.T) {
+		_, graph := planNativeBuild(t, nativeCheckpoint())
+		graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Kind = contract.KindCritique })
+		w := nativeBuildWorker{run: func() (contract.Result, error) {
+			return contract.Result{Output: `{"build_result":"retry","cause":"local-check","detail":"suite not run"}`}, nil
+		}}
+		if _, err := runNativeBuild(t, graph, w, nil); err == nil || !graph.Bead(nativeBuildID).HasLabel(incompleteLabel) {
+			t.Fatal("setup: the first run should leave the record incomplete")
+		}
+		w.run = func() (contract.Result, error) {
+			if err := bd.Close(nativeBuildID, "rejected: the finding does not apply"); err != nil {
+				t.Fatal(err)
+			}
+			return contract.Result{Output: "rejected"}, nil
+		}
+		if _, err := runNativeBuild(t, graph, w, nil); err != nil {
+			t.Fatal(err)
+		}
+		if b := graph.Bead(nativeBuildID); b.Status != "closed" || b.HasLabel(incompleteLabel) {
+			t.Fatalf("a verdict close kept the incomplete record: %+v", b)
+		}
+	})
+	t.Run("worker closes its own Build", func(t *testing.T) {
+		evs := eventlogtest.Capture(t)
+		_, graph := planNativeBuild(t, nativeCheckpoint())
+		w := nativeBuildWorker{run: func() (contract.Result, error) {
+			editBuild(t, "pending")
+			if err := bd.Close(nativeBuildID, ""); err != nil {
+				t.Fatal(err)
+			}
+			return report(readHead(t, ".", "HEAD")), nil
+		}}
+		if _, err := runNativeBuild(t, graph, w, nil); err == nil {
+			t.Fatal("a worker-closed Build completed")
+		}
+		b := graph.Bead(nativeBuildID)
+		if b.Status != "open" || !bd.PausedBy(b, bd.PausedNotBuilt) || !b.HasLabel(incompleteLabel) {
+			t.Fatalf("worker-closed Build = %+v", b)
+		}
+		if got := commentsWith(t, nativeBuildID, "Not built:"); len(got) != 1 {
+			t.Fatalf("Not built records = %d, want 1", len(got))
+		}
+		if n := countEvents(*evs, "effort.paused"); n != 1 {
+			t.Fatalf("effort.paused events = %d, want 1", n)
+		}
+	})
+}
+
+// Dispatch tells the loop which verification outcomes are not the bead failing.
+func TestNativeVerificationOutcomesAreMarkedForTheLoop(t *testing.T) {
+	retry := nativeBuildWorker{run: func() (contract.Result, error) {
+		return contract.Result{Output: `{"build_result":"retry","cause":"test-environment","detail":"suite exited 137"}`}, nil
+	}}
+	t.Run("build", func(t *testing.T) {
+		_, graph := planNativeBuild(t, nativeCheckpoint())
+		first, err := runNativeBuild(t, graph, retry, nil)
+		if err == nil || !first.VerifyRetry || first.Stranded {
+			t.Fatalf("granted retry = %+v, %v; want VerifyRetry only", first, err)
+		}
+		second, err := runNativeBuild(t, graph, retry, nil)
+		if err == nil || second.VerifyRetry || !second.Stranded {
+			t.Fatalf("exhaustion = %+v, %v; want Stranded only", second, err)
+		}
+	})
+	t.Run("conflict", func(t *testing.T) {
+		_, graph, tip := planConflict(t)
+		w := nativeBuildWorker{run: func() (contract.Result, error) {
+			resolve(t, tip)
+			return retry.run()
+		}}
+		first, err := runConflictOutcome(t, graph, w)
+		if err == nil || !first.VerifyRetry || first.Stranded {
+			t.Fatalf("granted retry = %+v, %v; want VerifyRetry only", first, err)
+		}
+		w.run = retry.run
+		second, err := runConflictOutcome(t, graph, w)
+		if err == nil || second.VerifyRetry || !second.Stranded {
+			t.Fatalf("exhaustion = %+v, %v; want Stranded only", second, err)
+		}
+	})
+}
+
+func gitOut(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).Output()
+	if err != nil {
+		t.Fatalf("git %v: %v", args, err)
+	}
+	return string(out)
+}

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contexts"
@@ -65,7 +66,11 @@ func integrateVerified(b bd.Bead, wt, head string, noChange bool) error {
 	}
 	subject := git.IntegrateSubject(string(b.Kind), b.ID, b.Title, subjectContext(b))
 	sha, retries, err := repo.IntegrateVerifiedBuild(d.Container, b.ID, subject, git.TrailerFor(string(b.Kind), b.ID), head, pin, base, noChange)
-	eventlog.RecordIntegrate(b, d.Container, sha, retries, eventlog.ByBackstop, err, child.attrs()...)
+	attrs := child.attrs()
+	if noChange {
+		attrs = append(attrs, "no_change", true)
+	}
+	eventlog.RecordIntegrate(b, d.Container, sha, retries, eventlog.ByBackstop, err, attrs...)
 	return err
 }
 
@@ -168,8 +173,7 @@ func HoldBuildBehindMainline(b bd.Bead, detail string) error {
 		in, err = containsCommit(repo, tip, repo.Mainline())
 	}
 	if err != nil || in {
-		return errors.Join(errors.New("could not verify that the Checkpoint is behind mainline"), err, bd.Pause(b.ID, bd.PausedNotBuilt),
-			bd.AddComment(b.ID, "Not built: "+detail))
+		return errors.Join(HoldBuild(b, "behind-unverifiable", "behind-mainline", "could not verify that the Checkpoint is behind mainline: "+detail), err)
 	}
 	if err := bd.AddComment(b.ID, "Behind mainline: "+detail); err != nil {
 		return err
@@ -199,12 +203,16 @@ func FinishBuildTree(b bd.Bead, wt string, teardown func(), s bd.Serializer, lim
 	if cur.Status == "closed" && !validUnverifiedClose(cur, wt) {
 		// Native verified completions are published by the parent after this step.
 		// The worker cannot complete its own Build or changed Critique.
-		err = errors.Join(bd.Pause(cur.ID, bd.PausedNotBuilt), bd.ReopenUnder(cur.ID, s))
-		if err != nil {
-			return true, fmt.Errorf("retained checkout %s: %w", wt, err)
+		invalidClose = HoldBuild(cur, "worker-closed", "worker-closed-own-bead", fmt.Sprintf("worker closed %s before verification was published", cur.ID))
+		if err := bd.ReopenUnder(cur.ID, s); err != nil {
+			return true, errors.Join(invalidClose, fmt.Errorf("retained checkout %s: %w", wt, err))
 		}
-		invalidClose = fmt.Errorf("worker closed %s before verification was published", cur.ID)
 		cur.Status = "open"
+	} else if cur.Status == "closed" && cur.HasLabel(bd.VerificationIncompleteLabel) {
+		// A valid close (a verdict, a sweep, a withdrawal) ends the verification record.
+		if err := bd.RemoveLabel(cur.ID, bd.VerificationIncompleteLabel); err != nil {
+			return false, fmt.Errorf("retained checkout %s: %w", wt, err)
+		}
 	}
 
 	paths := []string{wt}
@@ -285,7 +293,8 @@ func validUnverifiedClose(b bd.Bead, wt string) bool {
 // VerifyConflictResolution binds a Conflict's verified result to the revision it
 // covers. The resolver publishes its rewrite with mugicrew integrate, so the
 // attested HEAD must be the clean effort HEAD and must already be on the
-// Checkpoint, never an unpublished or different tree.
+// Checkpoint, never an unpublished or different tree, and the pinned Base must
+// be on the Checkpoint too.
 func VerifyConflictResolution(b bd.Bead, wt, head string) error {
 	if b.Kind != contract.KindConflict {
 		return fmt.Errorf("expected a Conflict, got %s", b.Kind)
@@ -311,5 +320,108 @@ func VerifyConflictResolution(b bd.Bead, wt, head string) error {
 	if !in {
 		return fmt.Errorf("verified HEAD %s is not on checkpoint/%s: verify the HEAD that mugicrew integrate published", head, b.Parent)
 	}
+	// A rebase, number-clash or requested Conflict exists to put the Checkpoint on its
+	// pinned Base. A resolver that left that Base out has not resolved it.
+	if base, ok := git.ParseBase(b.Description); ok {
+		if in, err := containsCommit(repo, tip, base); err != nil {
+			return err
+		} else if !in {
+			return fmt.Errorf("pinned Base %s is not on checkpoint/%s: the rewrite did not rebase onto it", base, b.Parent)
+		}
+	}
 	return nil
+}
+
+// holdRecords name, per hold reason, what was attempted, the exact remaining
+// blocker and the next trigger: the three facts a hold's own detail does not carry.
+var holdRecords = map[string][3]string{
+	"retry-exhausted":     {"one automatic native retry on the retained effort", "the same required verification still did not pass after the retry", "an operator or a changed input: fix the cause, then run-now or lift paused:not-built"},
+	"retry-unrecorded":    {"none: the retry budget could not be recorded", "Beads refused the retry marker write", "an operator: repair Beads, then run-now or lift paused:not-built"},
+	"needs-human":         {"none: the worker reported a boundary only a person can cross", "the human decision or access named in the first line", "that decision or access, then run-now or lift paused:not-built"},
+	"integration":         {"publication of the attested tree to the Checkpoint", "the Checkpoint state named in the first line", "an operator: resolve that state, then run-now or lift paused:not-built"},
+	"worker-closed":       {"reopened the bead and kept the retained work", "the worker closed its own bead before Franky published a verified tree", "run-now once the work is verified, or lift paused:not-built"},
+	"behind-unverifiable": {"none: mainline's position against the Checkpoint could not be read", "whether the Checkpoint is behind mainline is unknown", "an operator: check the Checkpoint branch, then run-now or lift paused:not-built"},
+}
+
+// MarkVerificationIncomplete labels b as having required verification that has not
+// passed on a published revision. A close clears it.
+func MarkVerificationIncomplete(b bd.Bead) {
+	if b.HasLabel(bd.VerificationIncompleteLabel) {
+		return
+	}
+	if err := bd.AddLabel(b.ID, bd.VerificationIncompleteLabel); err != nil {
+		slog.Warn("effort.label_failed", append(eventlog.BeadAttrs(b), "label", bd.VerificationIncompleteLabel, "error", err.Error())...)
+	}
+}
+
+// HoldBuild pauses b not-built and leaves one actionable record: its first line is
+// "Not built: <detail>" (the form the Not built readers match), followed by
+// cause, evidence, attempted action, outcome, the exact remaining blocker and the
+// next trigger, and logs one effort.paused event. The pause stops re-dispatch,
+// so neither repeats per tick. The saved effort branch and checkout are untouched.
+func HoldBuild(b bd.Bead, reason, cause, detail string) error {
+	MarkVerificationIncomplete(b)
+	rec := holdRecords[reason]
+	pauseErr := bd.Pause(b.ID, bd.PausedNotBuilt)
+	record := fmt.Sprintf("Not built: %s\nVerification incomplete.\nCause: %s (%s)\nEvidence: the worker's report and the retained commits on effort/%s\nAttempted: %s\nOutcome: held as paused:not-built; not completed, not integrated\nBlocker: %s\nNext trigger: %s",
+		detail, cause, reason, b.ID, rec[0], rec[1], rec[2])
+	commentErr := bd.AddComment(b.ID, record)
+	if pauseErr == nil {
+		slog.Warn("effort.paused", append(eventlog.BeadAttrs(b), "cause", bd.PausedNotBuilt, "reason", reason, "verification", "incomplete",
+			"note", detail, "attempted", rec[0], "blocker", rec[1], "next_trigger", rec[2])...)
+	}
+	return errors.Join(errors.New(detail), pauseErr, commentErr)
+}
+
+// VerifyNoChangeEvidence accepts a no_change claim only when its evidence names a
+// commit reachable from the Checkpoint tip, or a closed sibling member of the same
+// Checkpoint that delivered work. A refusal is retryable: the worker can name the
+// delivering commit or bead, or re-sync and verify the real change.
+func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) error {
+	repo, _, err := buildRepo(b, wt)
+	if err != nil {
+		return err
+	}
+	tip, err := containerTip(repo, git.BranchName("checkpoint", b.Parent))
+	if err != nil {
+		return err
+	}
+	tokens := strings.FieldsFunc(evidence, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '.' && r != '_'
+	})
+	for i, tok := range tokens {
+		tok = strings.Trim(tok, ".-_")
+		if i >= 24 || len(tok) < 7 {
+			continue
+		}
+		if hexOnly(tok) {
+			if sha, err := repo.Head(tok + "^{commit}"); err == nil {
+				if in, err := containsCommit(repo, tip, sha); err == nil && in {
+					return nil
+				}
+			}
+			continue
+		}
+		if tok == b.ID || !strings.Contains(tok, "-") {
+			continue
+		}
+		if sib, err := bd.Show(tok); err == nil && sib.Parent == b.Parent && bd.IsMember(sib.Kind) &&
+			sib.Status == "closed" && deliveredClose(sib.CloseReason) {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: no_change evidence must name a commit reachable from checkpoint/%s or a closed sibling Build that delivered the scope", git.ErrVerificationStale, b.Parent)
+}
+
+func hexOnly(s string) bool {
+	for _, r := range s {
+		if !strings.ContainsRune("0123456789abcdef", r) {
+			return false
+		}
+	}
+	return true
+}
+
+func deliveredClose(reason string) bool {
+	return reason == bd.BuiltReason || reason == bd.ResolvedReason || reason == bd.CompletedReason || strings.HasPrefix(reason, "accepted:")
 }

@@ -2810,20 +2810,23 @@ func (r Repo) VerifyEffortHead(id, verified string) (string, error) {
 	}
 	head, err := r.Head("HEAD")
 	if err != nil || head != verified {
-		return "", fmt.Errorf("verification did not name the current effort HEAD")
+		return "", fmt.Errorf("%w: verification did not name the current effort HEAD", ErrVerificationStale)
 	}
 	dirty, err := Dirty(string(r))
 	if err != nil {
 		return "", err
 	}
 	if dirty {
-		return "", errors.New("verification requires a clean committed effort tree")
+		return "", fmt.Errorf("%w: verification requires a clean committed effort tree", ErrVerificationStale)
 	}
 	return head, nil
 }
 
 // IntegrateVerifiedBuild squashes the exact reviewed tree without rebasing it
-// after verification. The container CAS still owns the held and landed checks.
+// after verification. The container CAS owns the held and landed checks, and a
+// no_change acceptance (nothing committed) passes the same refusal under the land
+// lock. A verification that does not match the effort HEAD or a clean tree, or
+// one the Checkpoint outran, is ErrVerificationStale: retryable.
 func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, pin, base string, noChange bool) (string, int, error) {
 	head, err := r.VerifyEffortHead(id, verified)
 	if err != nil {
@@ -2875,10 +2878,27 @@ func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, 
 				return "", err
 			}
 			if n == 0 && !noChange {
-				return "", errors.New("no effort changes or existing integration on the Checkpoint; a verified no-change slice must report no_change evidence")
+				return "", fmt.Errorf("%w: the verified tree equals the Checkpoint tip but this effort has no integration on it; re-sync onto the tip, or claim no_change with evidence", ErrVerificationStale)
 			}
-			// noChange: the exact verified HEAD (clean, checked above) has the tip's tree,
-			// so the Checkpoint already holds the verified content. Nothing is committed.
+			if noChange {
+				// noChange: the exact verified HEAD (clean, checked above) has the tip's tree,
+				// so the Checkpoint already holds the verified content and nothing is
+				// committed. It still passes the held and landed refusal a squash would,
+				// under the land lock and against the same tip.
+				if _, err := withLandLock(func() (string, error) {
+					if err := r.integrateRefusal(container); err != nil {
+						return "", err
+					}
+					if cur, err := r.run("rev-parse", "refs/heads/"+container); err != nil {
+						return "", err
+					} else if cur != tip {
+						return "", errMoved
+					}
+					return "", nil
+				}); err != nil {
+					return "", err
+				}
+			}
 			_, _ = r.run("update-ref", cutRefPrefix+id, head)
 			return "", nil
 		}

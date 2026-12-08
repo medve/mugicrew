@@ -109,8 +109,14 @@ type Outcome struct {
 	Aborted bool
 	// Stranded says the integrate backstop hit a conflict and paused the bead
 	// integrate-conflict (Spec D6), or found a closed Build's trailer missing from
-	// its Checkpoint and paused it not-built (ADR 0248), so the loop's failure count is untouched.
+	// its Checkpoint and paused it not-built (ADR 0248), or Franky held a Build or
+	// Conflict not-built on failed verification (ADR 0468), so the loop's failure
+	// count is untouched.
 	Stranded bool
+	// VerifyRetry says a failed effort was only granted its one native verification
+	// retry (ADR 0468): the bead stays open, unpaused and re-dispatchable, and the
+	// loop's failure count is untouched, because the retry is bounded by its own label.
+	VerifyRetry bool
 	// Limit is set when the effort ended on a Plan usage limit hit (a limited
 	// effort, Spec D3): the loop holds claude dispatch to its reset.
 	Limit *contract.Limit
@@ -520,6 +526,9 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 			e.intent.Close = nil
 		}
 	}
+	if err != nil {
+		classifyVerification(b, e)
+	}
 	return false, err
 }
 
@@ -813,4 +822,21 @@ func (h sessionHarness) Run(ctx contract.Ctx, inv contract.Invocation) (contract
 	}
 	attrs = append(attrs, res.Cost.Attrs()...)
 	return res, eventlog.Record("session.ended", "session.failed", err, attrs...)
+}
+
+// classifyVerification reads the bead after a failed effort and marks the two
+// verification outcomes the loop must not count as the bead failing (ADR 0468): a
+// native retry newly granted, and a Conflict Franky newly paused not-built, which
+// is a held bead like a Build's (Stranded).
+func classifyVerification(b bd.Bead, e *effort) {
+	cur, err := bd.Show(b.ID)
+	if err != nil || !cur.Open() {
+		return
+	}
+	switch {
+	case !bd.Paused(cur) && cur.HasLabel(bd.VerificationRetryUsedLabel) && !b.HasLabel(bd.VerificationRetryUsedLabel):
+		e.out.VerifyRetry = true
+	case b.Kind == contract.KindConflict && bd.PausedBy(cur, bd.PausedNotBuilt) && !bd.PausedBy(b, bd.PausedNotBuilt):
+		e.out.Stranded = true
+	}
 }

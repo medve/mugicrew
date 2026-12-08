@@ -17,9 +17,8 @@ import (
 )
 
 const (
-	retryUsedLabel   = "build:verification-retry-used"
-	incompleteLabel  = "build:verification-incomplete"
-	noChangeEvidence = `"no_change":{"evidence":"sibling amw-5qi.16.1 delivered the scope in the Checkpoint"}`
+	retryUsedLabel  = "build:verification-retry-used"
+	incompleteLabel = "build:verification-incomplete"
 )
 
 func nativeCheckpoint() bd.Bead {
@@ -145,7 +144,7 @@ func noChangeWorker(t *testing.T, mutate func(head string) string, claim bool) n
 			return report(head), nil
 		}
 		res := report(head)
-		res.Output = strings.Replace(res.Output, `"self_review"`, noChangeEvidence+`,"self_review"`, 1)
+		res.Output = strings.Replace(res.Output, `"self_review"`, noChangeJSON(t)+`,"self_review"`, 1)
 		return res, nil
 	}}
 }
@@ -185,15 +184,15 @@ func TestNativeBuildNoChangeStillRefusesUnprovenOrUnverifiedClaims(t *testing.T)
 				switch name {
 				case "unclaimed no-op":
 				case "stale head":
-					res = claim(report(strings.Repeat("a", 40)), "delivered by sibling")
+					res = claim(report(strings.Repeat("a", 40)), "delivered by commit "+readHead(t, ".", nativeCP))
 				case "dirty tree":
 					projecttest.WriteFile(t, "stray.txt", "uncommitted")
-					res = claim(res, "delivered by sibling")
+					res = claim(res, "delivered by commit "+readHead(t, ".", nativeCP))
 				case "failed check":
-					res = claim(report(head, `"name":"hurl contract","status":"passed"`, `"name":"hurl contract","status":"failed"`), "delivered by sibling")
+					res = claim(report(head, `"name":"hurl contract","status":"passed"`, `"name":"hurl contract","status":"failed"`), "delivered by commit "+readHead(t, ".", nativeCP))
 				case "claim but effort changed the tree":
 					retained = editBuild(t, "real work")
-					res = claim(report(retained), "delivered by sibling")
+					res = claim(report(retained), "delivered by commit "+readHead(t, ".", nativeCP))
 				case "blank evidence":
 					res = claim(res, " ")
 				}
@@ -216,7 +215,7 @@ func TestNativeBuildNoChangeClaimCannotPublishChangedTree(t *testing.T) {
 	worker := nativeBuildWorker{run: func() (contract.Result, error) {
 		retained = editBuild(t, "changed tree")
 		res := report(retained)
-		res.Output = strings.Replace(res.Output, `"self_review"`, noChangeEvidence+`,"self_review"`, 1)
+		res.Output = strings.Replace(res.Output, `"self_review"`, noChangeJSON(t)+`,"self_review"`, 1)
 		return res, nil
 	}}
 	if _, err := runNativeBuild(t, graph, worker, nil); err == nil {
@@ -260,6 +259,9 @@ func TestNativeBuildRetryExhaustionLeavesOneActionableRecordAndOneEvent(t *testi
 	cs, err := bd.Comments(nativeBuildID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if n := len(commentsWith(t, nativeBuildID, "Not built:")); n != 1 {
+		t.Fatalf("Not built records = %d, want exactly 1", n)
 	}
 	var record string
 	for _, c := range cs {
@@ -337,4 +339,10 @@ func TestNativeBuildManualHoldAndProviderLimitConsumeNoRetry(t *testing.T) {
 			}
 		})
 	}
+}
+
+// noChangeJSON is a no_change claim whose evidence names the Checkpoint tip
+// commit, which is reachable from itself.
+func noChangeJSON(t *testing.T) string {
+	return `"no_change":{"evidence":"delivered by commit ` + readHead(t, ".", nativeCP) + `"}`
 }
