@@ -3,6 +3,7 @@ package bd
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -260,7 +261,8 @@ func TieDrafts(id string, kinds ...contract.Kind) error {
 // as Publish would have: open (a kind-prefixed title stripped) and without its drafted-by
 // label. Every filing path goes through here, so signal offshoot, errand new and the other
 // drafted-by callers share it. A failed creator read leaves the Draft as filed (the id is
-// still returned; the Draft is visible and publishable by hand).
+// still returned; the Draft is visible and publishable by hand). On a failed publish batch the
+// Draft already exists and its id is returned with the error, so a caller must not retry the create.
 func createBead(spec CreateSpec) (string, error) {
 	id, err := core.Create(spec)
 	if err != nil || !spec.Deferred {
@@ -276,8 +278,13 @@ func createBead(spec CreateSpec) (string, error) {
 	if label == "" {
 		return id, nil
 	}
-	creator, err := core.Show(strings.TrimPrefix(label, contract.DraftedBy("")))
-	if err != nil || creator.Status != "closed" {
+	creatorID := strings.TrimPrefix(label, contract.DraftedBy(""))
+	creator, err := core.Show(creatorID)
+	if err != nil {
+		slog.Warn("draft.creator_unreadable", "bead", id, "creator", creatorID, "err", err)
+		return id, nil
+	}
+	if creator.Status != "closed" {
 		return id, nil
 	}
 	if err := core.Batch(publishOpsAll([]Bead{{ID: id, Title: spec.Title}}, nil, nil)); err != nil {

@@ -1,7 +1,9 @@
 package bd
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -497,5 +499,37 @@ func TestDraftOfAClosedCreatorIsPublishedAtOnce(t *testing.T) {
 	}
 	if !removed {
 		t.Errorf("drafted-by label not removed: %v", calls)
+	}
+}
+
+// An unreadable creator leaves the Draft deferred, returns no error and warns once with the
+// bead and creator, so the stuck Draft is traceable.
+func TestDraftWithUnreadableCreatorWarns(t *testing.T) {
+	orun, obatch := run, runBatch
+	prev := slog.Default()
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { run, runBatch = orun, obatch; slog.SetDefault(prev) })
+	var batches int
+	run = func(args ...string) (string, error) {
+		switch args[0] {
+		case "create":
+			return "mc-new", nil
+		case "show":
+			return "", errors.New("bd down")
+		}
+		return "", nil
+	}
+	runBatch = func(string) error { batches++; return nil }
+	spec, err := successorSpec("", Successor{Kind: contract.KindSignal, Title: "Follow up", DraftedBy: "mc-creator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := createBead(spec); err != nil || id != "mc-new" {
+		t.Fatalf("createBead = (%q, %v), want (mc-new, nil)", id, err)
+	}
+	out := buf.String()
+	if batches != 0 || strings.Count(out, "draft.creator_unreadable") != 1 || !strings.Contains(out, "creator=mc-creator") || !strings.Contains(out, "bead=mc-new") {
+		t.Errorf("batches = %d, log = %q", batches, out)
 	}
 }
