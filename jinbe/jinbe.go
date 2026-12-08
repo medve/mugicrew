@@ -1886,7 +1886,7 @@ func landStrategyAt(root string) (string, git.LandStrategy, error) {
 // own body (the Commit:, Checked:, MR: and Rebuilt-from: lines, Retried:, Held:, and the
 // Rate limited: and Stranded: markers) runs under bd.UnderClaim(<the Rollback>); the body
 // has no other writer, so it takes no land lock. A hand-run mugicrew reconcile on a
-// Rollback is outside the contract (ADR 0423, mugicrew-hand-run-verbs-and-the-initiative-ref-race…).
+// Rollback takes the same claim first (ADR 0470, which amends ADR 0423 §1).
 // A Rollback closed by its pass keeps its body: the marker cleanup skips a closed bead.
 func reconcileRollback(rb bd.Bead) error {
 	nested, err := reconcileRollbackOnce(rb)

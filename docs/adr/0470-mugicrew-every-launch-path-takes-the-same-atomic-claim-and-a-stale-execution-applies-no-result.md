@@ -71,12 +71,19 @@ Two gaps, not one:
      token at all (a claim taken before this ADR) keeps the earlier blanket exemption
      (`CalledByAgent`). A hand-run also exports its effort id and its own token, so its
      session's `mugicrew` calls read as inside the claim.
-   - **Interrupt.** A hand-run installs a SIGINT, SIGTERM and SIGHUP handler that releases
-     the claim and exits 128+signal, so Ctrl-C or a plain `kill` does not strand an
-     `in_progress` bead for `mugicrew recover`. SIGKILL and a power loss cannot be handled,
-     and still leave an orphan (ADR 0391); a child the hand-run started may outlive its
-     parent for a moment, and the release then rides on the flock (ADR 0154) being freed
-     with the parent.
+   - **Interrupt.** A hand-run installs a SIGINT, SIGTERM and SIGHUP handler, so Ctrl-C or
+     a plain `kill` does not strand an `in_progress` bead for `mugicrew recover`. The session
+     the hand-run launched lives for the whole run in its own process group (ADR 0050), so the
+     signal never reaches it, and releasing the claim under it would let a second launch start
+     beside it. The handler therefore SIGTERMs the group of every live effort process for the
+     bead (as `mugicrew abort` does) and waits `StopGrace` (2s) for it to end. Only then does
+     it release the claim, bounded by `ReleaseTimeout` (3s, as `AbandonTimeout`), and exit
+     128+signal. A session that survives SIGTERM keeps the claim in place and the handler
+     records `claim.kept`: the process table reads the bead live, so a second launch is
+     refused and `mugicrew recover` refuses it until the session ends. The handler stops
+     listening after the first signal, so a second one takes its default action. SIGHUP is
+     not registered when the caller ignored it (`nohup`): registering would re-enable it.
+     SIGKILL and a power loss cannot be handled, and still leave an orphan (ADR 0391).
 3. **An execution is fenced, in the session and in its dispatcher.**
    - The session wrapper every provider session runs through (`sessionHarness`) knows
      the claim token its session runs under (the dispatcher's, handed to the reconcile

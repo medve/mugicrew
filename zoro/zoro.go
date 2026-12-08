@@ -275,7 +275,7 @@ func checkpointBase(spec bd.Bead) (string, error) {
 //
 // It runs under the Spec's claim, which its dispatcher takes: the Checkpoint
 // spawn is serialized by bd.UnderClaim(spec). A hand-run mugicrew reconcile
-// <spec> holds no claim and is outside that contract.
+// <spec> takes the same claim first (ADR 0470, which amends ADR 0423 §1) and runs inside it.
 func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 	base, err := checkpointBase(spec)
 	if err != nil {

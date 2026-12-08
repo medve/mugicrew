@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -20,6 +21,8 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/eventlog/eventlogtest"
+	"jayulabs.org/mugicrew/franky"
+	"jayulabs.org/mugicrew/internal/projecttest"
 	"jayulabs.org/mugicrew/liveness"
 )
 
@@ -678,4 +681,216 @@ func TestSupersededSessionIsNotDoneWhenTheNewerExecutionClosedTheBead(t *testing
 	if !errors.Is(err, ErrSuperseded) || !open {
 		t.Errorf("RunSession = open %v, %v; want ErrSuperseded, not done", open, err)
 	}
+}
+
+// armHandRun takes a hand-run claim on an open Signal and returns the graph and the channel
+// the handler's exit code arrives on (runExit is stubbed for the test).
+func armHandRun(t *testing.T, id string) (*bdtest.Fake, <-chan int, func()) {
+	t.Helper()
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("BEADS_DIR", t.TempDir())
+	f := bdtest.New(t, bd.Bead{ID: id, Kind: contract.KindSignal, Status: "open"})
+	exited := make(chan int, 1)
+	orig := runExit
+	runExit = func(code int) { exited <- code }
+	t.Cleanup(func() { runExit = orig })
+	done, err := ClaimForRun(bd.Bead{ID: id, Kind: contract.KindSignal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(done)
+	return f, exited, done
+}
+
+// sessionChild starts a process in its own process group (as a provider session is, ADR 0050)
+// as the test process's child, the way a launched session is the hand-run's.
+// trapTerm makes it survive SIGTERM. The channel closes once the process has ended.
+func sessionChild(t *testing.T, trapTerm bool) (*exec.Cmd, <-chan struct{}) {
+	t.Helper()
+	script := "sleep 60"
+	if trapTerm {
+		script = "trap '' TERM; while :; do sleep 1; done"
+	}
+	cmd := exec.Command("sh", "-c", script)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	exit := make(chan struct{})
+	go func() { cmd.Wait(); close(exit) }()
+	t.Cleanup(func() { syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); <-exit })
+	return cmd, exit
+}
+
+func waitExit(t *testing.T, exited <-chan int, within time.Duration) int {
+	t.Helper()
+	select {
+	case code := <-exited:
+		return code
+	case <-time.After(within):
+		t.Fatal("the signal handler did not end the process")
+		return 0
+	}
+}
+
+// A hand-run signalled while its session runs terminates the session's process group first
+// (the group is its own, so the signal never reaches it) and only then hands the claim back:
+// releasing with the session alive would let a second launch start beside it.
+func TestHandRunSignalStopsTheSessionBeforeReleasing(t *testing.T) {
+	f, exited, _ := armHandRun(t, "mc-k")
+	_, ended := sessionChild(t, false)
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	if code := waitExit(t, exited, 10*time.Second); code != 128+int(syscall.SIGTERM) {
+		t.Errorf("exit code = %d, want %d", code, 128+int(syscall.SIGTERM))
+	}
+	select {
+	case <-ended:
+	default:
+		t.Error("the session child is still running after the hand-run was signalled")
+	}
+	if got := f.Bead("mc-k"); got.Status != "open" || got.Assignee != "" {
+		t.Errorf("after the signal = %s/%q, want the claim released once the session ended", got.Status, got.Assignee)
+	}
+}
+
+// A session that survives SIGTERM keeps the claim in place: the bead stays in_progress, so no
+// second launch starts beside the live one, and the hand-run still exits.
+func TestHandRunSignalKeepsTheClaimWhileASessionSurvives(t *testing.T) {
+	old := StopGrace
+	StopGrace = 300 * time.Millisecond
+	t.Cleanup(func() { StopGrace = old })
+	evs := eventlogtest.Capture(t)
+	f, exited, _ := armHandRun(t, "mc-v")
+	sessionChild(t, true)
+	time.Sleep(200 * time.Millisecond) // let the trap install before the TERM
+	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	if code := waitExit(t, exited, 10*time.Second); code != 128+int(syscall.SIGINT) {
+		t.Errorf("exit code = %d, want %d", code, 128+int(syscall.SIGINT))
+	}
+	if got := f.Bead("mc-v"); got.Status != "in_progress" {
+		t.Errorf("status = %s: the claim was released under a live session", got.Status)
+	}
+	if !slices.Contains(eventlogtest.Names(*evs), "claim.kept") {
+		t.Errorf("events = %v, want claim.kept", eventlogtest.Names(*evs))
+	}
+}
+
+// A hand-run started with SIGHUP ignored (nohup) keeps ignoring it: the claim handler must not
+// re-enable the signal and turn a hangup into an exit.
+func TestClaimForRunLeavesIgnoredSIGHUPIgnored(t *testing.T) {
+	signal.Ignore(syscall.SIGHUP)
+	t.Cleanup(func() { signal.Reset(syscall.SIGHUP) })
+	_, exited, done := armHandRun(t, "mc-h")
+	if !signal.Ignored(syscall.SIGHUP) {
+		t.Fatal("ClaimForRun re-enabled an ignored SIGHUP")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGHUP); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-exited:
+		t.Fatalf("a hangup ended a nohup'd hand-run (exit %d)", code)
+	case <-time.After(300 * time.Millisecond):
+	}
+	done()
+	if !signal.Ignored(syscall.SIGHUP) {
+		t.Error("finishing the run re-enabled the ignored SIGHUP")
+	}
+}
+
+// A hung release (bd not answering) never traps the process: the exit follows after
+// ReleaseTimeout, and the handler stops listening so a second signal takes the default action.
+func TestInterruptedBoundsAHungRelease(t *testing.T) {
+	old := ReleaseTimeout
+	ReleaseTimeout = 100 * time.Millisecond
+	t.Cleanup(func() { ReleaseTimeout = old })
+	abort := abortPids
+	abortPids = func(string) []int { return nil }
+	t.Cleanup(func() { abortPids = abort })
+	block := make(chan struct{})
+	t.Cleanup(func() { close(block) })
+	start := time.Now()
+	code := interrupted(newEffort(bd.Bead{ID: "mc-x"}, "e1"), "mc-x", syscall.SIGINT, func() { <-block })
+	if code != 128+int(syscall.SIGINT) || time.Since(start) > 2*time.Second {
+		t.Errorf("interrupted = %d after %s, want 130 within the timeout", code, time.Since(start))
+	}
+}
+
+// A flock held by another dispatcher while the bead is still open (it has not yet swapped the
+// status) is a refusal, not a generic claim error.
+func TestClaimForRunRefusesAHeldFlockOnAnOpenBead(t *testing.T) {
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("BEADS_DIR", t.TempDir())
+	b := bd.Bead{ID: "mc-f", Kind: contract.KindSignal, Status: "open"}
+	f := bdtest.New(t, b)
+	h, err := liveness.Acquire("mc-f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.Release()
+	done, err := ClaimForRun(b)
+	if !errors.Is(err, ErrClaimRefused) || !errors.Is(err, liveness.ErrHeldByOther) || done != nil {
+		t.Fatalf("ClaimForRun with the flock held = %v, done %v; want ErrClaimRefused wrapping ErrHeldByOther", err, done != nil)
+	}
+	if got := f.Bead("mc-f").Status; got != "open" {
+		t.Errorf("status = %s, want open: a refused launch writes nothing", got)
+	}
+}
+
+// T1: a stale effort over a real git tree (a native Build's effort worktree) is detached by
+// Dispatch itself: its work and branch stay, and the branch is free for the next cut.
+func TestStaleDispatchDetachesItsRealTree(t *testing.T) {
+	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true}
+	workspace, graph := planNativeBuild(t, cp)
+	evs := eventlogtest.Capture(t)
+	if err := bd.Claim(nativeBuildID); err != nil {
+		t.Fatal(err)
+	}
+	b := graph.Bead(nativeBuildID)
+	var tree, work string
+	reconcileInWorktree = func(wt, _, _ string, _ io.Writer) error {
+		tree = wt
+		if err := os.Chdir(wt); err != nil {
+			return err
+		}
+		defer os.Chdir(workspace)
+		work = editBuild(t, "stale work")
+		projecttest.WriteFile(t, "wip.txt", "unsaved")
+		takeOver(t, graph, nativeBuildID)
+		return nil
+	}
+	o, err := Dispatch(nil, franky.Franky{}, b, io.Discard, NewEffortID(), nil)
+	if err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if !o.Stale {
+		t.Fatal("Outcome.Stale = false for a superseded effort")
+	}
+	if !slices.Contains(eventlogtest.Names(*evs), "effort.stale_tree_detached") {
+		t.Errorf("events = %v, want effort.stale_tree_detached", eventlogtest.Names(*evs))
+	}
+	gitOut := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if cur := gitOut(tree, "branch", "--show-current"); cur != "" {
+		t.Errorf("the stale tree still has %q checked out: it holds the branch", cur)
+	}
+	if got := readHead(t, workspace, nativeEffort); got != work {
+		t.Errorf("%s = %s, want the stale work %s kept", nativeEffort, got, work)
+	}
+	if data, err := os.ReadFile(filepath.Join(tree, "wip.txt")); err != nil || string(data) != "unsaved" {
+		t.Errorf("the stale tree lost its uncommitted work: %q, %v", data, err)
+	}
+	gitOut(workspace, "worktree", "add", filepath.Join(t.TempDir(), "next"), nativeEffort) // the newer execution's cut
 }

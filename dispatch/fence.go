@@ -8,9 +8,11 @@ import (
 	"os/exec"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/eventlog"
@@ -111,9 +113,11 @@ var runExit = os.Exit
 //     dir, a lock file error) is returned as that error, not as a refusal.
 //
 // The returned done releases what the run took and leaves a claim a newer execution
-// holds alone; it is a no-op when no claim was taken. A claim it took is also released
-// on SIGINT, SIGTERM and SIGHUP before the process exits 128+signal, so a Ctrl-C or kill
-// does not strand it (SIGKILL still leaves an orphan for mugicrew recover, ADR 0391). It
+// holds alone; it is a no-op when no claim was taken. On SIGINT, SIGTERM and SIGHUP (SIGHUP
+// only when the caller did not ignore it, as under nohup) the process first SIGTERMs the
+// session it launched, which runs in its own process group, then releases the claim and exits
+// 128+signal; a session that survives keeps the claim for mugicrew recover (see interrupted).
+// SIGKILL still leaves an orphan for mugicrew recover, ADR 0391. It
 // exports the effort id and token to the environment, for the session it launches.
 func ClaimForRun(b bd.Bead) (done func(), err error) {
 	cur, err := bd.Show(b.ID)
@@ -158,14 +162,17 @@ func ClaimForRun(b bd.Bead) (done func(), err error) {
 		})
 	}
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	sigList := []os.Signal{syscall.SIGINT, syscall.SIGTERM}
+	if !signal.Ignored(syscall.SIGHUP) { // nohup's: Notify would re-enable a signal the caller ignored
+		sigList = append(sigList, syscall.SIGHUP)
+	}
+	signal.Notify(sigs, sigList...)
 	stop := make(chan struct{})
 	go func() {
 		select {
 		case s := <-sigs:
-			slog.Warn("claim.signalled", append(slices.Clip(e.attrs), "signal", s.String())...)
-			release()
-			runExit(128 + int(s.(syscall.Signal)))
+			signal.Stop(sigs) // a second signal takes its default action and ends the process
+			runExit(interrupted(e, b.ID, s.(syscall.Signal), release))
 		case <-stop:
 		}
 	}()
@@ -177,6 +184,95 @@ func ClaimForRun(b bd.Bead) (done func(), err error) {
 			release()
 		})
 	}, nil
+}
+
+// ReleaseTimeout bounds the release a signalled hand-run makes before it exits, so a hung bd
+// never traps the process (as AbandonTimeout does for an abandon).
+var ReleaseTimeout = AbandonTimeout
+
+// StopGrace is how long a signalled hand-run waits for its session to die after SIGTERM.
+var StopGrace = 2 * time.Second
+
+// interrupted is what a hand-run does on SIGINT, SIGTERM or SIGHUP, and the exit code it
+// ends with. The session it launched lives in its own process group (ADR 0050), so the
+// signal never reaches it: the hand-run first SIGTERMs that group the way Abort does and
+// waits StopGrace for it to end. Releasing the claim with the session still running would
+// hand the bead back to a second launch while the first still works on it, so a session
+// that survives keeps the claim in place (the process table then reads it live, and
+// mugicrew recover refuses it until it ends). Otherwise the claim is released, bounded by
+// ReleaseTimeout.
+func interrupted(e *effort, id string, s syscall.Signal, release func()) int {
+	slog.Warn("claim.signalled", append(slices.Clip(e.attrs), "signal", s.String())...)
+	if left := stopSession(id); len(left) > 0 {
+		slog.Warn("claim.kept", append(slices.Clip(e.attrs), "pids", left, "why", "a live session survived SIGTERM; mugicrew recover once it ends")...)
+		return 128 + int(s)
+	}
+	finished := make(chan struct{})
+	go func() { release(); close(finished) }()
+	select {
+	case <-finished:
+	case <-time.After(ReleaseTimeout):
+		slog.Warn("claim.release_timed_out", append(slices.Clip(e.attrs), "after", ReleaseTimeout.String())...)
+	}
+	return 128 + int(s)
+}
+
+// stopSession SIGTERMs the process group of every live process this one started (the
+// provider session and whatever it spawned; a session's argv carries no bead id, so the
+// process table by id cannot find it) and of any effort process the table reads for id,
+// waits up to StopGrace for them to go, and returns those still alive.
+func stopSession(id string) []int {
+	self := os.Getpid()
+	live := func() []int {
+		pids := slices.DeleteFunc(slices.Concat(sessionProcs(self), abortPids(id)), func(pid int) bool { return pid == self })
+		slices.Sort(pids)
+		return slices.Compact(pids)
+	}
+	pids := live()
+	for _, pid := range pids {
+		term := killGroup
+		if pg, err := syscall.Getpgid(pid); err == nil && pg == syscall.Getpgrp() {
+			term = func(pid int) error { return syscall.Kill(pid, syscall.SIGTERM) } // never our own group
+		}
+		if err := term(pid); err != nil && !errors.Is(err, syscall.ESRCH) {
+			slog.Warn("claim.stop_failed", "pid", pid, "err", err.Error())
+		}
+	}
+	for deadline := time.Now().Add(StopGrace); len(pids) > 0 && time.Now().Before(deadline); {
+		time.Sleep(25 * time.Millisecond)
+		pids = live()
+	}
+	return pids
+}
+
+// sessionProcs are the live descendants of pid (children, their children, and so on), read
+// off one `ps` pass so it holds on Linux and macOS alike. A zombie is not alive, the ps
+// process itself is not counted, and an unreadable table reads as none. A var so tests stub it.
+var sessionProcs = func(pid int) []int {
+	cmd := exec.Command("ps", "-A", "-o", "pid=,ppid=,stat=")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil
+	}
+	kids := map[int][]int{}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 3 || strings.HasPrefix(f[2], "Z") {
+			continue
+		}
+		p, err1 := strconv.Atoi(f[0])
+		pp, err2 := strconv.Atoi(f[1])
+		if err1 != nil || err2 != nil || p == cmd.Process.Pid {
+			continue
+		}
+		kids[pp] = append(kids[pp], p)
+	}
+	var all []int
+	for queue := kids[pid]; len(queue) > 0; queue = queue[1:] {
+		all = append(all, queue[0])
+		queue = append(queue, kids[queue[0]]...)
+	}
+	return all
 }
 
 // refusal is the error of a launch that found b held: who holds it and what to do.
