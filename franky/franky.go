@@ -154,6 +154,7 @@ type promptArgs struct {
 	BeadID     string    // the Build, Critique or Conflict
 	Checkpoint string    // a Build's or Critique's Checkpoint, its effort's container
 	Base       string    // the SHA a Conflict, or a Base-pinned Critique, rebases onto
+	Replace    bool      // this Critique replaces a pinned Checkpoint tip
 	SpecID     string    // the Checkpoint's Spec
 	Surgeries  []bd.Bead // the Checkpoint's Surgeries, filing order: ID and Title are rendered
 }
@@ -299,14 +300,18 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	// prompt rebases onto that exact base before the fix. Builds and unpinned
 	// Critiques carry no Base.
 	var base string
+	var replace bool
 	if bead.Kind == contract.KindCritique {
 		base, _ = git.ParseBase(bead.Description)
+		_, replace = git.ParseTip(bead.Description)
 	}
-	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(implementPrompt(promptArgs{BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, SpecID: specID, Surgeries: surgeries}), bead.Parent, bd.Show))
+	prompt := implementPrompt(promptArgs{BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, Replace: base != "" && replace, SpecID: specID, Surgeries: surgeries})
+	prompt = contract.WithDecisionSources(prompt, bead.ID, bead.Parent, specID)
+	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
 	}
-	return runAndFinish(ctx, inv, specID)
+	return runAndFinish(ctx, inv, specID, bead)
 }
 
 // runConflict is the conflict handler: read the "Base: <sha>" pin off the bead body
@@ -322,19 +327,21 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 	if err != nil {
 		return err
 	}
-	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(conflictPrompt(promptArgs{BeadID: bead.ID, Base: base, SpecID: specID, Surgeries: surgeries}), bead.Parent, bd.Show))
+	prompt := conflictPrompt(promptArgs{BeadID: bead.ID, Base: base, SpecID: specID, Surgeries: surgeries})
+	prompt = contract.WithDecisionSources(prompt, bead.ID, bead.Parent, specID)
+	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
 	}
-	return runAndFinish(ctx, inv, specID)
+	return runAndFinish(ctx, inv, specID, bead)
 }
 
 // runAndFinish is the tail both handlers share: run the session (a bead closed
 // out from under it is done, FR49), then tie the Critiques it drafted to its bead
 // (discovered-from, before anything publishes), then raise a pivot the agent filed —
 // else finish.
-func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string) error {
-	fresh, _, _, open, err := bd.RunSession(ctx, inv, bd.Show)
+func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string, started bd.Bead) error {
+	fresh, line, res, open, err := bd.RunSession(ctx, inv, bd.Show)
 	if err != nil {
 		return err
 	}
@@ -346,8 +353,17 @@ func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string) erro
 	if !open {
 		return nil
 	}
+	if bd.PausedBy(fresh, bd.PausedManual) || bd.PausedBy(fresh, bd.PausedAbandoned) {
+		return fmt.Errorf("effort %s is paused", fresh.ID)
+	}
 	if raised, err := bd.RaiseIfPivoted(ctx, fresh, specID); err != nil || raised {
 		return err
+	}
+	if session.BuildKind(started.Kind) {
+		if fresh.Kind != started.Kind || fresh.Parent != started.Parent {
+			return fmt.Errorf("Build %s changed kind or Checkpoint while running", fresh.ID)
+		}
+		return completeBuild(ctx, started, fresh, line, res)
 	}
 	return finish(fresh)
 }
@@ -363,19 +379,23 @@ func finish(bead bd.Bead) error {
 	if !bead.Open() {
 		return nil // already closed by a prior dispatch: no double close
 	}
+	return bd.Close(bead.ID, finishReason(bead))
+}
+
+func finishReason(bead bd.Bead) string {
 	if bead.Kind == contract.KindCritique {
 		if note := bd.RationaleNote(bead.ID); note != "" {
-			return bd.Close(bead.ID, "accepted: "+note)
+			return "accepted: " + note
 		}
-		return bd.Close(bead.ID, bd.CompletedReason)
+		return bd.CompletedReason
 	}
 	if bead.Kind == contract.KindConflict {
-		return bd.Close(bead.ID, bd.ResolvedReason)
+		return bd.ResolvedReason
 	}
 	if bead.Kind == contract.KindBuild {
-		return bd.Close(bead.ID, bd.BuiltReason)
+		return bd.BuiltReason
 	}
-	return bd.Close(bead.ID, "")
+	return ""
 }
 
 // EndSurgery is surgery end (Spec D5, FR27–30), the Franky-owned transition

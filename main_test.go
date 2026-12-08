@@ -2807,6 +2807,24 @@ func TestIntegrateFromTheHostIntegratesTheOneChild(t *testing.T) {
 	}
 }
 
+func TestBuildWorkerCannotIntegrateBeforeVerification(t *testing.T) {
+	host := nestedHost(t, "child")
+	bdtest.New(t, nestedBuild...)
+	t.Setenv(eventlog.EffortEnv, "worker")
+	t.Setenv(session.BackstopEnv, "")
+	repo := git.Repo(filepath.Join(host, "child"))
+	before, err := repo.Head("checkpoint/cp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rc := runIntegrate(nil); rc != session.ExitTransient {
+		t.Fatalf("Build worker integrate exit = %d, want refusal", rc)
+	}
+	if after, err := repo.Head("checkpoint/cp"); err != nil || after != before {
+		t.Fatalf("Checkpoint moved before verification: %s, %v", after, err)
+	}
+}
+
 // Two children on an effort branch are ambiguous: exit 1, nothing integrated.
 func TestIntegrateFromTheHostRefusesTwoChildren(t *testing.T) {
 	host := nestedHost(t, "alpha", "beta")

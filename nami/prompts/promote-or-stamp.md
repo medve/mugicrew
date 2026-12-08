@@ -36,6 +36,8 @@ Judge from the graph, not from memory:
   Count a closed defog child as answering fog only if it closed with %[6]s.
   A child closed %[7]s is skipped: it answered nothing. A child with
   any other reason is legacy and read as before (no migration).
+  Read the research document for a material source access gap. A closed research
+  bead can document that gap without answering the underlying question.
 
   Closed children close the promote-side spin: a Not-yet-specified bullet can read
   as open while a now-closed child already answered it, if charting never
@@ -56,18 +58,21 @@ Sort each Not-yet-specified bullet into exactly ONE bucket:
 ## Take exactly one action on the graph
 
 - **PROMOTE** (≥1 open specifiable fog bullet): spawn one fresh defog bead per
-  remaining fog item as a child of the Chart (chart-body.md's defog kinds and
-  create rules). The Chart un-drains; charting continues.
+  uncovered fog item as a child of the Chart (chart-body.md's defog kinds and
+  create rules). Use research for a source access gap. Name a concrete next
+  authorized lookup and cite the earlier attempt. Do not repeat a failed lookup
+  without a change in access or evidence. The Chart un-drains; charting continues.
 - **STAMP** (nothing promotable left — every bullet is parked or resolved):
   assert `%[4]s` on the Chart.
 
       bd update %[1]s --add-label %[4]s
 
-- **ESCALATE** (you cannot confidently classify a load-bearing bullet): do NOT
-  blind-stamp. Default-spawn exactly ONE grilling defog child. Its title names the
-  ambiguous Not-yet-specified bullet; its description carries your uncertainty
-  reason PLUS the candidate closed child the bullet may be stale against, so the
-  next resolver has the context to close it with an answer.
+- **ESCALATE** (a load-bearing choice remains after checking sources, or an
+  essential source requires permission you lack): do NOT blind-stamp. Spawn
+  exactly ONE grilling defog child. Its description cites the evidence and
+  addresses the correct owner. For blocked access after trying the authorized
+  routes, name the specific permission or source extract needed. Leave any
+  Product question that depends on the evidence for later.
 
 Spawn each with chart-body.md's defog-create command, filled in for this Chart
 (the Chart is the drafter):

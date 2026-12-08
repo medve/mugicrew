@@ -69,7 +69,8 @@ func TestSignalIsNoLongerNamis(t *testing.T) {
 // Grilling is agent-variety: the harness formats a session whose prompt names
 // the bead and closes it once answered (spec §9.3).
 func TestLaunchGrillingIsAgentSession(t *testing.T) {
-	bdtest.New(t, bd.Bead{ID: "ws-grl", Kind: contract.KindGrilling, Status: "open"})
+	bdtest.New(t, bd.Bead{ID: "ws-grl", Kind: contract.KindGrilling, Status: "open", Parent: "ws-chart"},
+		bd.Bead{ID: "ws-chart", Kind: contract.KindChart, Status: "open"})
 	h := &stubHarness{}
 	lc, err := Nami{}.Launch(stubCtx{h}, contract.Bead{ID: "ws-grl", Kind: contract.KindGrilling})
 	if err != nil {
@@ -80,6 +81,9 @@ func TestLaunchGrillingIsAgentSession(t *testing.T) {
 	}
 	if h.inv.BeadID != "ws-grl" || !strings.Contains(h.inv.Prompt, "bd close ws-grl") {
 		t.Errorf("grilling prompt must anchor+resolve the bead, got %q / %q", h.inv.BeadID, h.inv.Prompt)
+	}
+	if !strings.Contains(h.inv.Prompt, "`bd show ws-chart` and `bd comments ws-chart --json`") {
+		t.Error("grilling prompt must point to the original Chart records before interviewing")
 	}
 }
 
@@ -96,7 +100,7 @@ func TestRunResearchComposesAFKResearchInvocation(t *testing.T) {
 		t.Errorf("research Invocation must anchor to the bead, got %q", h.runInv.BeadID)
 	}
 	p := h.runInv.Prompt
-	for _, want := range []string{"mc-r", "docs/research/", "bd close mc-r", "primary source"} {
+	for _, want := range []string{"mc-r", "docs/research/", "bd close mc-r", "no primary source answers:", "source access gap", "authorized access paths"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("research prompt missing %q", want)
 		}
@@ -1170,6 +1174,8 @@ func TestPromoteOrStampPromptCarriesJudgeContract(t *testing.T) {
 		"CONFIDENCE:",
 		"PROMOTE_BEADS:",
 		"REASONING:",
+		"Use research for a source access gap",
+		"Leave any\n  Product question that depends on the evidence for later",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("promote-or-stamp prompt missing %q", want)
@@ -1490,7 +1496,7 @@ func (h *commitHarness) Run(c contract.Ctx, inv contract.Invocation) (contract.R
 }
 
 // A grilling whose body carries a "Source:" key line launches the Source:
-// variant; a quoted "> Thread:" or no line keeps the plain prompt byte-for-byte.
+// variant; a quoted "> Thread:" or no line keeps the plain prompt plus its decision sources.
 func TestLaunchGrillingSourceVariant(t *testing.T) {
 	for name, c := range map[string]struct {
 		body    string
@@ -1515,7 +1521,7 @@ func TestLaunchGrillingSourceVariant(t *testing.T) {
 			if !strings.Contains(p, contract.DraftInstruction("ws-grl")) || !strings.Contains(p, "bd close ws-grl") {
 				t.Errorf("%s: variant must keep Draft instruction and close:\n%s", name, p)
 			}
-		} else if !strings.HasSuffix(p, grillingPrompt("ws-grl")) || strings.Contains(p, "reviewer asked") {
+		} else if !strings.HasSuffix(p, contract.WithDecisionSources(grillingPrompt("ws-grl"), "ws-grl")) || strings.Contains(p, "reviewer asked") {
 			t.Errorf("%s: plain prompt changed:\n%s", name, p)
 		}
 	}
