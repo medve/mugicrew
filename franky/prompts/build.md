@@ -110,6 +110,13 @@ cannot resolve in place and report the hold so the controller preserves it.
   only when the test ran and observed the expected result. A required check that
   did not run, failed unexpectedly, or ran against a different tree cannot count
   as passed.
+- When the Checkpoint already contains this slice's whole scope (a sibling or
+  an earlier commit delivered it) and your effort adds nothing, commit nothing
+  and add `"no_change":{"evidence":"<where the scope already lives: commit or
+  bead>"}` to the `verified` object. Franky publishes no commit for it and
+  refuses the claim unless your clean HEAD has exactly the Checkpoint tip's
+  tree. Every required check, the full suite and the self-review must still
+  have passed on that HEAD; independent review still runs at the Checkpoint.
 - For an authorized recoverable local verification failure, return
   `{"build_result":"retry","cause":"test-environment","detail":"<failed or missing check, observed cause, authorized next action>"}`.
   Use `test-environment`, `migration-conflict`, or `local-check` as appropriate.

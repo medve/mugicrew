@@ -25,6 +25,16 @@ func BuildKind(kind contract.Kind) bool {
 // IntegrateVerifiedBuild publishes only the committed tree attested by the
 // current Build session. The Git operation and the event remain workspace-scoped.
 func IntegrateVerifiedBuild(b bd.Bead, wt, head string) error {
+	return integrateVerified(b, wt, head, false)
+}
+
+// IntegrateVerifiedNoChange accepts a verified slice whose tree already equals the
+// Checkpoint tip, publishing no synthetic commit. Git re-proves the equality.
+func IntegrateVerifiedNoChange(b bd.Bead, wt, head string) error {
+	return integrateVerified(b, wt, head, true)
+}
+
+func integrateVerified(b bd.Bead, wt, head string, noChange bool) error {
 	if !BuildKind(b.Kind) {
 		return fmt.Errorf("expected a Build or Critique, got %s", b.Kind)
 	}
@@ -54,7 +64,7 @@ func IntegrateVerifiedBuild(b bd.Bead, wt, head string) error {
 		}
 	}
 	subject := git.IntegrateSubject(string(b.Kind), b.ID, b.Title, subjectContext(b))
-	sha, retries, err := repo.IntegrateVerifiedBuild(d.Container, b.ID, subject, git.TrailerFor(string(b.Kind), b.ID), head, pin, base)
+	sha, retries, err := repo.IntegrateVerifiedBuild(d.Container, b.ID, subject, git.TrailerFor(string(b.Kind), b.ID), head, pin, base, noChange)
 	eventlog.RecordIntegrate(b, d.Container, sha, retries, eventlog.ByBackstop, err, child.attrs()...)
 	return err
 }

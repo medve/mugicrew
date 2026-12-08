@@ -2802,7 +2802,7 @@ var ErrVerificationStale = errors.New("Checkpoint moved; verify on its current b
 
 // IntegrateVerifiedBuild squashes the exact reviewed tree without rebasing it
 // after verification. The container CAS still owns the held and landed checks.
-func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, pin, base string) (string, int, error) {
+func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, pin, base string, noChange bool) (string, int, error) {
 	effort, err := r.CurrentEffort()
 	if err != nil || effort != id {
 		return "", 0, fmt.Errorf("expected the checkout for effort/%s", id)
@@ -2817,6 +2817,9 @@ func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, 
 	}
 	if dirty {
 		return "", 0, errors.New("verification requires a clean committed effort tree")
+	}
+	if noChange && pin != "" {
+		return "", 0, errors.New("a Critique rewrite of a pinned Checkpoint tip cannot be a no-change slice")
 	}
 	return r.integrateLoop(container, func(tip string) (string, error) {
 		if pin != "" {
@@ -2850,15 +2853,21 @@ func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, 
 		if err != nil {
 			return "", err
 		}
+		if noChange && tree != priorTree {
+			// The claim is checked here, against the tip the CAS will use, not trusted.
+			return "", fmt.Errorf("%w: no_change was claimed but the verified tree differs from the Checkpoint tip", ErrVerificationStale)
+		}
 		if tree == priorTree {
 			// A prior dispatch may have integrated before its close reached Beads.
 			n, err := r.CommitsByTrailer(r.Mainline(), tip, trailer)
 			if err != nil {
 				return "", err
 			}
-			if n == 0 {
-				return "", errors.New("no effort changes or existing integration on the Checkpoint")
+			if n == 0 && !noChange {
+				return "", errors.New("no effort changes or existing integration on the Checkpoint; a verified no-change slice must report no_change evidence")
 			}
+			// noChange: the exact verified HEAD (clean, checked above) has the tip's tree,
+			// so the Checkpoint already holds the verified content. Nothing is committed.
 			_, _ = r.run("update-ref", cutRefPrefix+id, head)
 			return "", nil
 		}

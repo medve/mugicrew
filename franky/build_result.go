@@ -17,7 +17,21 @@ import (
 	"jayulabs.org/mugicrew/session"
 )
 
-const verificationRetryUsed = "build:verification-retry-used"
+const (
+	verificationRetryUsed = "build:verification-retry-used"
+	// verificationIncomplete marks a Build or Critique whose required verification
+	// has not passed on a published revision. It is set on every unverified outcome
+	// and cleared only by a verified integration, so the state never reads as an
+	// ordinary wait.
+	verificationIncomplete = "build:verification-incomplete"
+)
+
+// noChangeClaim is the worker's statement that the Checkpoint already holds this
+// slice's scope (for example a sibling delivered it). The controller accepts it
+// only when the verified tree equals the Checkpoint tip's tree.
+type noChangeClaim struct {
+	Evidence string `json:"evidence"`
+}
 
 type buildCheck struct {
 	Name     string `json:"name,omitempty"`
@@ -28,14 +42,15 @@ type buildCheck struct {
 // The report is a worker attestation. The controller checks its explicit
 // statuses and the Git revision, not the semantics of task-specific tests.
 type buildResult struct {
-	Status     string       `json:"build_result"`
-	Head       string       `json:"head,omitempty"`
-	Checks     []buildCheck `json:"checks,omitempty"`
-	BuildCheck *buildCheck  `json:"build_check,omitempty"`
-	FullSuite  *buildCheck  `json:"full_suite,omitempty"`
-	SelfReview *buildCheck  `json:"self_review,omitempty"`
-	Cause      string       `json:"cause,omitempty"`
-	Detail     string       `json:"detail,omitempty"`
+	Status     string         `json:"build_result"`
+	Head       string         `json:"head,omitempty"`
+	Checks     []buildCheck   `json:"checks,omitempty"`
+	BuildCheck *buildCheck    `json:"build_check,omitempty"`
+	FullSuite  *buildCheck    `json:"full_suite,omitempty"`
+	SelfReview *buildCheck    `json:"self_review,omitempty"`
+	NoChange   *noChangeClaim `json:"no_change,omitempty"`
+	Cause      string         `json:"cause,omitempty"`
+	Detail     string         `json:"detail,omitempty"`
 }
 
 var verifiedCommit = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -58,6 +73,9 @@ func parseBuildResult(line string) (buildResult, error) {
 			!validBuildCheck(report.BuildCheck) || !validBuildCheck(report.FullSuite) || report.Cause != "" || report.Detail != "" {
 			return report, invalid
 		}
+		if report.NoChange != nil && !shortEvidence(report.NoChange.Evidence) {
+			return report, errors.New("no_change needs evidence naming where the scope already lives")
+		}
 		seen := make(map[string]bool, len(report.Checks))
 		for _, check := range report.Checks {
 			name := strings.TrimSpace(check.Name)
@@ -67,7 +85,7 @@ func parseBuildResult(line string) (buildResult, error) {
 			seen[name] = true
 		}
 	case "retry", "hold", "behind-mainline":
-		if !shortEvidence(report.Detail) || report.Head != "" || len(report.Checks) != 0 || report.SelfReview != nil || report.BuildCheck != nil || report.FullSuite != nil {
+		if !shortEvidence(report.Detail) || report.Head != "" || len(report.Checks) != 0 || report.SelfReview != nil || report.BuildCheck != nil || report.FullSuite != nil || report.NoChange != nil {
 			return report, invalid
 		}
 		switch report.Status {
@@ -123,7 +141,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		}
 		return retryBuild(fresh, report.Cause, report.Detail)
 	case "hold":
-		return holdBuild(fresh, report.Detail)
+		return holdBuild(fresh, "needs-human", "hold", report.Detail)
 	case "behind-mainline":
 		return session.HoldBuildBehindMainline(fresh, report.Detail)
 	}
@@ -150,11 +168,15 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	if err != nil {
 		return err
 	}
-	if err := integrateVerifiedBuild(fresh, wt, report.Head); err != nil {
+	integrate := integrateVerifiedBuild
+	if report.NoChange != nil {
+		integrate = integrateVerifiedNoChange
+	}
+	if err := integrate(fresh, wt, report.Head); err != nil {
 		if (errors.Is(err, git.ErrVerificationStale) || errors.Is(err, git.ErrContended)) && !bd.Paused(fresh) {
 			return retryBuild(fresh, "checkpoint-moved", err.Error())
 		}
-		return holdBuild(fresh, fmt.Sprintf("verified integration failed: %v", err))
+		return holdBuild(fresh, "integration", "verified-integration", fmt.Sprintf("verified integration failed: %v", err))
 	}
 	for _, cause := range []string{bd.PausedNotBuilt, bd.PausedIntegrateConflict} {
 		if bd.PausedBy(fresh, cause) {
@@ -163,25 +185,64 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 			}
 		}
 	}
+	if fresh.HasLabel(verificationIncomplete) {
+		if err := bd.RemoveLabel(fresh.ID, verificationIncomplete); err != nil {
+			return err
+		}
+	}
 	return bd.CloseOnPublish(ctx, fresh.ID, finishReason(fresh), nil)
 }
 
 // The marker lives with the bead so a loop restart cannot grant another
 // automatic continuation. Explicit operator retries remain available.
 func retryBuild(b bd.Bead, cause, detail string) error {
+	markIncomplete(b)
 	if b.HasLabel(verificationRetryUsed) {
-		return holdBuild(b, "automatic verification retry exhausted: "+detail)
+		return holdBuild(b, "retry-exhausted", cause, "automatic verification retry exhausted: "+detail)
 	}
 	if err := bd.AddLabel(b.ID, verificationRetryUsed); err != nil {
-		return holdBuild(b, fmt.Sprintf("could not record a bounded verification retry: %v", err))
+		return holdBuild(b, "retry-unrecorded", cause, fmt.Sprintf("could not record a bounded verification retry: %v", err))
 	}
 	slog.Info("effort.retry_scheduled", append(eventlog.BeadAttrs(b), "cause", cause)...)
 	return errors.Join(fmt.Errorf("verification needs a native retry: %s", detail),
 		bd.AddComment(b.ID, "Verification retry: "+detail))
 }
 
-func holdBuild(b bd.Bead, detail string) error {
-	return errors.Join(errors.New(detail), bd.Pause(b.ID, bd.PausedNotBuilt), bd.AddComment(b.ID, "Not built: "+detail))
+func markIncomplete(b bd.Bead) {
+	if b.HasLabel(verificationIncomplete) {
+		return
+	}
+	if err := bd.AddLabel(b.ID, verificationIncomplete); err != nil {
+		slog.Warn("effort.label_failed", append(eventlog.BeadAttrs(b), "label", verificationIncomplete, "error", err.Error())...)
+	}
+}
+
+// holdRecords name, per hold reason, what was attempted and what unblocks it.
+// Every hold writes one comment and one effort.paused event, and the pause keeps
+// the loop from re-dispatching, so neither repeats per tick.
+var holdRecords = map[string][2]string{
+	"retry-exhausted":  {"one automatic native retry on the retained effort", "an operator or a changed input: fix the cause, then run-now or lift paused:not-built"},
+	"retry-unrecorded": {"none: the retry budget could not be recorded", "an operator: repair Beads, then run-now or lift paused:not-built"},
+	"needs-human":      {"none: the worker reported a boundary only a person can cross", "the named human decision or access, then run-now or lift paused:not-built"},
+	"integration":      {"verified publication of the attested tree", "an operator: resolve the Checkpoint state named above, then run-now or lift paused:not-built"},
+}
+
+// holdBuild pauses the Build and leaves one actionable record: cause, evidence,
+// attempted action, outcome, the exact remaining blocker and the next trigger.
+// The saved effort branch and checkout are untouched, so no work is lost.
+func holdBuild(b bd.Bead, reason, cause, detail string) error {
+	markIncomplete(b)
+	rec := holdRecords[reason]
+	pauseErr := bd.Pause(b.ID, bd.PausedNotBuilt)
+	record := fmt.Sprintf("Not built: %s\nVerification incomplete; retained work is preserved on effort/%s.\nCause: %s (%s)\nEvidence: %s\nAttempted: %s\nOutcome: held as paused:not-built; not completed, not integrated\nBlocker: %s\nNext trigger: %s",
+		detail, b.ID, cause, reason, detail, rec[0], detail, rec[1])
+	commentErr := bd.AddComment(b.ID, record)
+	if pauseErr == nil {
+		slog.Warn("effort.paused", append(eventlog.BeadAttrs(b), "cause", bd.PausedNotBuilt, "reason", reason, "verification", "incomplete",
+			"note", detail, "attempted", rec[0], "next_trigger", rec[1])...)
+	}
+	return errors.Join(errors.New(detail), pauseErr, commentErr)
 }
 
 var integrateVerifiedBuild = session.IntegrateVerifiedBuild
+var integrateVerifiedNoChange = session.IntegrateVerifiedNoChange
