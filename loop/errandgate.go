@@ -37,6 +37,7 @@ var (
 var placeholders = map[string]bool{
 	"tbd": true, "tba": true, "todo": true, "to do": true, "n/a": true, "na": true,
 	"none": true, "nil": true, "?": true, "??": true, "-": true, "...": true, "…": true,
+	"not applicable": true, "no check": true, "no checks": true, "pending": true,
 }
 
 // gateFields is every free-text field of b that can carry a step: the body, and the
@@ -150,29 +151,72 @@ func HumanGate(b bd.Bead) string {
 	return ""
 }
 
+// hardLines is s cut at the line breaks that end a Markdown line (LF, CR); the other
+// separators splitLines honours (VT, FF, NEL, U+2028, U+2029) end nothing in Markdown, so
+// a quote or a pasted block carries on past them.
+func hardLines(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' })
+}
+
+// softParts is one hard line cut at the remaining separators.
+func softParts(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == '\v' || r == '\f' || r == 0x85 || r == 0x2028 || r == 0x2029 })
+}
+
+// fenceLine is whether a raw line opens or closes a fenced block; indentedBlock whether it is part of a
+// Markdown code block (a tab or four spaces of indent): pasted text, not the Errand's own step.
+func fenceLine(raw string) bool {
+	t := strings.TrimSpace(raw)
+	return strings.HasPrefix(t, "```") || strings.HasPrefix(t, "~~~")
+}
+
+func indentedBlock(raw string) bool {
+	return strings.HasPrefix(raw, "\t") || strings.HasPrefix(raw, "    ")
+}
+
+// isPlaceholder is whether a Check's value says nothing to run: empty, TBD, TODO, N/A,
+// none, pending, "no check", "not applicable", a bare mark, any of them in brackets or with
+// a trailing stop or ellipsis, or a template in angle brackets ("<what to run>").
+func isPlaceholder(val string) bool {
+	val = strings.TrimSpace(val)
+	if strings.HasPrefix(val, "<") && strings.HasSuffix(val, ">") {
+		return true
+	}
+	val = strings.TrimSpace(strings.TrimRight(strings.Trim(val, "()[]{}<> "), ".!…:; "))
+	if val == "" || placeholders[val] || !strings.ContainsFunc(val, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+		return true
+	}
+	w, _, _ := strings.Cut(val, " ")
+	return w == "tbd" || w == "todo" || w == "tba" // "TODO write the check"
+}
+
 // HasCheckLine is whether b's description has a runnable Check: line: one at the start of
-// a line that is the Errand's own (not quoted third-party text, which anyone could have
-// pasted in) and whose value is something to run or observe (not empty, TBD, TODO, n/a,
-// none or a bare mark). An Errand with none has nothing to verify, so "every Check passed"
-// would be true of any work: the policy never launches it. Pure.
+// a line that is the Errand's own and whose value is something to run or observe. Not the
+// Errand's own: quoted text (a bot's or reviewer's note, the quote carrying on past a
+// vertical tab, NEL or Unicode line separator), a fenced block, an indented code block.
+// Not runnable: an empty value or a placeholder (isPlaceholder). An Errand with none has
+// nothing to verify, so "every Check passed" would be true of any work: the policy never
+// launches it. Pure.
 func HasCheckLine(b bd.Bead) bool {
-	for _, raw := range splitLines(b.Description) {
-		line, quoted := normLineQ(raw)
+	fenced := false
+	for _, hard := range hardLines(b.Description) {
+		if fenceLine(hard) {
+			fenced = !fenced
+			continue
+		}
+		if fenced || indentedBlock(hard) {
+			continue
+		}
+		_, quoted := normLineQ(hard)
 		if quoted {
 			continue
 		}
-		m := checkRE.FindStringSubmatch(line)
-		if m == nil {
-			continue
+		for _, part := range softParts(hard) {
+			line, _ := normLineQ(part)
+			if m := checkRE.FindStringSubmatch(line); m != nil && !isPlaceholder(m[1]) {
+				return true
+			}
 		}
-		val := strings.TrimRight(strings.TrimSpace(m[1]), ".!")
-		if val == "" || placeholders[val] || !strings.ContainsFunc(val, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
-			continue
-		}
-		if w, _, _ := strings.Cut(val, " "); w == "tbd" || w == "todo" || w == "tba" { // "TODO write the check"
-			continue
-		}
-		return true
 	}
 	return false
 }

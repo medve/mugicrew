@@ -179,8 +179,11 @@ one only when every gate passes:
    decision (`human-gate:irreversible-step`, `elevated-step`, `secret-step` or `ask-step`),
    whether or not the policy covers Errands.
 3. It has a runnable `Check:` line: at the start of a line, the Errand's own (a quoted
-   `> Check:` from a pasted bot or MR note does not count), with a value that is not empty,
-   TBD, TODO, n/a, none or a bare mark. With no Check, "every Check passed" would be true of
+   `> Check:` from a pasted bot or MR note does not count, nor does a line inside a fenced or
+   indented block, and a quote carries on past a vertical tab, NEL or Unicode line separator),
+   with a value that is not a placeholder: empty, TBD, TODO, n/a, none, pending, "no check",
+   "not applicable", a bare mark, any of these in brackets or with a trailing stop or ellipsis,
+   or an `<angle>` template. With no Check, "every Check passed" would be true of
    any work, so the policy refuses it and `ps --stages` shows `human-gate:no-check-line`. A
    free-text Errand with no `## Steps` is therefore a human's until a `Check:` line is added.
 4. No live session of any other Errand bead is at the repo root. An Errand works at the root
@@ -241,7 +244,7 @@ repair). The loop's events keep the evidence stages apart: `progression.launched
 `progression.awaiting_decision` (once per bead, session and turn that ended with no
 closing line: bead id, session id, tmux locator, the first 300 characters of the last
 message; `ps --stages` shows the same locator), `progression.stalled` (a turn ended with no closing line for ten minutes, so its Drafts are not
-published, or a turn not ended for `max_turn_minutes` with no pane output for ten minutes, the turn measured from its prompt (`@turnstart`, stamped on every prompt submit) and a pane a human resumed from the resume (a fresh resume is not reported); one per
+published, or a turn not ended for `max_turn_minutes` with no pane output for ten minutes, the turn measured from its prompt (`@turnstart`, stamped on every prompt submit) and a pane a human resumed with nothing typed and no turn running is never reported; one per
 turn, with the tmux locator, on tmux's own clocks so a loop restart does not reset them; the session
 is never touched), `progression.limited` (a turn ended on the Plan usage limit: claude dispatch is
 held until the reset, in memory as the AFK hold is, and the bead keeps its one automatic launch),

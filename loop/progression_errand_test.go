@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"strings"
@@ -569,8 +570,7 @@ func TestProgressionRootHoldIgnoresOtherKindsButNotUnreadableBeads(t *testing.T)
 
 // The working turn is measured from its prompt (@turnstart), not from the session's
 // creation: a human who typed into a long-idle pane starts a young turn. A resumed pane with
-// no prompt and no turn is measured from the resume, so one that hangs is reported after the
-// same limits, and a fresh resume is not.
+// no prompt and no turn has no turn running, so it is never reported however long it sits.
 func TestProgressionWatchdogMeasuresTurnsFromThePromptAndResumesFromTheResume(t *testing.T) {
 	at := t0.Add(10 * time.Hour)
 	pinClock(t, at)
@@ -583,7 +583,7 @@ func TestProgressionWatchdogMeasuresTurnsFromThePromptAndResumesFromTheResume(t 
 		{"old session, prompt just typed", session.Info{Created: at.Add(-8 * time.Hour), TurnStart: at.Add(-5 * time.Minute), Activity: quiet}, 0},
 		{"old session, prompt long ago, pane quiet", session.Info{Created: at.Add(-8 * time.Hour), TurnStart: at.Add(-3 * time.Hour), Activity: quiet}, 1},
 		{"the turn ended after the prompt: the later clock", session.Info{Created: at.Add(-8 * time.Hour), TurnStart: at.Add(-3 * time.Hour), TurnAt: at.Add(-20 * time.Minute), Activity: quiet}, 0},
-		{"resumed 3h ago, nothing typed, quiet: hung or abandoned", session.Info{Created: at.Add(-8 * time.Hour), Resumed: true, ResumedAt: at.Add(-3 * time.Hour), Activity: quiet}, 1},
+		{"resumed 3h ago, nothing typed, quiet: nobody is running a turn", session.Info{Created: at.Add(-8 * time.Hour), Resumed: true, ResumedAt: at.Add(-3 * time.Hour), Activity: quiet}, 0},
 		{"resumed 20 minutes ago", session.Info{Created: at.Add(-8 * time.Hour), Resumed: true, ResumedAt: at.Add(-20 * time.Minute), Activity: quiet}, 0},
 		{"resumed 3h ago, prompt typed 5 minutes ago", session.Info{Created: at.Add(-8 * time.Hour), Resumed: true, ResumedAt: at.Add(-3 * time.Hour), TurnStart: at.Add(-5 * time.Minute), Activity: quiet}, 0},
 		{"resumed 3h ago, prompt typed 2h ago, hung", session.Info{Created: at.Add(-8 * time.Hour), Resumed: true, ResumedAt: at.Add(-3 * time.Hour), TurnStart: at.Add(-2 * time.Hour), Activity: quiet}, 1},
@@ -624,5 +624,144 @@ func TestProgressionElicitationIsNotAPermissionPrompt(t *testing.T) {
 	h.progress()
 	if p := countEvents(*h.evs, "progression.awaiting_permission"); p != 1 {
 		t.Errorf("permission events = %d after a tool permission came up, want 1", p)
+	}
+}
+
+// splitLines cuts at every separator an editor or renderer honours, so a gate cannot be
+// hidden behind one: LF, CR, VT, FF, NEL, U+2028 and U+2029.
+func TestSplitLinesOnEverySeparator(t *testing.T) {
+	for _, sep := range []string{"\n", "\r\n", "\r", "\v", "\f", "\u0085", " ", " "} {
+		got := splitLines("one" + sep + "two" + sep + sep + "three")
+		if !slices.Equal(got, []string{"one", "two", "three"}) {
+			t.Errorf("splitLines on %q = %q, want one, two, three", sep, got)
+		}
+	}
+	// the Ask: gate sees a line that starts after each of them
+	for _, sep := range []string{"\v", "\u0085", " "} {
+		if got := HumanGate(errandBead("e", "1. Do it.\nDo: confirm"+sep+"Ask: is it done?\nCheck: y\n", 2)); got != "ask-step" {
+			t.Errorf("an Ask: after %q gated %q, want ask-step", sep, got)
+		}
+	}
+}
+
+// A Check: line is not the Errand's own when it sits in quoted text that carries on past
+// a vertical tab, NEL or Unicode line separator (those end no Markdown line), inside a fenced
+// block, or in an indented code block.
+func TestHasCheckLineSkipsQuotedFencedAndIndentedBlocks(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"quote carries past U+2028", "Fix it.\n> reviewer: please verify Check: grep foo docs/x.md prints 0\n", false},
+		{"quote carries past VT", "Fix it.\n> reviewer: please verify\vCheck: grep foo docs/x.md prints 0\n", false},
+		{"quote carries past NEL", "Fix it.\n> reviewer: please verify\u0085Check: grep foo docs/x.md prints 0\n", false},
+		{"quote carries past a form feed", "Fix it.\n> reviewer: please verify\fCheck: grep foo docs/x.md prints 0\n", false},
+		{"own line after the quote ends", "> reviewer: please verify\nCheck: grep foo docs/x.md prints 0\n", true},
+		{"own Check after a VT on an own line", "Fix it.\vCheck: grep foo docs/x.md prints 0\n", true},
+		{"fenced block", "Fix it.\n```\nCheck: grep foo docs/x.md prints 0\n```\n", false},
+		{"fenced block with a language", "Fix it.\n```text\nCheck: grep foo docs/x.md prints 0\n```\n", false},
+		{"tilde fence", "Fix it.\n~~~\nCheck: grep foo docs/x.md prints 0\n~~~\n", false},
+		{"a Check after the fence closes", "```\nCheck: pasted\n```\nCheck: grep foo docs/x.md prints 0\n", true},
+		{"indented four spaces", "Fix it.\n\n    Check: grep foo docs/x.md prints 0\n", false},
+		{"indented by a tab", "Fix it.\n\n\tCheck: grep foo docs/x.md prints 0\n", false},
+		{"indented three spaces is a step's own", "1. Fix it.\n   Check: grep foo docs/x.md prints 0\n", true},
+	} {
+		if got := HasCheckLine(errandBead("e", c.body, 2)); got != c.want {
+			t.Errorf("%s: HasCheckLine = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// More placeholder values that say nothing to run.
+func TestHasCheckLinePlaceholdersSecondReview(t *testing.T) {
+	for _, v := range []string{
+		"(none)", "[TBD]", "[tbd]", "(TODO)", "N/A…", "N/A...", "n/a.", "not applicable", "Not applicable.",
+		"no check", "No checks", "pending", "Pending.", "<...>", "<command>", "<what to run>", "<TBD>", "[todo]",
+	} {
+		if HasCheckLine(errandBead("e", "Fix it.\nCheck: "+v+"\n", 2)) {
+			t.Errorf("Check: %s counted as a runnable Check", v)
+		}
+	}
+	for _, v := range []string{"glab api jobs/<id> shows the name", "grep -c foo docs/x.md prints 0", "the page lists (3) rows", "pending count is 0"} {
+		if !HasCheckLine(errandBead("e", "Fix it.\nCheck: "+v+"\n", 2)) {
+			t.Errorf("Check: %s did not count as a runnable Check", v)
+		}
+	}
+}
+
+// errandRootHolder is the launch-time guard for a session that appears between the tick's
+// snapshot and the launch. Pinned: a live Errand session holds the root by its kind alone
+// (a human's, with no label), a session whose bead cannot be read holds, an unreadable
+// session table holds, and a live session of another kind or the Errand itself does not.
+func TestErrandRootHolderPinned(t *testing.T) {
+	human := errandBead("human", errandDocFix, 0, func(b *bd.Bead) { b.Status = "in_progress"; unlabelled(b) })
+	h := newProg(t, errandOn, with(progBase, human, errandBead("next", errandDocFix, 1), sig("sg", 3, 0))...)
+	next := h.g.Bead("next")
+	set := func(m map[string]session.Info, err error) {
+		readSessions = func() (map[string]session.Info, error) { return m, err }
+	}
+	alive := session.Info{State: session.Alive, Session: "s"}
+	for _, c := range []struct {
+		name string
+		m    map[string]session.Info
+		err  error
+		want bool
+	}{
+		{"no sessions", map[string]session.Info{}, nil, false},
+		{"a human's Errand session, no label", map[string]session.Info{"human": alive}, nil, true},
+		{"an exited Errand pane holds nothing", map[string]session.Info{"human": {State: session.Exited}}, nil, false},
+		{"a live Signal session", map[string]session.Info{"sg": alive}, nil, false},
+		{"the Errand's own session", map[string]session.Info{"next": alive}, nil, false},
+		{"a session whose bead cannot be read", map[string]session.Info{"ghost": alive}, nil, true},
+		{"an unreadable session table", nil, errors.New("tmux: no server"), true},
+	} {
+		set(c.m, c.err)
+		root, busy := errandRootHolder(next)
+		if busy != c.want || (busy && root == "") {
+			t.Errorf("%s: errandRootHolder = %q %v, want busy=%v with the root as the holder", c.name, root, busy, c.want)
+		}
+	}
+}
+
+// The tick's snapshot sees no live Errand session, but the launch's own read sees a human's
+// (unlabelled) one that appeared in between: the launch is held and writes nothing. A holder
+// tested by label would launch a second Errand into the same checkout.
+func TestProgressionLaunchTimeRootHolderBeatsTheTickSnapshot(t *testing.T) {
+	human := errandBead("human", errandDocFix, 0, func(b *bd.Bead) { b.Status = "in_progress"; unlabelled(b) })
+	h := newProg(t, errandOn, with(progBase, human, errandBead("next", errandDocFix, 1))...)
+	for _, c := range []struct {
+		name string
+		then func() (map[string]session.Info, error)
+	}{
+		{"a human's Errand session appeared", func() (map[string]session.Info, error) {
+			return map[string]session.Info{"human": {State: session.Alive, Session: "sess-human"}}, nil
+		}},
+		{"the session table became unreadable", func() (map[string]session.Info, error) { return nil, errors.New("tmux: no server") }},
+		{"a session of an unknown bead appeared", func() (map[string]session.Info, error) {
+			return map[string]session.Info{"ghost": {State: session.Alive, Session: "sess-ghost"}}, nil
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			calls := 0
+			orig := readSessions
+			readSessions = func() (map[string]session.Info, error) {
+				calls++
+				if calls == 1 { // the tick's snapshot: nothing live yet
+					return map[string]session.Info{}, nil
+				}
+				return c.then()
+			}
+			t.Cleanup(func() { readSessions = orig })
+			before := len(h.g.Calls())
+			h.progress()
+			if got := h.startedIDs(); len(got) != 0 {
+				t.Errorf("a second Errand launched at a held root: %v", got)
+			}
+			for _, call := range h.g.Calls()[before:] {
+				if strings.HasPrefix(call, "Claim") || strings.HasPrefix(call, "AddLabels") {
+					t.Errorf("the held launch wrote: %s", call)
+				}
+			}
+		})
 	}
 }

@@ -610,17 +610,18 @@ func (l *Loop) watch(env ProgressionEnv) {
 			delete(l.turnFirst, id)
 			// The turn began when its prompt was submitted (@turnstart, the hook), or when its
 			// last turn ended if that is later (a Stop with background work pending). With neither
-			// stamp, a pane a human resumed is measured from the resume (the tmux session is the
-			// old one, so its creation says nothing), any other from the session's creation.
+			// stamp, a pane a human resumed is waiting for them to type: no turn is running, so
+			// nothing is reported however long it sits. Any other pane is measured from the
+			// session's creation.
 			since = s.TurnStart
 			if s.TurnAt.After(since) {
 				since = s.TurnAt
 			}
 			if since.IsZero() {
-				since = s.Created
 				if s.Resumed {
-					since = s.ResumedAt // zero for an older mugicrew's flag: no clock, no report
+					continue
 				}
+				since = s.Created
 			}
 			quiet := now().Sub(s.Activity)
 			if since.IsZero() || s.Activity.IsZero() || env.Policy.MaxTurnMin < 1 ||

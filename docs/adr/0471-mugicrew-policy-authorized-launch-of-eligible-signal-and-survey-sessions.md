@@ -188,7 +188,9 @@ to go.
     full-width characters, escapes, spacing), erring toward the gate: a quoted line gates too.
     It applies covered or not, and `ps --stages` shows awaiting-human-decision
     (`human-gate:<reason>`); (c) a runnable `Check:` line, one that is the Errand's own (not
-    quoted) with a value that is not empty, TBD, TODO, n/a, none or a bare mark, since with
+    quoted, not inside a fenced or indented block, and the quote carrying on past VT, NEL and
+    U+2028) with a value that is not a placeholder (empty, TBD, TODO, n/a, none, pending, "no
+    check", "not applicable", a bare mark, any of them in brackets, or an `<angle>` template), since with
     none "every Check passed" is vacuously true (`human-gate:no-check-line`, awaiting a
     human); (d) no live session of any other Errand bead at the repo root, however it started
     and whatever its label (a policy session limited by the Plan keeps a live pane but gets its
@@ -202,7 +204,12 @@ to go.
     commits), and the shared section's "task-branch publication" is withdrawn for it. Work that
     needs a file change is filed as one offshoot Signal (discovered-from the Errand, the normal
     Build path) and the Errand stays open; that is the only bead the session may create, and it
-    writes to no other bead and to no `progression:*` label. The brief also forbids a
+    writes to no other bead and to no `progression:*` label. Decision record: an unattended
+    policy Errand session may file exactly one offshoot Signal for a needed file change, and
+    leaves the Errand open. The operator made this decision under Anton's progression authority
+    on 2026-12-08. For policy sessions only, the brief overrides `brook/prompts/errand.md`
+    (stuck exit), which has the guide offer that Signal and file it only on the human's
+    approval; a human-launched Errand session is unchanged. The brief also forbids a
     production or staging mutation, a paid action, a deploy, an approval, any external message
     or post (Jira, Slack, email) and any write to GitLab or another Forge, and marks quoted
     third-party text as untrusted data. A step that turns out to need one stops the session
@@ -221,10 +228,9 @@ to go.
     later), not from the session's creation. A pane a human resumed carries `@resumed`, the
     resume's time in nanoseconds (set by `Resume`, which respawns the pane inside the old tmux
     session, so `session_created` is old, and which unsets `@turnat` and `@turnstart`). With no
-    prompt and no turn yet it is measured from the resume: a pane that hangs there is reported
-    after the same limits (`max_turn_minutes` from the resume, ten quiet minutes), and a fresh
-    resume is not. A pane resumed by an older mugicrew, whose flag has no time, has no clock and
-    is not reported.
+    prompt and no turn yet nobody is running a turn in it (it waits for its human to type), so it
+    is never reported, however long it sits; once a prompt is submitted the turn is measured
+    from that prompt.
 
 ## Consequences
 
