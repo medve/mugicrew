@@ -2800,23 +2800,40 @@ func (r Repo) Integrate(container, id, subject, trailer string) (sha string, ret
 // ErrVerificationStale means the Checkpoint moved beyond the verified tree.
 var ErrVerificationStale = errors.New("Checkpoint moved; verify on its current base")
 
-// IntegrateVerifiedBuild squashes the exact reviewed tree without rebasing it
-// after verification. The container CAS still owns the held and landed checks.
-func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, pin, base string) (string, int, error) {
+// VerifyEffortHead binds a verification to the revision it covers: the checkout
+// is effort/<id>, its HEAD is exactly the attested commit, and the tree is clean.
+// It returns that HEAD.
+func (r Repo) VerifyEffortHead(id, verified string) (string, error) {
 	effort, err := r.CurrentEffort()
 	if err != nil || effort != id {
-		return "", 0, fmt.Errorf("expected the checkout for effort/%s", id)
+		return "", fmt.Errorf("expected the checkout for effort/%s", id)
 	}
 	head, err := r.Head("HEAD")
 	if err != nil || head != verified {
-		return "", 0, fmt.Errorf("verification did not name the current effort HEAD")
+		return "", fmt.Errorf("%w: verification did not name the current effort HEAD", ErrVerificationStale)
 	}
 	dirty, err := Dirty(string(r))
 	if err != nil {
-		return "", 0, err
+		return "", err
 	}
 	if dirty {
-		return "", 0, errors.New("verification requires a clean committed effort tree")
+		return "", fmt.Errorf("%w: verification requires a clean committed effort tree", ErrVerificationStale)
+	}
+	return head, nil
+}
+
+// IntegrateVerifiedBuild squashes the exact reviewed tree without rebasing it
+// after verification. The container CAS owns the held and landed checks, and a
+// no_change acceptance (nothing committed) passes the same refusal under the land
+// lock. A verification that does not match the effort HEAD or a clean tree, or
+// one the Checkpoint outran, is ErrVerificationStale: retryable.
+func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, pin, base string, noChange bool) (string, int, error) {
+	head, err := r.VerifyEffortHead(id, verified)
+	if err != nil {
+		return "", 0, err
+	}
+	if noChange && pin != "" {
+		return "", 0, errors.New("a Critique rewrite of a pinned Checkpoint tip cannot be a no-change slice")
 	}
 	return r.integrateLoop(container, func(tip string) (string, error) {
 		if pin != "" {
@@ -2850,14 +2867,27 @@ func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, 
 		if err != nil {
 			return "", err
 		}
+		if noChange && tree != priorTree {
+			// The claim is checked here, against the tip the CAS will use, not trusted.
+			return "", fmt.Errorf("%w: no_change was claimed but the verified tree differs from the Checkpoint tip", ErrVerificationStale)
+		}
 		if tree == priorTree {
 			// A prior dispatch may have integrated before its close reached Beads.
 			n, err := r.CommitsByTrailer(r.Mainline(), tip, trailer)
 			if err != nil {
 				return "", err
 			}
-			if n == 0 {
-				return "", errors.New("no effort changes or existing integration on the Checkpoint")
+			if n == 0 && !noChange {
+				return "", fmt.Errorf("%w: the verified tree equals the Checkpoint tip but this effort has no integration on it; re-sync onto the tip, or claim no_change with evidence", ErrVerificationStale)
+			}
+			if noChange {
+				// noChange: the exact verified HEAD (clean, checked above) has the tip's tree,
+				// so the Checkpoint already holds the verified content and nothing is
+				// committed. It still passes the held and landed refusal a squash would,
+				// under the land lock and against the same tip.
+				if err := r.acceptNoChange(container, tip); err != nil {
+					return "", err
+				}
 			}
 			_, _ = r.run("update-ref", cutRefPrefix+id, head)
 			return "", nil
@@ -2873,6 +2903,26 @@ func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, 
 		}
 		return sha, err
 	})
+}
+
+// acceptNoChange is the no_change acceptance step: under the land lock, the
+// container is neither held nor landed (the refusal a squash would meet) and still
+// at tip, the tip the verified tree was compared against. A tip that moved is
+// errMoved, so the caller retries against the new tip instead of accepting a claim
+// verified against a stale one.
+func (r Repo) acceptNoChange(container, tip string) error {
+	_, err := withLandLock(func() (string, error) {
+		if err := r.integrateRefusal(container); err != nil {
+			return "", err
+		}
+		if cur, err := r.run("rev-parse", "refs/heads/"+container); err != nil {
+			return "", err
+		} else if cur != tip {
+			return "", errMoved
+		}
+		return "", nil
+	})
+	return err
 }
 
 // OwnWorkStart resolves, at read time, the commit where the effort's own work starts,
@@ -3789,6 +3839,35 @@ func (r Repo) HasCommit(sha string) bool {
 // CommitSubject is the subject line of commit sha.
 func (r Repo) CommitSubject(sha string) (string, error) {
 	return r.run("log", "-1", "--format=%s", sha)
+}
+
+// CommitTrailers is one commit and its `Key: value` trailer lines.
+type CommitTrailers struct {
+	SHA      string
+	Trailers []string
+}
+
+// TrailersAhead lists the commits in base..tip, newest first, each with its trailer
+// lines, in one read.
+func (r Repo) TrailersAhead(base, tip string) ([]CommitTrailers, error) {
+	out, err := r.run("log", "--format=%x01%H%n%(trailers:only,unfold)", base+".."+tip)
+	if err != nil {
+		return nil, err
+	}
+	var commits []CommitTrailers
+	for _, rec := range strings.Split(out, "\x01") {
+		lines := strings.Split(rec, "\n")
+		if sha := strings.TrimSpace(lines[0]); sha != "" {
+			c := CommitTrailers{SHA: sha}
+			for _, l := range lines[1:] {
+				if l = strings.TrimSpace(l); l != "" {
+					c.Trailers = append(c.Trailers, l)
+				}
+			}
+			commits = append(commits, c)
+		}
+	}
+	return commits, nil
 }
 
 // FetchCommit fetches sha from the child's Forge remote, so a pushed head some other

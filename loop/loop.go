@@ -1117,6 +1117,7 @@ func (l *Loop) countFailure(b bd.Bead, effortID string, o dispatch.Outcome, err 
 	case o.Stale: // a newer execution owns the bead: this effort's outcome is not the bead's (ADR 0470)
 	case o.Limit != nil: // a Plan usage limit hit blames no bead (Spec D4)
 	case o.Stranded: // a backstop conflict is paused integrate-conflict, not failing (Spec FR 43)
+	case o.VerifyRetry: // a granted native retry or Conflict deferral: each is bounded by its own label; a second Conflict deferral holds only where it would loop (ADR 0468)
 	case err == nil:
 		l.resetCount(&l.failing, b.ID)
 	case o.Aborted: // the human's stop, not the bead's failure

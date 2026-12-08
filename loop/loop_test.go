@@ -1185,6 +1185,7 @@ type step struct {
 	stranded bool // the integrate backstop hit a conflict
 	limited  bool // the effort hit the Plan usage limit
 	stale    bool // a newer execution holds the bead (ADR 0470)
+	retry    bool // the effort was only granted its one native verification retry (ADR 0468)
 }
 
 var (
@@ -1197,6 +1198,8 @@ var (
 	stepStrand = step{cut: dispatch.CutOK, err: nil, stranded: true}
 	stepLimit  = step{cut: dispatch.CutOK, err: errors.New("usage limit"), limited: true}
 	stepStale  = step{cut: dispatch.CutOK, err: errors.New("superseded"), stale: true}
+	stepRetry  = step{cut: dispatch.CutOK, err: errors.New("verification needs a native retry"), retry: true}
+	stepHold   = step{cut: dispatch.CutOK, err: errors.New("Not built: verification retry exhausted"), stranded: true}
 )
 
 // failLoop is holdLoop with each l.dispatch(b) returning the next scripted step,
@@ -1207,7 +1210,7 @@ func failLoop(t *testing.T, steps ...step) (l *Loop, b bd.Bead, g *bdtest.Fake) 
 	i := 0
 	runEffort = func(contract.Ctx, contract.Crewmate, bd.Bead, io.Writer, string, dispatch.InflightFunc) (dispatch.Outcome, error) {
 		i++
-		o := dispatch.Outcome{Cut: steps[i-1].cut, Branch: "chart/mc-c", Aborted: steps[i-1].manual, Stranded: steps[i-1].stranded, Stale: steps[i-1].stale}
+		o := dispatch.Outcome{Cut: steps[i-1].cut, Branch: "chart/mc-c", Aborted: steps[i-1].manual, Stranded: steps[i-1].stranded, Stale: steps[i-1].stale, VerifyRetry: steps[i-1].retry}
 		if steps[i-1].limited {
 			o.Limit = &contract.Limit{Source: "fallback"}
 		}
@@ -1361,6 +1364,10 @@ func TestFailureCount(t *testing.T) {
 		// A superseded effort's outcome is the newer execution's, not this bead's (ADR 0470).
 		{"stale doesn't count", []step{stepStale, stepStale, stepStale}, false},
 		{"stale doesn't reset", []step{stepFailed, stepFailed, stepStale, stepFailed}, true},
+		// The granted verification retry and the hold after it are the verification record, not the bead failing (ADR 0468).
+		{"verification retry doesn't count", []step{stepRetry, stepRetry, stepRetry}, false},
+		{"verification retry doesn't reset", []step{stepFailed, stepFailed, stepRetry, stepFailed}, true},
+		{"verification hold doesn't count", []step{stepRetry, stepHold, stepHold}, false},
 	} {
 		l, b, g := failLoop(t, c.steps...)
 		play(l, b, len(c.steps))

@@ -110,8 +110,14 @@ type Outcome struct {
 	Aborted bool
 	// Stranded says the integrate backstop hit a conflict and paused the bead
 	// integrate-conflict (Spec D6), or found a closed Build's trailer missing from
-	// its Checkpoint and paused it not-built (ADR 0248), so the loop's failure count is untouched.
+	// its Checkpoint and paused it not-built (ADR 0248), or Franky held a Build or
+	// Conflict not-built on failed verification (ADR 0468), so the loop's failure
+	// count is untouched.
 	Stranded bool
+	// VerifyRetry says a failed effort was only granted its one native verification
+	// retry (ADR 0468): the bead stays open, unpaused and re-dispatchable, and the
+	// loop's failure count is untouched, because the retry is bounded by its own label.
+	VerifyRetry bool
 	// Limit is set when the effort ended on a Plan usage limit hit (a limited
 	// effort, Spec D3): the loop holds claude dispatch to its reset.
 	Limit *contract.Limit
@@ -533,11 +539,28 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 		}
 		e.out.Stranded = held && err != nil
 	} else if effortTree { // the backstop owns an effort tree's teardown (Spec D6)
-		var kept bool
-		e.out.Stranded, kept = backstop(b, wt, err != nil, teardown, out, hold, e.attrs...)
+		var kept, deferred, spent bool
+		if err != nil {
+			deferred, spent = unpublishedConflict(b)
+		}
+		if deferred {
+			// Franky left the Conflict open because its rewrite is off the Checkpoint:
+			// the resolver stopped at an integrate refusal. The backstop settles it as
+			// it always did (held, landed, off-pin, no cut point); a clean integrate
+			// keeps the bead open for its verified result, and holds it when the
+			// deferral was already spent.
+			e.out.Stranded, kept = backstopUnverified(b, wt, spent, teardown, out, hold, e.attrs...)
+			e.out.VerifyRetry = !e.out.Stranded
+			clearClosedDeferral(b)
+		} else {
+			e.out.Stranded, kept = backstop(b, wt, err != nil, teardown, out, hold, e.attrs...)
+		}
 		if kept { // a handed close (a pivoted: one) would strand the live ref on a closed bead; keep it open to retry
 			e.intent.Close = nil
 		}
+	}
+	if err != nil {
+		classifyVerification(b, e)
 	}
 	return false, err
 }
@@ -556,12 +579,58 @@ func preSpawn(id string) error {
 	if bd.PausedBy(cur, bd.PausedManual) {
 		return errAborted
 	}
+	if cur.HasLabel(bd.ConflictUnpublishedLabel) { // a marker is valid for the run that wrote it only
+		if err := bd.RemoveLabel(id, bd.ConflictUnpublishedLabel); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 // backstop is session.Backstop, a var so the cut-and-backstop wiring is testable
 // without a subprocess.
 var backstop = session.Backstop
+
+// backstopUnverified is session.BackstopUnverified, a var for the same reason.
+var backstopUnverified = session.BackstopUnverified
+
+// unpublishedConflict consumes the marker Franky left on a Conflict whose rewrite
+// was off its Checkpoint, reporting whether it was there. The marker is one-shot:
+// preSpawn clears any left by an earlier run, so only the run that wrote it can
+// route its failure to the integrate backstop.
+//
+// spent reports that the Conflict had already used its one deferral before this run.
+func unpublishedConflict(b bd.Bead) (deferred, spent bool) {
+	if b.Kind != contract.KindConflict {
+		return false, false
+	}
+	cur, err := bd.Show(b.ID)
+	if err != nil || !cur.HasLabel(bd.ConflictUnpublishedLabel) {
+		return false, false
+	}
+	if err := bd.RemoveLabel(b.ID, bd.ConflictUnpublishedLabel); err != nil {
+		slog.Warn("effort.label_clear_failed", "bead", b.ID, "label", bd.ConflictUnpublishedLabel, "error", err.Error())
+	}
+	return true, b.HasLabel(bd.ConflictDeferredLabel)
+}
+
+// clearClosedDeferral ends the verification record of a deferred Conflict the
+// backstop closed (landed: carried, off-pin: moot): a close clears it (ADR 0468).
+func clearClosedDeferral(b bd.Bead) {
+	cur, err := bd.Show(b.ID)
+	if err != nil || cur.Status != "closed" {
+		return
+	}
+	for _, label := range []string{bd.VerificationIncompleteLabel, bd.ConflictDeferredLabel} {
+		if !cur.HasLabel(label) {
+			continue
+		}
+		if err := bd.RemoveLabel(b.ID, label); err != nil {
+			slog.Warn("effort.label_clear_failed", "bead", b.ID, "label", label, "error", err.Error())
+		}
+	}
+}
+
 var finishBuildTree = session.FinishBuildTree
 
 // PublishEnv is eventlog.PublishEnv; see there.
@@ -860,4 +929,21 @@ func (h sessionHarness) Run(ctx contract.Ctx, inv contract.Invocation) (contract
 		return res, errors.Join(rec, supersededBy(inv.BeadID, h.token, attrs))
 	}
 	return res, rec
+}
+
+// classifyVerification reads the bead after a failed effort and marks the two
+// verification outcomes the loop must not count as the bead failing (ADR 0468): a
+// native retry newly granted, and a Conflict Franky newly paused not-built, which
+// is a held bead like a Build's (Stranded).
+func classifyVerification(b bd.Bead, e *effort) {
+	cur, err := bd.Show(b.ID)
+	if err != nil || !cur.Open() {
+		return
+	}
+	switch {
+	case !bd.Paused(cur) && cur.HasLabel(bd.VerificationRetryUsedLabel) && !b.HasLabel(bd.VerificationRetryUsedLabel):
+		e.out.VerifyRetry = true
+	case b.Kind == contract.KindConflict && bd.PausedBy(cur, bd.PausedNotBuilt) && !bd.PausedBy(b, bd.PausedNotBuilt):
+		e.out.Stranded = true
+	}
 }
