@@ -1114,6 +1114,7 @@ func (l *Loop) countHold(b bd.Bead, id string, o dispatch.Outcome) {
 func (l *Loop) countFailure(b bd.Bead, effortID string, o dispatch.Outcome, err error) {
 	switch {
 	case o.Cut == dispatch.CutBusy || o.Cut == dispatch.CutHeld: // nothing ran
+	case o.Stale: // a newer execution owns the bead: this effort's outcome is not the bead's (ADR 0470)
 	case o.Limit != nil: // a Plan usage limit hit blames no bead (Spec D4)
 	case o.Stranded: // a backstop conflict is paused integrate-conflict, not failing (Spec FR 43)
 	case err == nil:

@@ -1537,6 +1537,25 @@ func runReconcile(argv []string) error {
 	if err != nil {
 		return err
 	}
+	// The crewmate leg launches a session, so it takes the claim every other launch path takes (ADR
+	// 0470); the seed legs and an agent's own reconcile inside its claimed session take none.
+	var release func()
+	defer func() {
+		if release != nil {
+			release()
+		}
+	}()
+	claim := func() error {
+		if *iniFile != "" || release != nil || session.CalledByAgent() {
+			return nil
+		}
+		done, err := dispatch.ClaimForRun(bead)
+		if err != nil {
+			return err
+		}
+		release = done
+		return nil
+	}
 	file := *specFile
 	if *iniFile != "" {
 		file = *iniFile
@@ -1544,6 +1563,9 @@ func runReconcile(argv []string) error {
 	if file != "" {
 		if bead.Kind != contract.KindSignal {
 			return fmt.Errorf("%s: --spec/--initiative is valid only on a signal, %s is kind %q", usage, bead.ID, bead.Kind)
+		}
+		if err := claim(); err != nil { // before the body is read or anything is seeded
+			return err
 		}
 		body, err := os.ReadFile(file)
 		if err != nil {
@@ -1555,6 +1577,9 @@ func runReconcile(argv []string) error {
 		if err := luffy.SeedSpec(bead, *title, string(body), *ctxName); err != nil {
 			return err
 		}
+	}
+	if err := claim(); err != nil {
+		return err
 	}
 	c, err := crewFor(bead.Kind)
 	if err != nil {

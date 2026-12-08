@@ -297,14 +297,15 @@ func TestClaimIsStatusCAS(t *testing.T) {
 		if status[id] != "open" {
 			return "", errors.New("bd update: exit status 13")
 		}
-		status[id], assignee[id] = "in_progress", args[len(args)-1]
+		status[id], assignee[id] = "in_progress", args[slices.Index(args, "--assignee")+1]
 		return "", nil
 	}
 	if err := Claim("ws-open"); err != nil {
 		t.Fatalf("Claim(open) = %v", err)
 	}
-	if want := []string{"update", "ws-open", "--if-status", "open", "--status", "in_progress", "--assignee", "alice"}; !reflect.DeepEqual(argv, want) {
-		t.Errorf("argv = %v, want %v", argv, want)
+	// the claim stamps its execution token in the same atomic update (ADR 0470)
+	if want := []string{"update", "ws-open", "--if-status", "open", "--status", "in_progress", "--assignee", "alice", "--set-metadata"}; len(argv) != len(want)+1 || !reflect.DeepEqual(argv[:len(want)], want) || !strings.HasPrefix(argv[len(want)], ClaimKey+"=") || len(argv[len(want)]) <= len(ClaimKey)+1 {
+		t.Errorf("argv = %v, want %v then mugicrew_claim=<token>", argv, want)
 	}
 	if status["ws-open"] != "in_progress" || assignee["ws-open"] != "alice" {
 		t.Errorf("open bead after claim = %s/%s", status["ws-open"], assignee["ws-open"])

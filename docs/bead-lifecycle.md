@@ -9,7 +9,7 @@ For each bead kind: how it is born (creation doors), how it ends (closure outcom
 **Door types** (exactly these):
 
 - **TUI key**: a key in the TUI.
-- **reconcile**: `mugicrew reconcile`.
+- **reconcile**: `mugicrew reconcile`. A hand-run one that launches a session takes the bead's claim first and refuses a held bead, as the loop and run-now do; the claim carries an execution token that fences a superseded session's results (ADR 0470).
 - **crewmate session**: a crewmate session, naming which crewmate and session. A raw `bd create` that a crew doc or prompt prescribes is filed under the crewmate session that runs it.
 - **CLI verb**: a `mugicrew` verb.
 - **loop**: a step of the dispatch loop.

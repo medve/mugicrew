@@ -1,0 +1,459 @@
+package dispatch
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/bd/bdtest"
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/eventlog"
+	"jayulabs.org/mugicrew/eventlog/eventlogtest"
+	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/liveness"
+)
+
+// stampedClaim is b as a prior claim left it: in_progress under this actor with token
+// as its execution token.
+func stampedClaim(b bd.Bead, token string) bd.Bead {
+	b = bdtest.Claimed(b)
+	raw, _ := json.Marshal(token)
+	b.Metadata = bd.Meta{bd.ClaimKey: raw}
+	return b
+}
+
+// takeOver is a newer execution claiming b behind the running effort's back: the claim
+// is released (a recover, an abort or a hand unclaim) and taken again, stamping its own
+// token.
+func takeOver(t *testing.T, f *bdtest.Fake, id string) {
+	t.Helper()
+	if err := f.Unclaim(id, bd.Mine()); err != nil {
+		t.Fatalf("unclaim: %v", err)
+	}
+	if err := f.Claim(id, "open"); err != nil {
+		t.Fatalf("newer claim: %v", err)
+	}
+}
+
+// Failure 6 (CLW-2255, amw-2gj): a hand-run reconcile and the loop's dispatch race for
+// one eligible bead. Whichever claims first runs the only provider session; the other is
+// refused, and nothing it launches runs. Each round starts both from a fresh graph, and
+// the winner's session is held open until the loser has been answered, so the two cannot
+// serialize by finishing early.
+func TestHandRunAndLoopDispatchLaunchOneSession(t *testing.T) {
+	t.Setenv(eventlog.EffortEnv, "") // ClaimForRun exports its effort id and token: restored when the test ends
+	t.Setenv(bd.ClaimTokenEnv, "")
+	for round := 0; round < 25; round++ {
+		t.Run(fmt.Sprintf("round%d", round), func(t *testing.T) {
+			t.Setenv("BEADS_DIR", t.TempDir())
+			b := bd.Bead{ID: "mc-c", Kind: contract.KindSignal, Status: "open"}
+			f := bdtest.New(t, b)
+			var sessions atomic.Int32
+			gate := make(chan struct{})
+			crew := crewFunc(func() { sessions.Add(1); <-gate })
+
+			type result struct {
+				who     string
+				ran     bool
+				refused error
+			}
+			out := make(chan result, 2)
+			start := make(chan struct{})
+			go func() { // `mugicrew reconcile mc-c` from a shell
+				<-start
+				done, err := ClaimForRun(b)
+				if err != nil {
+					out <- result{"hand", false, err}
+					return
+				}
+				crew.Run(nil, contract.Bead{ID: b.ID, Kind: b.Kind})
+				done()
+				out <- result{"hand", true, nil}
+			}()
+			go func() { // the loop's tick, with its snapshot of the ready bead
+				<-start
+				hold, err := Claim(b)
+				if err != nil {
+					out <- result{"loop", false, err}
+					return
+				}
+				_, err = Dispatch(nil, crew, b, io.Discard, NewEffortID(), nil)
+				hold.Release()
+				out <- result{"loop", err == nil, err}
+			}()
+			close(start)
+
+			var loser result
+			select { // the winner is parked in its session, so the first answer is the refusal
+			case loser = <-out:
+			case <-time.After(5 * time.Second):
+				close(gate)
+				t.Fatalf("both launches are running (%d provider sessions): nothing refused the second", sessions.Load())
+			}
+			if loser.ran || loser.refused == nil {
+				t.Fatalf("%s ran beside the other launch (err %v); want a refusal", loser.who, loser.refused)
+			}
+			if loser.who == "hand" && !errors.Is(loser.refused, ErrClaimRefused) {
+				t.Errorf("hand-run refusal = %v, want ErrClaimRefused", loser.refused)
+			}
+			if !strings.Contains(loser.refused.Error(), b.ID) {
+				t.Errorf("refusal %q does not name the bead", loser.refused)
+			}
+			if got := f.Bead(b.ID).Status; got != "in_progress" {
+				t.Errorf("status = %s while the winner runs, want in_progress (one claim)", got)
+			}
+			close(gate)
+			if win := <-out; !win.ran {
+				t.Errorf("%s lost its own session: %v", win.who, win.refused)
+			}
+			if n := sessions.Load(); n != 1 {
+				t.Errorf("provider sessions = %d, want exactly 1", n)
+			}
+			if got := f.Bead(b.ID); got.Status != "open" {
+				t.Errorf("status after the winner ended = %s, want its claim released", got.Status)
+			}
+		})
+	}
+}
+
+// The refusal names the owner and what to do: a live holder is left alone; a claim no
+// process reads is an orphan that mugicrew recover repairs (ADR 0391), never a launch.
+// A bead that is neither open nor in progress takes no claim, as before.
+func TestClaimForRunRefusalsAndPassThrough(t *testing.T) {
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("BEADS_DIR", t.TempDir())
+	t.Run("live", func(t *testing.T) {
+		b := bdtest.Claimed(bd.Bead{ID: "mc-l", Kind: contract.KindSignal})
+		f := bdtest.New(t, b)
+		h, err := liveness.Acquire("mc-l")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer h.Release()
+		done, err := ClaimForRun(b)
+		if !errors.Is(err, ErrClaimRefused) || done != nil {
+			t.Fatalf("ClaimForRun on a held bead = %v, done %v; want ErrClaimRefused", err, done != nil)
+		}
+		for _, want := range []string{"mc-l", bdtest.Actor, "live"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("refusal %q lacks %q", err, want)
+			}
+		}
+		if i := index(f.Calls(), "Claim"); i >= 0 {
+			t.Errorf("calls %v: a held bead was claimed again", f.Calls())
+		}
+	})
+	t.Run("orphan", func(t *testing.T) {
+		b := bdtest.Claimed(bd.Bead{ID: "mc-o", Kind: contract.KindSignal})
+		bdtest.New(t, b)
+		_, err := ClaimForRun(b)
+		if !errors.Is(err, ErrClaimRefused) || !strings.Contains(err.Error(), "mugicrew recover mc-o") {
+			t.Errorf("refusal = %v, want ErrClaimRefused pointing at mugicrew recover mc-o", err)
+		}
+	})
+	t.Run("closed", func(t *testing.T) {
+		f := bdtest.New(t, bd.Bead{ID: "mc-d", Kind: contract.KindSignal, Status: "closed"})
+		done, err := ClaimForRun(bd.Bead{ID: "mc-d", Kind: contract.KindSignal})
+		if err != nil {
+			t.Fatalf("ClaimForRun on a closed bead = %v; want no claim, no refusal", err)
+		}
+		done()
+		if i := index(f.Calls(), "Claim"); i >= 0 {
+			t.Errorf("calls %v: a closed bead was claimed", f.Calls())
+		}
+	})
+}
+
+// A hand-run that holds the claim releases it when it ends, but never one a newer
+// execution took in the meantime.
+func TestClaimForRunReleaseLeavesANewerClaim(t *testing.T) {
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("BEADS_DIR", t.TempDir())
+	evs := eventlogtest.Capture(t)
+	b := bd.Bead{ID: "mc-r", Kind: contract.KindSignal, Status: "open"}
+	f := bdtest.New(t, b)
+	done, err := ClaimForRun(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	takeOver(t, f, b.ID)
+	done()
+	if got := f.Bead(b.ID); got.Status != "in_progress" {
+		t.Errorf("status = %s, the newer execution's claim must stand", got.Status)
+	}
+	if !slices.Contains(eventlogtest.Names(*evs), "effort.stale") {
+		t.Errorf("events = %v, want effort.stale", eventlogtest.Names(*evs))
+	}
+
+	// the negative control: undisturbed, the same release hands the claim back
+	g := bd.Bead{ID: "mc-s", Kind: contract.KindSignal, Status: "open"}
+	f2 := bdtest.New(t, g)
+	done, err = ClaimForRun(g)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done()
+	if got := f2.Bead(g.ID); got.Status != "open" || got.Assignee != "" {
+		t.Errorf("after an undisturbed run = %s/%q, want released", got.Status, got.Assignee)
+	}
+}
+
+// Failure 7: a session whose claim a newer execution took over applies nothing when it
+// finishes: no integrate backstop (the source of the stale not-built pause), no publish
+// of its Drafts, no release of the newer claim. It records effort.stale and reports
+// Outcome.Stale, so the loop counts no failure. The same effort with its claim intact
+// (the negative control) applies all of it.
+func TestStaleEffortAppliesNoResult(t *testing.T) {
+	routes := []struct {
+		name string
+		b    bd.Bead
+		kind contract.Kind
+	}{
+		{"repo-root", bd.Bead{ID: "sp1", Kind: contract.KindSpec}, contract.KindBuild},
+		{"worktree", bd.Bead{ID: "chart1", Kind: contract.KindChart}, contract.KindBuild},
+	}
+	for _, rt := range routes {
+		for _, stale := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/stale=%v", rt.name, stale), func(t *testing.T) {
+				evs := eventlogtest.Capture(t)
+				b := rt.b
+				f := bdtest.New(t, stampedClaim(b, "tokA"), bdtest.Draft(b.ID, bd.Bead{ID: "d1", Kind: rt.kind, Title: "d1"}))
+				hold(t, b.ID)
+				var backstops int
+				origBs := backstop
+				t.Cleanup(func() { backstop = origBs })
+				backstop = func(_ bd.Bead, _ string, _ bool, teardown func(), _ io.Writer, _ bd.Serializer, _ ...any) (bool, bool) {
+					backstops++
+					teardown()
+					return false, false
+				}
+				var c contract.Crewmate = handCrewFunc{handCrew{}, func() {
+					if stale {
+						takeOver(t, f, b.ID)
+					}
+				}}
+				childReconcile(t, c, b)
+				o, err := Dispatch(nil, c, b, io.Discard, NewEffortID(), nil)
+				if err != nil {
+					t.Fatalf("Dispatch: %v", err)
+				}
+				names := eventlogtest.Names(*evs)
+				d1, got := f.Bead("d1"), f.Bead(b.ID)
+				if stale {
+					if !o.Stale {
+						t.Error("Outcome.Stale = false for a superseded effort")
+					}
+					if !slices.Contains(names, "effort.stale") {
+						t.Errorf("events = %v, want effort.stale", names)
+					}
+					if slices.Contains(names, "draft.published") || d1.Status == "open" {
+						t.Errorf("d1 = %s, events %v: a stale effort published its Draft", d1.Status, names)
+					}
+					if got.Status != "in_progress" || bd.ClaimTokenOf(got) == "tokA" {
+						t.Errorf("%s = %s token %q, want the newer execution's claim untouched", b.ID, got.Status, bd.ClaimTokenOf(got))
+					}
+					if backstops != 0 {
+						t.Errorf("backstop ran %d times for a stale effort", backstops)
+					}
+					if n := strings.Count(strings.Join(f.Calls(), ","), "Unclaim"); n != 1 { // takeOver's own
+						t.Errorf("calls %v: the stale effort released the newer claim", f.Calls())
+					}
+					return
+				}
+				if o.Stale || slices.Contains(names, "effort.stale") {
+					t.Errorf("an undisturbed effort was fenced: %v", names)
+				}
+				if d1.Status != "open" || got.Status != "closed" {
+					t.Errorf("d1 = %s, %s = %s; want the result applied", d1.Status, b.ID, got.Status)
+				}
+				if rt.name == "worktree" && backstops != 1 {
+					t.Errorf("backstop ran %d times, want 1", backstops)
+				}
+			})
+		}
+	}
+}
+
+// handCrewFunc is handCrew that also runs fn, standing in for the session's time.
+type handCrewFunc struct {
+	handCrew
+	fn crewFunc
+}
+
+func (c handCrewFunc) Run(ctx contract.Ctx, b contract.Bead) error {
+	c.fn()
+	return c.handCrew.Run(ctx, b)
+}
+
+// A failed stale effort deletes no Drafts and releases no claim either: its failure is
+// not the newer execution's.
+func TestStaleFailedEffortDeletesNothing(t *testing.T) {
+	b := bd.Bead{ID: "sp1", Kind: contract.KindSpec}
+	f := bdtest.New(t, stampedClaim(b, "tokA"), bdtest.Draft(b.ID, bd.Bead{ID: "d1", Kind: contract.KindBuild, Title: "d1"}))
+	hold(t, b.ID)
+	crew := handCrewFunc{handCrew{err: errors.New("session failed")}, func() { takeOver(t, f, b.ID) }}
+	o, err := Dispatch(nil, crew, b, io.Discard, NewEffortID(), nil)
+	if err != nil || !o.Stale {
+		t.Fatalf("Dispatch = %+v, %v; want a stale outcome and no error", o, err)
+	}
+	if d1 := f.Bead("d1"); d1.Status != "deferred" {
+		t.Errorf("d1 = %s, want the Draft kept", d1.Status)
+	}
+	if got := f.Bead(b.ID); got.Status != "in_progress" {
+		t.Errorf("%s = %s, want the newer claim kept", b.ID, got.Status)
+	}
+	if i := index(f.Calls(), "Delete"); i >= 0 {
+		t.Errorf("calls %v: a stale failure deleted Drafts", f.Calls())
+	}
+}
+
+// A claim with no token (taken before ADR 0470), or one whose read fails, fences
+// nothing: the effort applies its result as it always did.
+func TestUnstampedClaimIsUnfenced(t *testing.T) {
+	b := bd.Bead{ID: "sp1", Kind: contract.KindSpec}
+	f := draftGraph(t, b, contract.KindBuild) // bdtest.Claimed: no token
+	crew := handCrewFunc{handCrew{}, func() { takeOver(t, f, b.ID) }}
+	o, err := Dispatch(nil, crew, b, io.Discard, NewEffortID(), nil)
+	if err != nil || o.Stale {
+		t.Fatalf("Dispatch = %+v, %v; want an unfenced clean effort", o, err)
+	}
+	if d1 := f.Bead("d1"); d1.Status != "open" {
+		t.Errorf("d1 = %s, want published", d1.Status)
+	}
+}
+
+// Restart with an orphaned claim (the loop died holding it): the claim stays in_progress,
+// a hand-run reconcile is refused and sent to recover instead of launching a second
+// session, and the retained effort branch and its commit are untouched. Nothing a
+// refused launch does touches git.
+func TestOrphanedClaimIsNotRelaunchedAndKeepsItsWork(t *testing.T) {
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("BEADS_DIR", t.TempDir())
+	t.Chdir(t.TempDir())
+	for _, args := range [][]string{
+		{"init", "-b", "main"}, {"config", "user.email", "test@example.com"}, {"config", "user.name", "test"},
+		{"commit", "--allow-empty", "-m", "root"}, {"checkout", "-b", "effort/mc-b"},
+		{"commit", "--allow-empty", "-m", "retained work"}, {"checkout", "main"},
+	} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+	}
+	tip, err := git.Head("refs/heads/effort/mc-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := stampedClaim(bd.Bead{ID: "mc-b", Kind: contract.KindBuild}, "deadloop")
+	f := bdtest.New(t, b)
+	if liveness.Held("mc-b") || liveness.Alive([]string{"mc-b"})["mc-b"] {
+		t.Fatal("setup: the claim reads live, want orphaned")
+	}
+	_, err = ClaimForRun(b)
+	if !errors.Is(err, ErrClaimRefused) || !strings.Contains(err.Error(), "mugicrew recover mc-b") {
+		t.Fatalf("ClaimForRun on an orphan = %v, want a refusal naming recover", err)
+	}
+	if _, err := Claim(b); err == nil { // the loop's own claim of a stale ready snapshot
+		t.Fatal("a second claim of an orphaned claim succeeded")
+	}
+	got := f.Bead("mc-b")
+	if got.Status != "in_progress" || bd.ClaimTokenOf(got) != "deadloop" {
+		t.Errorf("orphaned claim = %s token %q, want it left for recover", got.Status, bd.ClaimTokenOf(got))
+	}
+	if now, err := git.Head("refs/heads/effort/mc-b"); err != nil || now != tip {
+		t.Errorf("effort/mc-b = %q, %v; want the retained commit %q", now, err, tip)
+	}
+}
+
+// ctxOf is a Ctx whose harness is h.
+type ctxOf struct{ h contract.Harness }
+
+func (c ctxOf) Harness() contract.Harness { return c.h }
+
+// harnessFunc is a Harness that runs fn, standing in for the provider session.
+type harnessFunc func() (contract.Result, error)
+
+func (f harnessFunc) Run(contract.Ctx, contract.Invocation) (contract.Result, error) { return f() }
+func (harnessFunc) LaunchCommand(contract.Invocation) (contract.LaunchCommand, error) {
+	return nil, nil
+}
+func (harnessFunc) ResumeCommand(string, bool) (contract.AgentCommand, error) {
+	return contract.AgentCommand{}, nil
+}
+
+// A superseded session's result reaches no handler (failures 6 and 7, CLW-2255): the
+// session wrapper every provider session routes through re-reads the bead when the
+// session ends, and bd.RunSession, the tail of every bead-anchored handler, hands the
+// handler the refusal instead of a result to apply. Franky's pause not-built, the
+// close and the Draft tie all sit behind it. Undisturbed, the same session returns its
+// result (the negative control).
+func TestSupersededSessionReturnsNoResult(t *testing.T) {
+	for _, stale := range []bool{true, false} {
+		t.Run(fmt.Sprintf("stale=%v", stale), func(t *testing.T) {
+			evs := eventlogtest.Capture(t)
+			b := bd.Bead{ID: "mc-b", Kind: contract.KindBuild}
+			f := bdtest.New(t, stampedClaim(b, "tokA"))
+			h := harnessFunc(func() (contract.Result, error) {
+				if stale {
+					takeOver(t, f, b.ID) // a newer execution claims while this session runs
+				}
+				return contract.Result{Output: `{"build_result":"hold"}`}, nil
+			})
+			sctx, err := assemble(ctxOf{h}, b, nil, "tokA")
+			if err != nil {
+				t.Fatal(err)
+			}
+			inv, err := contract.NewInvocation(b.ID, "prompt")
+			if err != nil {
+				t.Fatal(err)
+			}
+			fresh, line, _, open, err := bd.RunSession(sctx, inv, bd.Show)
+			names := eventlogtest.Names(*evs)
+			if !stale {
+				if err != nil || !open || line == "" || fresh.Status != "in_progress" {
+					t.Fatalf("undisturbed RunSession = %q open=%v err=%v; want the session's result", line, open, err)
+				}
+				if slices.Contains(names, "session.superseded") {
+					t.Errorf("events = %v: an undisturbed session was fenced", names)
+				}
+				return
+			}
+			if !errors.Is(err, ErrSuperseded) || line != "" {
+				t.Fatalf("RunSession = %q, %v; want ErrSuperseded and no result line", line, err)
+			}
+			if !slices.Contains(names, "session.superseded") || !slices.Contains(names, "session.ended") {
+				t.Errorf("events = %v, want session.ended then session.superseded", names)
+			}
+			if got := f.Bead(b.ID); got.Status != "in_progress" || bd.ClaimTokenOf(got) == "tokA" {
+				t.Errorf("%s = %s token %q: the session's end must not touch the newer claim", b.ID, got.Status, bd.ClaimTokenOf(got))
+			}
+		})
+	}
+}
+
+// The reconcile child learns its claim token from its parent: reconcileCmd carries the
+// effort's token in the child's environment, and Sessions reads it back.
+func TestReconcileChildCarriesTheClaimToken(t *testing.T) {
+	effortTokens.Store("ef01", "tokA")
+	defer effortTokens.Delete("ef01")
+	cmd := reconcileCmd("mugicrew", t.TempDir(), "mc-b", "ef01", io.Discard)
+	if !slices.Contains(cmd.Env, bd.ClaimTokenEnv+"=tokA") {
+		t.Errorf("child env lacks %s=tokA", bd.ClaimTokenEnv)
+	}
+	if other := reconcileCmd("mugicrew", t.TempDir(), "mc-b", "ef02", io.Discard); slices.ContainsFunc(other.Env, func(e string) bool {
+		return strings.HasPrefix(e, bd.ClaimTokenEnv+"=") && e != os.Getenv(bd.ClaimTokenEnv)
+	}) {
+		t.Error("an effort with no token still carried one")
+	}
+}

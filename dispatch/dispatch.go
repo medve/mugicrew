@@ -58,6 +58,7 @@ type effort struct {
 	inflight InflightFunc
 	out      Outcome // how the cut went, set by worktreeRun
 	intent   intent  // what the effort's Go flow handed its publish
+	token    string  // the execution token this effort's claim carries (bd.ClaimKey); "" leaves it unfenced (fence.go)
 }
 
 // intent is what an effort's Go flow handed its publish through contract.Publisher
@@ -114,6 +115,10 @@ type Outcome struct {
 	// Limit is set when the effort ended on a Plan usage limit hit (a limited
 	// effort, Spec D3): the loop holds claude dispatch to its reset.
 	Limit *contract.Limit
+	// Stale says a newer execution holds the bead (its claim token differs from this
+	// effort's, fence.go), so this effort applied no result and released nothing; the
+	// loop counts no failure and the host reports it superseded (ADR 0470).
+	Stale bool
 }
 
 // InflightFunc reads the beads of live efforts in OTHER processes (the TUI and
@@ -282,6 +287,8 @@ func (e *effort) finish(err error) {
 func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer, id string, inflight InflightFunc) (Outcome, error) {
 	e := newEffort(b, id)
 	e.inflight = inflight
+	e.adopt(b)
+	defer effortTokens.Delete(id)
 	d, err := route.Route(b)
 	if err != nil { // unroutable (no membership edge): a failed effort, so the loop's silence loses nothing
 		e.started()
@@ -296,7 +303,7 @@ func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer
 		e.started()
 		var sctx contract.Ctx
 		if err = preSpawn(b.ID); err == nil {
-			sctx, err = assemble(ctx, b, e.attrs)
+			sctx, err = assemble(ctx, b, e.attrs, e.token)
 		}
 		if err == nil {
 			err = crew.Run(publishCtx{sctx, b.ID, &e.intent}, contract.Bead{ID: b.ID, Kind: b.Kind})
@@ -308,6 +315,9 @@ func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer
 	}
 	if busy { // nothing ran, so no started to leave dangling and no Drafts to touch; worktreeRun logged the skip
 		return e.out, err
+	}
+	if e.lost(b, "result") { // a newer execution holds the bead: apply nothing, release nothing (ADR 0470)
+		return e.out, nil
 	}
 	if err == nil {
 		if session.Swept(b.ID) { // every placement (ADR 0124)
@@ -415,6 +425,9 @@ func (e *effort) deleteLanded(b bd.Bead, branch string) {
 // claim, never a blind release.
 func (e *effort) release(b bd.Bead) {
 	cur, serr := bd.Show(b.ID)
+	if serr == nil && e.superseded(cur, "release") { // the claim is a newer execution's, not ours to hand back
+		return
+	}
 	// ponytail: a failed re-read leaves Aborted false, so an aborted effort then
 	// counts toward paused:failing — accepted: it already carries paused:manual.
 	e.out.Aborted = bd.PausedBy(cur, bd.PausedManual)
@@ -500,6 +513,9 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 		err = rerr
 	}
 	e.out.Limit = e.intent.Limit
+	if e.lost(b, "integrate") { // a newer execution holds the bead: no integrate, pause or teardown; the tree and branch stay as they are (ADR 0470)
+		return false, nil
+	}
 	if nativeBuild {
 		held, treeErr := finishBuildTree(b, wt, teardown, hold, e.out.Limit != nil)
 		if held && e.intent.Close != nil {
@@ -685,6 +701,9 @@ func reconcileCmd(self, worktree, beadID, effortID string, out io.Writer) *exec.
 	cmd := exec.Command(self, "reconcile", beadID)
 	cmd.Dir = worktree
 	cmd.Env = append(os.Environ(), eventlog.EffortEnv+"="+effortID, PublishEnv+"="+intentPath(effortID))
+	if tok, ok := effortTokens.Load(effortID); ok {
+		cmd.Env = append(cmd.Env, bd.ClaimTokenEnv+"="+tok.(string))
+	}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd
@@ -706,7 +725,7 @@ func writeIntent(path string, in intent) error {
 // Profiled ctx is first assembled for b's Agent Profile; an unrunnable one is the
 // error.
 func Sessions(ctx contract.Ctx, b bd.Bead) (contract.Ctx, error) {
-	return assemble(ctx, b, eventlog.BeadAttrs(b))
+	return assemble(ctx, b, eventlog.BeadAttrs(b), os.Getenv(bd.ClaimTokenEnv)) // the child's claim token rides its env
 }
 
 // Profiled is a Ctx that assembles each effort's ctx for its bead's kind (ADR
@@ -756,7 +775,7 @@ func Admit(ctx contract.Ctx, b bd.Bead, pause func(id, cause string) error) (ref
 // child re-resolves) fails the effort here as "agent profile: ..." and counts
 // toward paused:failing instead of Admit's paused:profile refusal. Route this
 // error through Admit's pause path if that window ever bites.
-func assemble(ctx contract.Ctx, b bd.Bead, attrs []any) (contract.Ctx, error) {
+func assemble(ctx contract.Ctx, b bd.Bead, attrs []any, token string) (contract.Ctx, error) {
 	if p, ok := ctx.(Profiled); ok {
 		pctx, name, err := p.ForKind(b.Kind)
 		if err != nil {
@@ -767,7 +786,7 @@ func assemble(ctx contract.Ctx, b bd.Bead, attrs []any) (contract.Ctx, error) {
 			attrs = append(attrs, "profile", name)
 		}
 	}
-	return sessionCtx{ctx, slices.Clip(attrs)}, nil
+	return sessionCtx{ctx, slices.Clip(attrs), token}, nil
 }
 
 // sessionCtx is the one place every Harness.Run caller routes through, so the
@@ -775,13 +794,17 @@ func assemble(ctx contract.Ctx, b bd.Bead, attrs []any) (contract.Ctx, error) {
 type sessionCtx struct {
 	contract.Ctx
 	attrs []any
+	token string // the claim token the session runs under, "" for none (fence.go)
 }
 
-func (c sessionCtx) Harness() contract.Harness { return sessionHarness{c.Ctx.Harness(), c.attrs} }
+func (c sessionCtx) Harness() contract.Harness {
+	return sessionHarness{c.Ctx.Harness(), c.attrs, c.token}
+}
 
 type sessionHarness struct {
 	contract.Harness
 	attrs []any
+	token string
 }
 
 func (h sessionHarness) HostIntegratesResearch() bool {
@@ -812,5 +835,9 @@ func (h sessionHarness) Run(ctx contract.Ctx, inv contract.Invocation) (contract
 		attrs = append(attrs, "stderr", res.Stderr)
 	}
 	attrs = append(attrs, res.Cost.Attrs()...)
-	return res, eventlog.Record("session.ended", "session.failed", err, attrs...)
+	rec := eventlog.Record("session.ended", "session.failed", err, attrs...)
+	if err == nil && h.token != "" { // the session ended cleanly: is its claim still the bead's? (fence.go)
+		return res, errors.Join(rec, supersededBy(inv.BeadID, h.token, attrs))
+	}
+	return res, rec
 }

@@ -23,6 +23,7 @@ import (
 	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/chopper"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/dispatch"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/eventlog/eventlogtest"
 	"jayulabs.org/mugicrew/forge"
@@ -4431,5 +4432,30 @@ func TestBackgroundGraceAtResolvesFromTheSocket(t *testing.T) {
 	notGit := t.TempDir()
 	if got := backgroundGraceAt(filepath.Join(notGit, "mugicrew", "tmux.sock")); got != 5*time.Minute {
 		t.Errorf("unresolvable = %v, want 5m", got)
+	}
+}
+
+// A hand-run `mugicrew reconcile` that would launch a session takes the claim every other
+// launch path takes (ADR 0470): a bead already in_progress is refused, naming its owner,
+// and nothing is claimed or launched. A reconcile an agent runs inside its claimed
+// session (MUGICREW_EFFORT set) takes no claim and is not refused.
+func TestRunReconcileRefusesAHeldBead(t *testing.T) {
+	t.Setenv("BEADS_DIR", t.TempDir())
+	t.Setenv(eventlog.EffortEnv, "")
+	held := bdtest.Claimed(bd.Bead{ID: "mc-s", Kind: contract.KindSignal})
+	f := bdtest.New(t, held)
+	err := runReconcile([]string{"mc-s"})
+	if !errors.Is(err, dispatch.ErrClaimRefused) || !strings.Contains(err.Error(), "mc-s") || !strings.Contains(err.Error(), bdtest.Actor) {
+		t.Fatalf("runReconcile on a held bead = %v, want ErrClaimRefused naming the bead and its holder", err)
+	}
+	if i := slices.IndexFunc(f.Calls(), func(c string) bool { return strings.HasPrefix(c, "Claim") }); i >= 0 {
+		t.Errorf("calls %v: a refused launch still claimed", f.Calls())
+	}
+
+	// inside a claimed session: no claim is taken, so no refusal (this kind has no crewmate)
+	t.Setenv(eventlog.EffortEnv, "ab12cd34")
+	bdtest.New(t, bdtest.Claimed(bd.Bead{ID: "mc-x", Kind: "nonesuch"}))
+	if err := runReconcile([]string{"mc-x"}); err == nil || errors.Is(err, dispatch.ErrClaimRefused) {
+		t.Errorf("runReconcile inside a session = %v, want the unowned-kind error, not a claim refusal", err)
 	}
 }

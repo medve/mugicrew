@@ -37,6 +37,7 @@ type Fake struct {
 	fail     map[string]error    // "verb id" (or "verb *") → injected error
 	calls    []string
 	minted   int
+	claims   int      // claims taken through the fake: each one stamps its own token
 	closedIn []string // ids closed through the fake, in close order; a reopen drops its id
 	madeIn   []string // ids created through the fake, in creation order
 	graphDir string   // the seeded graph dir GraphDir answers; "" is no graph
@@ -780,6 +781,12 @@ func (f *Fake) Claim(id string, g bd.IfStatus) error {
 		return errors.New(msg)
 	}
 	b.Status, b.Assignee = "in_progress", Actor
+	f.claims++
+	b.Metadata = maps.Clone(b.Metadata)
+	if b.Metadata == nil {
+		b.Metadata = bd.Meta{}
+	}
+	b.Metadata[bd.ClaimKey], _ = json.Marshal(fmt.Sprintf("claim-%d", f.claims)) // as cli.Claim stamps its token
 	return nil
 }
 
