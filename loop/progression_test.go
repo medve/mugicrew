@@ -591,12 +591,15 @@ func TestProgressionLaunchesRealSignalAndSurveyPrompts(t *testing.T) {
 	}
 }
 
-// A branch another worktree holds is a wait, as the TUI reads it: the claim and the
-// label are released, the bead is not counted failing however often it recurs, and it
-// launches once the branch is free.
-func TestProgressionBusyBranchIsAWaitNotAFailure(t *testing.T) {
+// A branch another worktree takes between the pre-check and the start is a wait, as the
+// TUI reads it: the claim and the label are released, the bead is not counted failing
+// however often it recurs, and it launches once the branch is free.
+func TestProgressionBusyBranchRaceAfterPreCheckIsAWaitNotAFailure(t *testing.T) {
 	survey := bd.Bead{ID: "sv", Kind: contract.KindSurvey, Status: "open", Priority: 0, Parent: "ch"}
 	h := newProg(t, policyOn, with(progBase, survey)...)
+	oHolder := branchHolder
+	branchHolder = func(bd.Bead) (string, bool) { return "", false } // the pre-check read it free
+	t.Cleanup(func() { branchHolder = oHolder })
 	run := func(args ...string) {
 		t.Helper()
 		if out, err := exec.Command("git", append([]string{"-c", "user.email=t@e.com", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {

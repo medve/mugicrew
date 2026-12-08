@@ -141,13 +141,17 @@ enabled = true
 kinds = ["signal", "survey"]  # the default; these are the only kinds a policy can cover
 max_priority = 1              # launch P0 and P1 (effective priority); default 1
 max_waiting = 3               # policy sessions idle on a decision at once; default 3
+max_turn_minutes = 90         # a turn not ended this long, with a quiet pane, is progression.stalled; default 90
 initiatives = ["amw-uuf"]     # optional: only beads under one of these ids
-labels = ["area:corpus"]      # optional: only beads carrying one of these labels
+labels = ["area:corpus"]      # optional: only beads, or a container above them, carrying one of these labels
 ```
 
-The machine-local layer wins over the checked-in one as a whole table. A malformed
-table, a mistyped value or a kind outside `signal` and `survey` logs `config.unusable`
-and reads off. A Grilling, Pivot, Remnant or Checkup asks a human for the decision
+The machine-local layer wins over the checked-in one as a whole table. This table
+grants authority, so it is read strictly: a malformed table, a mistyped value, a key
+the table does not know, an empty `initiatives` or `labels` list or a kind outside
+`signal` and `survey` logs `config.unusable` and reads **off**. An unusable machine-local
+layer reads off too, even when the checked-in table enables the policy: it never falls
+through. A Grilling, Pivot, Remnant or Checkup asks a human for the decision
 itself, so an unattended session would have nothing to do: they are never covered.
 
 A covered bead is launched when it is ready and none of these holds it: a manual
@@ -160,10 +164,14 @@ session holds a pool slot, and the AFK dispatch counts it too. A policy session 
 turn ended with no closing line, or that has a prompt up, is idle on a human's decision:
 it holds no slot and blocks no other launch. `max_waiting` caps those idle sessions; at
 the cap no further policy launch starts and the waiting beads record
-`progression.waiting` with the resource wait `waiting-sessions-full`. Beads launch in effective-priority order, oldest first, and a bead that
-cannot launch never holds back an unrelated one.
+`progression.waiting` with the resource wait `waiting-sessions-full`. The eligible beads and the AFK
+picks share the one pool in one order of effective priority, then age (oldest first), so a P0 Signal
+is not starved by a P2 build, and a bead that cannot launch never holds back an unrelated one.
 
-The launch takes the loop's one claim (`dispatch.Claim`), then writes
+A branch another worktree holds is read before anything is written: one `progression.waiting`
+(`branch-busy`) per holder, and the bead is untouched until the branch is free. The launch takes the
+loop's one claim (`dispatch.Claim`), re-reads the bead under it (a pause, a close or a held ancestor
+that landed since the tick's read rolls the claim back with `progression.rolled_back`), then writes
 `progression:launched`, then starts the session in tmux with the stage prompt, the
 policy brief and the closing line. The label is the fence: a session that ends without
 closing its bead (it raised a decision) leaves it open and labelled, the loop never
@@ -184,8 +192,12 @@ repair). The loop's events keep the evidence stages apart: `progression.launched
 (dispatch accepted), `progression.started` (a later tick saw the session alive),
 `progression.awaiting_decision` (once per bead, session and turn that ended with no
 closing line: bead id, session id, tmux locator, the first 300 characters of the last
-message; `ps --stages` shows the same locator), `progression.stalled` (a turn ended with no closing line, so its Drafts are not
-published), `progression.ended` (with the bead's outcome) and `progression.waiting`
+message; `ps --stages` shows the same locator), `progression.stalled` (a turn ended with no closing line for ten minutes, so its Drafts are not
+published, or a turn not ended for `max_turn_minutes` with no pane output for ten minutes; one per
+turn, with the tmux locator, on tmux's own clocks so a loop restart does not reset them; the session
+is never touched), `progression.limited` (a turn ended on the Plan usage limit: claude dispatch is
+held until the reset, in memory as the AFK hold is, and the bead keeps its one automatic launch),
+`progression.rolled_back`, `progression.ended` (with the bead's outcome) and `progression.waiting`
 (the one cause that holds a ready bead, logged on change).
 
 See ADR 0471 (`docs/adr/0471-mugicrew-policy-authorized-launch-of-eligible-signal-and-survey-sessions.md`).

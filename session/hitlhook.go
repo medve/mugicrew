@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
@@ -218,9 +219,8 @@ const TurnMsgMax = 300
 
 // turnEdge is the turn identity a hook event records (ADR 0471): a Stop or a StopFailure
 // is an ended turn, stamped with now's unix nanoseconds (@turnat, which differs for every
-// turn) and the first TurnMsgMax runes of last_assistant_message on one line (@turnmsg,
-// tabs and newlines folded to a space, so the list-sessions row stays one row). Any other
-// event, bad JSON included, records nothing (ok false).
+// turn) and the first TurnMsgMax runes of last_assistant_message, cleaned by cleanTurnMsg
+// (@turnmsg). Any other event, bad JSON included, records nothing (ok false).
 func turnEdge(event []byte, now time.Time) (at, msg string, ok bool) {
 	var e struct {
 		Name    string `json:"hook_event_name"`
@@ -229,9 +229,28 @@ func turnEdge(event []byte, now time.Time) (at, msg string, ok bool) {
 	if json.Unmarshal(event, &e) != nil || (e.Name != "Stop" && e.Name != "StopFailure") {
 		return "", "", false
 	}
-	line := strings.Join(strings.Fields(e.Message), " ")
+	return strconv.FormatInt(now.UnixNano(), 10), cleanTurnMsg(e.Message), true
+}
+
+// cleanTurnMsg is a message made safe to carry as one tmux option value: whitespace of
+// any kind folded to one space, every other control and format character dropped (a NUL
+// makes exec refuse the whole tmux call, an escape sequence is echoed by tmux as text),
+// cut to TurnMsgMax runes, and trailing semicolons and backslashes trimmed, since tmux
+// reads an argument ending in a semicolon as the end of the command, which would drop
+// the rest of the hook's tmux call.
+func cleanTurnMsg(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r), r == unicode.ReplacementChar:
+			return -1
+		}
+		return r
+	}, s)
+	line := strings.Join(strings.Fields(s), " ")
 	if r := []rune(line); len(r) > TurnMsgMax {
 		line = string(r[:TurnMsgMax])
 	}
-	return strconv.FormatInt(now.UnixNano(), 10), line, true
+	return strings.TrimRight(line, "; \\")
 }

@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -449,5 +450,96 @@ func TestHitlHookRecordsTurnRealTmux(t *testing.T) {
 	HitlHook(strings.NewReader(`{"hook_event_name":"Stop","last_assistant_message":"Second turn."}`), noAutoExit, noGrace)
 	if got := read(); !got.TurnAt.After(first.TurnAt) || got.TurnMsg != "Second turn." {
 		t.Errorf("after the second Stop: %+v, want a later turn with its own excerpt", got)
+	}
+}
+
+// cleanTurnMsg makes a message one safe tmux option value: control and format characters
+// gone (a NUL would make exec refuse the whole hook call), whitespace folded, the cut at
+// TurnMsgMax runes, trailing semicolons and backslashes trimmed.
+func TestCleanTurnMsg(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"plain", "hello", "hello"},
+		{"semicolon", "Should I proceed;", "Should I proceed"},
+		{"only semicolon", ";", ""},
+		{"backslash semicolon", `done\;`, "done"},
+		{"semicolons after the cut", strings.Repeat("a", TurnMsgMax-1) + ";;;", strings.Repeat("a", TurnMsgMax-1)},
+		{"nul", "a\x00b", "ab"},
+		{"escape sequence", "x\x1b[31mred\x1b[0m", "x[31mred[0m"},
+		{"bidi override", "a‮b", "ab"},
+		{"unicode spaces", "a b c\u0085d\te\nf", "a b c d e f"},
+		{"inner semicolon kept", "a; b", "a; b"},
+		{"leading dash kept", "-t foo", "-t foo"},
+		{"empty", "", ""},
+	} {
+		if got := cleanTurnMsg(c.in); got != c.want {
+			t.Errorf("%s: cleanTurnMsg(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+}
+
+// Messages that broke the hook's tmux call before cleaning (ADR 0471): one ending in a
+// semicolon cut the call short and left the old excerpt, and one holding a NUL made exec
+// refuse it, so not even the waiting bit was set. On real tmux each Stop now sets the
+// waiting bit and the turn's own, cleaned excerpt.
+func TestHitlHookHostileMessagesRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	origSock := socket
+	socket = func() (string, error) { return sock, nil }
+	t.Cleanup(func() { socket = origSock; tmuxCmd(sock, "kill-server").Run() })
+	pane, err := tmuxCmd(sock, "-f", "/dev/null", "new-session", "-d", "-s", "mc-h", "-P", "-F", "#{pane_id}",
+		";", "set-option", "-t", "=mc-h:", "@bead", "mc-h").CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmux new-session: %v: %s", err, pane)
+	}
+	t.Setenv(paneVar, sock+","+strings.TrimSpace(string(pane)))
+	for _, c := range []struct{ name, msg, want string }{
+		{"plain", "hello", "hello"},
+		{"trailing semicolon", "Should I proceed;", "Should I proceed"},
+		{"only semicolon", ";", ""},
+		{"backslash semicolon", `done\;`, "done"},
+		{"leading dash", "-t foo", "-t foo"},
+		{"nul", "a\x00b", "ab"},
+		{"escape sequence", "x\x1b[31mred\x1b[0m", "x[31mred[0m"},
+		{"format injection", "#{session_name} #(echo hi)", "#{session_name} #(echo hi)"},
+		{"very long", strings.Repeat("x", 5000), strings.Repeat("x", TurnMsgMax)},
+	} {
+		ev, _ := json.Marshal(map[string]any{"hook_event_name": "Stop", "last_assistant_message": c.msg})
+		HitlHook(strings.NewReader(string(ev)), noAutoExit, noGrace)
+		s, err := Sessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := s["mc-h"]
+		if got.Waiting != WaitTurn || got.TurnAt.IsZero() || got.TurnMsg != c.want {
+			t.Errorf("%s: waiting=%q turnAt zero=%v msg=%q, want a turn ended with msg %q", c.name, got.Waiting, got.TurnAt.IsZero(), got.TurnMsg, c.want)
+		}
+		HitlHook(strings.NewReader(`{"hook_event_name":"UserPromptSubmit"}`), noAutoExit, noGrace)
+	}
+}
+
+// Sessions reads the tmux-held clocks a loop restart cannot reset: when the session was
+// created and when its window last produced output.
+func TestSessionsReadCreatedAndActivityRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	origSock := socket
+	socket = func() (string, error) { return sock, nil }
+	t.Cleanup(func() { socket = origSock; tmuxCmd(sock, "kill-server").Run() })
+	if out, err := tmuxCmd(sock, "-f", "/dev/null", "new-session", "-d", "-s", "mc-c", "sh", "-c", "echo hi; sleep 30",
+		";", "set-option", "-t", "=mc-c:", "@bead", "mc-c").CombinedOutput(); err != nil {
+		t.Fatalf("tmux new-session: %v: %s", err, out)
+	}
+	s, err := Sessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s["mc-c"]
+	if got.Created.IsZero() || got.Activity.IsZero() || time.Since(got.Created) > time.Minute {
+		t.Errorf("Created=%v Activity=%v, want both read from tmux and recent", got.Created, got.Activity)
 	}
 }

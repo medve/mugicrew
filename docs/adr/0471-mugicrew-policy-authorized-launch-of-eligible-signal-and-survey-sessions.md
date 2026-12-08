@@ -36,11 +36,16 @@ to go.
    `enabled` (default off), `kinds` (a subset of `signal` and `survey`; default both),
    `max_priority` (default 1, so P0 and P1; compared with the effective priority, ADR
    0410), `max_waiting` (default 3, item 4), and the optional `initiatives` and `labels`
-   scopes. A malformed table, a mistyped value or an unknown kind warns
-   `config.unusable` and reads off. The registry rows and `ModeOf` do not change: the
+   scopes, and `max_turn_minutes` (default 90, item 15). This table is an authority
+   grant, so it is read strictly: a malformed table, a mistyped value, a key the table
+   does not know (a typo of `initiatives` must not read as "every Initiative"), an
+   empty `initiatives` or `labels` list or an unknown kind warns `config.unusable` and
+   reads **off**, and an unusable local layer reads off too, never falling through to
+   the checked-in table (an operator's off switch with a typo in it still stops the
+   launches). The registry rows and `ModeOf` do not change: the
    AFK path still never dispatches a Signal or a Survey, `IsAFKLeaf` still says so,
-   and the AFK pool's count is untouched. After the AFK dispatch the tick calls
-   `progress`, which launches a covered, ready bead itself. Off, the step returns
+   and `CountInflight` still counts AFK efforts only (the policy's sessions are counted apart, item 4). The tick then calls `dispatchShared` (item 14), which uses
+   `progress`'s verdicts to launch a covered, ready bead itself. Off, the step returns
    at once and a Workspace is exactly as it was.
 2. **Which kinds.** Only Signal and Survey. A Grilling is a human's decision by
    definition, a Pivot and a Remnant settle scope or the fate of landed work, and a
@@ -89,9 +94,12 @@ to go.
    record for an open decision. The agent's tool permissions are untouched: a permission
    prompt sets the pane's waiting bit and reads as awaiting a human decision.
 8. **Launching authorizes the session, not its proposals.** A Signal session may
-   ACCEPT (the Signal's own priority is copied, never changed) and DUPLICATE. FAST LANE
-   (approval is Spec acceptance, ADR 0035), INITIATIVE, REROUTE, REJECT and choosing an
-   Initiative need the human's yes: the session records the packet in one comment on
+   ACCEPT only when the Signal itself states the outcome and the Destination restates it
+   without adding scope (the Signal's own priority is copied, never changed), and
+   DUPLICATE only with the target bead id and the evidence in the close reason. REJECT
+   is the human's alone. FAST LANE (approval is Spec acceptance, ADR 0035), INITIATIVE,
+   REROUTE and choosing an Initiative need the human's yes, as does an ACCEPT or
+   DUPLICATE whose condition is not met: the session records the packet in one comment on
    the Signal and leaves it open. A Survey session maps the fog and seeds defog beads;
    a decision for a human is a grilling defog bead whose body is the packet, which
    blocks only the beads that depend on it. Narrowing or widening the Destination,
@@ -123,6 +131,49 @@ to go.
     provider-or-resource-wait, manual-hold, operational-failure. The words come from
     the same verdicts the tick uses (`Judge` for an AFK stage, the policy verdict for
     a HITL one). `verification-incomplete` is reserved for the verification repair.
+
+11. **The launch re-reads under the claim.** The tick's read is old by the time the launch
+    claims. After the claim the bead is read again: a pause label, a status other than
+    in_progress, or a manual or context pause on any ancestor (closed ones included, as
+    the AFK path's walk reads them, `loop/verdict.go` `inheritedPauseOf`) rolls the claim back,
+    records `progression.rolled_back` with the reason and starts nothing; it counts toward no
+    pause. The eligibility verdict reads closed ancestors through `bd show` too, and an
+    ancestor it cannot read holds the bead.
+12. **A held branch is read before the claim.** If another worktree holds the bead's
+    branch, the launch writes nothing: one `progression.waiting` (resource wait,
+    `branch-busy`, the holder's path) is recorded when the holder first appears or
+    changes, and none while it stays. The post-start interlock stays as the race backstop.
+13. **The labels scope is read on the bead or any ancestor**, as `initiatives` is, since a
+    Survey is spawned without the Signal's labels.
+14. **One pool, one order.** The AFK picks and the policy's eligible beads are merged into
+    one order by effective priority, then age (each list keeps its own order; on a full
+    tie the AFK pick goes first) and take slots of the one pool in that order, so a P0
+    Signal is not starved by a P2 build, and a P0 build still beats a P2 Signal.
+15. **A stalled turn is watched, not forced.** Two causes record one `progression.stalled`
+    per (bead, session, clock start) with the locator: a turn ended with no closing line
+    for ten minutes after `@turnat`, and a turn not ended for `max_turn_minutes` (default
+    90) whose window has produced no output for ten minutes. The clocks are tmux's
+    (`@turnat`, `#{session_created}`, `#{window_activity}`), so a loop restart does not reset
+    them. The session is never touched.
+16. **A provider limit is read in a policy session too.** When a turn ends, the harness's
+    optional `SessionLimiter` reads the session's own transcript: a last line that is a 429
+    API error with a reset to come is a limit. It holds claude dispatch until the reset
+    through the loop's existing hold (which is memory only, so a loop restart forgets it
+    until the next limited effort or session sets it again: a known limit of that
+    mechanism), records `progression.limited` instead of an awaiting-decision, and gives the
+    bead its launch label back, so a limit never spends the one automatic launch.
+17. **The hook's excerpt is made safe.** `hitl-hook` drops control and format characters
+    (a NUL made exec refuse the whole tmux call), folds whitespace, cuts to 300 runes and
+    trims trailing semicolons and backslashes (a trailing semicolon ended the tmux command
+    early and dropped the waiting bit's companions).
+18. **The TUI counts the same slots.** The run-now pool gate and the pool gauge count the
+    working policy sessions with the AFK efforts through `loop.PolicyWorking`, the one count
+    the loop uses.
+19. **A failure every bead shares is no bead's failure.** A start that fails because tmux
+    is missing ends the tick's policy launches and counts toward no bead's three-strike
+    pause. An Admit error is recorded as `progression.admit_failed`.
+20. **The report names the question records.** A ready Grilling or Pivot reads
+    awaiting-human-decision (`decision-record-open`) in `ps --stages`.
 
 ## Consequences
 

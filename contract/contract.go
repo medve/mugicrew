@@ -514,3 +514,11 @@ func clipTitle(s string) string {
 	}
 	return s
 }
+
+// SessionLimiter is an optional capability of a Harness: it reports whether an
+// interactive session's own record ends on a Plan usage limit hit, with the reset
+// the record names. The loop reads it for a policy-launched session, which has no
+// Run result to carry a LimitError (ADR 0471).
+type SessionLimiter interface {
+	SessionLimit(sessionID string) (Limit, bool)
+}

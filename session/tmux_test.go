@@ -1267,20 +1267,20 @@ func TestTmuxFailureLeavesNoHandoffFiles(t *testing.T) {
 // under hitl-run, which exits 128+n for it), and an untagged
 // session is skipped (ADR 0036 §1).
 func TestParseList(t *testing.T) {
-	out := "ws-1.2\tsid-a\t/wt/a\t0\t\t\t\t\t\t\t\t\n" +
-		"ws-3\tsid-b\t\t1\t2\t\t\t\t\t\t\t\n" +
-		"ws-4\tsid-c\t\t1\t\t9\t\t\t\t\t\t\n" +
-		"ws-5\tsid-d\t\t1\t143\t\t\t\t\t\t\t\n" +
-		"ws-6\tsid-e\t\t1\t255\t\t\t\t\t\t\t\n" +
-		"ws-7\tsid-f\t\t0\t\t\tturn\t\t\t\t\t\n" +
-		"ws-8\tsid-g\t\t0\t\t\task\t\t\t\t\t\n" +
-		"ws-9\tsid-h\t\t0\t\t\tbogus\t\t\t\t\t\n" +
-		"ws-10\tsid-i\t\t0\t\t\tturn\t1\t\t\t\t\n" +
-		"ws-11\tsid-j\t\t1\t1\t\t\t1\t\t\t\t\n" +
-		"ws-12\tsid-k\t\t0\t\t\tturn\t\t1760000000\t\t\t\n" +
-		"ws-13\tsid-l\t\t1\t1\t\t\t\t\tdeepseek\t\t\n" +
-		"ws-14\tsid-m\t\t0\t\t\tturn\t\t\t\t1760000000123456789\tAsk Anton: scope or not?\n" +
-		"\t\t\t0\t\t\t\t\t\t\t\t\n"
+	out := "ws-1.2\tsid-a\t/wt/a\t0\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-3\tsid-b\t\t1\t2\t\t\t\t\t\t\t\t\t\n" +
+		"ws-4\tsid-c\t\t1\t\t9\t\t\t\t\t\t\t\t\n" +
+		"ws-5\tsid-d\t\t1\t143\t\t\t\t\t\t\t\t\t\n" +
+		"ws-6\tsid-e\t\t1\t255\t\t\t\t\t\t\t\t\t\n" +
+		"ws-7\tsid-f\t\t0\t\t\tturn\t\t\t\t\t\t\t\n" +
+		"ws-8\tsid-g\t\t0\t\t\task\t\t\t\t\t\t\t\n" +
+		"ws-9\tsid-h\t\t0\t\t\tbogus\t\t\t\t\t\t\t\n" +
+		"ws-10\tsid-i\t\t0\t\t\tturn\t1\t\t\t\t\t\t\n" +
+		"ws-11\tsid-j\t\t1\t1\t\t\t1\t\t\t\t\t\t\n" +
+		"ws-12\tsid-k\t\t0\t\t\tturn\t\t1760000000\t\t\t\t\t\n" +
+		"ws-13\tsid-l\t\t1\t1\t\t\t\t\tdeepseek\t\t\t\t\n" +
+		"ws-14\tsid-m\t\t0\t\t\tturn\t\t\t\t1760000000123456789\tAsk Anton: scope or not?\t1759999000\t1760000100\n" +
+		"\t\t\t0\t\t\t\t\t\t\t\t\t\t\n"
 	got := parseList(out)
 	want := map[string]Info{
 		"ws-1.2": {Session: "sid-a", Worktree: "/wt/a", State: Alive},
@@ -1302,14 +1302,14 @@ func TestParseList(t *testing.T) {
 		// The Agent Profile the session runs on, @profile (ADR 0122 §6); empty is the built-in.
 		"ws-13": {Session: "sid-l", State: Exited, RC: 1, Profile: "deepseek"},
 		// The turn the agent last ended (ADR 0471): @turnat in unix nanoseconds, @turnmsg its excerpt.
-		"ws-14": {Session: "sid-m", State: Alive, Waiting: WaitTurn, TurnAt: time.Unix(0, 1760000000123456789), TurnMsg: "Ask Anton: scope or not?"},
+		"ws-14": {Session: "sid-m", State: Alive, Waiting: WaitTurn, TurnAt: time.Unix(0, 1760000000123456789), TurnMsg: "Ask Anton: scope or not?", Created: time.Unix(1759999000, 0), Activity: time.Unix(1760000100, 0)},
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("parseList = %+v, want %+v", got, want)
 	}
 	// A live TUI session carries no @bead: not listed, not counted (ADR 0065 §3).
-	if n := Live(parseList(out + "\t\t\t0\t\t\t\t\t\t\t\t\n")); n != 7 {
-		t.Errorf("Live = %d, want 6: an untagged session must not count", n)
+	if n := Live(parseList(out + "\t\t\t0\t\t\t\t\t\t\t\t\t\t\n")); n != 7 {
+		t.Errorf("Live = %d, want 7: an untagged session must not count", n)
 	}
 	if len(parseList("")) != 0 {
 		t.Error("empty output (no server) must list nothing")

@@ -182,3 +182,36 @@ func TestResetTimeTranscriptWithoutResetFallsToProse(t *testing.T) {
 		t.Errorf("resetTime = %v/%s, want %v/message", got.ResetsAt, got.Source, want)
 	}
 }
+
+// An interactive session is limited only when its transcript ENDS on a 429 API error
+// with a reset still to come; an earlier limit it recovered from, a reset in the past,
+// a 5xx error or a gone transcript is not (ADR 0471).
+func TestSessionLimit(t *testing.T) {
+	fixClock(t)
+	future := clock.Add(2 * time.Hour).Unix()
+	limited := `{"type":"assistant","isApiErrorMessage":true,"apiErrorStatus":429,"apiErrorParams":{"rate_limit_info":{"status":"rejected","resetsAt":` + fmt.Sprint(future) + `}}}`
+	for _, c := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"ends on the limit", `{"type":"user"}` + "\n" + limited + "\n" + `{"type":"cost-state"}` + "\n", true},
+		{"recovered after it", limited + "\n" + `{"type":"assistant","message":{"content":[{"type":"text","text":"ok"}]}}` + "\n", false},
+		{"reset in the past", `{"type":"assistant","isApiErrorMessage":true,"apiErrorStatus":429,"apiErrorParams":{"rate_limit_info":{"resetsAt":1000}}}` + "\n", false},
+		{"server error", `{"type":"assistant","isApiErrorMessage":true,"apiErrorStatus":500,"apiErrorParams":{}}` + "\n", false},
+		{"no transcript lines", "\n", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			writeTranscript(t, "s1", c.body)
+			lim, got := (&Backend{}).SessionLimit("s1")
+			if got != c.want || (got && (!lim.ResetsAt.Equal(time.Unix(future, 0)) || lim.Source != "message")) {
+				t.Errorf("SessionLimit = %v/%v, want %v", lim, got, c.want)
+			}
+		})
+	}
+	if _, got := (&Backend{}).SessionLimit("missing"); got {
+		t.Error("a gone transcript read as limited")
+	}
+	if _, got := (&Backend{}).SessionLimit(""); got {
+		t.Error("no session id read as limited")
+	}
+}

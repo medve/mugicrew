@@ -1178,6 +1178,8 @@ type Info struct {
 	AutoExit          time.Time // its armed Auto-exit deadline, @autofinish (ADR 0111); zero is disarmed
 	TurnAt            time.Time // when its agent last ended a turn, @turnat (ADR 0471): the turn's identity; zero for a session that has not ended one
 	TurnMsg           string    // that turn's last assistant message, cut to TurnMsgMax runes, @turnmsg
+	Created           time.Time // when tmux created the session, #{session_created}: a clock a loop restart cannot reset
+	Activity          time.Time // the last output in its window, #{window_activity}; zero when tmux gave none
 }
 
 // Waiting is a session's waiting bit, its @waiting option (ADR 0099 §3): what the
@@ -1210,7 +1212,7 @@ func Live(sessions map[string]Info) int {
 }
 
 // listFormat is the list-sessions -F row parseList reads, tab-separated.
-const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}\t#{@turnat}\t#{@turnmsg}"
+const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}\t#{@turnat}\t#{@turnmsg}\t#{session_created}\t#{window_activity}"
 
 // Sessions reads the repo's mugicrew tmux server's session table, keyed by bead id
 // — the only liveness source (ADR 0036 §1, §4–5). No tmux, or a server that isn't
@@ -1274,7 +1276,7 @@ func parseList(out string) map[string]Info {
 	m := map[string]Info{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 12 || f[0] == "" {
+		if len(f) != 14 || f[0] == "" {
 			continue
 		}
 		s := Info{Session: f[1], Worktree: f[2], Profile: f[9], State: Alive}
@@ -1299,6 +1301,12 @@ func parseList(out string) map[string]Info {
 		if n, err := strconv.ParseInt(f[10], 10, 64); err == nil {
 			s.TurnAt = time.Unix(0, n)
 			s.TurnMsg = f[11]
+		}
+		if n, err := strconv.ParseInt(f[12], 10, 64); err == nil && n > 0 {
+			s.Created = time.Unix(n, 0)
+		}
+		if n, err := strconv.ParseInt(f[13], 10, 64); err == nil && n > 0 {
+			s.Activity = time.Unix(n, 0)
 		}
 		m[f[0]] = s
 	}

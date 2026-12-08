@@ -96,17 +96,26 @@ func commonDir(root string) (string, bool) {
 // Decode decodes one config file into cfg: Set when it decoded, Missing when there
 // is no file, Unusable (warned) when it is malformed or mistyped.
 func Decode(path string, cfg any) State {
+	_, state := DecodeMeta(path, cfg)
+	return state
+}
+
+// DecodeMeta is Decode that also returns the file's metadata, so a caller whose
+// setting must not read a mistyped key as a default can ask for the keys cfg did not
+// take (MetaData.Undecoded). The metadata is the zero value unless the state is Set.
+func DecodeMeta(path string, cfg any) (toml.MetaData, State) {
 	if path == "" {
-		return Missing
+		return toml.MetaData{}, Missing
 	}
-	if _, err := toml.DecodeFile(path, cfg); err != nil {
+	md, err := toml.DecodeFile(path, cfg)
+	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return Missing
+			return toml.MetaData{}, Missing
 		}
 		slog.Warn("config.unusable", "path", path, "err", err.Error())
-		return Unusable
+		return toml.MetaData{}, Unusable
 	}
-	return Set
+	return md, Set
 }
 
 // Context is one [context.<name>] entry: a subtree (Path) or a nested child repo

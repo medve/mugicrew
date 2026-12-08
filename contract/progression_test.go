@@ -41,6 +41,7 @@ func TestProgressionBriefCarriesTheBoundary(t *testing.T) {
 			"Sources checked, and any conflicts between them", "The simplest adequate option",
 			"The alternatives and what each gains", "Risks, complexity, cost and reversibility",
 			"Your recommendation and why", "What continues without the decision",
+			// the Signal section's conditions are checked below
 			// escalation shape
 			"Never end a turn with a question in plain text", "A decision blocks only what depends on it",
 		} {
@@ -68,5 +69,29 @@ func TestWithProgressionBriefKeepsTheClosingLineLast(t *testing.T) {
 	p := h.inv.Prompt
 	if !strings.HasPrefix(p, "KIND BODY\n\n"+ProgressionBrief(KindSignal)) || !strings.HasSuffix(p, ClosingLine()) {
 		t.Errorf("prompt = %q", p)
+	}
+}
+
+// The Signal section narrows what a session may settle alone: ACCEPT only when the
+// Signal states the outcome and the Destination adds no scope, DUPLICATE only with a
+// target id and evidence in the close reason, REJECT never.
+func TestProgressionSignalSectionNarrowsAcceptDuplicateReject(t *testing.T) {
+	flat := strings.Join(strings.Fields(ProgressionBrief(KindSignal)), " ")
+	for _, want := range []string{
+		"**ACCEPT** only when the Signal itself states the outcome the human wants",
+		"restates that outcome without adding scope",
+		"raise a decision packet",
+		"**DUPLICATE** only when you name the target bead id and have evidence",
+		"Put the target id and that evidence in the close reason",
+		"Without both, ask a human instead",
+		"You may not do **REJECT** at all",
+		"**FAST LANE**", "**INITIATIVE**", "**REROUTE**",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the Signal section lacks %q", want)
+		}
+	}
+	if strings.Contains(flat, "You may do **ACCEPT** (reconcile") {
+		t.Error("the unconditional ACCEPT grant is back")
 	}
 }
