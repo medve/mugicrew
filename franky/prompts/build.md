@@ -114,10 +114,10 @@ cannot resolve in place and report the hold so the controller preserves it.
 - When the Checkpoint already contains this slice's whole scope (a sibling or
   an earlier commit delivered it) and your effort adds nothing, commit nothing
   and add `"no_change":{"evidence":"<where the scope already lives>"}` to the
-  `verified` object. The evidence must name a commit that is on the
-  Checkpoint but not on mainline (`git log <mainline>..HEAD`), or a closed
-  sibling Build that delivered the scope; a commit already on mainline does not
-  count. Franky checks it, records the claim as a `No change:` comment and publishes no
+  `verified` object. The evidence must name a closed sibling Build that
+  delivered the scope, or a commit on the Checkpoint but not on mainline
+  (`git log <mainline>..HEAD`) that carries that sibling's `Build:` trailer; a
+  commit already on mainline or a hand commit does not count. Franky checks it, records the claim as a `No change:` comment and publishes no
   commit. It refuses the claim unless your clean HEAD has exactly the
   Checkpoint tip's tree. Every required check, the full suite and the
   self-review must still have passed on that HEAD; independent review still

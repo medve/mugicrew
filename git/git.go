@@ -3841,6 +3841,21 @@ func (r Repo) CommitSubject(sha string) (string, error) {
 	return r.run("log", "-1", "--format=%s", sha)
 }
 
+// CommitTrailers is the `Key: value` trailer lines of commit sha's message, in order.
+func (r Repo) CommitTrailers(sha string) ([]string, error) {
+	out, err := r.run("log", "-1", "--format=%(trailers:only,unfold)", sha)
+	if err != nil {
+		return nil, err
+	}
+	var lines []string
+	for _, l := range strings.Split(out, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return lines, nil
+}
+
 // FetchCommit fetches sha from the child's Forge remote, so a pushed head some other
 // clone made can be tested for ancestry.
 func (r Repo) FetchCommit(sha string) error {

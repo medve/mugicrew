@@ -659,6 +659,10 @@ const (
 	// ConflictUnpublishedLabel tells dispatch a Conflict returned with its rewrite
 	// off the Checkpoint, so the integrate backstop settles it (ADR 0468).
 	ConflictUnpublishedLabel = "build:conflict-unpublished"
+	// ConflictDeferredLabel records the one deferral a Conflict is granted. A second
+	// return with the rewrite still off the Checkpoint is held, so a resolver that
+	// never integrates cannot loop (ADR 0468).
+	ConflictDeferredLabel = "build:conflict-deferred"
 )
 
 // Pause causes (ADR 0055 §2): each is its own additive paused:<cause> label, so

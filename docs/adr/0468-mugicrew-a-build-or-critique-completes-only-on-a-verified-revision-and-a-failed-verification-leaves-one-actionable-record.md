@@ -30,11 +30,12 @@ evidence). The controller publishes that exact tree itself. Gaps remained.
 1. **`no_change` claim.** A `verified` result may carry
    `"no_change":{"evidence":"<where the scope already lives>"}`. Franky accepts
    it only when all of these hold:
-   - the evidence, read whole (up to its 1024 characters), names a commit in
-     `mainline..checkpoint/<parent>` (work the Checkpoint carries that mainline
-     does not, never plain history), or a closed sibling member of the same
-     Checkpoint whose close delivered work and whose own trailer is on the
-     Checkpoint (`session.VerifyNoChangeEvidence`);
+   - the evidence, read whole (up to its 1024 characters), names a closed sibling
+     member of the same Checkpoint whose close delivered work and whose own
+     trailer is on the Checkpoint, or a commit in `mainline..checkpoint/<parent>`
+     that carries such a member's trailer (a member's delivery, never plain
+     history or a hand commit). At most 8 distinct commits and 8 distinct beads
+     are looked up (`session.VerifyNoChangeEvidence`);
    - the clean attested HEAD is the current effort HEAD and its tree equals the
      Checkpoint tip's tree (`IntegrateVerifiedNoChange`, re-proved in Git);
    - the container is neither held by a checkout nor landed, the same refusal a
@@ -96,15 +97,25 @@ evidence). The controller publishes that exact tree itself. Gaps remained.
    the Checkpoint. That is not a failed verification, and the retry is not spent on
    it. If the result is not an explicit `retry` or `hold` and the effort HEAD is not
    contained in the Checkpoint tip, Franky leaves the Conflict open with
-   `build:verification-incomplete` and a one-shot `build:conflict-unpublished`
-   marker, and returns an error. Dispatch consumes the marker and runs
-   `session.BackstopUnverified`: every refusal arm behaves exactly as it did
-   before this ADR (held pauses `integrate-conflict`, landed closes it carried,
-   off-pin re-pins or closes it moot, no cut point pauses). Only a clean integrate
-   differs: the bead stays open, with the effort branch kept, for the verified
-   result it still needs. An explicit `retry` or `hold` result, or a worker that
-   failed, still skips the integrate, so unverified work is never published by
-   the backstop.
+   `build:verification-incomplete`, records the deferral (`build:conflict-deferred`),
+   writes a one-shot `build:conflict-unpublished` marker and returns an error.
+   Dispatch clears any marker a previous run left before it spawns (and fails the
+   run if it cannot), so only the run that wrote the marker can use it. It then
+   consumes the marker and runs `session.BackstopUnverified`: every refusal arm
+   behaves exactly as it did before this ADR (held pauses `integrate-conflict`,
+   landed closes it carried, off-pin re-pins or closes it moot, no cut point
+   pauses), and a close clears the incomplete and deferral labels. Only a clean
+   integrate differs: the bead stays open, with the effort branch kept, for the
+   verified result it still needs.
+
+   The deferral path therefore integrates before Franky has a verified result: the
+   backstop publishes a rewrite no one has verified. The open Conflict still
+   blocks landing, and it closes only on a later verified result. The deferral is
+   bounded: a Conflict gets one. A second return with the rewrite still off the
+   Checkpoint is one `Not built:` record (reason `conflict-unpublished`) and one
+   `effort.paused` event, and it skips the integrate. An explicit `retry` or `hold`
+   result, a failed worker, a manual hold and a provider limit also skip it, so
+   only a resolver that stopped at a refusal reaches the backstop integrate.
 
    A Build and a Conflict differ on a dirty tree. A Build's dirty tree is held by
    `FinishBuildTree` as a retained checkout before its result is read, so it is

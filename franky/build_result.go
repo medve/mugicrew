@@ -243,9 +243,11 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 			return err
 		}
 	}
-	if fresh.HasLabel(bd.ConflictUnpublishedLabel) {
-		if err := bd.RemoveLabel(fresh.ID, bd.ConflictUnpublishedLabel); err != nil {
-			return err
+	for _, label := range []string{bd.ConflictUnpublishedLabel, bd.ConflictDeferredLabel} {
+		if fresh.HasLabel(label) {
+			if err := bd.RemoveLabel(fresh.ID, label); err != nil {
+				return err
+			}
 		}
 	}
 	if fresh.HasLabel(bd.VerificationIncompleteLabel) {
@@ -259,7 +261,7 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 // retryAdvice tells the next worker what to do for a retry whose cause the worker
 // did not write itself.
 var retryAdvice = map[string]string{
-	"invalid-no-change-evidence": " Name a commit in mainline..checkpoint tip that delivered the scope, or a closed sibling Build whose trailer is on the Checkpoint, in the no_change evidence; or drop the claim and verify your own change.",
+	"invalid-no-change-evidence": " Name in the no_change evidence a closed sibling Build that delivered the scope and whose trailer is on the Checkpoint, or a commit that is on the Checkpoint but not on mainline and carries that sibling's trailer; or drop the claim and verify your own change.",
 	"checkpoint-moved":           " Re-sync this effort onto the current Checkpoint tip, rerun every required check on the new HEAD and report that HEAD. If the Checkpoint already holds this slice's whole scope, report verified with no_change evidence naming the delivering commit or closed sibling Build.",
 	"unbound-verification":       " Report the HEAD that is committed, clean and, for a Conflict, already published by mugicrew integrate.",
 }
@@ -293,8 +295,9 @@ var verifyConflictResolution = session.VerifyConflictResolution
 
 var conflictUnpublished = session.ConflictRewriteUnpublished
 
-// deferUnpublishedConflict leaves a Conflict open, without spending its retry or
-// holding it, when its resolver returned with the rewrite not on the Checkpoint
+// deferUnpublishedConflict leaves a Conflict open, once and without spending its
+// retry or holding it (a second deferral is held, so a resolver that never
+// integrates is bounded), when its resolver returned with the rewrite not on the Checkpoint
 // and no explicit retry or hold result. The resolver stopped at a refusal of
 // mugicrew integrate (a held or landed container, an off-pin tip, no cut point, a
 // rebase left in the tree), or never ran it, and the integrate backstop settles
@@ -312,7 +315,14 @@ func deferUnpublishedConflict(fresh bd.Bead, line string) (bool, error) {
 	if unpublished, err := conflictUnpublished(fresh, wt); err != nil || !unpublished {
 		return false, nil
 	}
+	if fresh.HasLabel(bd.ConflictDeferredLabel) {
+		// the one deferral is spent: the backstop already had its turn at this Conflict
+		return true, holdBuild(fresh, "conflict-unpublished", "conflict-rewrite-unpublished", "the Conflict's rewrite is still not on the Checkpoint after the integrate backstop's turn")
+	}
 	session.MarkVerificationIncomplete(fresh)
+	if err := bd.AddLabel(fresh.ID, bd.ConflictDeferredLabel); err != nil {
+		return true, fmt.Errorf("Conflict %s is not published and its deferral could not be recorded: %w", fresh.ID, err)
+	}
 	if err := bd.AddLabel(fresh.ID, bd.ConflictUnpublishedLabel); err != nil {
 		return true, fmt.Errorf("Conflict %s is not published and the marker could not be written: %w", fresh.ID, err)
 	}

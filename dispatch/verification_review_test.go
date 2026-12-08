@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"errors"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -409,5 +410,105 @@ func TestNativeSecondNonVerificationFailureIsStillCounted(t *testing.T) {
 	second, err := runNativeBuild(t, graph, crash, nil)
 	if err == nil || second.VerifyRetry {
 		t.Fatalf("a provider failure after the granted retry must count toward paused:failing: %+v, %v", second, err)
+	}
+}
+
+// A cited commit counts only as a member's delivery: it must be in mainline..checkpoint
+// and carry the trailer of a closed member that delivered work. A hand commit on the
+// Checkpoint does not, and the delivery commit alone (no bead id) does.
+func TestNativeBuildNoChangeCommitMustCarryAMembersTrailer(t *testing.T) {
+	t.Run("member delivery commit alone", func(t *testing.T) {
+		workspace, graph := planNativeBuild(t, nativeCheckpoint())
+		tip := deliverSibling(t, workspace, graph)
+		worker := nativeBuildWorker{run: func() (contract.Result, error) {
+			return withEvidence(report(tip), "the scope is in commit "+tip), nil
+		}}
+		if _, err := runNativeBuild(t, graph, worker, nil); err != nil {
+			t.Fatal(err)
+		}
+		if b := graph.Bead(nativeBuildID); b.Status != "closed" || b.CloseReason != bd.BuiltReason {
+			t.Fatalf("a member's delivery commit was refused: %+v", b)
+		}
+	})
+	t.Run("hand commit with no trailer", func(t *testing.T) {
+		workspace, graph := planNativeBuild(t, nativeCheckpoint())
+		wt := filepath.Join(t.TempDir(), "side")
+		projecttest.Git(t, workspace, "worktree", "add", "--detach", wt, nativeCP)
+		projecttest.WriteFile(t, filepath.Join(wt, "unrelated.txt"), "unrelated to the leaf's scope")
+		projecttest.Git(t, wt, "add", "-A")
+		projecttest.Git(t, wt, "commit", "-q", "-m", "chore: unrelated hand commit")
+		sha := readHead(t, wt, "HEAD")
+		projecttest.Git(t, workspace, "update-ref", "refs/heads/"+nativeCP, sha)
+		projecttest.Git(t, workspace, "worktree", "remove", "--force", wt)
+		worker := nativeBuildWorker{run: func() (contract.Result, error) {
+			return withEvidence(report(sha), "the scope is in commit "+sha), nil
+		}}
+		if _, err := runNativeBuild(t, graph, worker, nil); err == nil {
+			t.Fatal("a Checkpoint-only commit with no member trailer satisfied the no_change evidence")
+		}
+		if b := graph.Bead(nativeBuildID); b.Status != "open" || !b.HasLabel(retryUsedLabel) {
+			t.Fatalf("refusal must be one native retry: %+v", b)
+		}
+	})
+	t.Run("trailer of a member that did not deliver", func(t *testing.T) {
+		workspace, graph := planNativeBuild(t, nativeCheckpoint())
+		tip := deliverSibling(t, workspace, graph)
+		graph.Mutate("ws-sibling", func(b *bd.Bead) { b.CloseReason = bd.ObsoleteReason + " x" })
+		worker := nativeBuildWorker{run: func() (contract.Result, error) {
+			return withEvidence(report(tip), "the scope is in commit "+tip), nil
+		}}
+		if _, err := runNativeBuild(t, graph, worker, nil); err == nil {
+			t.Fatal("a commit carrying a non-delivering member's trailer satisfied the evidence")
+		}
+	})
+}
+
+// A 1024-character evidence of distinct bead-like words costs a bounded number of
+// reads, and repeating one word costs one.
+func TestNativeBuildNoChangeEvidenceLookupsAreBoundedAndDeduped(t *testing.T) {
+	shows := func(t *testing.T, evidence string) int {
+		t.Helper()
+		_, graph := planNativeBuild(t, nativeCheckpoint())
+		before := len(graph.Calls())
+		if _, err := runNativeBuild(t, graph, noChangeWorker(t, evidence, nil, true), nil); err == nil {
+			t.Fatal("evidence naming nothing was accepted")
+		}
+		n := 0
+		for _, c := range graph.Calls()[before:] {
+			if strings.HasPrefix(c, "Show ws-0") {
+				n++
+			}
+		}
+		return n
+	}
+	var sb strings.Builder
+	for i := 0; sb.Len()+8 <= 1024; i++ {
+		fmt.Fprintf(&sb, "ws-%04d ", i)
+	}
+	if n := shows(t, strings.TrimSpace(sb.String())); n > 8 {
+		t.Errorf("distinct tokens made %d bd.Show calls, want at most 8", n)
+	}
+	if n := shows(t, strings.TrimSpace(strings.Repeat("ws-0001 ", 100))); n > 1 {
+		t.Errorf("one repeated token made %d bd.Show calls, want 1", n)
+	}
+}
+
+// The retry text states the evidence rule once: the error and the advice no longer join
+// into a doubled sentence.
+func TestNativeBuildNoChangeRetryTextStatesTheRuleOnce(t *testing.T) {
+	workspace, graph := planNativeBuild(t, nativeCheckpoint())
+	tip := deliverSibling(t, workspace, graph)
+	worker := nativeBuildWorker{run: func() (contract.Result, error) {
+		return withEvidence(report(tip), "the scope is already there"), nil
+	}}
+	if _, err := runNativeBuild(t, graph, worker, nil); err == nil {
+		t.Fatal("unproven evidence accepted")
+	}
+	got := commentsWith(t, nativeBuildID, "Verification retry: ")
+	if len(got) != 1 {
+		t.Fatalf("retry comments = %q", got)
+	}
+	if n := strings.Count(strings.ToLower(got[0]), "name a "); n > 1 || strings.Contains(got[0], "checkpoint tip that") {
+		t.Fatalf("retry text repeats or garbles the rule: %q", got[0])
 	}
 }

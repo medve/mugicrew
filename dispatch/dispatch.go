@@ -528,6 +528,7 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 			// integrate keeps the bead open for its verified result.
 			e.out.Stranded, kept = backstopUnverified(b, wt, teardown, out, hold, e.attrs...)
 			e.out.VerifyRetry = !e.out.Stranded
+			clearClosedDeferral(b)
 		} else {
 			e.out.Stranded, kept = backstop(b, wt, err != nil, teardown, out, hold, e.attrs...)
 		}
@@ -555,6 +556,11 @@ func preSpawn(id string) error {
 	if bd.PausedBy(cur, bd.PausedManual) {
 		return errAborted
 	}
+	if cur.HasLabel(bd.ConflictUnpublishedLabel) { // a marker is valid for the run that wrote it only
+		if err := bd.RemoveLabel(id, bd.ConflictUnpublishedLabel); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -567,7 +573,8 @@ var backstopUnverified = session.BackstopUnverified
 
 // unpublishedConflict consumes the marker Franky left on a Conflict whose rewrite
 // was off its Checkpoint, reporting whether it was there. The marker is one-shot:
-// the next run decides afresh.
+// preSpawn clears any left by an earlier run, so only the run that wrote it can
+// route its failure to the integrate backstop.
 func unpublishedConflict(b bd.Bead) bool {
 	if b.Kind != contract.KindConflict {
 		return false
@@ -580,6 +587,23 @@ func unpublishedConflict(b bd.Bead) bool {
 		slog.Warn("effort.label_clear_failed", "bead", b.ID, "label", bd.ConflictUnpublishedLabel, "error", err.Error())
 	}
 	return true
+}
+
+// clearClosedDeferral ends the verification record of a deferred Conflict the
+// backstop closed (landed: carried, off-pin: moot): a close clears it (ADR 0468).
+func clearClosedDeferral(b bd.Bead) {
+	cur, err := bd.Show(b.ID)
+	if err != nil || cur.Status != "closed" {
+		return
+	}
+	for _, label := range []string{bd.VerificationIncompleteLabel, bd.ConflictDeferredLabel} {
+		if !cur.HasLabel(label) {
+			continue
+		}
+		if err := bd.RemoveLabel(b.ID, label); err != nil {
+			slog.Warn("effort.label_clear_failed", "bead", b.ID, "label", label, "error", err.Error())
+		}
+	}
 }
 
 var finishBuildTree = session.FinishBuildTree

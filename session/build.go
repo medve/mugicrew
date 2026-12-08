@@ -335,12 +335,13 @@ func VerifyConflictResolution(b bd.Bead, wt, head string) error {
 // holdRecords name, per hold reason, what was attempted, the exact remaining
 // blocker and the next trigger: the three facts a hold's own detail does not carry.
 var holdRecords = map[string][3]string{
-	"retry-exhausted":     {"one automatic native retry on the retained effort", "the same required verification still did not pass after the retry", "an operator or a changed input: fix the cause, then run-now or lift paused:not-built"},
-	"retry-unrecorded":    {"none: the retry budget could not be recorded", "Beads refused the retry marker write", "an operator: repair Beads, then run-now or lift paused:not-built"},
-	"needs-human":         {"none: the worker reported a boundary only a person can cross", "the human decision or access named in the first line", "that decision or access, then run-now or lift paused:not-built"},
-	"integration":         {"publication of the attested tree to the Checkpoint", "the Checkpoint state named in the first line", "an operator: resolve that state, then run-now or lift paused:not-built"},
-	"worker-closed":       {"reopened the bead and kept the retained work", "the worker closed its own bead before Franky published a verified tree", "run-now once the work is verified, or lift paused:not-built"},
-	"behind-unverifiable": {"none: mainline's position against the Checkpoint could not be read", "whether the Checkpoint is behind mainline is unknown", "an operator: check the Checkpoint branch, then run-now or lift paused:not-built"},
+	"retry-exhausted":      {"one automatic native retry on the retained effort", "the same required verification still did not pass after the retry", "an operator or a changed input: fix the cause, then run-now or lift paused:not-built"},
+	"retry-unrecorded":     {"none: the retry budget could not be recorded", "Beads refused the retry marker write", "an operator: repair Beads, then run-now or lift paused:not-built"},
+	"needs-human":          {"none: the worker reported a boundary only a person can cross", "the human decision or access named in the first line", "that decision or access, then run-now or lift paused:not-built"},
+	"integration":          {"publication of the attested tree to the Checkpoint", "the Checkpoint state named in the first line", "an operator: resolve that state, then run-now or lift paused:not-built"},
+	"worker-closed":        {"reopened the bead and kept the retained work", "the worker closed its own bead before Franky published a verified tree", "run-now once the work is verified, or lift paused:not-built"},
+	"conflict-unpublished": {"the integrate backstop's turn after the first deferral", "the resolver again returned with its rewrite off the Checkpoint", "an operator: find why mugicrew integrate does not publish this rewrite, then run-now or lift paused:not-built"},
+	"behind-unverifiable":  {"none: mainline's position against the Checkpoint could not be read", "whether the Checkpoint is behind mainline is unknown", "an operator: check the Checkpoint branch, then run-now or lift paused:not-built"},
 }
 
 // MarkVerificationIncomplete labels b as having required verification that has not
@@ -384,12 +385,30 @@ func HoldBuild(b bd.Bead, reason, cause, detail string) error {
 // Checkpoint proves. It is retryable under its own cause, not as a moved tip.
 var ErrNoChangeEvidence = errors.New("no_change evidence names no delivering commit or sibling on the Checkpoint")
 
+// noChangeLookups caps the distinct commits and the distinct beads one evidence
+// text may make Franky look up, so a 1024-character paste of identifiers costs a
+// bounded number of reads.
+const noChangeLookups = 8
+
+// deliveringMember is id as a closed member of b's Checkpoint, other than b, whose
+// close delivered work.
+func deliveringMember(b bd.Bead, id string) (bd.Bead, bool) {
+	if id == b.ID {
+		return bd.Bead{}, false
+	}
+	sib, err := bd.Show(id)
+	if err != nil || sib.Parent != b.Parent || !bd.IsMember(sib.Kind) || sib.Status != "closed" || !deliveredClose(sib.CloseReason) {
+		return bd.Bead{}, false
+	}
+	return sib, true
+}
+
 // VerifyNoChangeEvidence accepts a no_change claim only when its evidence, read
-// whole, names either a commit in mainline..checkpoint (work the Checkpoint carries
-// that mainline does not, never plain history), or a closed sibling member of the
-// same Checkpoint that delivered work and whose own trailer is on the Checkpoint.
-// A refusal is retryable: the worker can name the delivering commit or bead, or
-// drop the claim and verify its own change.
+// whole, names a closed sibling member of the same Checkpoint that delivered work
+// and whose own trailer is on the Checkpoint, or a commit in mainline..checkpoint
+// that carries such a member's trailer (a member's delivery, never plain history or
+// a hand commit). A refusal is retryable: the worker can name the delivering
+// commit or bead, or drop the claim and verify its own change.
 func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) error {
 	repo, _, err := buildRepo(b, wt)
 	if err != nil {
@@ -402,36 +421,67 @@ func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) error {
 	tokens := strings.FieldsFunc(evidence, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '.' && r != '_'
 	})
+	seen := map[string]bool{}
+	commits, beads := 0, 0
 	for _, tok := range tokens {
 		tok = strings.Trim(tok, ".-_")
-		if len(tok) < 7 {
+		if len(tok) < 7 || seen[tok] {
 			continue
 		}
+		seen[tok] = true
 		if hexOnly(tok) {
-			sha, err := repo.Head(tok + "^{commit}")
-			if err != nil {
+			if commits++; commits > noChangeLookups {
 				continue
 			}
-			if in, err := containsCommit(repo, tip, sha); err != nil || !in {
-				continue
-			}
-			if onMainline, err := containsCommit(repo, repo.Mainline(), sha); err == nil && !onMainline {
+			if deliveryCommit(b, repo, tip, tok) {
 				return nil
 			}
 			continue
 		}
-		if tok == b.ID || !strings.Contains(tok, "-") {
+		if !strings.Contains(tok, "-") {
 			continue
 		}
-		sib, err := bd.Show(tok)
-		if err != nil || sib.Parent != b.Parent || !bd.IsMember(sib.Kind) || sib.Status != "closed" || !deliveredClose(sib.CloseReason) {
+		if beads++; beads > noChangeLookups {
+			continue
+		}
+		sib, ok := deliveringMember(b, tok)
+		if !ok {
 			continue
 		}
 		if n, err := trailerCount(repo, b.Parent, git.TrailerFor(string(sib.Kind), sib.ID)); err == nil && n > 0 {
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: name a commit in mainline..checkpoint/%s, or a closed sibling Build whose trailer is on it", ErrNoChangeEvidence, b.Parent)
+	return ErrNoChangeEvidence
+}
+
+// deliveryCommit reports whether rev is a commit in mainline..tip carrying the
+// trailer of a closed member that delivered work.
+func deliveryCommit(b bd.Bead, repo git.Repo, tip, rev string) bool {
+	sha, err := repo.Head(rev + "^{commit}")
+	if err != nil {
+		return false
+	}
+	if in, err := containsCommit(repo, tip, sha); err != nil || !in {
+		return false
+	}
+	if onMainline, err := containsCommit(repo, repo.Mainline(), sha); err != nil || onMainline {
+		return false
+	}
+	trailers, err := repo.CommitTrailers(sha)
+	if err != nil {
+		return false
+	}
+	for _, line := range trailers {
+		kind, id, ok := strings.Cut(line, ": ")
+		if !ok || id == "" || strings.ContainsAny(id, " \t") || !bd.IsMember(contract.Kind(strings.ToLower(kind))) {
+			continue
+		}
+		if _, ok := deliveringMember(b, id); ok {
+			return true
+		}
+	}
+	return false
 }
 
 // ConflictRewriteUnpublished reports whether a Conflict's effort HEAD is off its
