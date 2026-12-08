@@ -3864,9 +3864,23 @@ func (r Repo) BranchRefs() (efforts *EffortSet, tips map[string]string, err erro
 	for id, sha := range heads {
 		if cut, ok := cuts[id]; ok && cut == sha {
 			efforts.Integrated[id] = true
+			continue
+		}
+		// A tip already on a checkpoint/ branch holds nothing past the container, whatever its
+		// cut ref says (ADR 0472): a Conflict resolved onto the Checkpoint leaves its effort at
+		// a commit the Checkpoint carries while the cut ref stays at the old cut.
+		if len(tips) > 0 && r.onACheckpoint(heads[id]) {
+			efforts.Integrated[id] = true
 		}
 	}
 	return efforts, tips, nil
+}
+
+// onACheckpoint is whether sha is reachable from some checkpoint/<id> branch of r. A
+// failed read is false: the branch stays held, as before.
+func (r Repo) onACheckpoint(sha string) bool {
+	out, err := r.run("for-each-ref", "--count=1", "--format=%(refname)", "--contains="+sha, "refs/heads/checkpoint/")
+	return err == nil && strings.TrimSpace(out) != ""
 }
 
 // CheckedOut is the set of branch names some worktree of the child has checked out,

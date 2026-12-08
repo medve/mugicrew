@@ -1217,3 +1217,31 @@ func TestNoopIntegrateMovesTheCutRefAndKeepsTheEffort(t *testing.T) {
 		t.Errorf("effort tip %s, want %s", tip, head)
 	}
 }
+
+// An effort whose tip is already on a checkpoint/ branch holds nothing, though its cut ref
+// is behind it: the Conflict resolved onto the Checkpoint of CLW-3875 (ADR 0472). One with
+// a commit the Checkpoint lacks still holds.
+func TestEffortRefsTreatsATipOnACheckpointAsIntegrated(t *testing.T) {
+	newRepo(t)
+	base := mustGit(t, "rev-parse", "HEAD")
+	mustGit(t, "branch", "checkpoint/cp", base)
+	for _, id := range []string{"onbranch", "ahead"} {
+		mustGit(t, "branch", EffortBranch(id), base)
+		mustGit(t, "update-ref", cutRefPrefix+id, base)
+		mustGit(t, "checkout", "-q", EffortBranch(id))
+		mustGit(t, "commit", "-q", "--allow-empty", "-m", "work "+id)
+	}
+	mustGit(t, "checkout", "-q", "checkpoint/cp")
+	mustGit(t, "merge", "-q", "--ff-only", EffortBranch("onbranch"))
+	mustGit(t, "checkout", "-q", "-")
+	got, _, err := Repo("").BranchRefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Held("onbranch") {
+		t.Errorf("onbranch held, want integrated: its tip is on checkpoint/cp")
+	}
+	if !got.Held("ahead") {
+		t.Errorf("ahead not held, want held: it has a commit no checkpoint carries")
+	}
+}
