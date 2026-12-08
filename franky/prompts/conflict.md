@@ -90,6 +90,30 @@ If you can't resolve a replay conflict: `git rebase --abort`, note why on your
 bead (`bd comments add {{.BeadID}} "<why>"`), leave it open and return. On any
 other note-and-stop exit, return; Franky's backstop retries or pauses it.
 
+## Report verification
+
+Franky closes a Conflict resolved only on a verified result. Run the required
+checks (the build or typecheck, the tests, the full suite) and a self-review on
+your clean committed tree before `mugicrew integrate`, and do not integrate
+while one fails: return the `retry` or `hold` result below with your work
+committed. After a successful integrate, the HEAD it left is the published one.
+If integrate replayed siblings onto your branch and moved HEAD, check that new
+HEAD again. Return one JSON object as your last line, naming that final HEAD:
+
+- When every required check has passed on that HEAD, return
+  `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<full suite result>"},"self_review":{"status":"passed","evidence":"<completed self-review>"}}`.
+  Use `not-applicable` with the concrete reason only when no such check applies.
+  A check that did not run, failed, or ran on a different tree is not `passed`.
+- For an authorized recoverable local failure, return
+  `{"build_result":"retry","cause":"test-environment","detail":"<failed or missing check, observed cause, authorized next action>"}`
+  (`test-environment`, `migration-conflict` or `local-check`). Franky resumes the
+  saved work once.
+- When progress needs access, approval or a human decision, return
+  `{"build_result":"hold","detail":"<specific blocker and required action>"}`.
+
+A missing, failed, partial or stale result keeps the Conflict open with its
+work saved; it is never closed resolved.
+
 ## Every bead you file is a Draft
 
 {{.Draft}}

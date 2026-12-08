@@ -37,6 +37,14 @@ func verifiedHarness(t *testing.T) *recordingHarness {
 	head := strings.Repeat("a", 40)
 	prev := integrateVerifiedBuild
 	t.Cleanup(func() { integrateVerifiedBuild = prev })
+	prevConflict := verifyConflictResolution
+	t.Cleanup(func() { verifyConflictResolution = prevConflict })
+	verifyConflictResolution = func(_ bd.Bead, _ string, got string) error {
+		if got != head {
+			t.Errorf("verified conflict head = %q, want %q", got, head)
+		}
+		return nil
+	}
 	integrateVerifiedBuild = func(_ bd.Bead, _ string, got string) error {
 		if got != head {
 			t.Errorf("verified head = %q, want %q", got, head)
@@ -551,7 +559,7 @@ func TestRunPivotRaiseWithoutSpecFails(t *testing.T) {
 func TestRunConflictReadsBasePin(t *testing.T) {
 	conf := bdtest.Claimed(bd.Bead{ID: "ws-conf", Kind: contract.KindConflict, Parent: "ws-cp", Description: "Base: cafef00d\n"})
 	cpGraph(t, true, conf)
-	h := &recordingHarness{}
+	h := verifiedHarness(t)
 
 	if err := (Franky{}).Run(stubCtx{h}, contract.Bead{ID: "ws-conf", Kind: contract.KindConflict}); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -1034,7 +1042,7 @@ func TestEndSurgeryReadsAndIntegratesInTheChild(t *testing.T) {
 func TestRunRequestedConflictClosesWithoutLanding(t *testing.T) {
 	f := cpGraph(t, true, bdtest.Claimed(bd.Bead{ID: "ws-conf", Kind: contract.KindConflict, Parent: "ws-cp",
 		Description: "requested rebase\nBase: cafef00d\nTip: t1p\nvariant: requested"}))
-	h := &recordingHarness{}
+	h := verifiedHarness(t)
 	if err := (Franky{}).Run(stubCtx{h}, contract.Bead{ID: "ws-conf", Kind: contract.KindConflict}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}

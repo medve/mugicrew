@@ -52,12 +52,29 @@ evidence). The controller publishes that exact tree itself. Two gaps remained.
    `build:verification-retry-used`. A provider limit, a manual or abandoned hold
    and a provider error return before the budget is read, so they consume none.
 
+5. **Conflict uses the same result.** A Conflict rewrites the Checkpoint and
+   already publishes through the resolver's own `mugicrew integrate`, a
+   replace-CAS whose exits (conflict, landed, off-pin re-pin, no cut point) the
+   backstop settles. Moving that publication into Franky would drop those arms,
+   so Franky does not publish a second time. It requires the same
+   `build_result` (exact HEAD, every check, the full suite, the self-review) and
+   binds it with `Repo.VerifyEffortHead`, the check `IntegrateVerifiedBuild`
+   uses, plus a check that the attested HEAD is on `checkpoint/<parent>`
+   (`session.VerifyConflictResolution`). A missing, failed, partial, dirty,
+   stale or unpublished result keeps the Conflict open with
+   `build:verification-incomplete`, takes the one native retry, then the single
+   hold record of decision 3. `finish` closes `resolved` only after that. A
+   Conflict result cannot claim `behind-mainline`; it holds. The prompt asks the
+   resolver to verify before it integrates and not to integrate on a failure.
+
 ## Not covered
 
-A Conflict still closes `resolved` through the integrate backstop with no
-structured verification result, and a Review still approves on a clean exit with
-no zero-Critique evidence beyond its pinned head. Both need their own result
-contracts and are left for a separate decision. HITL sessions (Signal, Survey,
+A Review still approves on a clean exit with no zero-Critique evidence beyond its
+pinned head (its Approval is bound to that head). It needs its own result
+contract and is left for a separate decision. A Conflict's replace-CAS is still
+published before Franky reads its result, so a failure reported after integrate
+leaves a rewritten but unverified Checkpoint; the bead stays open and held so
+that Checkpoint cannot land past an open member. HITL sessions (Signal, Survey,
 Errand, Surgery, Discussion) carry no verification contract.
 
 ## Consequences

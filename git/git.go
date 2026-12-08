@@ -2800,23 +2800,34 @@ func (r Repo) Integrate(container, id, subject, trailer string) (sha string, ret
 // ErrVerificationStale means the Checkpoint moved beyond the verified tree.
 var ErrVerificationStale = errors.New("Checkpoint moved; verify on its current base")
 
-// IntegrateVerifiedBuild squashes the exact reviewed tree without rebasing it
-// after verification. The container CAS still owns the held and landed checks.
-func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, pin, base string, noChange bool) (string, int, error) {
+// VerifyEffortHead binds a verification to the revision it covers: the checkout
+// is effort/<id>, its HEAD is exactly the attested commit, and the tree is clean.
+// It returns that HEAD.
+func (r Repo) VerifyEffortHead(id, verified string) (string, error) {
 	effort, err := r.CurrentEffort()
 	if err != nil || effort != id {
-		return "", 0, fmt.Errorf("expected the checkout for effort/%s", id)
+		return "", fmt.Errorf("expected the checkout for effort/%s", id)
 	}
 	head, err := r.Head("HEAD")
 	if err != nil || head != verified {
-		return "", 0, fmt.Errorf("verification did not name the current effort HEAD")
+		return "", fmt.Errorf("verification did not name the current effort HEAD")
 	}
 	dirty, err := Dirty(string(r))
 	if err != nil {
-		return "", 0, err
+		return "", err
 	}
 	if dirty {
-		return "", 0, errors.New("verification requires a clean committed effort tree")
+		return "", errors.New("verification requires a clean committed effort tree")
+	}
+	return head, nil
+}
+
+// IntegrateVerifiedBuild squashes the exact reviewed tree without rebasing it
+// after verification. The container CAS still owns the held and landed checks.
+func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, pin, base string, noChange bool) (string, int, error) {
+	head, err := r.VerifyEffortHead(id, verified)
+	if err != nil {
+		return "", 0, err
 	}
 	if noChange && pin != "" {
 		return "", 0, errors.New("a Critique rewrite of a pinned Checkpoint tip cannot be a no-change slice")

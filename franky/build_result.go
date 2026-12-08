@@ -143,7 +143,13 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	case "hold":
 		return holdBuild(fresh, "needs-human", "hold", report.Detail)
 	case "behind-mainline":
+		if started.Kind == contract.KindConflict {
+			return holdBuild(fresh, "needs-human", "behind-mainline", report.Detail)
+		}
 		return session.HoldBuildBehindMainline(fresh, report.Detail)
+	}
+	if started.Kind == contract.KindConflict {
+		return completeConflict(fresh, report)
 	}
 
 	parent, err := bd.Show(fresh.Parent)
@@ -191,6 +197,36 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		}
 	}
 	return bd.CloseOnPublish(ctx, fresh.ID, finishReason(fresh), nil)
+}
+
+// completeConflict closes a Conflict resolved only on the same verified result a
+// Build gives. A Conflict rewrites the Checkpoint and publishes through its own
+// mugicrew integrate (a replace-CAS the backstop still settles), so Franky
+// binds the report to that published revision instead of publishing a second
+// time. An unbound, stale or unpublished HEAD takes the Build's one-retry
+// budget, then the same single hold record.
+func completeConflict(fresh bd.Bead, report buildResult) error {
+	wt, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	if err := verifyConflictResolution(fresh, wt, report.Head); err != nil {
+		if bd.Paused(fresh) {
+			return err
+		}
+		return retryBuild(fresh, "unbound-verification", err.Error())
+	}
+	if bd.PausedBy(fresh, bd.PausedNotBuilt) {
+		if err := bd.Unpause(fresh.ID, bd.PausedNotBuilt); err != nil {
+			return err
+		}
+	}
+	if fresh.HasLabel(verificationIncomplete) {
+		if err := bd.RemoveLabel(fresh.ID, verificationIncomplete); err != nil {
+			return err
+		}
+	}
+	return finish(fresh)
 }
 
 // The marker lives with the bead so a loop restart cannot grant another
@@ -246,3 +282,4 @@ func holdBuild(b bd.Bead, reason, cause, detail string) error {
 
 var integrateVerifiedBuild = session.IntegrateVerifiedBuild
 var integrateVerifiedNoChange = session.IntegrateVerifiedNoChange
+var verifyConflictResolution = session.VerifyConflictResolution

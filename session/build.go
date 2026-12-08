@@ -281,3 +281,35 @@ func validUnverifiedClose(b bd.Bead, wt string) bool {
 	n, known, err := repo.CommitsSinceCut(b.ID, git.EffortBranch(b.ID), git.BranchName("checkpoint", b.Parent))
 	return known && err == nil && n == 0
 }
+
+// VerifyConflictResolution binds a Conflict's verified result to the revision it
+// covers. The resolver publishes its rewrite with mugicrew integrate, so the
+// attested HEAD must be the clean effort HEAD and must already be on the
+// Checkpoint, never an unpublished or different tree.
+func VerifyConflictResolution(b bd.Bead, wt, head string) error {
+	if b.Kind != contract.KindConflict {
+		return fmt.Errorf("expected a Conflict, got %s", b.Kind)
+	}
+	repo, _, err := buildRepo(b, wt)
+	if err != nil {
+		return err
+	}
+	if _, err := repo.VerifyEffortHead(b.ID, head); err != nil {
+		return err
+	}
+	if repo.RebaseInProgress() {
+		return errors.New("verification requires no rebase in progress")
+	}
+	tip, err := containerTip(repo, git.BranchName("checkpoint", b.Parent))
+	if err != nil {
+		return err
+	}
+	in, err := containsCommit(repo, tip, head)
+	if err != nil {
+		return err
+	}
+	if !in {
+		return fmt.Errorf("verified HEAD %s is not on checkpoint/%s: verify the HEAD that mugicrew integrate published", head, b.Parent)
+	}
+	return nil
+}
