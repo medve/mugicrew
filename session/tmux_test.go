@@ -1267,19 +1267,22 @@ func TestTmuxFailureLeavesNoHandoffFiles(t *testing.T) {
 // under hitl-run, which exits 128+n for it), and an untagged
 // session is skipped (ADR 0036 §1).
 func TestParseList(t *testing.T) {
-	out := "ws-1.2\tsid-a\t/wt/a\t0\t\t\t\t\t\t\n" +
-		"ws-3\tsid-b\t\t1\t2\t\t\t\t\t\n" +
-		"ws-4\tsid-c\t\t1\t\t9\t\t\t\t\n" +
-		"ws-5\tsid-d\t\t1\t143\t\t\t\t\t\n" +
-		"ws-6\tsid-e\t\t1\t255\t\t\t\t\t\n" +
-		"ws-7\tsid-f\t\t0\t\t\tturn\t\t\t\n" +
-		"ws-8\tsid-g\t\t0\t\t\task\t\t\t\n" +
-		"ws-9\tsid-h\t\t0\t\t\tbogus\t\t\t\n" +
-		"ws-10\tsid-i\t\t0\t\t\tturn\t1\t\t\n" +
-		"ws-11\tsid-j\t\t1\t1\t\t\t1\t\t\n" +
-		"ws-12\tsid-k\t\t0\t\t\tturn\t\t1760000000\t\n" +
-		"ws-13\tsid-l\t\t1\t1\t\t\t\t\tdeepseek\n" +
-		"\t\t\t0\t\t\t\t\t\t\n"
+	out := "ws-1.2\tsid-a\t/wt/a\t0\t\t\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-3\tsid-b\t\t1\t2\t\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-4\tsid-c\t\t1\t\t9\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-5\tsid-d\t\t1\t143\t\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-6\tsid-e\t\t1\t255\t\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-7\tsid-f\t\t0\t\t\tturn\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-8\tsid-g\t\t0\t\t\task\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-9\tsid-h\t\t0\t\t\tbogus\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-10\tsid-i\t\t0\t\t\tturn\t1\t\t\t\t\t\t\t\t\t\n" +
+		"ws-11\tsid-j\t\t1\t1\t\t\t1\t\t\t\t\t\t\t\t\t\n" +
+		"ws-12\tsid-k\t\t0\t\t\tturn\t\t1760000000\t\t\t\t\t\t\t\t\n" +
+		"ws-13\tsid-l\t\t1\t1\t\t\t\t\tdeepseek\t\t\t\t\t\t\t\n" +
+		"ws-14\tsid-m\t\t0\t\t\tturn\t\t\t\t1760000000123456789\tAsk Anton: scope or not?\t1759999000\t1760000100\t\t\t\n" +
+		"\t\t\t0\t\t\t\t\t\t\t\t\t\t\t\t\t\n" +
+		strings.Join([]string{"ws-15", "", "", "0", "", "", "", "", "", "", "", "", "", "", "1", "", ""}, "\t") + "\n" +
+		strings.Join([]string{"ws-16", "sid-p", "", "0", "", "", "ask", "", "", "", "", "", "", "", "1760000000500000000", "1760000001000000000", "elicitation"}, "\t") + "\n"
 	got := parseList(out)
 	want := map[string]Info{
 		"ws-1.2": {Session: "sid-a", Worktree: "/wt/a", State: Alive},
@@ -1300,13 +1303,19 @@ func TestParseList(t *testing.T) {
 		"ws-12": {Session: "sid-k", State: Alive, Waiting: WaitTurn, AutoExit: time.Unix(1760000000, 0)},
 		// The Agent Profile the session runs on, @profile (ADR 0122 §6); empty is the built-in.
 		"ws-13": {Session: "sid-l", State: Exited, RC: 1, Profile: "deepseek"},
+		// The turn the agent last ended (ADR 0471): @turnat in unix nanoseconds, @turnmsg its excerpt.
+		"ws-14": {Session: "sid-m", State: Alive, Waiting: WaitTurn, TurnAt: time.Unix(0, 1760000000123456789), TurnMsg: "Ask Anton: scope or not?", Created: time.Unix(1759999000, 0), Activity: time.Unix(1760000100, 0)},
+		// A pane a human resumed: @resumed set by Resume.
+		"ws-15": {Session: "", State: Alive, Resumed: true},
+		// A resume's clock and the turn's start, @resumed and @turnstart in nanoseconds, and what the prompt up is.
+		"ws-16": {Session: "sid-p", State: Alive, Waiting: WaitAsk, Resumed: true, ResumedAt: time.Unix(0, 1760000000500000000), TurnStart: time.Unix(0, 1760000001000000000), AskKind: "elicitation"},
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("parseList = %+v, want %+v", got, want)
 	}
 	// A live TUI session carries no @bead: not listed, not counted (ADR 0065 §3).
-	if n := Live(parseList(out + "\t\t\t0\t\t\t\t\t\t\n")); n != 6 {
-		t.Errorf("Live = %d, want 6: an untagged session must not count", n)
+	if n := Live(parseList(out + "\t\t\t0\t\t\t\t\t\t\t\t\t\t\n")); n != 9 {
+		t.Errorf("Live = %d, want 9: an untagged session must not count", n)
 	}
 	if len(parseList("")) != 0 {
 		t.Error("empty output (no server) must list nothing")
@@ -1387,6 +1396,9 @@ func TestResume(t *testing.T) {
 	// A resumed session gets the same bar and key table as a launch (ADR 0066 §3).
 	assertBar(t, args, "○ — P0 · Grill ##1 · mc-a.2")
 	assertUnmarks(t, args) // a stale bit doesn't follow it into the new pane (ADR 0099 §6, ADR 0108 §2)
+	if i := strings.LastIndex(got, "set-option -t =mc-a_2: @resumed "); i < 0 || strings.Trim(got[i+len("set-option -t =mc-a_2: @resumed "):], "0123456789") != "" {
+		t.Errorf("a resumed pane is marked @resumed, last of the argv: %s", got)
+	}
 	if strings.Contains(got, "@session") {
 		t.Errorf("respawn re-tags @session: %s", got)
 	}
@@ -1614,7 +1626,7 @@ func assertBar(t *testing.T, args []string, left string) {
 // spawn and respawn start disarmed, with no deadline), each as its own ;-chained command on session mc-a_2.
 func assertUnmarks(t *testing.T, args []string) {
 	t.Helper()
-	for _, opt := range []string{"@waiting", "@closing", "@autofinish", "@grace"} {
+	for _, opt := range []string{"@waiting", "@closing", "@autofinish", "@grace", "@turnat", "@turnmsg", "@turnstart", "@askkind"} {
 		if !strings.Contains(" "+strings.Join(args, " ")+" ", " ; set-option -u -t =mc-a_2: "+opt+" ") {
 			t.Errorf("argv does not unset %s:\n%s", opt, strings.Join(args, " "))
 		}

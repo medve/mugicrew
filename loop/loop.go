@@ -43,9 +43,11 @@ import (
 
 // DefaultPool is the AFK pool size when the Workspace sets none (Spec FR3;
 // Pool reads concurrency from .mugicrew/config.toml): at most that many AFK efforts
-// in flight at once across all crewmates, in any mix of owners. HITL sessions take
-// no slot. The loop and the TUI run-now both compare CountInflight against Pool, so
-// the two launch paths gate identically. The pool is a throughput/cost budget, not
+// in flight at once across all crewmates, in any mix of owners. A HITL session a
+// human launches takes no slot; a session the authorized-progression policy launched
+// takes one while it is working, and none while it waits on a human's decision (ADR
+// 0471, PolicyWorking). The loop and the TUI run-now both compare CountInflight plus
+// PolicyWorking against Pool, so the launch paths gate identically. The pool is a throughput/cost budget, not
 // a safety rule — the land lock and ref-only containers (ADR 0102) are — so any
 // value is safe; it may overshoot by one (ADR 0070 §4), and a lowered pool drains
 // naturally.
@@ -112,6 +114,13 @@ type Loop struct {
 	holdChecked map[string]time.Time // Hold Errand id → last hold check end (ADR 0393); pruned when the Errand leaves the open set, memory only
 
 	checked map[string]time.Time // latch or Landing id → last effort end (Spec mc-8ymw.9 D5); memory only, so a restart makes every latch due once
+
+	launches  map[string]*launched // policy-launched sessions the loop remembers, to tell their evidence stages apart (progression.go); memory only
+	waits     map[string]string    // bead id → last progression.waiting cause logged, so a cause logs once per change; memory only
+	noticed   map[string]string    // bead id → "session@turn" of the last progression.awaiting_decision, one per turn; memory only
+	busy      map[string]string    // bead id → the path of the worktree holding its branch, as last logged progression.waiting branch-busy; memory only
+	stalledAt map[string]string    // bead id → the last progression.stalled key (cause, session, clock start), one per; memory only
+	turnFirst map[string]time.Time // bead id → first seen on an ended turn that carries no @turnat stamp; memory only
 
 	limitedUntil time.Time      // a Plan usage limit hit holds claude dispatch until then (reset + 1m); zero: no hold. Memory only
 	limit        contract.Limit // the hold's latest reset and where it came from
@@ -741,12 +750,13 @@ func (l *Loop) tick() error {
 		})
 	}
 	// "." is the Workspace root: Run chdirs there (chdirRepoRoot) before any tick.
-	for _, b := range selectDispatch(cands, Pool("."), CountInflight(inProgress, Orphans(inProgress)), held) {
-		if l.leaving() { // a stop (or a restart) mid-tick claims nothing more
-			break
-		}
-		l.dispatch(b)
-	}
+	orphaned := Orphans(inProgress)
+	inflight := CountInflight(inProgress, orphaned)
+	// A policy session that is working holds a slot of the same pool; one idle on a decision holds none (ADR 0471).
+	picked := selectDispatch(cands, Pool("."), inflight+l.policyWorking(open), held)
+	// The AFK picks and, when the opt-in policy is on, its eligible Signals and Surveys share the
+	// pool in one order of effective priority, then age: a P0 Signal is not starved by a P2 build.
+	l.dispatchShared(ready, open, picked, inflight)
 	return nil
 }
 
@@ -1414,7 +1424,8 @@ func ownerOf(b bd.Bead) string {
 // CountInflight re-derives the AFK pool's in-flight total from the in_progress
 // beads, whatever their owner (spec §6.4 step 1; ADR 0003: busy re-derived from
 // bd, never held in memory). Only mode:afk beads count: a human's in-progress HITL
-// bead (grilling/errand/signal) takes no pool slot (§6.3, Spec FR10).
+// bead (grilling/errand/signal) takes no pool slot (§6.3, Spec FR10); the slots of the
+// working sessions the authorized-progression policy launched are PolicyWorking's (ADR 0471).
 // Exported because the TUI run-now trigger reuses it (never re-spelled) to honor
 // the pool before claiming, so the two launch paths count inflight identically.
 // orphaned is the shared Orphaned-claim reading (Orphans, ADR 0391): an AFK bead it

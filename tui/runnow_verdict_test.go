@@ -13,6 +13,7 @@ import (
 	"jayulabs.org/mugicrew/liveness"
 	"jayulabs.org/mugicrew/loop"
 	"jayulabs.org/mugicrew/registry"
+	"jayulabs.org/mugicrew/session"
 )
 
 // pressView is a loop.View over fixed beads: kids by Container id, landed by id, a
@@ -242,5 +243,37 @@ func TestRunNowPoolSkipsOrphans(t *testing.T) {
 	})
 	if status, _, _ := claimRunNow(nil, b, crews, false); strings.Contains(status, "AFK pool full") {
 		t.Errorf("orphaned pool: status = %q, want run-now admitted past the pool", status)
+	}
+}
+
+// A policy-launched session that is working holds a slot of the shared pool (ADR 0471),
+// so run-now counts it with the AFK efforts; one idle on a human's decision holds none.
+func TestRunNowPoolCountsWorkingPolicySessions(t *testing.T) {
+	b := bd.Bead{ID: "r1", Kind: contract.KindResearch, Status: "open"}
+	beads := []bd.Bead{b}
+	sessions := map[string]session.Info{}
+	for i := range loop.Pool(".") {
+		id := fmt.Sprintf("sg%d", i)
+		beads = append(beads, bd.Bead{ID: id, Kind: contract.KindSignal, Status: "in_progress", Labels: []string{loop.ProgressionLaunchedLabel}})
+		sessions[id] = session.Info{State: session.Alive} // working
+	}
+	graph(t).Seed(beads...)
+	seam(t, &newPressView, func(func() *git.EffortSet, ...[]bd.Bead) loop.View { return pressView{} })
+	seam(t, &claimBead, func(bd.Bead) (*liveness.Hold, error) { return nil, errors.New("claim reached") })
+	seam(t, &readOrphans, func([]bd.Bead) map[string]bool { return nil })
+	seam(t, &readSessions, func() (map[string]session.Info, error) { return sessions, nil })
+	crews := map[string]contract.Crewmate{"nami": nil}
+
+	if status, _, _ := claimRunNow(nil, b, crews, false); !strings.Contains(status, "AFK pool full") {
+		t.Errorf("a pool full of working policy sessions: status = %q, want the pool-full refusal", status)
+	}
+	sessions["sg0"] = session.Info{State: session.Alive, Waiting: session.WaitTurn} // idle on a decision: its slot is free
+	if status, _, _ := claimRunNow(nil, b, crews, false); strings.Contains(status, "AFK pool full") {
+		t.Errorf("one policy session idle: status = %q, want run-now admitted past the pool", status)
+	}
+	delete(sessions, "sg0") // a human's own session never held a slot
+	sessions["human"] = session.Info{State: session.Alive}
+	if status, _, _ := claimRunNow(nil, b, crews, false); strings.Contains(status, "AFK pool full") {
+		t.Errorf("status = %q, want a human's session not counted against the AFK pool", status)
 	}
 }

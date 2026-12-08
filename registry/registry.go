@@ -39,11 +39,11 @@ type Entry struct {
 // crewmates' kinds stay omitted (YAGNI). A tail kind's owner has no crew() entry yet, so the loop skips
 // it and the bead sits open until its package lands.
 var table = map[contract.Kind]Entry{
-	contract.KindSignal:        {Owner: "luffy", Mode: HITL, Container: false}, // ADR 0129: Luffy triages; HITL, so the loop never dispatches a Signal (ADR 0006)
+	contract.KindSignal:        {Owner: "luffy", Mode: HITL, Container: false}, // ADR 0129: Luffy triages; HITL, so the loop never dispatches a Signal (ADR 0006); an opt-in [progression] policy may launch its session (ADR 0471)
 	contract.KindGrilling:      {Owner: "nami", Mode: HITL, Container: false},
 	contract.KindResearch:      {Owner: "nami", Mode: AFK, Container: false},
 	contract.KindChart:         {Owner: "nami", Mode: AFK, Container: true},
-	contract.KindSurvey:        {Owner: "nami", Mode: HITL, Container: false}, // the Chart's charting leaf: a human launches it, never the loop
+	contract.KindSurvey:        {Owner: "nami", Mode: HITL, Container: false}, // the Chart's charting leaf: a human launches it, or the [progression] policy (ADR 0471); never the AFK loop
 	contract.KindChartConflict: {Owner: "nami", Mode: AFK, Container: false},  // ADR 0011/0030, 0079/0080: Chart-land conflict, resolved by Nami's AFK arm
 	contract.KindSpec:          {Owner: "zoro", Mode: AFK, Container: false},  // FR1: an open Spec is an AFK leaf Zoro reconciles to a Checkpoint skeleton
 	contract.KindRemnant:       {Owner: "zoro", Mode: HITL, Container: false}, // the landed-early container's stranded work: a human launches it, never the loop; Zoro owns a Checkpoint's, RemnantOwner resolves Nami for a Chart's
@@ -65,7 +65,7 @@ var table = map[contract.Kind]Entry{
 	contract.KindMRWatch:    {Owner: "jinbe", Mode: AFK, Container: false, Mechanical: true}, // Spec D4: Jinbe's every-tick MR read; copies Landing's row
 	contract.KindLatch:      {Owner: "brook", Mode: AFK, Container: false, Mechanical: true}, // Spec mc-8ymw.9 D1: Brook's in-process Jira check; copies Landing's row
 	contract.KindSurgery:    {Owner: "franky", Mode: HITL, Container: false},                 // ADR 0092: HITL, so an open Surgery is never an AFK loop or run-now candidate
-	contract.KindErrand:     {Owner: "brook", Mode: HITL, Container: false},                  // ADR 0115: only a human launches an Errand, so the loop never does
+	contract.KindErrand:     {Owner: "brook", Mode: HITL, Container: false},                  // ADR 0115: only a human launches an Errand, so the AFK loop never does; an opt-in [progression] policy may launch one with no human step (ADR 0471 item 21)
 	contract.KindDiscussion: {Owner: "robin", Mode: HITL, Container: false, ReadOnly: true},  // ADR 0194: a human-started Robin session, so the loop never dispatches it
 	contract.KindCheckup:    {Owner: "chopper", Mode: HITL, Container: false},                // ADR 0272: a human-started Chopper session (bd edits, so not ReadOnly), so the loop never dispatches it
 	contract.KindInitiative: {Owner: "luffy", Mode: HITL, Container: true},                   // ADR 0128/0135: branchless container with no effort, so never a loop candidate nor a pool slot

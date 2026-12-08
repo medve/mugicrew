@@ -867,7 +867,9 @@ func (m Model) fold(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 				inProgress = append(inProgress, b)
 			}
 		}
-		m.inflight = loop.CountInflight(inProgress, msg.orphans)
+		// The gauge is the pool's in-flight total: the AFK efforts plus the policy sessions
+		// that are working, the count the loop and run-now gate on (ADR 0471).
+		m.inflight = loop.CountInflight(inProgress, msg.orphans) + loop.PolicyWorking(msg.beads, msg.sessions)
 		m.orphaned = loop.CountOrphaned(inProgress, msg.orphans)
 		m.orphans = msg.orphans
 		oldInits := m.tabAt(tabInits).(initsTab).rows()

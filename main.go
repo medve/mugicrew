@@ -283,7 +283,7 @@ const usage = `usage: mugicrew [-C <dir>] [--watch | <verb> ...]
   mugicrew upgrade                                          move an npm global install onto the latest release, then run doctor
   mugicrew abort <bead-id>                                  abort a bead's running effort
   mugicrew recover [<bead-id> [--force] [--discard]]        list stranded beads, or repair one
-  mugicrew ps [--json]                                      list active AFK efforts
+  mugicrew ps [--stages] [--json]                           list active AFK efforts; --stages: every open stage by status
   mugicrew stats [<bead>] [--spine] [--since <dur|date>] [--by crewmate|model|profile|kind|day] [--kind <kind>] [--json]  show session cost and agent time
   mugicrew transcript [--no-follow] [--session <prefix> | --last] [--no-pager] <bead>  read every session a bead ran
   mugicrew init [--prefix <p>]                              bootstrap this clone's server-mode bd store (never commits)

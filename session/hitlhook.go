@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
@@ -78,9 +79,55 @@ func HitlHook(stdin io.Reader, autoExit, grace func(sock string) time.Duration) 
 	} else if change && !graced.IsZero() {
 		args = append(args, ";", "set-option", "-u", "-t", pane, "@grace")
 	}
+	if at, msg, ok := turnEdge(event, time.Now()); ok {
+		args = append(args, ";", "set-option", "-t", pane, "@turnat", at, ";", "set-option", "-t", pane, "@turnmsg", msg)
+	}
+	if at, ok := turnStartEdge(event, time.Now()); ok {
+		args = append(args, ";", "set-option", "-t", pane, "@turnstart", at)
+	}
+	if kind, ok := askKindEdge(event); ok {
+		args = append(args, ";", "set-option", "-t", pane, "@askkind", kind)
+	}
 	if len(args) > 0 {
 		tmuxCmd(sock, args[1:]...).Run()
 	}
+}
+
+// turnStartEdge is the working turn's start a hook event records (ADR 0471): a
+// UserPromptSubmit is the human (or the launch) handing the agent a prompt, stamped with
+// now's unix nanoseconds (@turnstart). The loop's stall watch measures a turn that has not
+// ended from it, so a pane the human resumed and then left, or a turn that began long after
+// the last one ended, is not measured from the session's creation. Any other event records
+// nothing.
+func turnStartEdge(event []byte, now time.Time) (at string, ok bool) {
+	var e struct {
+		Name string `json:"hook_event_name"`
+	}
+	if json.Unmarshal(event, &e) != nil || e.Name != "UserPromptSubmit" {
+		return "", false
+	}
+	return strconv.FormatInt(now.UnixNano(), 10), true
+}
+
+// askKindEdge is what a prompt that sets the waiting bit to ask is (@askkind): a
+// PermissionRequest is "permission", an MCP elicitation Notification is "elicitation" (a
+// server asking the human a question, not a tool permission). Any other event records
+// nothing; the kind is read only while the bit is ask, and every ask sets it afresh.
+func askKindEdge(event []byte) (kind string, ok bool) {
+	var e struct {
+		Name string `json:"hook_event_name"`
+		Type string `json:"notification_type"`
+	}
+	if json.Unmarshal(event, &e) != nil {
+		return "", false
+	}
+	switch {
+	case e.Name == "PermissionRequest":
+		return "permission", true
+	case e.Name == "Notification" && (e.Type == "elicitation_dialog" || e.Type == "elicitation_url_dialog"):
+		return "elicitation", true
+	}
+	return "", false
 }
 
 // readHookOptions reads, in one tmux call, the session's @autofinish and @grace
@@ -207,4 +254,46 @@ func waitEdge(event []byte, cur Waiting, setting func() time.Duration) Waiting {
 		}
 	}
 	return cur
+}
+
+// TurnMsgMax is how many runes of a turn's last assistant message the hook keeps in
+// @turnmsg: enough to say what the session stopped on, never the whole reply.
+const TurnMsgMax = 300
+
+// turnEdge is the turn identity a hook event records (ADR 0471): a Stop or a StopFailure
+// is an ended turn, stamped with now's unix nanoseconds (@turnat, which differs for every
+// turn) and the first TurnMsgMax runes of last_assistant_message, cleaned by cleanTurnMsg
+// (@turnmsg). Any other event, bad JSON included, records nothing (ok false).
+func turnEdge(event []byte, now time.Time) (at, msg string, ok bool) {
+	var e struct {
+		Name    string `json:"hook_event_name"`
+		Message string `json:"last_assistant_message"`
+	}
+	if json.Unmarshal(event, &e) != nil || (e.Name != "Stop" && e.Name != "StopFailure") {
+		return "", "", false
+	}
+	return strconv.FormatInt(now.UnixNano(), 10), cleanTurnMsg(e.Message), true
+}
+
+// cleanTurnMsg is a message made safe to carry as one tmux option value: whitespace of
+// any kind folded to one space, every other control and format character dropped (a NUL
+// makes exec refuse the whole tmux call, an escape sequence is echoed by tmux as text),
+// cut to TurnMsgMax runes, and trailing semicolons and backslashes trimmed, since tmux
+// reads an argument ending in a semicolon as the end of the command, which would drop
+// the rest of the hook's tmux call.
+func cleanTurnMsg(s string) string {
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r), r == unicode.ReplacementChar:
+			return -1
+		}
+		return r
+	}, s)
+	line := strings.Join(strings.Fields(s), " ")
+	if r := []rune(line); len(r) > TurnMsgMax {
+		line = string(r[:TurnMsgMax])
+	}
+	return strings.TrimRight(line, "; \\")
 }
