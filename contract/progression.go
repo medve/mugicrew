@@ -18,6 +18,8 @@ var (
 	progressionSignal string
 	//go:embed prompts/progression-survey.md
 	progressionSurvey string
+	//go:embed prompts/progression-errand.md
+	progressionErrand string
 )
 
 // ProgressionBrief is the brief a policy-launched session of kind carries after its
@@ -30,6 +32,8 @@ func ProgressionBrief(kind Kind) string {
 		parts = append(parts, strings.TrimSpace(progressionSignal))
 	case KindSurvey:
 		parts = append(parts, strings.TrimSpace(progressionSurvey))
+	case KindErrand:
+		parts = append(parts, strings.TrimSpace(progressionErrand))
 	}
 	return strings.Join(parts, "\n\n")
 }

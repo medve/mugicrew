@@ -130,7 +130,7 @@ See ADR 0447 (`docs/adr/0447-mugicrew-pending-background-work-holds-waiting-back
 
 ## Authorized progression
 
-A Signal or a Survey is a HITL stage: the loop's AFK path never dispatches it, and a
+A Signal, a Survey or an Errand is a HITL stage: the loop's AFK path never dispatches it, and a
 human presses launch (ADR 0006, ADR 0129). `[progression]` is an opt-in policy that
 lets the loop launch the eligible ones itself, on the Workspace's say-so. It is off
 unless `enabled = true`.
@@ -138,8 +138,8 @@ unless `enabled = true`.
 ```toml
 [progression]
 enabled = true
-kinds = ["signal", "survey"]  # the default; these are the only kinds a policy can cover
-max_priority = 1              # launch P0 and P1 (effective priority); default 1
+kinds = ["signal", "survey", "errand"]  # default ["signal", "survey"]; these three are the only kinds a policy can cover
+max_priority = 2              # launch P0 to P2 (effective priority); default 1 (P0 and P1)
 max_waiting = 3               # policy sessions idle on a decision at once; default 3
 max_turn_minutes = 90         # a turn not ended this long, with a quiet pane, is progression.stalled; default 90
 initiatives = ["amw-uuf"]     # optional: only beads under one of these ids
@@ -149,10 +149,24 @@ labels = ["area:corpus"]      # optional: only beads, or a container above them,
 The machine-local layer wins over the checked-in one as a whole table. This table
 grants authority, so it is read strictly: a malformed table, a mistyped value, a key
 the table does not know, an empty `initiatives` or `labels` list or a kind outside
-`signal` and `survey` logs `config.unusable` and reads **off**. An unusable machine-local
+`signal`, `survey` and `errand` logs `config.unusable` and reads **off**. An unusable machine-local
 layer reads off too, even when the checked-in table enables the policy: it never falls
 through. A Grilling, Pivot, Remnant or Checkup asks a human for the decision
 itself, so an unattended session would have nothing to do: they are never covered.
+
+The recommended setting after activation is `kinds = ["signal", "survey", "errand"]` with
+`max_priority = 2`: documentation Errands at P0 to P2 join the Signals and Surveys. An
+Errand is a further opt-in (the default kinds do not name it), and only one with no
+human step is launched: an Errand whose description has a step marked `[irreversible]`,
+`[elevated]` or `[secret]`, or any line that starts with `Ask:`, is never launched by
+the policy, covered or not, and `mugicrew ps --stages` shows it as awaiting a human
+decision (`human-gate:irreversible-step`, `elevated-step`, `secret-step` or `ask-step`).
+The launch re-reads the body under the claim, so a step added since the tick rolls the
+claim back. The session does only the steps that need no human authority: no production
+or staging mutation, paid action, deploy, approval, or external message or Jira post. A
+step that needs one stops it; it records the decision packet as a comment on the Errand,
+which stays open and claimed and reads as awaiting a decision. When every Check passes
+it closes the Errand itself.
 
 A covered bead is launched when it is ready and none of these holds it: a manual
 pause (its own or a container's), a failure pause, an open blocker (a human decision,
@@ -180,7 +194,7 @@ Clear it with `bd label remove <id> progression:launched`; a manual launch ignor
 
 Launching a session does not authorize what it proposes. The brief tells it the
 autonomy boundary, to research before it asks, and to raise a decision as a packet:
-a comment on the Signal, or a grilling defog bead in a Survey. The session still needs
+a comment on the Signal or on the Errand, or a grilling defog bead in a Survey. The session still needs
 the agent's own tool permissions: one that stops on a permission prompt shows as
 awaiting a human decision.
 

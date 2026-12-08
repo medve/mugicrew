@@ -65,7 +65,7 @@ var table = map[contract.Kind]Entry{
 	contract.KindMRWatch:    {Owner: "jinbe", Mode: AFK, Container: false, Mechanical: true}, // Spec D4: Jinbe's every-tick MR read; copies Landing's row
 	contract.KindLatch:      {Owner: "brook", Mode: AFK, Container: false, Mechanical: true}, // Spec mc-8ymw.9 D1: Brook's in-process Jira check; copies Landing's row
 	contract.KindSurgery:    {Owner: "franky", Mode: HITL, Container: false},                 // ADR 0092: HITL, so an open Surgery is never an AFK loop or run-now candidate
-	contract.KindErrand:     {Owner: "brook", Mode: HITL, Container: false},                  // ADR 0115: only a human launches an Errand, so the loop never does
+	contract.KindErrand:     {Owner: "brook", Mode: HITL, Container: false},                  // ADR 0115: only a human launches an Errand, so the AFK loop never does; an opt-in [progression] policy may launch one with no human step (ADR 0471 item 21)
 	contract.KindDiscussion: {Owner: "robin", Mode: HITL, Container: false, ReadOnly: true},  // ADR 0194: a human-started Robin session, so the loop never dispatches it
 	contract.KindCheckup:    {Owner: "chopper", Mode: HITL, Container: false},                // ADR 0272: a human-started Chopper session (bd edits, so not ReadOnly), so the loop never dispatches it
 	contract.KindInitiative: {Owner: "luffy", Mode: HITL, Container: true},                   // ADR 0128/0135: branchless container with no effort, so never a loop candidate nor a pool slot

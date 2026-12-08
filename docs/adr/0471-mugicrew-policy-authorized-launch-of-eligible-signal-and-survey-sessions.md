@@ -1,4 +1,4 @@
-# ADR 0471: mugicrew a Workspace policy authorizes the loop to launch an eligible Signal or Survey session
+# ADR 0471: mugicrew a Workspace policy authorizes the loop to launch an eligible Signal, Survey or documentation Errand session
 
 Status: Accepted
 Date: 2026-12-08
@@ -33,7 +33,7 @@ to go.
 
 1. **A second, opt-in step of the tick.** `[progression]` in the layered
    `config.toml` (ADR 0112's layering; the local layer wins as a whole table) has
-   `enabled` (default off), `kinds` (a subset of `signal` and `survey`; default both),
+   `enabled` (default off), `kinds` (a subset of `signal`, `survey` and `errand`; default `signal` and `survey`, so an Errand is a further opt-in),
    `max_priority` (default 1, so P0 and P1; compared with the effective priority, ADR
    0410), `max_waiting` (default 3, item 4), and the optional `initiatives` and `labels`
    scopes, and `max_turn_minutes` (default 90, item 15). This table is an authority
@@ -47,7 +47,7 @@ to go.
    and `CountInflight` still counts AFK efforts only (the policy's sessions are counted apart, item 4). The tick then calls `dispatchShared` (item 14), which uses
    `progress`'s verdicts to launch a covered, ready bead itself. Off, the step returns
    at once and a Workspace is exactly as it was.
-2. **Which kinds.** Only Signal and Survey. A Grilling is a human's decision by
+2. **Which kinds.** Signal and Survey, and Errand when `kinds` names it (item 21). A Grilling is a human's decision by
    definition, a Pivot and a Remnant settle scope or the fate of landed work, and a
    Checkup repairs the graph under a fence: an unattended session has nothing safe to
    do in any of them. Each can be added later by naming its brief section.
@@ -174,9 +174,33 @@ to go.
     pause. An Admit error is recorded as `progression.admit_failed`.
 20. **The report names the question records.** A ready Grilling or Pivot reads
     awaiting-human-decision (`decision-record-open`) in `ps --stages`.
+21. **An Errand is launched only while none of its steps needs a human.** `kinds` may name
+    `errand` (the recommended Workspace setting is `kinds = ["signal", "survey", "errand"]`,
+    `max_priority = 2`: documentation Errands at P0-P2). The Errand registry row stays
+    human-launched. An Errand whose description holds a step marked `[irreversible]`,
+    `[elevated]` or `[secret]`, or any line that starts with `Ask:` (a step only a person's
+    word settles), is never launched by the policy, covered or not: `HumanGate` reads the
+    body, and `ps --stages` shows it awaiting-human-decision (`human-gate:<reason>`). The
+    gate errs toward excluding: a marker anywhere in the body counts, a quoted review note
+    that merely contains "Ask:" does not. The launch re-reads the body under the claim, so
+    a gate added since the tick rolls the claim back (`human-gate:<reason>`). Every other
+    leg (holds, scope, priority, capacity, order, the one launch per bead) is the same as
+    for the other kinds. The Errand section of the brief limits the session to steps
+    needing no human authority and forbids a production or staging mutation, a paid
+    action, a deploy, an approval and any external message or Jira post; a step that
+    turns out to need one stops the session with the decision packet as a comment on the
+    Errand, which stays open and claimed (an Errand's clean exit is never settled back to
+    open) and labelled, so it reads as awaiting a decision. When every Check passes the
+    session closes the Errand itself, replacing the guide's "ask the human to close" step,
+    since nobody is attached. A pivot, an offshoot Signal and an amendment of the steps
+    are not the session's to make.
 
 ## Consequences
 
+- An Errand written as free text (a doc fix with no `## Steps`) is launched on the same
+  terms; the guide prompt is written for the `## Steps` format and works at the repo root
+  with no worktree, so how a doc fix is committed is the session's own judgement under
+  the shared brief, and is unverified against a live run.
 - A Workspace that does not set `[progression]` is unchanged.
 - A policy session still stops at a human gate: it escalates in the native records
   and ends. The cost is that a Signal that needs a decision is launched once, spends

@@ -335,6 +335,9 @@ func stillLaunchable(id string) string {
 	if causes := bd.PausedCauses(cur); len(causes) > 0 {
 		return "paused:" + causes[0]
 	}
+	if why := HumanGate(cur); why != "" { // the body may have gained a gated step since the tick read it
+		return "human-gate:" + why
+	}
 	if cur.Status != "in_progress" {
 		return "status:" + cur.Status
 	}

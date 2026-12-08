@@ -95,3 +95,36 @@ func TestProgressionSignalSectionNarrowsAcceptDuplicateReject(t *testing.T) {
 		t.Error("the unconditional ACCEPT grant is back")
 	}
 }
+
+// The Errand section limits a session nobody attends to steps that need no human
+// authority, names every kind of action it may never take, and routes a step that
+// needs one to a comment on the Errand with the Errand left open.
+func TestProgressionErrandSectionKeepsTheAuthorityBoundary(t *testing.T) {
+	brief := ProgressionBrief(KindErrand)
+	flat := strings.Join(strings.Fields(brief), " ")
+	for _, want := range []string{
+		"Do only the steps that need no human authority",
+		"Never perform a production or staging mutation, a paid action, a deploy, an approval, or any external message or Jira post",
+		"Never merge, approve or release anything",
+		"stop at that step",
+		"Do not raise a pivot or Critique, file an offshoot Signal, or amend the Errand's steps",
+		"leave the Errand open and claimed (never close it, never unclaim it)",
+		"bd comments add <errand-id>",
+		"close the Errand yourself with `bd close <errand-id> --reason completed`",
+		"Launching this session authorizes the session, not the actions it proposes", // the shared boundary comes first
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("the Errand brief lacks %q", want)
+		}
+	}
+	if strings.Contains(ProgressionBrief(KindSignal), "Errand without a human") || strings.Contains(ProgressionBrief(KindSurvey), "Errand without a human") {
+		t.Error("the Errand section leaked into another kind")
+	}
+	h := &recordingHarness{}
+	if _, err := WithProgressionBrief(WithClosingLine(harnessCtx{h}), KindErrand).Harness().LaunchCommand(Invocation{BeadID: "e", Prompt: "ERRAND GUIDE"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := h.inv.Prompt; !strings.HasPrefix(p, "ERRAND GUIDE\n\n"+brief) || !strings.HasSuffix(p, ClosingLine()) {
+		t.Errorf("prompt = %q", p)
+	}
+}

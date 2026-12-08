@@ -97,7 +97,7 @@ func newProg(t *testing.T, config string, beads ...bd.Bead) *progHarness {
 	}
 	// the loop's real claim primitive's status CAS over the fake: the same bd.Claim the TUI's launch takes
 	claimBead = func(b bd.Bead) (*liveness.Hold, error) { return nil, bd.Claim(b.ID) }
-	h.l = &Loop{Ctx: fakeCtx{}, Crew: map[string]contract.Crewmate{"luffy": fakeCrew{}, "nami": fakeCrew{}}}
+	h.l = &Loop{Ctx: fakeCtx{}, Crew: map[string]contract.Crewmate{"luffy": fakeCrew{}, "nami": fakeCrew{}, "brook": fakeCrew{}}}
 	return h
 }
 
@@ -546,7 +546,7 @@ func TestProgressionSettingLayers(t *testing.T) {
 	}
 	writeConfig(t, root, "[progression]\nenabled = true\n")
 	p := ProgressionSetting(root)
-	if !p.Enabled || p.MaxPriority != DefaultProgressionMaxPriority || p.MaxWaiting != DefaultProgressionMaxWaiting || !slices.Equal(p.Kinds, ProgressionKinds) || p.Source != "config.toml" {
+	if !p.Enabled || p.MaxPriority != DefaultProgressionMaxPriority || p.MaxWaiting != DefaultProgressionMaxWaiting || !slices.Equal(p.Kinds, DefaultProgressionKinds) || p.Source != "config.toml" {
 		t.Errorf("enabled with defaults = %+v", p)
 	}
 	writeConfig(t, root, "[progression]\nenabled = true\nkinds = [\"survey\"]\nmax_priority = 0\nmax_waiting = 2\ninitiatives = [\"i1\"]\nlabels = [\"a\"]\n")

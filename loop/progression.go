@@ -22,8 +22,13 @@ import (
 
 // ProgressionKinds is every kind the policy can cover. The rest of the HITL kinds
 // ask a human for the decision itself (a Grilling, a Pivot, a Remnant's disposition,
-// a Checkup's repair), so an unattended session would have nothing to do.
-var ProgressionKinds = []contract.Kind{contract.KindSignal, contract.KindSurvey}
+// a Checkup's repair), so an unattended session would have nothing to do. An Errand
+// is covered only while none of its steps needs a human (HumanGate).
+var ProgressionKinds = []contract.Kind{contract.KindSignal, contract.KindSurvey, contract.KindErrand}
+
+// DefaultProgressionKinds is what an enabled policy covers with no kinds key: the
+// narrower pair. An Errand is a further opt-in.
+var DefaultProgressionKinds = []contract.Kind{contract.KindSignal, contract.KindSurvey}
 
 // ProgressionLaunchedLabel marks a bead the policy launched. It is the durable "one
 // automatic launch per bead" fence: a session that ends without closing its bead
@@ -94,7 +99,7 @@ func readProgression(path string) (Progression, cfglayer.State) {
 		return Progression{}, cfglayer.Missing
 	}
 	p := Progression{MaxPriority: DefaultProgressionMaxPriority, MaxWaiting: DefaultProgressionMaxWaiting, MaxTurnMin: DefaultProgressionMaxTurnMin}
-	p.Kinds = slices.Clone(ProgressionKinds)
+	p.Kinds = slices.Clone(DefaultProgressionKinds)
 	bad := func(what string, v any) (Progression, cfglayer.State) {
 		slog.Warn("config.unusable", "path", path, "progression", what, "value", fmt.Sprint(v))
 		return Progression{}, cfglayer.Unusable
@@ -323,6 +328,10 @@ func (e ProgressionEnv) HITLStage(b bd.Bead) (st Stage, eligible bool) {
 	if b.Kind == contract.KindGrilling || b.Kind == contract.KindPivot {
 		return Stage{Status: StatusAwaitingHumanDecision, Cause: "decision-record-open"}, false
 	}
+	// An Errand with a step only a human may take is never launched by the policy, covered or not.
+	if why := HumanGate(b); why != "" {
+		return Stage{Status: StatusAwaitingHumanDecision, Cause: "human-gate:" + why}, false
+	}
 	if !e.Policy.Covers(b.Kind) {
 		cause := "human-launch-only:policy-off"
 		if e.Policy.Enabled {
@@ -349,6 +358,32 @@ func (e ProgressionEnv) HITLStage(b bd.Bead) (st Stage, eligible bool) {
 		return Stage{Status: StatusResourceWait, Cause: "capacity-full"}, false
 	}
 	return Stage{Status: StatusReadyNotDispatched, Cause: "eligible"}, true
+}
+
+// HumanGate is why an Errand's body needs a human, "" when it does not: a step marked
+// [irreversible], [elevated] or [secret] (crew doc errand-body.md's markers), or an
+// Ask: line, a step nothing can probe and only a person's word settles. It reads the
+// whole description, not just the ## Steps part, and errs toward the gate: any line
+// that starts with Ask: or any marker anywhere counts. Another kind has no gate here.
+// Pure.
+func HumanGate(b bd.Bead) string {
+	if b.Kind != contract.KindErrand {
+		return ""
+	}
+	for _, line := range strings.Split(strings.ToLower(b.Description), "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.Contains(line, "[irreversible]"):
+			return "irreversible-step"
+		case strings.Contains(line, "[elevated]"):
+			return "elevated-step"
+		case strings.Contains(line, "[secret]"):
+			return "secret-step"
+		case strings.HasPrefix(line, "ask:"):
+			return "ask-step"
+		}
+	}
+	return ""
 }
 
 // holdStage is the legs every open stage shares, AFK or HITL: a pause (the human's, or
