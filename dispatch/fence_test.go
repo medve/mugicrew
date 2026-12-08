@@ -7,9 +7,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -18,7 +20,6 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/eventlog/eventlogtest"
-	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/liveness"
 )
 
@@ -54,6 +55,8 @@ func TestHandRunAndLoopDispatchLaunchOneSession(t *testing.T) {
 	t.Setenv(bd.ClaimTokenEnv, "")
 	for round := 0; round < 25; round++ {
 		t.Run(fmt.Sprintf("round%d", round), func(t *testing.T) {
+			t.Setenv(eventlog.EffortEnv, "") // a hand-run exports its token; each round is a fresh shell
+			t.Setenv(bd.ClaimTokenEnv, "")
 			t.Setenv("BEADS_DIR", t.TempDir())
 			b := bd.Bead{ID: "mc-c", Kind: contract.KindSignal, Status: "open"}
 			f := bdtest.New(t, b)
@@ -341,38 +344,79 @@ func TestOrphanedClaimIsNotRelaunchedAndKeepsItsWork(t *testing.T) {
 	t.Setenv(eventlog.EffortEnv, "")
 	t.Setenv(bd.ClaimTokenEnv, "")
 	t.Setenv("BEADS_DIR", t.TempDir())
-	t.Chdir(t.TempDir())
-	for _, args := range [][]string{
-		{"init", "-b", "main"}, {"config", "user.email", "test@example.com"}, {"config", "user.name", "test"},
-		{"commit", "--allow-empty", "-m", "root"}, {"checkout", "-b", "effort/mc-b"},
-		{"commit", "--allow-empty", "-m", "retained work"}, {"checkout", "main"},
-	} {
-		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+	repo := t.TempDir()
+	t.Chdir(repo)
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
 			t.Fatalf("git %v: %v: %s", args, err, out)
 		}
+		return strings.TrimSpace(string(out))
 	}
-	tip, err := git.Head("refs/heads/effort/mc-b")
-	if err != nil {
+	git(repo, "init", "-b", "main")
+	git(repo, "config", "user.email", "test@example.com")
+	git(repo, "config", "user.name", "test")
+	git(repo, "commit", "--allow-empty", "-m", "root")
+	// the dead loop's retained effort: a worktree on effort/mc-b with a commit and an uncommitted file
+	tree := filepath.Join(t.TempDir(), "tree")
+	git(repo, "worktree", "add", "-b", "effort/mc-b", tree)
+	git(tree, "commit", "--allow-empty", "-m", "retained work")
+	dirty := filepath.Join(tree, "wip.txt")
+	if err := os.WriteFile(dirty, []byte("unsaved"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	tip := git(repo, "rev-parse", "effort/mc-b")
+
 	b := stampedClaim(bd.Bead{ID: "mc-b", Kind: contract.KindBuild}, "deadloop")
 	f := bdtest.New(t, b)
 	if liveness.Held("mc-b") || liveness.Alive([]string{"mc-b"})["mc-b"] {
 		t.Fatal("setup: the claim reads live, want orphaned")
 	}
-	_, err = ClaimForRun(b)
-	if !errors.Is(err, ErrClaimRefused) || !strings.Contains(err.Error(), "mugicrew recover mc-b") {
+	if !liveness.Orphans([]liveness.Effort{{ID: "mc-b", Tree: tree}}, nil)["mc-b"] {
+		t.Fatal("the orphan reading (ADR 0391) does not see the dead loop's claim as orphaned")
+	}
+	if ready, err := bd.Ready(); err != nil || slices.ContainsFunc(ready, func(r bd.Bead) bool { return r.ID == "mc-b" }) {
+		t.Fatalf("Ready = %v, %v: the orphaned claim is offered for dispatch", ready, err)
+	}
+
+	// neither the hand-run nor the loop's claim of its stale ready snapshot launches on it
+	if _, err := ClaimForRun(b); !errors.Is(err, ErrClaimRefused) || !strings.Contains(err.Error(), "mugicrew recover mc-b") {
 		t.Fatalf("ClaimForRun on an orphan = %v, want a refusal naming recover", err)
 	}
-	if _, err := Claim(b); err == nil { // the loop's own claim of a stale ready snapshot
+	if _, err := Claim(b); err == nil {
 		t.Fatal("a second claim of an orphaned claim succeeded")
 	}
 	got := f.Bead("mc-b")
 	if got.Status != "in_progress" || bd.ClaimTokenOf(got) != "deadloop" {
 		t.Errorf("orphaned claim = %s token %q, want it left for recover", got.Status, bd.ClaimTokenOf(got))
 	}
-	if now, err := git.Head("refs/heads/effort/mc-b"); err != nil || now != tip {
-		t.Errorf("effort/mc-b = %q, %v; want the retained commit %q", now, err, tip)
+	if now := git(repo, "rev-parse", "effort/mc-b"); now != tip {
+		t.Errorf("effort/mc-b = %s, want the retained commit %s", now, tip)
+	}
+	if data, err := os.ReadFile(dirty); err != nil || string(data) != "unsaved" {
+		t.Errorf("the retained tree lost its uncommitted work: %q, %v", data, err)
+	}
+
+	// recover releases the claim (it keeps the tree and branch); only then is a launch accepted,
+	// under a new token, once
+	if err := f.Unclaim("mc-b", bd.Mine()); err != nil {
+		t.Fatal(err)
+	}
+	done, err := ClaimForRun(b)
+	if err != nil {
+		t.Fatalf("ClaimForRun after recover = %v", err)
+	}
+	if tok := bd.ClaimTokenOf(f.Bead("mc-b")); tok == "" || tok == "deadloop" {
+		t.Errorf("new claim token = %q, want a fresh one", tok)
+	}
+	t.Setenv(bd.ClaimTokenEnv, "") // a second shell, not the first run's session
+	if _, err := ClaimForRun(b); !errors.Is(err, ErrClaimRefused) {
+		t.Errorf("a second launch beside the new claim = %v, want a refusal", err)
+	}
+	done()
+	if now := git(repo, "rev-parse", "effort/mc-b"); now != tip {
+		t.Errorf("effort/mc-b moved to %s", now)
 	}
 }
 
@@ -455,5 +499,183 @@ func TestReconcileChildCarriesTheClaimToken(t *testing.T) {
 		return strings.HasPrefix(e, bd.ClaimTokenEnv+"=") && e != os.Getenv(bd.ClaimTokenEnv)
 	}) {
 		t.Error("an effort with no token still carried one")
+	}
+}
+
+// A launcher that holds a claim exports its token (MUGICREW_CLAIM) to its agent; the agent's
+// own reconcile of that bead is inside the claim and takes nothing. A token for another
+// bead's claim is no proof for this one, so a nested reconcile of a different bead claims or
+// is refused on its own (ADR 0470).
+func TestClaimForRunPassesInsideItsOwnClaim(t *testing.T) {
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("BEADS_DIR", t.TempDir())
+	f := bdtest.New(t, bd.Bead{ID: "mc-a", Kind: contract.KindSignal, Status: "open"}, bd.Bead{ID: "mc-z", Kind: contract.KindSignal, Status: "open"})
+	for _, id := range []string{"mc-a", "mc-z"} {
+		if err := f.Claim(id, "open"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tokA, tokZ := bd.ClaimTokenOf(f.Bead("mc-a")), bd.ClaimTokenOf(f.Bead("mc-z"))
+	if tokA == "" || tokA == tokZ {
+		t.Fatalf("claims stamped %q and %q, want distinct tokens", tokA, tokZ)
+	}
+
+	t.Setenv(bd.ClaimTokenEnv, tokA) // the agent of mc-a's launch
+	done, err := ClaimForRun(bd.Bead{ID: "mc-a"})
+	if err != nil {
+		t.Fatalf("the agent's own reconcile = %v, want it inside the claim", err)
+	}
+	done()
+	if got := f.Bead("mc-a"); got.Status != "in_progress" || bd.ClaimTokenOf(got) != tokA {
+		t.Errorf("mc-a = %s token %q: an agent's reconcile must not release or re-stamp its launcher's claim", got.Status, bd.ClaimTokenOf(got))
+	}
+	if _, err := ClaimForRun(bd.Bead{ID: "mc-z"}); !errors.Is(err, ErrClaimRefused) {
+		t.Errorf("reconcile of another bead under mc-a's token = %v, want a refusal", err)
+	}
+	t.Setenv(bd.ClaimTokenEnv, "c-stale") // an old claim's token
+	if _, err := ClaimForRun(bd.Bead{ID: "mc-a"}); !errors.Is(err, ErrClaimRefused) {
+		t.Errorf("reconcile under a stale token = %v, want a refusal", err)
+	}
+}
+
+// What a taken claim exports for the session it launches: the effort id (the agent's verbs
+// read as inside a session) and the claim's own token, which is the one on the bead.
+func TestClaimForRunExportsEffortAndToken(t *testing.T) {
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("BEADS_DIR", t.TempDir())
+	f := bdtest.New(t, bd.Bead{ID: "mc-a", Kind: contract.KindSignal, Status: "open"})
+	done, err := ClaimForRun(bd.Bead{ID: "mc-a", Kind: contract.KindSignal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	if os.Getenv(eventlog.EffortEnv) == "" {
+		t.Error("the effort id is not exported")
+	}
+	if tok := bd.ClaimTokenOf(f.Bead("mc-a")); tok == "" || os.Getenv(bd.ClaimTokenEnv) != tok {
+		t.Errorf("exported token %q, bead's %q", os.Getenv(bd.ClaimTokenEnv), tok)
+	}
+	// the nested call of that session, same bead: inside the claim
+	if d2, err := ClaimForRun(bd.Bead{ID: "mc-a"}); err != nil {
+		t.Errorf("the session's own reconcile = %v", err)
+	} else {
+		d2()
+	}
+}
+
+// A failure to take the claim that is not "somebody holds it" is an error, not a refusal:
+// a hand-run with no graph dir reports the dir.
+func TestClaimForRunReportsNonClaimErrors(t *testing.T) {
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("BEADS_DIR", "")
+	bdtest.New(t, bd.Bead{ID: "mc-a", Kind: contract.KindSignal, Status: "open"})
+	_, err := ClaimForRun(bd.Bead{ID: "mc-a"})
+	if err == nil || errors.Is(err, ErrClaimRefused) || !strings.Contains(err.Error(), "BEADS_DIR") {
+		t.Errorf("ClaimForRun with no graph dir = %v, want a BEADS_DIR error that is not a refusal", err)
+	}
+}
+
+// Ctrl-C or kill of a hand-run releases the claim it took before the process exits 128+signal,
+// so it strands nothing; the claim of a newer execution is left alone.
+func TestClaimForRunReleasesOnSignal(t *testing.T) {
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("BEADS_DIR", t.TempDir())
+	f := bdtest.New(t, bd.Bead{ID: "mc-a", Kind: contract.KindSignal, Status: "open"})
+	exited := make(chan int, 1)
+	orig := runExit
+	runExit = func(code int) { exited <- code }
+	t.Cleanup(func() { runExit = orig })
+	done, err := ClaimForRun(bd.Bead{ID: "mc-a", Kind: contract.KindSignal})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer done()
+	if got := f.Bead("mc-a").Status; got != "in_progress" {
+		t.Fatalf("status = %s after the claim", got)
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case code := <-exited:
+		if code != 128+int(syscall.SIGTERM) {
+			t.Errorf("exit code = %d, want %d", code, 128+int(syscall.SIGTERM))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the signal did not run the release")
+	}
+	if got := f.Bead("mc-a"); got.Status != "open" || got.Assignee != "" {
+		t.Errorf("after SIGTERM = %s/%q, want the claim released", got.Status, got.Assignee)
+	}
+	if liveness.Held("mc-a") {
+		t.Error("the dispatcher hold is still held after the signal")
+	}
+}
+
+// A stale effort on a worktree route keeps its work but frees the branch: the tree stays on
+// disk, detached, with its uncommitted changes, and the effort branch keeps its commits, so
+// the newer execution's cut of the same branch is not refused as a foreign hold.
+func TestStaleWorktreeIsDetachedKeepingItsWork(t *testing.T) {
+	repo := t.TempDir()
+	git := func(dir string, args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", dir}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	git(repo, "init", "-b", "main")
+	git(repo, "config", "user.email", "test@example.com")
+	git(repo, "config", "user.name", "test")
+	git(repo, "commit", "--allow-empty", "-m", "root")
+	tree := filepath.Join(t.TempDir(), "stale")
+	git(repo, "worktree", "add", "-b", "effort/mc-b", tree)
+	git(tree, "commit", "--allow-empty", "-m", "stale work")
+	tip := git(repo, "rev-parse", "effort/mc-b")
+	wip := filepath.Join(tree, "wip.txt")
+	if err := os.WriteFile(wip, []byte("unsaved"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	next := filepath.Join(t.TempDir(), "next")
+	if out, err := exec.Command("git", "-C", repo, "worktree", "add", next, "effort/mc-b").CombinedOutput(); err == nil {
+		t.Fatalf("setup: a second checkout of the branch succeeded (%s); the stale tree should hold it", out)
+	}
+	detachTree(tree, nil)
+	git(repo, "worktree", "add", next, "effort/mc-b") // the newer execution's cut
+	if now := git(repo, "rev-parse", "effort/mc-b"); now != tip {
+		t.Errorf("effort/mc-b = %s, want the stale commit %s", now, tip)
+	}
+	if data, err := os.ReadFile(wip); err != nil || string(data) != "unsaved" {
+		t.Errorf("the stale tree lost its uncommitted work: %q, %v", data, err)
+	}
+	if head := git(tree, "rev-parse", "HEAD"); head != tip {
+		t.Errorf("the detached tree is at %s, want %s", head, tip)
+	}
+}
+
+// bd.RunSession does not call a superseded session done because the newer execution closed
+// the bead: the handler sees the error and writes nothing (not even the Draft tie).
+func TestSupersededSessionIsNotDoneWhenTheNewerExecutionClosedTheBead(t *testing.T) {
+	b := bd.Bead{ID: "mc-b", Kind: contract.KindBuild}
+	f := bdtest.New(t, stampedClaim(b, "tokA"))
+	h := harnessFunc(func() (contract.Result, error) {
+		takeOver(t, f, b.ID)
+		f.Mutate(b.ID, func(x *bd.Bead) { x.Status = "closed" }) // the newer execution finished
+		return contract.Result{}, nil
+	})
+	sctx, err := assemble(ctxOf{h}, b, nil, "tokA")
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv, _ := contract.NewInvocation(b.ID, "prompt")
+	_, _, _, open, err := bd.RunSession(sctx, inv, bd.Show)
+	if !errors.Is(err, ErrSuperseded) || !open {
+		t.Errorf("RunSession = open %v, %v; want ErrSuperseded, not done", open, err)
 	}
 }

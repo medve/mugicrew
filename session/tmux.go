@@ -84,7 +84,24 @@ func tmuxCmd(sock string, args ...string) *exec.Cmd {
 // launcherOnlyEnv are the variables that never cross into tmux from a launcher:
 // a process descended from an AFK effort carries them, but neither a pane's agent
 // nor a tmux server mugicrew starts may.
-var launcherOnlyEnv = []string{eventlog.EffortEnv, eventlog.PublishEnv}
+var launcherOnlyEnv = []string{eventlog.EffortEnv, eventlog.PublishEnv, bd.ClaimTokenEnv}
+
+// claimEnv is extra plus the claim token of b's claim, when it holds one: the agent a
+// launcher starts runs inside that claim (ADR 0470), so its mugicrew calls read as the
+// claim's own and its session ends fenced on it. The launcher's own inherited token is never
+// passed on (launcherOnlyEnv): only this bead's current one.
+func claimEnv(b bd.Bead, extra map[string]string) map[string]string {
+	tok := bd.CurrentClaimToken(b.ID)
+	if tok == "" {
+		return extra
+	}
+	out := maps.Clone(extra)
+	if out == nil {
+		out = map[string]string{}
+	}
+	out[bd.ClaimTokenEnv] = tok
+	return out
+}
 
 // withoutLauncherOnly is a copy of env without any launcherOnlyEnv entry.
 func withoutLauncherOnly(env []string) []string {
@@ -561,7 +578,7 @@ func Start(b bd.Bead, ac contract.AgentCommand) error {
 	if err != nil {
 		return err
 	}
-	env, err := writeEnvFile(ac.Env)
+	env, err := writeEnvFile(claimEnv(b, ac.Env))
 	if err != nil {
 		return err
 	}
@@ -663,7 +680,7 @@ func Resume(b bd.Bead, s Info, h contract.Harness) error {
 			return err
 		}
 	}
-	env, err := writeEnvFile(ac.Env)
+	env, err := writeEnvFile(claimEnv(b, ac.Env))
 	if err != nil {
 		return err
 	}

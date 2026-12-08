@@ -56,9 +56,9 @@ var _ contract.Crewmate = Jinbe{}
 // loud error, mirroring Franky.Run.
 //
 // It runs under the dispatched bead's claim, which serializes the spawns and writes it names
-// (bd.UnderClaim). A hand-run mugicrew reconcile from a human shell holds no claim and is
-// outside that contract: it neither refuses nor claims, so an operator repair is never
-// blocked. The dispatch child of a Checkpoint or Landing runs the same verb under its
+// (bd.UnderClaim). A hand-run mugicrew reconcile from a human shell takes the same claim before it
+// runs (ADR 0470, which amends ADR 0423 §1), and is refused on a bead another execution holds;
+// an operator repair of a stranded claim goes through `mugicrew recover`. The dispatch child of a Checkpoint or Landing runs the same verb under its
 // parent's claim and stays inside it (ADR 0423, mugicrew-hand-run-verbs-and-the-initiative-
 // ref-race…, §1).
 func (Jinbe) Run(_ contract.Ctx, bead contract.Bead) error {
@@ -225,7 +225,7 @@ func checkpointTrailer(id string) string { return git.TrailerFor(string(contract
 // as container, predecessor or creator. The foreign-land hold Errand is filed through
 // bd.HoldForeign under the land lock instead (ADR 0450, mugicrew-the-foreign-land-hold-
 // errand-guard…). A hand-run mugicrew
-// reconcile holds no claim and is outside that contract (see Jinbe.Run).
+// reconcile takes the same claim first (see Jinbe.Run, ADR 0470).
 func reconcileCheckpoint(cp bd.Bead) error {
 	if sha, landed, err := contexts.Landed(cp, checkpointTrailer(cp.ID), landedBase); err != nil {
 		if foreign := (*git.ForeignLanding)(nil); errors.As(err, &foreign) {
@@ -404,8 +404,7 @@ func mergeBehindEmptyLand(container bd.Bead, sha string) (string, error) {
 // MR link: lines, MR status:, Checked:, Retried:, Held: and Rate limited:) and an MR Watch's
 // body the Landing writes (MR link:, the MR facts) take the same route, and cp's MR Watch is
 // spawned inside the land lock under its token. A hand-run mugicrew reconcile on a
-// Landing holds no claim and is outside the contract (ADR 0423, mugicrew-hand-run-verbs-
-// and-the-initiative-ref-race…, §1).
+// Landing takes the same claim first (ADR 0470, which amends ADR 0423 §1).
 func reconcileLanding(l bd.Bead) error {
 	nested, err := reconcileLandingOnce(l)
 	if err, handled := holdNoAnswer(l, err, nested); handled {

@@ -296,6 +296,7 @@ func HitlRun(args []string, meter func(sessionID string) func() contract.Metered
 		eventlog.Record("hitl.exited", "hitl.failed", err, append(attrs, "dur_ms", time.Since(began).Milliseconds())...)
 		return 1
 	}
+	claimToken := os.Getenv(bd.ClaimTokenEnv) // the launcher's claim this session runs under (ADR 0470)
 	// The pane's address for the agent's hitl-hook (Spec D3); none outside
 	// tmux, so a stale one from the launcher's env never names another pane.
 	if sock, _, _ := strings.Cut(tmuxEnv, ","); sock != "" && pane != "" {
@@ -326,13 +327,19 @@ func HitlRun(args []string, meter func(sessionID string) func() contract.Metered
 		// The human is back before the close runs (ADR 0108 §1): @closing first, so
 		// a TUI's first tick after the switch already reads Closing (§2). A failed
 		// close leaves it set on the dead pane, telling it from a crash (§4).
-		markClosing(tmuxEnv, pane)
-		returnViewers(tmuxEnv, pane)
-		// A failed publish fails the session: the pane and Drafts stay for a resume
-		// (which publishes on its own clean exit) or a drop. A hangup is a drop's
-		// kill-session: an agent exiting 0 on it must not publish what the drop deletes.
-		if err = PublishDrafts(bead, attrs); err == nil {
-			chartBranch, err = settle(bead)
+		//
+		// A session whose claim a newer execution took over publishes and settles nothing
+		// (ADR 0470): the failed exit keeps its pane and Drafts for a human, and the newer
+		// claim stands.
+		if err = Superseded(bead, claimToken, sessAttrs); err == nil {
+			markClosing(tmuxEnv, pane)
+			returnViewers(tmuxEnv, pane)
+			// A failed publish fails the session: the pane and Drafts stay for a resume
+			// (which publishes on its own clean exit) or a drop. A hangup is a drop's
+			// kill-session: an agent exiting 0 on it must not publish what the drop deletes.
+			if err = PublishDrafts(bead, attrs); err == nil {
+				chartBranch, err = settle(bead)
+			}
 		}
 	}
 	attrs = append(append(attrs, eventlog.ExitAttrs(err)...), "dur_ms", time.Since(began).Milliseconds())

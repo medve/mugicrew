@@ -61,8 +61,8 @@ func closeMRWatches(containerID, reason string) error {
 //
 // Claim contract: it runs under the dispatched Watch's claim, and the bodies it writes that
 // another handler also writes (the Watch's own, the container's) take the land lock instead.
-// A hand-run mugicrew reconcile on a Watch holds no claim and is outside the contract (ADR 0423,
-// mugicrew-hand-run-verbs-and-the-initiative-ref-race…, §1).
+// A hand-run mugicrew reconcile on an open Watch takes the same claim first (ADR 0470, which
+// amends ADR 0423 §1) and so runs inside the contract.
 func reconcileMRWatch(w bd.Bead) error {
 	if !w.Open() {
 		return nil

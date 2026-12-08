@@ -687,7 +687,8 @@ func runInteractive(ac contract.AgentCommand, resolve func() (string, func(), er
 		}
 		return fmt.Errorf("claim: %w", cerr)
 	}
-	defer func() { err = errors.Join(err, settleTriage(b)) }()
+	token := bd.CurrentClaimToken(b.ID) // what this launch's claim stamped: its agent runs inside it, fenced on it (ADR 0470)
+	defer func() { err = errors.Join(err, settleTriage(b, token)) }()
 	if err := dropDrafts(b, bd.UnderClaim(b.ID)); err != nil {
 		return err
 	}
@@ -703,10 +704,13 @@ func runInteractive(ac contract.AgentCommand, resolve func() (string, func(), er
 	cmd := exec.Command(args[0], args[1:]...)
 	cmd.Dir = cwd
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	if len(ac.Env) > 0 {
+	if len(ac.Env) > 0 || token != "" {
 		cmd.Env = os.Environ()
 		for k, v := range ac.Env {
 			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+		if token != "" { // last, so it overrides any token this shell inherited
+			cmd.Env = append(cmd.Env, bd.ClaimTokenEnv+"="+token)
 		}
 	}
 	attrs := eventlog.BeadAttrs(b)
@@ -721,8 +725,10 @@ func runInteractive(ac contract.AgentCommand, resolve func() (string, func(), er
 	err = interactiveExec(cmd)
 	metered := readCost()
 	cost, follow := session.Handoff(attrs, metered, spawnFollower)
-	if err == nil {
-		err = publishDrafts(b.ID, attrs)
+	if err == nil { // a session whose claim a newer execution took over publishes nothing (ADR 0470)
+		if err = session.Superseded(b.ID, token, attrs); err == nil {
+			err = publishDrafts(b.ID, attrs)
+		}
 	}
 	follow()
 	eventlog.RecordHitlExited(append(attrs, cost...), err)
@@ -735,13 +741,17 @@ func runInteractive(ac contract.AgentCommand, resolve func() (string, func(), er
 // don't apply here) and records claim.released. A Signal already out of
 // in_progress records nothing, so a claim.taken with no claim.released means
 // the publish (or the session) closed the Signal.
-func settleTriage(b bd.Bead) error {
+func settleTriage(b bd.Bead, token string) error {
 	cur, err := bd.Show(b.ID)
 	if err != nil {
 		return eventlog.RecordClaim(b, "claim.released", err)
 	}
 	if cur.Status != "in_progress" {
 		return nil
+	}
+	if owner := bd.ClaimTokenOf(cur); token != "" && owner != "" && owner != token {
+		slog.Warn("session.superseded", append(eventlog.BeadAttrs(b), "token", token, "owner", owner, "phase", "settle")...)
+		return nil // the claim is a newer execution's, not ours to hand back
 	}
 	return eventlog.RecordClaim(b, "claim.released", bd.Unclaim(b.ID))
 }
@@ -1488,6 +1498,7 @@ func runReconcile(argv []string) error {
 	if len(argv) < 1 {
 		return errors.New(usage)
 	}
+	inheritGraph() // a bare shell has no BEADS_DIR: the claim's lock dir is the dispatcher's
 	argv, mergeArgs, ok := splitMergeInto(argv)
 	if !ok {
 		return errors.New(usage)
@@ -1546,7 +1557,10 @@ func runReconcile(argv []string) error {
 		}
 	}()
 	claim := func() error {
-		if *iniFile != "" || release != nil || session.CalledByAgent() {
+		// An agent's reconcile inside a claimed session takes no claim: ClaimForRun passes it
+		// when its MUGICREW_CLAIM token is this bead's own. A session launched without a
+		// token (a claim taken before ADR 0470) keeps the blanket exemption.
+		if *iniFile != "" || release != nil || (session.CalledByAgent() && os.Getenv(bd.ClaimTokenEnv) == "") {
 			return nil
 		}
 		done, err := dispatch.ClaimForRun(bead)
@@ -1578,9 +1592,6 @@ func runReconcile(argv []string) error {
 			return err
 		}
 	}
-	if err := claim(); err != nil {
-		return err
-	}
 	c, err := crewFor(bead.Kind)
 	if err != nil {
 		return err
@@ -1589,10 +1600,16 @@ func runReconcile(argv []string) error {
 		l.Context = *ctxName
 		c = l
 	}
+	if err := claim(); err != nil { // after the kind is known to have an owner
+		return err
+	}
 	path := os.Getenv(dispatch.PublishEnv)
 	os.Unsetenv(dispatch.PublishEnv) // a nested reconcile (an agent's) is not the dispatch child
-	return dispatch.Reconcile(newCtx(), c, bead, path)
+	return reconcileRun(newCtx(), c, bead, path)
 }
+
+// reconcileRun is the launch the claim guards, a var so a test sees whether it was reached.
+var reconcileRun = dispatch.Reconcile
 
 // mergeArg is one `--merge-into <pivot> <evidence-file>` as given: the pivot, the file
 // holding its evidence, and after, how many --pivot and --critique items came before it.

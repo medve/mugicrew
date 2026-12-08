@@ -199,8 +199,8 @@ func resolvedCloseReason(summary string) string {
 //
 // It runs under the chart-conflict's claim, which its dispatcher takes: the
 // grilling spawn is serialized by bd.UnderClaim(chart-conflict). A hand-run
-// mugicrew reconcile <chart-conflict> holds no claim and is outside that
-// contract (ADR 0423 (mugicrew-hand-run-verbs-and-the-initiative-ref-race…) §1).
+// mugicrew reconcile <chart-conflict> takes the same claim first (ADR 0470, which amends
+// ADR 0423 §1) and runs inside that contract.
 func runChartConflict(ctx contract.Ctx, bead contract.Bead) error {
 	b, err := bd.Show(bead.ID)
 	if err != nil {
@@ -868,9 +868,8 @@ func integrateVerb(out io.Writer) int {
 // the Landings, the Approvals, the renumber Checkpoint and its Build) is serialized by
 // bd.UnderClaim(<the Chart>); the foreign-land hold Errand (through bd.HoldForeign), the
 // stale-pin offshoot Signal and the Rate limited: marker take the land lock instead
-// (ADR 0429, ADR 0450). A hand-run `mugicrew reconcile <chart>` holds no claim
-// and is outside that contract (ADR 0423 (mugicrew-hand-run-verbs-and-the-initiative-
-// ref-race…) §1); the code is unchanged for it.
+// (ADR 0429, ADR 0450). A hand-run `mugicrew reconcile <chart>` takes the same claim first
+// (ADR 0470, which amends ADR 0423 §1); this code is unchanged for it.
 func reconcileChart(ctx contract.Ctx, chart bd.Bead) error {
 	if chart.Description == contract.ChartPlaceholderBody {
 		return nil // un-charted gate: nothing to judge until the charting session writes the body (ADR 0021)

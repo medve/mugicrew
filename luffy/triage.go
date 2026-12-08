@@ -603,8 +603,9 @@ func chartSuccessor(sig bd.Bead) bd.Successor {
 //
 // Its spawns (the Chart successor, its Survey), the raise_merges clear and the
 // fast-lane Anchor pin run under the Signal's claim (bd.UnderClaim), which the
-// triage session holds. A hand-run `mugicrew reconcile` holds no claim and is
-// outside that contract (ADR 0423 (mugicrew-hand-run-verbs-and-the-initiative-ref-race…) §1).
+// triage session holds. A hand-run `mugicrew reconcile` takes the same claim before it
+// launches anything and runs inside it (ADR 0470, which amends ADR 0423 §1), so these writes
+// are inside the contract on that path too.
 func reconcileSignal(sig bd.Bead, context string) error {
 	context, err := effectiveContext(sig, context)
 	if err != nil {

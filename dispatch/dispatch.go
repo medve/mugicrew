@@ -513,7 +513,10 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 		err = rerr
 	}
 	e.out.Limit = e.intent.Limit
-	if e.lost(b, "integrate") { // a newer execution holds the bead: no integrate, pause or teardown; the tree and branch stay as they are (ADR 0470)
+	if e.lost(b, "integrate") { // a newer execution holds the bead: no integrate, pause or teardown (ADR 0470)
+		if effortTree {
+			detachTree(wt, e.attrs) // the work stays; the branch is freed for the newer execution's cut
+		}
 		return false, nil
 	}
 	if nativeBuild {

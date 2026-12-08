@@ -119,6 +119,8 @@ func TestRunHostExitCodes(t *testing.T) {
 		{name: "failing kept when the effort errs", labels: []string{failing}, dispErr: boom, code: 1, dispatched: true},
 		{name: "lift error", labels: []string{failing}, unpauseErr: liftBoom, code: 12, lastLine: bd.PausedFailing, dispatched: true},
 		{name: "failed dispatch and lift error", labels: []string{foreign}, outcome: dispatch.Outcome{Cut: dispatch.CutOK}, dispErr: boom, unpauseErr: liftBoom, code: 1, dispatched: true},
+		{name: "superseded", outcome: dispatch.Outcome{Stale: true}, code: 1, lastLine: "superseded", dispatched: true},
+		{name: "superseded lifts nothing", labels: []string{failing}, outcome: dispatch.Outcome{Stale: true}, code: 1, lastLine: "superseded", dispatched: true},
 		{name: "bad lock-fd", argv: []string{"mc-r", "--lock-fd=9"}, code: 10, unclaimed: true, events: []string{"run.failed", "claim.released"}},
 		{name: "unparseable lock-fd", argv: []string{"mc-r", "--lock-fd=x"}, code: 10, unclaimed: true, events: []string{"run.failed", "claim.released"}},
 		{name: "failed re-read", showErr: boom, code: 10, unclaimed: true, events: []string{"run.failed", "claim.released"}},

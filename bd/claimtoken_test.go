@@ -11,7 +11,7 @@ func TestClaimTokenRoundTrip(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 50; i++ {
 		tok := newClaimToken()
-		if len(tok) < 16 || seen[tok] {
+		if len(tok) < 17 || seen[tok] {
 			t.Fatalf("token %q: want a fresh token of at least 16 hex digits", tok)
 		}
 		seen[tok] = true
@@ -32,5 +32,19 @@ func TestClaimTokenRoundTrip(t *testing.T) {
 	}
 	if !strings.HasPrefix(ClaimKey, "mugicrew") {
 		t.Errorf("ClaimKey %q is not namespaced", ClaimKey)
+	}
+}
+
+// A token bd stored as a JSON number still reads back, and a minted token is never all
+// digits (so bd never stores it as one).
+func TestClaimTokenNumberAndLetterPrefix(t *testing.T) {
+	b := Bead{Metadata: Meta{ClaimKey: []byte(`1234567890123456`)}}
+	if got := ClaimTokenOf(b); got != "1234567890123456" {
+		t.Errorf("ClaimTokenOf(number) = %q, want its digits", got)
+	}
+	for i := 0; i < 200; i++ {
+		if tok := newClaimToken(); tok[0] != 'c' {
+			t.Fatalf("token %q lacks the letter prefix", tok)
+		}
 	}
 }

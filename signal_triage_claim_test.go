@@ -3,12 +3,15 @@ package main
 import (
 	"errors"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/bd/bdtest"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/dispatch"
+	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/eventlog/eventlogtest"
 	"jayulabs.org/mugicrew/luffy"
 )
@@ -21,6 +24,7 @@ type triageRig struct {
 	calls   []string
 	run     func() error // the stubbed agent session
 	resolve func() (string, func(), error)
+	env     []string // the launched agent's environment
 }
 
 func newTriageRig(t *testing.T, sig bd.Bead) *triageRig {
@@ -44,7 +48,8 @@ func newTriageRig(t *testing.T, sig bd.Bead) *triageRig {
 		}
 		return err
 	}
-	interactiveExec = func(*exec.Cmd) error {
+	interactiveExec = func(cmd *exec.Cmd) error {
+		r.env = cmd.Env
 		r.calls = append(r.calls, "run")
 		if b := r.f.Bead("sig1"); b.Status != "in_progress" || b.Assignee != bdtest.Actor {
 			t.Errorf("during the session sig1 = %s/%q, want in_progress under %s", b.Status, b.Assignee, bdtest.Actor)
@@ -236,5 +241,82 @@ func TestSignalTriageRunsLuffySiteUnderItsClaim(t *testing.T) {
 	r.wantSignal(t, "open", "")
 	if out, err := exec.Command("git", "rev-parse", "--verify", "-q", "refs/heads/chart/bdct-1").CombinedOutput(); err != nil {
 		t.Errorf("chart/bdct-1 not cut in the scratch repo, so the site was not reached: %v: %s", err, out)
+	}
+}
+
+// envValue is key's value in an exec environment, the last entry winning as exec resolves it.
+func envValue(env []string, key string) string {
+	v := ""
+	for _, kv := range env {
+		if k, val, ok := strings.Cut(kv, "="); ok && k == key {
+			v = val
+		}
+	}
+	return v
+}
+
+// The triage launcher claims the Signal and hands its agent the claim's token, so the agent's
+// own `mugicrew reconcile <signal>` (the prompt's ACCEPT and --spec steps) is inside the claim
+// and is not refused as a second launch (ADR 0470).
+func TestSignalTriageAgentReconcilesInsideItsClaim(t *testing.T) {
+	t.Setenv("MUGICREW_HITL_PANE", "")
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "stale-from-the-launching-shell") // the launcher's own env never reaches the agent
+	t.Setenv("BEADS_DIR", t.TempDir())
+	r := newTriageRig(t, openSig())
+	var agentErr error
+	r.run = func() error {
+		tok := envValue(r.env, bd.ClaimTokenEnv)
+		if want := bd.ClaimTokenOf(r.f.Bead("sig1")); tok == "" || tok != want {
+			t.Errorf("the agent's %s = %q, want the claim's token %q", bd.ClaimTokenEnv, tok, want)
+		}
+		t.Setenv(bd.ClaimTokenEnv, tok) // the agent's process
+		done, err := dispatch.ClaimForRun(bd.Bead{ID: "sig1", Kind: contract.KindSignal})
+		if err == nil {
+			done()
+		}
+		agentErr = err
+		return nil
+	}
+	if err := r.triage(); err != nil {
+		t.Fatal(err)
+	}
+	if agentErr != nil {
+		t.Errorf("the agent's reconcile of the triaged Signal = %v, want it inside the claim", agentErr)
+	}
+	r.wantSignal(t, "open", "") // the launcher's settle released its own claim, once
+}
+
+// A triage session whose Signal a newer execution took over publishes nothing and releases
+// nothing: the Drafts stay for a human and the newer claim stands (ADR 0470).
+func TestSignalTriageSupersededPublishesAndReleasesNothing(t *testing.T) {
+	r := newTriageRig(t, openSig())
+	r.run = func() error {
+		r.seedDraft()
+		if err := r.f.Unclaim("sig1", bd.Mine()); err != nil { // a recover or abort frees it...
+			t.Fatal(err)
+		}
+		if err := r.f.Claim("sig1", "open"); err != nil { // ...and a newer execution claims it
+			t.Fatal(err)
+		}
+		return nil
+	}
+	capt := eventlogtest.Capture(t)
+	err := r.triage()
+	if !errors.Is(err, bd.ErrSuperseded) {
+		t.Fatalf("triage = %v, want ErrSuperseded", err)
+	}
+	r.wantDraft(t, "deferred") // not published
+	r.wantSignal(t, "in_progress", bdtest.Actor)
+	if got := bd.ClaimTokenOf(r.f.Bead("sig1")); got == "" || got == envValue(r.env, bd.ClaimTokenEnv) {
+		t.Errorf("the newer claim's token = %q, want it untouched and not the session's %q", got, envValue(r.env, bd.ClaimTokenEnv))
+	}
+	if !slices.Contains(eventNames(*capt), "session.superseded") {
+		t.Errorf("events = %v, want session.superseded", eventNames(*capt))
+	}
+	for _, e := range *capt {
+		if e.Name == "claim.released" {
+			t.Errorf("the superseded session released a claim: %v", eventNames(*capt))
+		}
 	}
 }
