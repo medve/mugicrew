@@ -84,7 +84,8 @@ Two gaps, not one:
      does not signal anything else: the bd, git and Forge calls the hand-run has in flight
      keep their own groups so that they survive Ctrl-C (ADR 0050), and another execution's
      processes are not its to stop. Only then does it release the claim, bounded by
-     `ReleaseTimeout` (3s, as `AbandonTimeout`), and exit 128+signal. A session that survives
+     `ReleaseTimeout` (15s, separate from `AbandonTimeout`: a release is a bd read and a write, and
+     under load each call alone can take seconds), and exit 128+signal. A session that survives
      SIGTERM keeps the claim in place and the handler records `claim.kept`; the claim is then
      read live only as far as the process table can attribute the survivor to the bead: a
      claude session carries `--name <bead>` in its argv and a worktree-route session has its

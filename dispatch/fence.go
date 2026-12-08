@@ -187,8 +187,10 @@ func ClaimForRun(b bd.Bead) (done func(), err error) {
 }
 
 // ReleaseTimeout bounds the release a signalled hand-run makes before it exits, so a hung bd
-// never traps the process (as AbandonTimeout does for an abandon).
-var ReleaseTimeout = AbandonTimeout
+// never traps the process. It is not AbandonTimeout: a release is a bd read and a write, and
+// under load each call alone can take seconds, so a short bound loses the release and leaves
+// the claim for mugicrew recover. A second signal ends the process at once regardless.
+var ReleaseTimeout = 15 * time.Second
 
 // StopGrace is how long a signalled hand-run waits for its sessions to die after SIGTERM.
 var StopGrace = 2 * time.Second
