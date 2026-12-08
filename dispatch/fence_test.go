@@ -1081,3 +1081,27 @@ func TestHandRunSecondSignalEndsTheProcess(t *testing.T) {
 	os.Stdout.WriteString("READY-FOR-SIGNAL\n")
 	time.Sleep(60 * time.Second)
 }
+
+// The loop process claims through Claim, not ClaimForRun: it installs no signal handler and
+// never marks the process as stopping, so neither an AFK effort nor a policy-launched HITL
+// session (started by session.Start, outside sessionHarness) is ever refused with
+// ErrStopping. Only a signalled hand-run enters that state.
+func TestLoopClaimNeverEntersTheStoppingState(t *testing.T) {
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("BEADS_DIR", t.TempDir())
+	t.Cleanup(liveSessions.reset)
+	liveSessions.reset()
+	f := bdtest.New(t, bd.Bead{ID: "mc-a", Kind: contract.KindSignal, Status: "open"})
+	hold, err := Claim(f.Bead("mc-a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Release()
+	if err := liveSessions.refuse(); err != nil {
+		t.Errorf("after the loop's claim, a launch is refused: %v, want none", err)
+	}
+	if bd.ClaimTokenOf(f.Bead("mc-a")) == "" {
+		t.Error("the loop's claim stamped no token")
+	}
+}
