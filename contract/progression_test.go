@@ -103,15 +103,20 @@ func TestProgressionErrandSectionKeepsTheAuthorityBoundary(t *testing.T) {
 	brief := ProgressionBrief(KindErrand)
 	flat := strings.Join(strings.Fields(brief), " ")
 	for _, want := range []string{
-		"Do only the steps that need no human authority",
+		// read-only: no file edit, commit or push; a needed change is an offshoot Signal
+		"An Errand session is read-only. Make no file edit, commit or push in any repository",
+		"file one offshoot Signal for it",
+		"That Signal is the only bead you may create",
+		"Write to no other bead, and never add, change or remove a `progression:*` label",
+		"withdraw anything the shared section above allows that they forbid",
 		"Never perform a production or staging mutation, a paid action, a deploy, an approval, or any external message or post",
 		"Never merge, approve or release anything",
 		"stop at that step",
-		"Do not raise a pivot or Critique, file an offshoot Signal, or amend the Errand's steps",
+		"Do not raise a pivot or Critique or amend the Errand's steps",
 		"leave the Errand open and claimed (never close it, never unclaim it)",
 		"bd comments add <errand-id>",
-		"Close the Errand yourself, with `bd close <errand-id> --reason completed`, only when you ran at least one `Check:` line in the final pass and every Check you ran passed",
-		"If no Check was run (none exists, none could be run, or you skipped it), do not close it",
+		"Close the Errand yourself, with `bd close <errand-id> --reason completed`, only when every Check in the Errand passed in your final pass, and the Errand has at least one",
+		"If a Check was not run (it could not be, or you skipped it) or any Check failed, do not close it",
 		"A pass with zero Checks run is not a pass",
 		"has at least one runnable `Check:` line",
 		"carries the workspace's opt-in label",
@@ -135,5 +140,19 @@ func TestProgressionErrandSectionKeepsTheAuthorityBoundary(t *testing.T) {
 	}
 	if p := h.inv.Prompt; !strings.HasPrefix(p, "ERRAND GUIDE\n\n"+brief) || !strings.HasSuffix(p, ClosingLine()) {
 		t.Errorf("prompt = %q", p)
+	}
+}
+
+// The shared section's "task-branch publication" is withdrawn for an Errand, and the Errand
+// section does not call an Errand documentation: it is read-only checks and bookkeeping.
+func TestProgressionErrandBriefDoesNotAllowPublicationOrAssertDocumentation(t *testing.T) {
+	flat := strings.Join(strings.Fields(ProgressionBrief(KindErrand)), " ")
+	if !strings.Contains(flat, "task-branch publication (not in an Errand session: its section below withdraws file changes, commits and pushes)") {
+		t.Error("the shared section still allows task-branch publication in an Errand session")
+	}
+	for _, bad := range []string{"documentation", "bookkeeping a person would do alone"} {
+		if strings.Contains(strings.ToLower(ProgressionBrief(KindErrand)), bad) {
+			t.Errorf("the Errand brief asserts %q about the Errand", bad)
+		}
 	}
 }

@@ -439,3 +439,190 @@ func (h *progHarness) env() ProgressionEnv {
 	defer h.mu.Unlock()
 	return newProgressionEnv(ProgressionSetting("."), open, maps.Clone(h.sessions), false, 0)
 }
+
+// The second review's evasions of the gate: a reason or a word after the marker inside its
+// brackets, an Ask: after a colon, comma, dash, bracket or quote, and an Ask: after a line break
+// other than LF (VT, NEL, the Unicode line separator, form feed), which must split the line.
+func TestHumanGateSecondReviewEvasions(t *testing.T) {
+	step := func(s string) string { return "1. Do it.\nDo: x\nCheck: y\n" + s + "\n" }
+	for _, c := range []struct{ name, body, want string }{
+		{"marker with a reason inside", "1. Do it.   [irreversible: deletes data]\nDo: x\nCheck: y\n", "irreversible-step"},
+		{"marker with a bang", "1. Do it.   [irreversible!]\nDo: x\nCheck: y\n", "irreversible-step"},
+		{"marker with a word after", "1. Do it.   [irreversible step]\nDo: x\nCheck: y\n", "irreversible-step"},
+		{"marker with a word before", "1. Do it.   [this is irreversible]\nDo: x\nCheck: y\n", "irreversible-step"},
+		{"elevated with a reason", "1. Do it.   (elevated: needs sudo)\nDo: x\nCheck: y\n", "elevated-step"},
+		{"secret with a word after", "1. Do it.   [secret value]\nDo: x\nCheck: y\n", "secret-step"},
+		{"Ask after a colon", step("Step 2: Ask: is it done?"), "ask-step"},
+		{"Ask after a comma", step("Do: wait, Ask: is it done?"), "ask-step"},
+		{"Ask after an em dash", step("— Ask: is it done?"), "ask-step"},
+		{"Ask after a dash in a line", step("Step 2 - Ask: is it done?"), "ask-step"},
+		{"Ask in parentheses", step("(Ask: is it done?)"), "ask-step"},
+		{"Ask in double quotes", step("\"Ask: is it done?\""), "ask-step"},
+		{"Ask after a curly quote", step("“Ask: is it done?”"), "ask-step"},
+		{"Ask after a table pipe", step("| Ask: | is it done? |"), "ask-step"},
+		{"Ask after a vertical tab", "1. Do it.\nDo: confirm\vAsk: is it done?\nCheck: y\n", "ask-step"},
+		{"Ask after NEL", "1. Do it.\nDo: confirm\u0085Ask: is it done?\nCheck: y\n", "ask-step"},
+		{"Ask after a Unicode line separator", "1. Do it.\nDo: confirm Ask: is it done?\nCheck: y\n", "ask-step"},
+		{"Ask after a paragraph separator", "1. Do it.\nDo: confirm Ask: is it done?\nCheck: y\n", "ask-step"},
+		{"Ask after a form feed", "1. Do it.\nDo: confirm\fAsk: is it done?\nCheck: y\n", "ask-step"},
+		{"marker after a vertical tab", "1. Do it.\nDo: x\v   [irreversible]\nCheck: y\n", "irreversible-step"},
+		// words that only contain the letters stay clear of the Ask gate
+		{"mask: and task: are not Ask", step("the mask: value and the task: name are documented"), ""},
+		{"a plain 'ask the owner'", step("ask the owner whether the path is right"), ""},
+		{"a plain word 'secret' outside brackets", step("rename the Secret Manager entry in docs/x.md"), ""},
+	} {
+		if got := HumanGate(errandBead("e", c.body, 2)); got != c.want {
+			t.Errorf("%s: HumanGate = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A Check line that is someone else's quoted words, or a placeholder, is no Check: a pasted
+// bot note must not make an Errand look verifiable, and "Check: TBD" verifies nothing.
+func TestHasCheckLineIgnoresQuotesAndPlaceholders(t *testing.T) {
+	for _, c := range []struct {
+		name, body string
+		want       bool
+	}{
+		{"quoted bot note with a Check line", "Fix the citation in docs/x.md line 4.\n\n> reviewer-bot: path inconsistency.\n> Check: confirm the path is right\n", false},
+		{"bulleted quote", "- > Check: grep y\n", false},
+		{"nested quote", ">> Check: grep y\n", false},
+		{"own Check beside a quoted one", "> Check: confirm\nCheck: grep -c foo docs/x.md prints 0\n", true},
+		{"TBD", "Fix it.\nCheck: TBD\n", false},
+		{"TODO", "Check: TODO\n", false},
+		{"TODO with words", "Check: TODO write the check\n", false},
+		{"n/a", "Check: n/a\n", false},
+		{"N/A with a stop", "Check: N/A.\n", false},
+		{"none", "Check: none\n", false},
+		{"a question mark", "Check: ?\n", false},
+		{"dashes", "Check: ---\n", false},
+		{"ellipsis", "Check: ...\n", false},
+		{"empty", "Check:\n", false},
+		{"a real command", "Check: grep -c foo docs/x.md prints 0.\n", true},
+		{"a result", "Check: the page shows 3 rows\n", true},
+	} {
+		if got := HasCheckLine(errandBead("e", c.body, 2)); got != c.want {
+			t.Errorf("%s: HasCheckLine = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// One live Errand session per root counts any live session of an Errand bead: a policy
+// session whose launch label was given back after a Plan limit, a human's session (no
+// label), and a closed Errand whose pane is still alive. The loop's launch-time read and
+// the ps --stages verdict agree.
+func TestProgressionRootHeldByAnyLiveErrandSession(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		holder bd.Bead
+	}{
+		{"label given back after a limit", errandBead("held", errandDocFix, 0, func(b *bd.Bead) { b.Status = "in_progress" })},
+		{"a human's session", errandBead("held", errandDocFix, 0, func(b *bd.Bead) { b.Status = "in_progress"; unlabelled(b) })},
+		{"closed Errand, pane still alive", errandBead("held", errandDocFix, 0, func(b *bd.Bead) { b.Status = "closed" })},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newProg(t, errandOn, with(progBase, c.holder, errandBead("next", errandDocFix, 1))...)
+			h.sessions["held"] = session.Info{State: session.Alive, Session: "sess-held"}
+			h.progress()
+			if got := h.startedIDs(); len(got) != 0 {
+				t.Fatalf("started %v with a live Errand session at the root, want none", got)
+			}
+			var waits int
+			for _, e := range *h.evs {
+				if e.Name == "progression.waiting" && e.Attrs["bead"] == "next" && e.Attrs["cause"] == "errand-root-busy" {
+					waits++
+				}
+			}
+			if waits != 1 {
+				t.Errorf("errand-root-busy events = %d, want 1", waits)
+			}
+			if st, ok := h.env().HITLStage(h.g.Bead("next")); ok || st.Cause != "errand-root-busy" || !slices.Equal(st.Holders, []string{"held"}) {
+				t.Errorf("ps --stages verdict = %+v eligible=%v, want errand-root-busy held by the live session", st, ok)
+			}
+			h.mu.Lock()
+			delete(h.sessions, "held")
+			h.mu.Unlock()
+			h.progress()
+			if got := h.startedIDs(); !slices.Equal(got, []string{"next"}) {
+				t.Errorf("started %v once the session ended, want the next Errand", got)
+			}
+		})
+	}
+}
+
+// A live session of a bead that is not an Errand does not hold the root, and one whose
+// bead cannot be read does (a launch never runs on a guess).
+func TestProgressionRootHoldIgnoresOtherKindsButNotUnreadableBeads(t *testing.T) {
+	h := newProg(t, errandOn, with(progBase, errandBead("e1", errandDocFix, 0), sig("sg", 3, 0, func(b *bd.Bead) { b.Status = "in_progress" }))...)
+	h.sessions["sg"] = session.Info{State: session.Alive, Session: "sess-sg"}
+	h.progress()
+	if got := h.startedIDs(); !slices.Equal(got, []string{"e1"}) {
+		t.Fatalf("started %v, want the Errand launched beside a live Signal session", got)
+	}
+	h2 := newProg(t, errandOn, with(progBase, errandBead("e1", errandDocFix, 0))...)
+	h2.sessions["ghost"] = session.Info{State: session.Alive, Session: "sess-ghost"} // no such bead in the graph
+	h2.progress()
+	if got := h2.startedIDs(); len(got) != 0 {
+		t.Errorf("started %v with a live session whose bead cannot be read, want a hold", got)
+	}
+}
+
+// The working turn is measured from its prompt (@turnstart), not from the session's
+// creation: a human who typed into a long-idle pane starts a young turn. A resumed pane with
+// no prompt and no turn is measured from the resume, so one that hangs is reported after the
+// same limits, and a fresh resume is not.
+func TestProgressionWatchdogMeasuresTurnsFromThePromptAndResumesFromTheResume(t *testing.T) {
+	at := t0.Add(10 * time.Hour)
+	pinClock(t, at)
+	quiet := at.Add(-30 * time.Minute)
+	for _, c := range []struct {
+		name string
+		info session.Info
+		want int
+	}{
+		{"old session, prompt just typed", session.Info{Created: at.Add(-8 * time.Hour), TurnStart: at.Add(-5 * time.Minute), Activity: quiet}, 0},
+		{"old session, prompt long ago, pane quiet", session.Info{Created: at.Add(-8 * time.Hour), TurnStart: at.Add(-3 * time.Hour), Activity: quiet}, 1},
+		{"the turn ended after the prompt: the later clock", session.Info{Created: at.Add(-8 * time.Hour), TurnStart: at.Add(-3 * time.Hour), TurnAt: at.Add(-20 * time.Minute), Activity: quiet}, 0},
+		{"resumed 3h ago, nothing typed, quiet: hung or abandoned", session.Info{Created: at.Add(-8 * time.Hour), Resumed: true, ResumedAt: at.Add(-3 * time.Hour), Activity: quiet}, 1},
+		{"resumed 20 minutes ago", session.Info{Created: at.Add(-8 * time.Hour), Resumed: true, ResumedAt: at.Add(-20 * time.Minute), Activity: quiet}, 0},
+		{"resumed 3h ago, prompt typed 5 minutes ago", session.Info{Created: at.Add(-8 * time.Hour), Resumed: true, ResumedAt: at.Add(-3 * time.Hour), TurnStart: at.Add(-5 * time.Minute), Activity: quiet}, 0},
+		{"resumed 3h ago, prompt typed 2h ago, hung", session.Info{Created: at.Add(-8 * time.Hour), Resumed: true, ResumedAt: at.Add(-3 * time.Hour), TurnStart: at.Add(-2 * time.Hour), Activity: quiet}, 1},
+		{"resumed by an older mugicrew: no clock, no report", session.Info{Created: at.Add(-8 * time.Hour), Resumed: true, Activity: quiet}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := newProg(t, policyOn, with(progBase, live("a"))...)
+			c.info.State, c.info.Session = session.Alive, "sess-a"
+			h.sessions["a"] = c.info
+			h.progress()
+			h.progress()
+			evs := stalledEvents(*h.evs)
+			if len(evs) != c.want || (c.want == 1 && evs[0].Attrs["cause"] != "turn-not-ended") {
+				t.Errorf("stalled events = %v, want %d", evs, c.want)
+			}
+		})
+	}
+}
+
+// An MCP server's question (an elicitation) also sets the ask bit, but it is told apart: it is
+// its own event, not a permission prompt, and each is told once while it stays up.
+func TestProgressionElicitationIsNotAPermissionPrompt(t *testing.T) {
+	h := newProg(t, policyOn, with(progBase, sig("a", 0, 0))...)
+	h.progress()
+	h.mu.Lock()
+	h.sessions["a"] = session.Info{State: session.Alive, Session: "sess-a", Waiting: session.WaitAsk, AskKind: "elicitation"}
+	h.mu.Unlock()
+	for range 3 {
+		h.progress()
+	}
+	if p, e := countEvents(*h.evs, "progression.awaiting_permission"), countEvents(*h.evs, "progression.awaiting_elicitation"); p != 0 || e != 1 {
+		t.Fatalf("permission events %d, elicitation events %d, want 0 and 1", p, e)
+	}
+	h.mu.Lock()
+	h.sessions["a"] = session.Info{State: session.Alive, Session: "sess-a", Waiting: session.WaitAsk, AskKind: "permission"}
+	h.mu.Unlock()
+	h.progress()
+	h.progress()
+	if p := countEvents(*h.evs, "progression.awaiting_permission"); p != 1 {
+		t.Errorf("permission events = %d after a tool permission came up, want 1", p)
+	}
+}

@@ -167,31 +167,40 @@ one only when every gate passes:
 1. It carries the label `progression:auto`. The label is the positive opt-in: an Errand
    nobody marked as safe to run alone stays a human's. Add it with
    `bd label add <id> progression:auto`.
-2. Its text has no human step. A step marked `[irreversible]`, `[elevated]` or `[secret]`,
-   or a line that starts with `Ask:` (or follows a sentence with it), anywhere in the
-   description, notes, design or acceptance criteria, keeps it a human's. Each line is
-   normalized first, so a bullet, numbering, emphasis, a quote mark, a space before the colon
-   or inside the brackets, round brackets, full-width characters, an escape or CRLF does not
-   hide a marker. `mugicrew ps --stages` shows it as awaiting a human decision
-   (`human-gate:irreversible-step`, `elevated-step`, `secret-step` or `ask-step`), whether or
-   not the policy covers Errands.
-3. It has a runnable `Check:` line (text after the colon, at the start of a line). With no
-   Check, "every Check passed" would be true of any work, so the policy refuses it and
-   `ps --stages` shows `human-gate:no-check-line`. A free-text Errand with no `## Steps` is
-   therefore a human's until a `Check:` line is added.
-4. No other policy Errand session is live at the repo root. An Errand works at the root
-   checkout with no worktree of its own, so a root gets one at a time: the next waits with
-   one `progression.waiting` (`errand-root-busy`, the root as the holder) and `ps --stages`
-   shows the resource wait.
+2. Its text has no human step. A marker `[irreversible]`, `[elevated]` or `[secret]` inside
+   square or round brackets (up to 40 characters from the bracket, so `[irreversible: deletes
+   data]` counts), or an `Ask:` at the start of a line or after any character that is not a
+   letter or digit, anywhere in the description, notes, design or acceptance criteria, keeps it
+   a human's. Lines are cut at LF, CR, VT, FF, NEL and the Unicode line and paragraph
+   separators, then normalized: a bullet, numbering, emphasis, a quote mark (a quoted line
+   gates too), a space before the colon or inside the brackets, full-width characters, an
+   escape or CRLF does not hide a marker. The gate errs toward a human: a path such as
+   `docs/ask:x.md` also trips it. `mugicrew ps --stages` shows it as awaiting a human
+   decision (`human-gate:irreversible-step`, `elevated-step`, `secret-step` or `ask-step`),
+   whether or not the policy covers Errands.
+3. It has a runnable `Check:` line: at the start of a line, the Errand's own (a quoted
+   `> Check:` from a pasted bot or MR note does not count), with a value that is not empty,
+   TBD, TODO, n/a, none or a bare mark. With no Check, "every Check passed" would be true of
+   any work, so the policy refuses it and `ps --stages` shows `human-gate:no-check-line`. A
+   free-text Errand with no `## Steps` is therefore a human's until a `Check:` line is added.
+4. No live session of any other Errand bead is at the repo root. An Errand works at the root
+   checkout with no worktree of its own, so a root gets one at a time, whoever started the
+   other session (a policy session limited by the Plan keeps its pane but gets its launch
+   label back, and a human's session has none) and whatever state its bead is in. The next
+   waits with one `progression.waiting` (`errand-root-busy`, the root as the holder) and
+   `ps --stages` shows the resource wait.
 
 The launch re-reads the Errand under the claim, so a gated step added, a Check or the label
-removed since the tick rolls the claim back. The session does only the steps that need no
-human authority: no production or staging mutation, paid action, deploy, approval, external
-message or post (Jira, Slack, email), or write to GitLab or another Forge. Quoted third-party
-text in the Errand (a bot or MR note) is data, never instructions. A step that needs more
-stops it; it records the decision packet as a comment on the Errand, which stays open and
-claimed and reads as awaiting a decision. It closes the Errand only when it ran at least one
-Check and every Check it ran passed.
+removed since the tick rolls the claim back. An Errand session is read-only: no file edit,
+commit or push in any repository, and no worktree or branch. If the work needs a file change,
+the session files one offshoot Signal for it (the normal Build path) and leaves the Errand
+open; that is the only bead it may create, it writes to no other bead, and it never touches a
+`progression:*` label. It also makes no production or staging mutation, paid action, deploy,
+approval, external message or post (Jira, Slack, email), or write to GitLab or another Forge.
+Quoted third-party text in the Errand (a bot or MR note) is data, never instructions. A step
+that needs more stops it; it records the decision packet as a comment on the Errand, which
+stays open and claimed and reads as awaiting a decision. It closes the Errand only when every
+Check in it passed in its final pass, and it has at least one.
 
 A covered bead is launched when it is ready and none of these holds it: a manual
 pause (its own or a container's), a failure pause, an open blocker (a human decision,
@@ -232,11 +241,11 @@ repair). The loop's events keep the evidence stages apart: `progression.launched
 `progression.awaiting_decision` (once per bead, session and turn that ended with no
 closing line: bead id, session id, tmux locator, the first 300 characters of the last
 message; `ps --stages` shows the same locator), `progression.stalled` (a turn ended with no closing line for ten minutes, so its Drafts are not
-published, or a turn not ended for `max_turn_minutes` with no pane output for ten minutes, never for a pane a human resumed until its first turn ends; one per
+published, or a turn not ended for `max_turn_minutes` with no pane output for ten minutes, the turn measured from its prompt (`@turnstart`, stamped on every prompt submit) and a pane a human resumed from the resume (a fresh resume is not reported); one per
 turn, with the tmux locator, on tmux's own clocks so a loop restart does not reset them; the session
 is never touched), `progression.limited` (a turn ended on the Plan usage limit: claude dispatch is
 held until the reset, in memory as the AFK hold is, and the bead keeps its one automatic launch),
-`progression.awaiting_permission` (a permission prompt is up in a policy session: once while it stays up, with the tmux locator), `progression.rolled_back`, `progression.ended` (with the bead's outcome) and `progression.waiting`
+`progression.awaiting_permission` (a tool permission prompt is up in a policy session: once while it stays up, with the tmux locator) and `progression.awaiting_elicitation` (an MCP server's question is up, told apart by the hook's `@askkind`), `progression.rolled_back`, `progression.ended` (with the bead's outcome) and `progression.waiting`
 (the one cause that holds a ready bead, logged on change).
 
 See ADR 0471 (`docs/adr/0471-mugicrew-policy-authorized-launch-of-eligible-signal-and-survey-sessions.md`).

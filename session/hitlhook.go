@@ -82,9 +82,52 @@ func HitlHook(stdin io.Reader, autoExit, grace func(sock string) time.Duration) 
 	if at, msg, ok := turnEdge(event, time.Now()); ok {
 		args = append(args, ";", "set-option", "-t", pane, "@turnat", at, ";", "set-option", "-t", pane, "@turnmsg", msg)
 	}
+	if at, ok := turnStartEdge(event, time.Now()); ok {
+		args = append(args, ";", "set-option", "-t", pane, "@turnstart", at)
+	}
+	if kind, ok := askKindEdge(event); ok {
+		args = append(args, ";", "set-option", "-t", pane, "@askkind", kind)
+	}
 	if len(args) > 0 {
 		tmuxCmd(sock, args[1:]...).Run()
 	}
+}
+
+// turnStartEdge is the working turn's start a hook event records (ADR 0471): a
+// UserPromptSubmit is the human (or the launch) handing the agent a prompt, stamped with
+// now's unix nanoseconds (@turnstart). The loop's stall watch measures a turn that has not
+// ended from it, so a pane the human resumed and then left, or a turn that began long after
+// the last one ended, is not measured from the session's creation. Any other event records
+// nothing.
+func turnStartEdge(event []byte, now time.Time) (at string, ok bool) {
+	var e struct {
+		Name string `json:"hook_event_name"`
+	}
+	if json.Unmarshal(event, &e) != nil || e.Name != "UserPromptSubmit" {
+		return "", false
+	}
+	return strconv.FormatInt(now.UnixNano(), 10), true
+}
+
+// askKindEdge is what a prompt that sets the waiting bit to ask is (@askkind): a
+// PermissionRequest is "permission", an MCP elicitation Notification is "elicitation" (a
+// server asking the human a question, not a tool permission). Any other event records
+// nothing; the kind is read only while the bit is ask, and every ask sets it afresh.
+func askKindEdge(event []byte) (kind string, ok bool) {
+	var e struct {
+		Name string `json:"hook_event_name"`
+		Type string `json:"notification_type"`
+	}
+	if json.Unmarshal(event, &e) != nil {
+		return "", false
+	}
+	switch {
+	case e.Name == "PermissionRequest":
+		return "permission", true
+	case e.Name == "Notification" && (e.Type == "elicitation_dialog" || e.Type == "elicitation_url_dialog"):
+		return "elicitation", true
+	}
+	return "", false
 }
 
 // readHookOptions reads, in one tmux call, the session's @autofinish and @grace

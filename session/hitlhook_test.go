@@ -543,3 +543,80 @@ func TestSessionsReadCreatedAndActivityRealTmux(t *testing.T) {
 		t.Errorf("Created=%v Activity=%v, want both read from tmux and recent", got.Created, got.Activity)
 	}
 }
+
+// A UserPromptSubmit stamps the working turn's start; an ended turn or a tool run does not.
+func TestTurnStartEdge(t *testing.T) {
+	now := time.Unix(0, 1760000000123456789)
+	if at, ok := turnStartEdge([]byte(`{"hook_event_name":"UserPromptSubmit"}`), now); !ok || at != "1760000000123456789" {
+		t.Errorf("UserPromptSubmit = %q %v, want the nanosecond stamp", at, ok)
+	}
+	for _, ev := range []string{`{"hook_event_name":"Stop"}`, `{"hook_event_name":"PostToolUse"}`, `not json`, ``} {
+		if _, ok := turnStartEdge([]byte(ev), now); ok {
+			t.Errorf("%q stamped a turn start", ev)
+		}
+	}
+}
+
+// A permission request and an MCP elicitation both set the ask bit, but are told apart.
+func TestAskKindEdge(t *testing.T) {
+	for ev, want := range map[string]string{
+		`{"hook_event_name":"PermissionRequest"}`:                                         "permission",
+		`{"hook_event_name":"Notification","notification_type":"elicitation_dialog"}`:     "elicitation",
+		`{"hook_event_name":"Notification","notification_type":"elicitation_url_dialog"}`: "elicitation",
+	} {
+		if kind, ok := askKindEdge([]byte(ev)); !ok || kind != want {
+			t.Errorf("%s = %q %v, want %q", ev, kind, ok, want)
+		}
+	}
+	for _, ev := range []string{`{"hook_event_name":"Notification","notification_type":"idle_prompt"}`, `{"hook_event_name":"Stop"}`, `x`} {
+		if _, ok := askKindEdge([]byte(ev)); ok {
+			t.Errorf("%s set an ask kind", ev)
+		}
+	}
+}
+
+// On real tmux, the hook stamps @turnstart on a prompt submit and records what kind of
+// ask is up, and Sessions reads both.
+func TestHitlHookRecordsTurnStartAndAskKindRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	origSock := socket
+	socket = func() (string, error) { return sock, nil }
+	t.Cleanup(func() { socket = origSock; tmuxCmd(sock, "kill-server").Run() })
+	pane, err := tmuxCmd(sock, "-f", "/dev/null", "new-session", "-d", "-s", "mc-t", "-P", "-F", "#{pane_id}",
+		";", "set-option", "-t", "=mc-t:", "@bead", "mc-t").CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmux new-session: %v: %s", err, pane)
+	}
+	t.Setenv(paneVar, sock+","+strings.TrimSpace(string(pane)))
+	read := func() Info {
+		s, err := Sessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s["mc-t"]
+	}
+	if s := read(); !s.TurnStart.IsZero() || s.AskKind != "" {
+		t.Fatalf("a fresh session = %+v, want no turn start and no ask kind", s)
+	}
+	HitlHook(strings.NewReader(`{"hook_event_name":"UserPromptSubmit"}`), noAutoExit, noGrace)
+	first := read()
+	if first.TurnStart.IsZero() || first.Waiting != NotWaiting {
+		t.Fatalf("after a prompt submit: %+v, want a turn start", first)
+	}
+	HitlHook(strings.NewReader(`{"hook_event_name":"PermissionRequest"}`), noAutoExit, noGrace)
+	if s := read(); s.Waiting != WaitAsk || s.AskKind != "permission" || s.TurnStart != first.TurnStart {
+		t.Errorf("after a permission request: %+v", s)
+	}
+	HitlHook(strings.NewReader(`{"hook_event_name":"Notification","notification_type":"elicitation_dialog"}`), noAutoExit, noGrace)
+	if s := read(); s.Waiting != WaitAsk || s.AskKind != "elicitation" {
+		t.Errorf("after an elicitation: %+v", s)
+	}
+	time.Sleep(2 * time.Millisecond)
+	HitlHook(strings.NewReader(`{"hook_event_name":"UserPromptSubmit"}`), noAutoExit, noGrace)
+	if s := read(); !s.TurnStart.After(first.TurnStart) || s.Waiting != NotWaiting {
+		t.Errorf("after the next prompt submit: %+v, want a later turn start", s)
+	}
+}

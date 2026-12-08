@@ -67,7 +67,7 @@ var (
 			if err != nil {
 				return root, true
 			}
-			if x.Kind == contract.KindErrand && x.HasLabel(ProgressionLaunchedLabel) {
+			if x.Kind == contract.KindErrand { // any live Errand session: limited (label given back) or a human's too
 				return root, true
 			}
 		}
@@ -459,6 +459,15 @@ func (l *Loop) pruneWaits(keep map[string]bool) {
 	}
 }
 
+// askName is what the prompt up in s is called in its event: "permission" for a tool
+// permission, "elicitation" for an MCP server's question, which is not a permission prompt.
+func askName(s session.Info) string {
+	if s.AskKind == "elicitation" {
+		return "elicitation"
+	}
+	return "permission"
+}
+
 // noticeTurns is the awaiting-decision step. A policy session at a permission prompt is
 // one progression.awaiting_permission while the prompt stays up. Every policy session whose turn ended with no
 // closing line armed is a decision waiting on the human, recorded as exactly one
@@ -491,7 +500,7 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 		// when the session has left it and a prompt comes up anew.
 		key := fmt.Sprintf("%s@%d", s.Session, s.TurnAt.UnixNano())
 		if ask {
-			key = s.Session + "|permission-prompt"
+			key = s.Session + "|" + askName(s)
 		}
 		if l.noticed[id] == key {
 			continue
@@ -511,7 +520,7 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 	for _, t := range fresh {
 		attrs := append(eventlog.BeadAttrs(t.b), "session", t.s.Session, "locator", sessionLocator(t.b.ID))
 		if t.ask { // nobody is attached to answer it: the session sits until a human attaches
-			slog.Warn("progression.awaiting_permission", attrs...)
+			slog.Warn("progression.awaiting_"+askName(t.s), attrs...)
 			continue
 		}
 		if lim, ok := l.sessionLimited(t.s); ok {
@@ -599,12 +608,19 @@ func (l *Loop) watch(env ProgressionEnv) {
 			}
 		case s.Waiting == session.NotWaiting && !s.Closing && !s.Armed():
 			delete(l.turnFirst, id)
-			if s.Resumed && s.TurnAt.IsZero() { // a resumed pane waits for its human until its first turn ends
-				continue
+			// The turn began when its prompt was submitted (@turnstart, the hook), or when its
+			// last turn ended if that is later (a Stop with background work pending). With neither
+			// stamp, a pane a human resumed is measured from the resume (the tmux session is the
+			// old one, so its creation says nothing), any other from the session's creation.
+			since = s.TurnStart
+			if s.TurnAt.After(since) {
+				since = s.TurnAt
 			}
-			since = s.TurnAt
-			if s.Created.After(since) {
+			if since.IsZero() {
 				since = s.Created
+				if s.Resumed {
+					since = s.ResumedAt // zero for an older mugicrew's flag: no clock, no report
+				}
 			}
 			quiet := now().Sub(s.Activity)
 			if since.IsZero() || s.Activity.IsZero() || env.Policy.MaxTurnMin < 1 ||

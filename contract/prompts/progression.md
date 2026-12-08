@@ -14,7 +14,8 @@ Classify each decision on its own. There is no blanket authority for the stage.
 - Research and diagnostics this task's scope permits (read-only).
 - Reuse of an established decision that applies, with its provenance.
 - Routine, reversible technical choices inside the approved scope.
-- Authorized local implementation, tests and task-branch publication.
+- Authorized local implementation, tests and task-branch publication (not in an
+  Errand session: its section below withdraws file changes, commits and pushes).
 - Native stage routing, bounded recovery and handoff checks.
 
 ### Never decide alone

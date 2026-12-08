@@ -613,7 +613,7 @@ func respawnArgs(sess, cwd string, pane []string, b bd.Bead) []string {
 	args = append(append(append(appendPane(append(args, "--"), pane), ";"), setArgs(sess, bar(b))...), unmarkArgs(sess)...)
 	// A resumed pane waits for its human to type: the loop's stall watch must not read its
 	// quiet as a turn that never ended, until its first turn ends (@turnat, set by the hook).
-	return append(args, ";", "set-option", "-t", exact(sess)+":", "@resumed", "1")
+	return append(args, ";", "set-option", "-t", exact(sess)+":", "@resumed", strconv.FormatInt(clockNow().UnixNano(), 10))
 }
 
 // unmarkArgs is the ;-led set-option argv unsetting session sess's waiting bit,
@@ -627,7 +627,9 @@ func unmarkArgs(sess string) []string {
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@autofinish",
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@grace",
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnat",
-		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnmsg"}
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnmsg",
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnstart",
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@askkind"}
 }
 
 // resumePane is a paneArgs wrapper command started in resume mode, so hitl-run
@@ -1183,7 +1185,10 @@ type Info struct {
 	TurnMsg           string    // that turn's last assistant message, cut to TurnMsgMax runes, @turnmsg
 	Created           time.Time // when tmux created the session, #{session_created}: a clock a loop restart cannot reset
 	Activity          time.Time // the last output in its window, #{window_activity}; zero when tmux gave none
-	Resumed           bool      // a pane a human resumed (Resume): @resumed, cleared by the next launch; the agent waits for the human until it ends a turn
+	Resumed           bool      // a pane a human resumed (Resume): @resumed; the agent waits for the human until it ends a turn
+	ResumedAt         time.Time // when it was resumed, @resumed's nanoseconds: the clock a resumed pane's stall is measured from; zero for an older mugicrew's flag
+	TurnStart         time.Time // when its human last submitted a prompt, @turnstart (the hook): the working turn's start; zero before the first
+	AskKind           string    // what the up prompt is, @askkind: "permission" or "elicitation" (an MCP server's question); "" when unknown
 }
 
 // Waiting is a session's waiting bit, its @waiting option (ADR 0099 §3): what the
@@ -1216,7 +1221,7 @@ func Live(sessions map[string]Info) int {
 }
 
 // listFormat is the list-sessions -F row parseList reads, tab-separated.
-const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}\t#{@turnat}\t#{@turnmsg}\t#{session_created}\t#{window_activity}\t#{@resumed}"
+const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}\t#{@turnat}\t#{@turnmsg}\t#{session_created}\t#{window_activity}\t#{@resumed}\t#{@turnstart}\t#{@askkind}"
 
 // Sessions reads the repo's mugicrew tmux server's session table, keyed by bead id
 // — the only liveness source (ADR 0036 §1, §4–5). No tmux, or a server that isn't
@@ -1280,7 +1285,7 @@ func parseList(out string) map[string]Info {
 	m := map[string]Info{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 15 || f[0] == "" {
+		if len(f) != 17 || f[0] == "" {
 			continue
 		}
 		s := Info{Session: f[1], Worktree: f[2], Profile: f[9], State: Alive}
@@ -1313,6 +1318,13 @@ func parseList(out string) map[string]Info {
 			s.Activity = time.Unix(n, 0)
 		}
 		s.Resumed = f[14] != ""
+		if n, err := strconv.ParseInt(f[14], 10, 64); err == nil && n > 1 { // nanoseconds; a bare "1" is an older mugicrew's flag
+			s.ResumedAt = time.Unix(0, n)
+		}
+		if n, err := strconv.ParseInt(f[15], 10, 64); err == nil {
+			s.TurnStart = time.Unix(0, n)
+		}
+		s.AskKind = f[16]
 		m[f[0]] = s
 	}
 	return m

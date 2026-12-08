@@ -373,7 +373,7 @@ func (e ProgressionEnv) HITLStage(b bd.Bead) (st Stage, eligible bool) {
 	return Stage{Status: StatusReadyNotDispatched, Cause: "eligible"}, true
 }
 
-// errandSessionLive is the id of another policy-launched Errand whose session is live (an
+// errandSessionLive is the id of another Errand whose session is live (an
 // Errand works at the repo root, with no worktree of its own, so two would share one
 // checkout), "" when there is none or b is not an Errand.
 func (e ProgressionEnv) errandSessionLive(b bd.Bead) string {
@@ -381,8 +381,15 @@ func (e ProgressionEnv) errandSessionLive(b bd.Bead) string {
 		return ""
 	}
 	ids := make([]string, 0, 1)
-	for id, x := range e.Open {
-		if id != b.ID && x.Kind == contract.KindErrand && x.HasLabel(ProgressionLaunchedLabel) && e.Sessions[id].State == session.Alive {
+	for id, s := range e.Sessions {
+		if id == b.ID || s.State != session.Alive {
+			continue
+		}
+		// Any live session of an Errand bead counts, however it started and whatever its
+		// label: a limited policy session has its launch label back, and a human's has none.
+		// A bead that cannot be read holds, as the launch's own read does.
+		x, err := e.lookup(id)
+		if err != nil || x.Kind == contract.KindErrand {
 			ids = append(ids, id)
 		}
 	}
