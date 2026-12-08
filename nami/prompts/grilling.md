@@ -20,15 +20,18 @@ skipping its Claim step: the TUI claimed this bead when it launched you.
 
 1. **Orient on the Chart** this bead is a child of.
 2. **Resolve each question** against the current task, its Chart decisions and
-   the primary sources they cite. Record the source, scope and answer for
+   the primary sources they cite. Read the relevant closed defog beads' Notes
+   and comments, including any research they link. Record the source, scope and answer for
    facts you can verify and applicable decisions the owner already made.
    Continue work covered by those answers. If every question is settled this
    way, proceed to the next step without a repeat interview.
-   For outstanding decisions, follow crew doc grilling.md and crew doc domain-modeling.md.
+   For material decisions that remain after research, follow crew doc grilling.md and crew doc domain-modeling.md.
    Explain the remaining choice and its consequence, and collect independent
-   questions in one round. Conflicting evidence, new scope and permissions
-   required for the specific action still need the appropriate owner.
-   A recommendation or previous agent response alone cannot grant approval.
+   questions in one round. When a source read fails, try other authorized paths.
+   If the gap still blocks an answer, record the missing evidence and next lookup,
+   leave that question open, and continue the others you can answer. Follow the
+   existing defog handoff for prerequisite research. Ask for a specific permission
+   only when it is required and no applicable grant covers it.
 3. **Capture durable decisions as docs**, committed in this tree on your own
    effort branch effort/%[1]s, cut from the chart branch. Commit them with
    `git commit -m "docs(%[1]s): <subject>"`.

@@ -1,0 +1,34 @@
+package contract
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestWithDecisionSources(t *testing.T) {
+	prompt := WithDecisionSources("Stage prompt", "ws-build", "", "ws-cp", "ws-build", "ws-spec")
+	for _, id := range []string{"ws-build", "ws-cp", "ws-spec"} {
+		if n := strings.Count(prompt, "`bd show "+id+"` and `bd comments "+id+" --json`"); n != 1 {
+			t.Errorf("expected one read of %s, got %d", id, n)
+		}
+	}
+	if strings.Contains(prompt, "`bd show `") {
+		t.Error("an absent Spec must not generate an empty read")
+	}
+	flat := strings.Join(strings.Fields(prompt), " ")
+	for _, requirement := range []string{
+		"who decided it, when, what it covered",
+		"this action, scope, actor, and environment",
+		"Keep any conditions and prerequisites",
+		"generic note, agent recommendation, or silence grants nothing",
+		"already authorized for this role and task without asking again",
+		"explicit Approval or landing gates still apply",
+		"Never self-approve an MR on the basis of a publication grant",
+		"try the other already-authorized access paths",
+		"specific permission that is genuinely missing",
+	} {
+		if !strings.Contains(flat, requirement) {
+			t.Errorf("missing handoff constraint %q", requirement)
+		}
+	}
+}

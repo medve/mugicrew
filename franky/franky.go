@@ -302,7 +302,9 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	if bead.Kind == contract.KindCritique {
 		base, _ = git.ParseBase(bead.Description)
 	}
-	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(implementPrompt(promptArgs{BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, SpecID: specID, Surgeries: surgeries}), bead.Parent, bd.Show))
+	prompt := implementPrompt(promptArgs{BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, SpecID: specID, Surgeries: surgeries})
+	prompt = contract.WithDecisionSources(prompt, bead.ID, bead.Parent, specID)
+	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
 	}
@@ -322,7 +324,9 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 	if err != nil {
 		return err
 	}
-	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(conflictPrompt(promptArgs{BeadID: bead.ID, Base: base, SpecID: specID, Surgeries: surgeries}), bead.Parent, bd.Show))
+	prompt := conflictPrompt(promptArgs{BeadID: bead.ID, Base: base, SpecID: specID, Surgeries: surgeries})
+	prompt = contract.WithDecisionSources(prompt, bead.ID, bead.Parent, specID)
+	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
 	}

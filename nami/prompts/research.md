@@ -3,6 +3,9 @@ primary sources and committing the finding as a Markdown doc.
 
 Research under way: %[1]s  (read it with: bd show %[1]s)
 
+Read the parent Chart named by `bd show %[1]s`, including its Notes and comments,
+and follow the sources it gives for this question.
+
 You are running inside a worktree on your own effort branch effort/%[1]s, cut
 from the branch of the Chart this bead is a child of (chart/<chartID>). Your
 commits accrue on the effort branch and reach the Chart only through
@@ -40,12 +43,19 @@ Then a ## Purpose section, numbered ## N. ... sections, and end with a
 (file:line, ADR/spec §, or exact pinned CLI output).
 
 If no primary source answers the question, still write the doc: a negative
-finding is a finding. Its numbered sections record each place searched (files
+finding is a finding. Use this conclusion only for sources you could inspect.
+Its numbered sections record each place searched (files
 and symbols, ADRs and spec sections, exact commands run) with citations; its
 findings state plainly that no primary source answers the question; the question
 itself goes under ## Open questions / gaps. Never guess an answer to fill the doc.
 Index it on the Chart with a gist that starts "no primary source answers:", and
 end with the same final line below.
+
+If an unread source could change the conclusion, record a **source access gap**
+in the document and the gist. Name the unread source, the authorized access paths
+tried, what you were able to establish, and the action needed to recover the
+missing evidence. Keep investigating through available sources. A documented gap
+does not settle the underlying question and is not grounds for a Product decision.
 
 Commit the doc — exactly one file under that docs/research/:
 

@@ -434,6 +434,10 @@ func TestFinishClosedBeadIsNoOp(t *testing.T) {
 // carries the Spec SpecOf resolves through it (Spec Decision 6).
 func TestRunBuildForksThenCloses(t *testing.T) {
 	f := cpGraph(t, true, openBuild())
+	const grant = "Operator approved the keyed dev readback after current-head CI."
+	if err := f.AddComment("ws-spec", grant); err != nil {
+		t.Fatal(err)
+	}
 	h := &recordingHarness{}
 
 	if err := (Franky{}).Run(stubCtx{h}, contract.Bead{ID: "ws-build", Kind: contract.KindBuild}); err != nil {
@@ -442,8 +446,14 @@ func TestRunBuildForksThenCloses(t *testing.T) {
 	if len(h.invs) != 1 || h.invs[0].BeadID != "ws-build" || !strings.Contains(h.invs[0].Prompt, "ws-build") {
 		t.Fatalf("build must fork the implement agent anchored to the bead, got %v", h.invs)
 	}
-	if !strings.Contains(h.invs[0].Prompt, "bd show ws-spec") {
-		t.Errorf("build prompt must carry the SpecOf-resolved Spec, got %q", h.invs[0].Prompt)
+	prompt := h.invs[0].Prompt
+	for _, id := range []string{"ws-build", "ws-cp", "ws-spec"} {
+		if !strings.Contains(prompt, "`bd show "+id+"` and `bd comments "+id+" --json`") {
+			t.Errorf("build prompt must point to the body, Notes and comments of %s", id)
+		}
+	}
+	if strings.Contains(prompt, grant) {
+		t.Error("the grant must be read from the graph in session, outside process arguments")
 	}
 	if got := closeReason(f, "ws-build"); got != bd.BuiltReason {
 		t.Errorf("build must close itself built, got %q", got)

@@ -59,9 +59,10 @@ whole-description bd update:
 
 1. Read the Destination and the Notes Luffy wrote: they are what the human
    already settled. Start from them; do not re-ask what they answer.
-2. Grill the human on the way to the Destination, not on the Destination
-   itself. For the grilling, Read crew doc grilling.md and crew doc
-   domain-modeling.md, and follow them.
+2. Check the Chart records and primary sources before asking how to reach the
+   Destination. For material choices that remain, Read crew doc grilling.md and
+   crew doc domain-modeling.md, and follow them. Route unresolved source access
+   to research or to the owner who can supply the specific access or evidence.
 3. Map the frontier breadth-first: fan out across the whole space, surfacing
    the open questions and the first steps takeable now.
 4. Write Notes, Not-yet-specified and Out-of-scope with mugicrew chart append.
