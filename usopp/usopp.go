@@ -137,7 +137,7 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 	if err != nil {
 		return err
 	}
-	prompt := reviewPrompt(args)
+	prompt := contract.WithDecisionSources(reviewPrompt(args), bead.ID, bead.Parent, specID)
 	if focus != "" {
 		prompt += "\n\n" + focus
 	}

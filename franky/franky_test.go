@@ -24,11 +24,26 @@ import (
 type recordingHarness struct {
 	invs []contract.Invocation
 	err  error
+	text string
 }
 
 func (h *recordingHarness) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
 	h.invs = append(h.invs, inv)
-	return contract.Result{}, h.err
+	return contract.Result{Output: h.text}, h.err
+}
+
+func verifiedHarness(t *testing.T) *recordingHarness {
+	t.Helper()
+	head := strings.Repeat("a", 40)
+	prev := integrateVerifiedBuild
+	t.Cleanup(func() { integrateVerifiedBuild = prev })
+	integrateVerifiedBuild = func(_ bd.Bead, _ string, got string) error {
+		if got != head {
+			t.Errorf("verified head = %q, want %q", got, head)
+		}
+		return nil
+	}
+	return &recordingHarness{text: `{"build_result":"verified","head":"` + head + `","checks":[{"name":"acceptance test","status":"passed","evidence":"go test ./..."}],"build_check":{"status":"passed","evidence":"go build ./..."},"full_suite":{"status":"passed","evidence":"go test ./..."},"self_review":{"status":"passed","evidence":"completed"}}`}
 }
 func (h *recordingHarness) LaunchCommand(contract.Invocation) (contract.LaunchCommand, error) {
 	return nil, nil
@@ -254,15 +269,9 @@ func TestBuildPromptCritiqueMayCloseNotNeeded(t *testing.T) {
 	}
 }
 
-// A Build or Critique works on its own effort branch and runs mugicrew integrate
-// before its bead closes; its roll-forward check reads the effort branch against
-// the Checkpoint (Spec D14, FR 56).
-func TestBuildPromptIntegratesEffortBranch(t *testing.T) {
+func TestBuildPromptReportsVerifiedEffortBranch(t *testing.T) {
 	b := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", SpecID: "ws-spec"})
-	if !promptguard.IntegratesBeforeClose(b) {
-		t.Error("build prompt must name mugicrew integrate before bd close")
-	}
-	for _, want := range []string{"effort/mc-x", "git log --oneline checkpoint/ws-cp..HEAD", "git rebase --continue", "git rebase --abort", `bd comments add mc-x "Not built: <why>"`, `bd comments add mc-x "Behind mainline: <what's missing>"`} {
+	for _, want := range []string{"effort/mc-x", "git log --oneline checkpoint/ws-cp..HEAD", "Do not run `mugicrew integrate`", `"build_result":"verified"`, `"build_result":"retry"`, `"build_result":"hold"`, `"build_result":"behind-mainline"`} {
 		if !strings.Contains(b, want) {
 			t.Errorf("build prompt lacks %q", want)
 		}
@@ -434,7 +443,11 @@ func TestFinishClosedBeadIsNoOp(t *testing.T) {
 // carries the Spec SpecOf resolves through it (Spec Decision 6).
 func TestRunBuildForksThenCloses(t *testing.T) {
 	f := cpGraph(t, true, openBuild())
-	h := &recordingHarness{}
+	const grant = "Operator approved the keyed dev readback after current-head CI."
+	if err := f.AddComment("ws-spec", grant); err != nil {
+		t.Fatal(err)
+	}
+	h := verifiedHarness(t)
 
 	if err := (Franky{}).Run(stubCtx{h}, contract.Bead{ID: "ws-build", Kind: contract.KindBuild}); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -442,8 +455,14 @@ func TestRunBuildForksThenCloses(t *testing.T) {
 	if len(h.invs) != 1 || h.invs[0].BeadID != "ws-build" || !strings.Contains(h.invs[0].Prompt, "ws-build") {
 		t.Fatalf("build must fork the implement agent anchored to the bead, got %v", h.invs)
 	}
-	if !strings.Contains(h.invs[0].Prompt, "bd show ws-spec") {
-		t.Errorf("build prompt must carry the SpecOf-resolved Spec, got %q", h.invs[0].Prompt)
+	prompt := h.invs[0].Prompt
+	for _, id := range []string{"ws-build", "ws-cp", "ws-spec"} {
+		if !strings.Contains(prompt, "`bd show "+id+"` and `bd comments "+id+" --json`") {
+			t.Errorf("build prompt must point to the body, Notes and comments of %s", id)
+		}
+	}
+	if strings.Contains(prompt, grant) {
+		t.Error("the grant must be read from the graph in session, outside process arguments")
 	}
 	if got := closeReason(f, "ws-build"); got != bd.BuiltReason {
 		t.Errorf("build must close itself built, got %q", got)
@@ -549,7 +568,7 @@ func TestRunConflictReadsBasePin(t *testing.T) {
 // that pinned base before the test-first fix, in the one session.
 func TestRunCritiqueBasePinRebasesThenFixes(t *testing.T) {
 	cpGraph(t, true, bdtest.Claimed(bd.Bead{ID: "ws-crit", Kind: contract.KindCritique, Parent: "ws-cp", Description: "Base: cafef00d\ngate failed: TestX"}))
-	h := &recordingHarness{}
+	h := verifiedHarness(t)
 
 	if err := (Franky{}).Run(stubCtx{h}, contract.Bead{ID: "ws-crit", Kind: contract.KindCritique}); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -567,7 +586,7 @@ func TestRunCritiqueBasePinRebasesThenFixes(t *testing.T) {
 // A Critique with no Base: pin (Usopp's finding) keeps the plain implement leg.
 func TestRunCritiqueWithoutBasePinSkipsRebase(t *testing.T) {
 	cpGraph(t, true, bdtest.Claimed(bd.Bead{ID: "ws-crit", Kind: contract.KindCritique, Parent: "ws-cp", Description: "a review finding"}))
-	h := &recordingHarness{}
+	h := verifiedHarness(t)
 
 	if err := (Franky{}).Run(stubCtx{h}, contract.Bead{ID: "ws-crit", Kind: contract.KindCritique}); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -884,7 +903,7 @@ var emptyShow = regexp.MustCompile("bd show [^a-z<]")
 // context (Spec D6), resolved through bd.SurgeriesOf.
 func TestRunImplementResolvesSurgeryWhenNoSpec(t *testing.T) {
 	cpGraph(t, false, openBuild(), bd.Bead{ID: "ws-surg", Title: "t", Kind: contract.KindSurgery, Status: "closed", Parent: "ws-cp"})
-	h := &recordingHarness{}
+	h := verifiedHarness(t)
 	if err := (Franky{}).Run(stubCtx{h}, contract.Bead{ID: "ws-build", Kind: contract.KindBuild}); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -919,7 +938,7 @@ func TestFrankyFocusLine(t *testing.T) {
 		}
 		bdtest.New(t, cp, bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed"}, openBuild(),
 			bd.Bead{ID: "ws-surg", Kind: contract.KindSurgery, Status: "in_progress", Parent: "ws-cp"})
-		h := &recordingHarness{}
+		h := verifiedHarness(t)
 		if err := (Franky{}).Run(stubCtx{h}, contract.Bead{ID: "ws-build", Kind: contract.KindBuild}); err != nil {
 			t.Fatal(err)
 		}
@@ -956,7 +975,7 @@ func TestFrankyFocusLineCritiqueConflict(t *testing.T) {
 			bdtest.Claimed(bd.Bead{ID: "ws-conf", Kind: contract.KindConflict, Parent: "ws-cp", Description: "Base: cafef00d\n"}))
 		var out []string
 		for _, b := range []contract.Bead{{ID: "ws-crit", Kind: contract.KindCritique}, {ID: "ws-conf", Kind: contract.KindConflict}} {
-			h := &recordingHarness{}
+			h := verifiedHarness(t)
 			if err := (Franky{}).Run(stubCtx{h}, b); err != nil {
 				t.Fatal(err)
 			}
@@ -1043,7 +1062,6 @@ func TestConflictPromptReplayArm(t *testing.T) {
 // spliced from the session exit constants (ADR 0328).
 func TestPromptsCarryIntegrateExits(t *testing.T) {
 	for name, got := range map[string]string{
-		"build":    implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp"}),
 		"conflict": conflictPrompt(promptArgs{BeadID: "mc-x", Base: "b4se"}),
 		"surgery":  surgeryPrompt(surgeryArgs{ID: "ws-sg"}),
 	} {
@@ -1135,7 +1153,7 @@ func TestTailTiesCritiquesBeforeRaiseOrClose(t *testing.T) {
 			beads = append(beads, bdtest.Draft("ws-build", bd.Bead{ID: "ws-piv", Kind: contract.KindPivot, DiscoveredFrom: []string{"ws-build"}}))
 		}
 		f := cpGraph(t, true, beads...)
-		if err := (Franky{}).Run(stubCtx{&recordingHarness{}}, contract.Bead{ID: "ws-build", Kind: contract.KindBuild}); err != nil {
+		if err := (Franky{}).Run(stubCtx{verifiedHarness(t)}, contract.Bead{ID: "ws-build", Kind: contract.KindBuild}); err != nil {
 			t.Fatalf("pivoted=%v Run: %v", pivoted, err)
 		}
 		if c := f.Bead("ws-crit"); !slices.Contains(c.DiscoveredFrom, "ws-build") {

@@ -313,8 +313,13 @@ func TestReviewResolvesSpecThroughTheRollback(t *testing.T) {
 	if err := runReviewBead(t, h); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(h.invs) != 1 || !strings.Contains(h.invs[0].Prompt, "ws-orig-spec") {
-		t.Errorf("the review prompt must name the resolved Spec, got %v", h.invs)
+	if len(h.invs) != 1 {
+		t.Fatalf("expected one Review invocation, got %d", len(h.invs))
+	}
+	for _, id := range []string{"ws-rev", "ws-cp", "ws-orig-spec"} {
+		if !strings.Contains(h.invs[0].Prompt, "`bd show "+id+"` and `bd comments "+id+" --json`") {
+			t.Errorf("Review prompt must carry the current decision source %s", id)
+		}
 	}
 }
 

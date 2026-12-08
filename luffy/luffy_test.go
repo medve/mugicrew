@@ -44,7 +44,7 @@ func (c stubCtx) Harness() contract.Harness { return c.h }
 // history), the advisory HEAD-vs-pin staleness note, and the approve-only close
 // contract. Pinned so an edit can't silently drop a leg of the contract.
 func TestLaunchApprovalComposesSession(t *testing.T) {
-	stubGraph(t, "", nil)
+	stubGraph(t, "ws-spec", nil)
 	h := &stubHarness{}
 	lc, err := Luffy{}.Launch(stubCtx{h}, contract.Bead{ID: "ws-appr", Kind: contract.KindApproval})
 	if err != nil {
@@ -68,6 +68,8 @@ func TestLaunchApprovalComposesSession(t *testing.T) {
 		"bd close ws-appr --reason=approved",    // approve-only close (FR34/FR36)
 		"explicit",                              // ... only on the human's explicit OK (FR34)
 		"open",                                  // decline = leave it open, fail-safe (FR36)
+		"`bd show ws-cp` and `bd comments ws-cp --json`",
+		"`bd show ws-spec` and `bd comments ws-spec --json`",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("approval prompt missing %q", want)
@@ -738,6 +740,9 @@ func TestRunApprovalGitlabAutoApproveOffOpensDraftMRAndWaits(t *testing.T) {
 	stubAFK(t, r)
 	swap(t, &git.LandStrategyName, func() (string, error) { return git.LandStrategyGitlab, nil })
 	swap(t, &ReadAutoApprove, func() AutoApprove { return AutoApprove{Source: "default"} })
+	if err := r.f.AddComment("ws-cp", "Authorized: publish this task branch and open the MR."); err != nil {
+		t.Fatal(err)
+	}
 	var opened []string
 	swap(t, &ApprovalMR.Open, func(c, a bd.Bead, draft bool) error {
 		opened = append(opened, fmt.Sprintf("%s %s draft=%v", c.ID, a.ID, draft))
@@ -754,6 +759,9 @@ func TestRunApprovalGitlabAutoApproveOffOpensDraftMRAndWaits(t *testing.T) {
 	}
 	if p := r.runs[0].Prompt; strings.Contains(p, "auto-approved (") || strings.Contains(p, "auto-approve on") {
 		t.Errorf("wait prompt carries an auto-approved ending:\n%s", p)
+	}
+	if p := r.runs[0].Prompt; !strings.Contains(p, "`bd comments ws-cp --json`") {
+		t.Error("wait prompt must point to the Checkpoint's existing permissions")
 	}
 }
 
