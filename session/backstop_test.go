@@ -3,6 +3,7 @@ package session
 import (
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -916,5 +917,100 @@ func TestBackstopLiftsNotBuiltCritique(t *testing.T) {
 	}
 	if !resumed {
 		t.Error("effort.resumed not logged")
+	}
+}
+
+// A Conflict whose resolver stopped at an integrate refusal returns with its rewrite off
+// the Checkpoint. BackstopUnverified settles that exactly as Backstop does, for every
+// refusal exit (ADR 0468): held pauses integrate-conflict, landed closes it obsolete,
+// off-pin re-pins or closes it moot, no cut point and a rebase stopped in the tree
+// pause, a transient exit retries. Only a clean integrate differs.
+func TestBackstopUnverifiedRunsEveryRefusalArmLikeBackstop(t *testing.T) {
+	const pinned = "Fix.\nBase: b4se\nTip: 0ld"
+	type snap struct {
+		stranded, kept bool
+		did            []string
+		status, desc   string
+		reason         string
+		paused         bool
+		created        int
+	}
+	cases := []struct {
+		name     string
+		exit     int
+		rebasing bool
+		status   string
+		offPin   bool // route seams for the off-pin arm; the pin is already on the container's base
+		onBase   bool
+		held     bool // want paused:integrate-conflict
+		landed   bool // want closed with a carrying Signal
+	}{
+		{name: "held", exit: ExitConflict, status: "in_progress", held: true},
+		{name: "landed", exit: ExitLanded, status: "in_progress", landed: true},
+		{name: "off-pin re-pin", exit: ExitOffPin, status: "closed", offPin: true},
+		{name: "off-pin moot", exit: ExitOffPin, status: "in_progress", offPin: true, onBase: true},
+		{name: "no cut point", exit: ExitNoCutPoint, status: "in_progress", held: true},
+		{name: "transient mid-rebase", exit: ExitTransient, rebasing: true, status: "in_progress", held: true},
+		{name: "transient", exit: ExitTransient, status: "in_progress"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			run := func(unverified bool) snap {
+				eventlogtest.Capture(t)
+				var did []string
+				g := backstopGraph(t, &did, c.exit, c.rebasing, c.status, "open", "")
+				g.Mutate("mc-b", func(b *bd.Bead) { b.Kind, b.Description = contract.KindConflict, pinned })
+				if c.offPin {
+					swapSeam(t, &routeBead, func(bd.Bead) (route.Destination, error) { return route.Destination{Container: "checkpoint/ws-cp"}, nil })
+					swapSeam(t, &containerTip, func(git.Repo, string) (string, error) { return "n3w", nil })
+					swapSeam(t, &isAncestor, func(_ git.Repo, a, b string) bool { return c.onBase && a == "b4se" && b == "n3w" })
+				}
+				b := bd.Bead{ID: "mc-b", Kind: contract.KindConflict, Parent: "ws-cp"}
+				var s snap
+				if unverified {
+					s.stranded, s.kept = BackstopUnverified(b, "/wt", tearing(&did), io.Discard, liveHold())
+				} else {
+					s.stranded, s.kept = Backstop(b, "/wt", false, tearing(&did), io.Discard, liveHold())
+				}
+				got := g.Bead("mc-b")
+				s.did, s.status, s.desc, s.reason = did, got.Status, got.Description, got.CloseReason
+				s.paused = labelled(g, "mc-b", "paused:"+bd.PausedIntegrateConflict)
+				s.created = len(g.CreatedByRun())
+				return s
+			}
+			want, got := run(false), run(true)
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("BackstopUnverified = %+v, Backstop = %+v", got, want)
+			}
+			if got.paused != c.held {
+				t.Errorf("paused:integrate-conflict = %v, want %v", got.paused, c.held)
+			}
+			if c.landed && (got.status != "closed" || got.created != 1) {
+				t.Errorf("landed Conflict = %q with %d Signals, want closed with 1", got.status, got.created)
+			}
+			if !slices.Contains(got.did, "integrate") {
+				t.Errorf("did %q: the integrate never ran", got.did)
+			}
+		})
+	}
+}
+
+// A clean integrate publishes the rewrite but cannot complete the Conflict: tear down,
+// keep the effort branch and leave the bead as it was, open for its verified result.
+func TestBackstopUnverifiedCleanIntegrateKeepsTheBeadAndBranch(t *testing.T) {
+	eventlogtest.Capture(t)
+	var did []string
+	g := backstopGraph(t, &did, ExitIntegrated, false, "in_progress", "open", "")
+	g.Mutate("mc-b", func(b *bd.Bead) { b.Kind = contract.KindConflict })
+	b := bd.Bead{ID: "mc-b", Kind: contract.KindConflict, Parent: "ws-cp"}
+	stranded, kept := BackstopUnverified(b, "/wt", tearing(&did), io.Discard, liveHold())
+	if stranded || !kept {
+		t.Errorf("stranded, kept = %v, %v; want false, true", stranded, kept)
+	}
+	if want := []string{"integrate", "teardown"}; !slices.Equal(did, want) {
+		t.Errorf("did %q, want %q (the effort branch is not deleted)", did, want)
+	}
+	if got := g.Bead("mc-b"); got.Status != "in_progress" {
+		t.Errorf("status = %q, want it left as it was", got.Status)
 	}
 }

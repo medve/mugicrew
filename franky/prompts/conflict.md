@@ -88,8 +88,10 @@ siblings integrated since the pinned Tip; until it does, your bead stays open
 
 If you can't resolve a replay conflict: `git rebase --abort`, note why on your
 bead (`bd comments add {{.BeadID}} "<why>"`), leave it open and return the
-`hold` result under "Report verification". On any other note-and-stop exit,
-return; Franky's backstop retries or pauses it.
+`hold` result under "Report verification". On any other note-and-stop exit
+(integrate refused: held, landed, off its pin, no cut point), return what you
+have: your commits stay on the effort branch, Franky leaves the Conflict open
+and its backstop re-runs integrate, retries or pauses it.
 
 ## Report verification
 

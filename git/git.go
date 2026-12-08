@@ -2885,17 +2885,7 @@ func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, 
 				// so the Checkpoint already holds the verified content and nothing is
 				// committed. It still passes the held and landed refusal a squash would,
 				// under the land lock and against the same tip.
-				if _, err := withLandLock(func() (string, error) {
-					if err := r.integrateRefusal(container); err != nil {
-						return "", err
-					}
-					if cur, err := r.run("rev-parse", "refs/heads/"+container); err != nil {
-						return "", err
-					} else if cur != tip {
-						return "", errMoved
-					}
-					return "", nil
-				}); err != nil {
+				if err := r.acceptNoChange(container, tip); err != nil {
 					return "", err
 				}
 			}
@@ -2913,6 +2903,26 @@ func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, 
 		}
 		return sha, err
 	})
+}
+
+// acceptNoChange is the no_change acceptance step: under the land lock, the
+// container is neither held nor landed (the refusal a squash would meet) and still
+// at tip, the tip the verified tree was compared against. A tip that moved is
+// errMoved, so the caller retries against the new tip instead of accepting a claim
+// verified against a stale one.
+func (r Repo) acceptNoChange(container, tip string) error {
+	_, err := withLandLock(func() (string, error) {
+		if err := r.integrateRefusal(container); err != nil {
+			return "", err
+		}
+		if cur, err := r.run("rev-parse", "refs/heads/"+container); err != nil {
+			return "", err
+		} else if cur != tip {
+			return "", errMoved
+		}
+		return "", nil
+	})
+	return err
 }
 
 // OwnWorkStart resolves, at read time, the commit where the effort's own work starts,

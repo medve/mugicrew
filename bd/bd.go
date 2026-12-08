@@ -656,6 +656,9 @@ func SurgeriesOf(checkpointID string) ([]Bead, error) {
 const (
 	VerificationRetryUsedLabel  = "build:verification-retry-used"
 	VerificationIncompleteLabel = "build:verification-incomplete"
+	// ConflictUnpublishedLabel tells dispatch a Conflict returned with its rewrite
+	// off the Checkpoint, so the integrate backstop settles it (ADR 0468).
+	ConflictUnpublishedLabel = "build:conflict-unpublished"
 )
 
 // Pause causes (ADR 0055 §2): each is its own additive paused:<cause> label, so

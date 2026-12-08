@@ -521,7 +521,16 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 		e.out.Stranded = held && err != nil
 	} else if effortTree { // the backstop owns an effort tree's teardown (Spec D6)
 		var kept bool
-		e.out.Stranded, kept = backstop(b, wt, err != nil, teardown, out, hold, e.attrs...)
+		if err != nil && unpublishedConflict(b) {
+			// Franky left the Conflict open because its rewrite is off the Checkpoint:
+			// the resolver stopped at an integrate refusal. The backstop settles it as
+			// it always did (held, landed, off-pin, no cut point); only a clean
+			// integrate keeps the bead open for its verified result.
+			e.out.Stranded, kept = backstopUnverified(b, wt, teardown, out, hold, e.attrs...)
+			e.out.VerifyRetry = !e.out.Stranded
+		} else {
+			e.out.Stranded, kept = backstop(b, wt, err != nil, teardown, out, hold, e.attrs...)
+		}
 		if kept { // a handed close (a pivoted: one) would strand the live ref on a closed bead; keep it open to retry
 			e.intent.Close = nil
 		}
@@ -552,6 +561,27 @@ func preSpawn(id string) error {
 // backstop is session.Backstop, a var so the cut-and-backstop wiring is testable
 // without a subprocess.
 var backstop = session.Backstop
+
+// backstopUnverified is session.BackstopUnverified, a var for the same reason.
+var backstopUnverified = session.BackstopUnverified
+
+// unpublishedConflict consumes the marker Franky left on a Conflict whose rewrite
+// was off its Checkpoint, reporting whether it was there. The marker is one-shot:
+// the next run decides afresh.
+func unpublishedConflict(b bd.Bead) bool {
+	if b.Kind != contract.KindConflict {
+		return false
+	}
+	cur, err := bd.Show(b.ID)
+	if err != nil || !cur.HasLabel(bd.ConflictUnpublishedLabel) {
+		return false
+	}
+	if err := bd.RemoveLabel(b.ID, bd.ConflictUnpublishedLabel); err != nil {
+		slog.Warn("effort.label_clear_failed", "bead", b.ID, "label", bd.ConflictUnpublishedLabel, "error", err.Error())
+	}
+	return true
+}
+
 var finishBuildTree = session.FinishBuildTree
 
 // PublishEnv is eventlog.PublishEnv; see there.

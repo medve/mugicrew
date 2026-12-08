@@ -70,6 +70,20 @@ const BackstopEnv = "MUGICREW_BACKSTOP"
 // it, while the commutative writes (pause, unpause, comment, close, the Conflict edge) pass none.
 // attrs ride on effort.paused and the branch events.
 func Backstop(b bd.Bead, wt string, failed bool, teardown func(), out io.Writer, s bd.Serializer, attrs ...any) (stranded, kept bool) {
+	return backstop(b, wt, failed, false, teardown, out, s, attrs...)
+}
+
+// BackstopUnverified is Backstop for a Conflict whose rewrite was not on its
+// Checkpoint when its resolver returned, so Franky left it open instead of closing
+// it resolved (ADR 0468). Every refusal arm runs exactly as Backstop's: a held or
+// landed container, an off-pin re-pin or moot close, a missing cut point, a rebase
+// stopped in the tree. Only a clean integrate differs: the bead stays open for the
+// verified result it still needs, so the effort branch is kept.
+func BackstopUnverified(b bd.Bead, wt string, teardown func(), out io.Writer, s bd.Serializer, attrs ...any) (stranded, kept bool) {
+	return backstop(b, wt, false, true, teardown, out, s, attrs...)
+}
+
+func backstop(b bd.Bead, wt string, failed, keepIntegrated bool, teardown func(), out io.Writer, s bd.Serializer, attrs ...any) (stranded, kept bool) {
 	branch := git.EffortBranch(b.ID)
 	attrs = append(slices.Clip(attrs), "branch", branch)
 	if failed || Swept(b.ID) {
@@ -93,6 +107,10 @@ func Backstop(b bd.Bead, wt string, failed bool, teardown func(), out io.Writer,
 		teardown()
 		return false, true
 	case code == ExitIntegrated:
+		if keepIntegrated {
+			teardown()
+			return false, true
+		}
 		// counted before the teardown: the host's count runs in the tree
 		var missing, built, behind bool
 		var cerr error

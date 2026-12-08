@@ -211,7 +211,7 @@ func FinishBuildTree(b bd.Bead, wt string, teardown func(), s bd.Serializer, lim
 	} else if cur.Status == "closed" && cur.HasLabel(bd.VerificationIncompleteLabel) {
 		// A valid close (a verdict, a sweep, a withdrawal) ends the verification record.
 		if err := bd.RemoveLabel(cur.ID, bd.VerificationIncompleteLabel); err != nil {
-			return false, fmt.Errorf("retained checkout %s: %w", wt, err)
+			slog.Warn("effort.label_clear_failed", append(eventlog.BeadAttrs(cur), "label", bd.VerificationIncompleteLabel, "error", err.Error())...)
 		}
 	}
 
@@ -361,10 +361,17 @@ func MarkVerificationIncomplete(b bd.Bead) {
 // so neither repeats per tick. The saved effort branch and checkout are untouched.
 func HoldBuild(b bd.Bead, reason, cause, detail string) error {
 	MarkVerificationIncomplete(b)
-	rec := holdRecords[reason]
+	rec, ok := holdRecords[reason]
+	if !ok { // an unmapped reason still leaves an actionable record, never an empty one
+		rec = [3]string{"none recorded for this reason", "the cause named above", "an operator: resolve the cause, then run-now or lift paused:not-built"}
+	}
 	pauseErr := bd.Pause(b.ID, bd.PausedNotBuilt)
-	record := fmt.Sprintf("Not built: %s\nVerification incomplete.\nCause: %s (%s)\nEvidence: the worker's report and the retained commits on effort/%s\nAttempted: %s\nOutcome: held as paused:not-built; not completed, not integrated\nBlocker: %s\nNext trigger: %s",
-		detail, cause, reason, b.ID, rec[0], rec[1], rec[2])
+	outcome := "held as paused:not-built; not completed, not integrated"
+	if pauseErr != nil {
+		outcome = "not completed, not integrated; the paused:not-built write FAILED (" + pauseErr.Error() + "), so the bead is not held and may be dispatched again"
+	}
+	record := fmt.Sprintf("Not built: %s\nVerification incomplete.\nCause: %s (%s)\nEvidence: the worker's report and the retained commits on effort/%s\nAttempted: %s\nOutcome: %s\nBlocker: %s\nNext trigger: %s",
+		detail, cause, reason, b.ID, rec[0], outcome, rec[1], rec[2])
 	commentErr := bd.AddComment(b.ID, record)
 	if pauseErr == nil {
 		slog.Warn("effort.paused", append(eventlog.BeadAttrs(b), "cause", bd.PausedNotBuilt, "reason", reason, "verification", "incomplete",
@@ -373,10 +380,16 @@ func HoldBuild(b bd.Bead, reason, cause, detail string) error {
 	return errors.Join(errors.New(detail), pauseErr, commentErr)
 }
 
-// VerifyNoChangeEvidence accepts a no_change claim only when its evidence names a
-// commit reachable from the Checkpoint tip, or a closed sibling member of the same
-// Checkpoint that delivered work. A refusal is retryable: the worker can name the
-// delivering commit or bead, or re-sync and verify the real change.
+// ErrNoChangeEvidence is a no_change claim whose evidence names nothing the
+// Checkpoint proves. It is retryable under its own cause, not as a moved tip.
+var ErrNoChangeEvidence = errors.New("no_change evidence names no delivering commit or sibling on the Checkpoint")
+
+// VerifyNoChangeEvidence accepts a no_change claim only when its evidence, read
+// whole, names either a commit in mainline..checkpoint (work the Checkpoint carries
+// that mainline does not, never plain history), or a closed sibling member of the
+// same Checkpoint that delivered work and whose own trailer is on the Checkpoint.
+// A refusal is retryable: the worker can name the delivering commit or bead, or
+// drop the claim and verify its own change.
 func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) error {
 	repo, _, err := buildRepo(b, wt)
 	if err != nil {
@@ -389,28 +402,55 @@ func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) error {
 	tokens := strings.FieldsFunc(evidence, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '.' && r != '_'
 	})
-	for i, tok := range tokens {
+	for _, tok := range tokens {
 		tok = strings.Trim(tok, ".-_")
-		if i >= 24 || len(tok) < 7 {
+		if len(tok) < 7 {
 			continue
 		}
 		if hexOnly(tok) {
-			if sha, err := repo.Head(tok + "^{commit}"); err == nil {
-				if in, err := containsCommit(repo, tip, sha); err == nil && in {
-					return nil
-				}
+			sha, err := repo.Head(tok + "^{commit}")
+			if err != nil {
+				continue
+			}
+			if in, err := containsCommit(repo, tip, sha); err != nil || !in {
+				continue
+			}
+			if onMainline, err := containsCommit(repo, repo.Mainline(), sha); err == nil && !onMainline {
+				return nil
 			}
 			continue
 		}
 		if tok == b.ID || !strings.Contains(tok, "-") {
 			continue
 		}
-		if sib, err := bd.Show(tok); err == nil && sib.Parent == b.Parent && bd.IsMember(sib.Kind) &&
-			sib.Status == "closed" && deliveredClose(sib.CloseReason) {
+		sib, err := bd.Show(tok)
+		if err != nil || sib.Parent != b.Parent || !bd.IsMember(sib.Kind) || sib.Status != "closed" || !deliveredClose(sib.CloseReason) {
+			continue
+		}
+		if n, err := trailerCount(repo, b.Parent, git.TrailerFor(string(sib.Kind), sib.ID)); err == nil && n > 0 {
 			return nil
 		}
 	}
-	return fmt.Errorf("%w: no_change evidence must name a commit reachable from checkpoint/%s or a closed sibling Build that delivered the scope", git.ErrVerificationStale, b.Parent)
+	return fmt.Errorf("%w: name a commit in mainline..checkpoint/%s, or a closed sibling Build whose trailer is on it", ErrNoChangeEvidence, b.Parent)
+}
+
+// ConflictRewriteUnpublished reports whether a Conflict's effort HEAD is off its
+// Checkpoint: the resolver's integrate stopped at a refusal, or never ran.
+func ConflictRewriteUnpublished(b bd.Bead, wt string) (bool, error) {
+	repo, _, err := buildRepo(b, wt)
+	if err != nil {
+		return false, err
+	}
+	head, err := repo.Head("HEAD")
+	if err != nil {
+		return false, err
+	}
+	tip, err := containerTip(repo, git.BranchName("checkpoint", b.Parent))
+	if err != nil {
+		return false, err
+	}
+	in, err := containsCommit(repo, tip, head)
+	return !in, err
 }
 
 func hexOnly(s string) bool {

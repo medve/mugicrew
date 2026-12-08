@@ -118,6 +118,11 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	if res.Exit != 0 || res.Signal != "" || res.Summary.IsError {
 		return errors.New("Build provider did not finish successfully")
 	}
+	if started.Kind == contract.KindConflict {
+		if deferred, err := deferUnpublishedConflict(fresh, line); deferred {
+			return err
+		}
+	}
 	report, err := parseBuildResult(line)
 	if err != nil {
 		if bd.Paused(fresh) {
@@ -168,13 +173,20 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	integrate := integrateVerifiedBuild
 	if report.NoChange != nil {
 		integrate = integrateVerifiedNoChange
+		// A pinned Critique rewrite is the work itself, like a Conflict's: the same
+		// invalid-result retry, never a hold.
+		_, hasBase := git.ParseBase(fresh.Description)
+		_, hasTip := git.ParseTip(fresh.Description)
+		if fresh.Kind == contract.KindCritique && hasBase && hasTip {
+			return retryBuild(fresh, "invalid-verification-result", "a pinned Critique rewrite cannot report no_change: the rewrite is the work")
+		}
 		// The claim must name where the scope lives, and that place must exist on the
 		// Checkpoint, before the tree comparison in Git is allowed to publish nothing.
 		if err := verifyNoChangeEvidence(fresh, wt, report.NoChange.Evidence); err != nil {
 			if !bd.Paused(fresh) {
-				return retryBuild(fresh, "checkpoint-moved", err.Error())
+				return retryBuild(fresh, "invalid-no-change-evidence", err.Error())
 			}
-			return holdBuild(fresh, "integration", "no-change-evidence", err.Error())
+			return holdBuild(fresh, "integration", "invalid-no-change-evidence", err.Error())
 		}
 	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
@@ -231,6 +243,11 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 			return err
 		}
 	}
+	if fresh.HasLabel(bd.ConflictUnpublishedLabel) {
+		if err := bd.RemoveLabel(fresh.ID, bd.ConflictUnpublishedLabel); err != nil {
+			return err
+		}
+	}
 	if fresh.HasLabel(bd.VerificationIncompleteLabel) {
 		if err := bd.RemoveLabel(fresh.ID, bd.VerificationIncompleteLabel); err != nil {
 			return err
@@ -242,8 +259,9 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 // retryAdvice tells the next worker what to do for a retry whose cause the worker
 // did not write itself.
 var retryAdvice = map[string]string{
-	"checkpoint-moved":     " Re-sync this effort onto the current Checkpoint tip, rerun every required check on the new HEAD and report that HEAD. If the Checkpoint already holds this slice's whole scope, report verified with no_change evidence naming the delivering commit or closed sibling Build.",
-	"unbound-verification": " Report the HEAD that is committed, clean and, for a Conflict, already published by mugicrew integrate.",
+	"invalid-no-change-evidence": " Name a commit in mainline..checkpoint tip that delivered the scope, or a closed sibling Build whose trailer is on the Checkpoint, in the no_change evidence; or drop the claim and verify your own change.",
+	"checkpoint-moved":           " Re-sync this effort onto the current Checkpoint tip, rerun every required check on the new HEAD and report that HEAD. If the Checkpoint already holds this slice's whole scope, report verified with no_change evidence naming the delivering commit or closed sibling Build.",
+	"unbound-verification":       " Report the HEAD that is committed, clean and, for a Conflict, already published by mugicrew integrate.",
 }
 
 // The marker lives with the bead so a loop restart cannot grant another
@@ -264,15 +282,6 @@ func retryBuild(b bd.Bead, cause, detail string) error {
 		bd.AddComment(b.ID, "Verification retry: "+detail))
 }
 
-func markIncomplete(b bd.Bead) {
-	if b.HasLabel(bd.VerificationIncompleteLabel) {
-		return
-	}
-	if err := bd.AddLabel(b.ID, bd.VerificationIncompleteLabel); err != nil {
-		slog.Warn("effort.label_failed", append(eventlog.BeadAttrs(b), "label", bd.VerificationIncompleteLabel, "error", err.Error())...)
-	}
-}
-
 func holdBuild(b bd.Bead, reason, cause, detail string) error {
 	return session.HoldBuild(b, reason, cause, detail)
 }
@@ -281,3 +290,31 @@ var integrateVerifiedBuild = session.IntegrateVerifiedBuild
 var integrateVerifiedNoChange = session.IntegrateVerifiedNoChange
 var verifyNoChangeEvidence = session.VerifyNoChangeEvidence
 var verifyConflictResolution = session.VerifyConflictResolution
+
+var conflictUnpublished = session.ConflictRewriteUnpublished
+
+// deferUnpublishedConflict leaves a Conflict open, without spending its retry or
+// holding it, when its resolver returned with the rewrite not on the Checkpoint
+// and no explicit retry or hold result. The resolver stopped at a refusal of
+// mugicrew integrate (a held or landed container, an off-pin tip, no cut point, a
+// rebase left in the tree), or never ran it, and the integrate backstop settles
+// both exactly as it did before verification: it re-runs the integrate and either
+// pauses, re-pins, closes carried or moot, or publishes. The marker label tells
+// dispatch to run it. The Conflict still needs a verified result to close.
+func deferUnpublishedConflict(fresh bd.Bead, line string) (bool, error) {
+	if report, err := parseBuildResult(line); err == nil && report.Status != "verified" {
+		return false, nil // an explicit retry or hold is the worker's own verdict
+	}
+	wt, err := os.Getwd()
+	if err != nil {
+		return false, nil
+	}
+	if unpublished, err := conflictUnpublished(fresh, wt); err != nil || !unpublished {
+		return false, nil
+	}
+	session.MarkVerificationIncomplete(fresh)
+	if err := bd.AddLabel(fresh.ID, bd.ConflictUnpublishedLabel); err != nil {
+		return true, fmt.Errorf("Conflict %s is not published and the marker could not be written: %w", fresh.ID, err)
+	}
+	return true, fmt.Errorf("Conflict %s: its rewrite is not on the Checkpoint; the integrate backstop settles the refusal or publication, and it closes only on a verified result", fresh.ID)
+}

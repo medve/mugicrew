@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/bd/bdtest"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog/eventlogtest"
 	"jayulabs.org/mugicrew/git"
@@ -134,7 +135,7 @@ func TestNativeBuildVerificationDoesNotTransferToAnotherRevision(t *testing.T) {
 	}
 }
 
-func noChangeWorker(t *testing.T, mutate func(head string) string, claim bool) nativeBuildWorker {
+func noChangeWorker(t *testing.T, evidence string, mutate func(head string) string, claim bool) nativeBuildWorker {
 	return nativeBuildWorker{run: func() (contract.Result, error) {
 		head := readHead(t, ".", "HEAD")
 		if mutate != nil {
@@ -144,7 +145,7 @@ func noChangeWorker(t *testing.T, mutate func(head string) string, claim bool) n
 			return report(head), nil
 		}
 		res := report(head)
-		res.Output = strings.Replace(res.Output, `"self_review"`, noChangeJSON(t)+`,"self_review"`, 1)
+		res.Output = strings.Replace(res.Output, `"self_review"`, noChangeJSON(evidence)+`,"self_review"`, 1)
 		return res, nil
 	}}
 }
@@ -152,9 +153,9 @@ func noChangeWorker(t *testing.T, mutate func(head string) string, claim bool) n
 // (d): the incident of amw-5qi.16.2: the Checkpoint already holds the scope, the
 // leaf adds nothing and carries no integration trailer.
 func TestNativeBuildVerifiedNoChangeCompletesWithoutSyntheticCommit(t *testing.T) {
-	workspace, graph := planNativeBuild(t, nativeCheckpoint())
+	workspace, graph, evidence := planDelivered(t)
 	base := readHead(t, workspace, nativeCP)
-	if _, err := runNativeBuild(t, graph, noChangeWorker(t, nil, true), nil); err != nil {
+	if _, err := runNativeBuild(t, graph, noChangeWorker(t, evidence, nil, true), nil); err != nil {
 		t.Fatal(err)
 	}
 	if b := graph.Bead(nativeBuildID); b.Status != "closed" || b.CloseReason != bd.BuiltReason || b.HasLabel(incompleteLabel) {
@@ -170,7 +171,7 @@ func TestNativeBuildVerifiedNoChangeCompletesWithoutSyntheticCommit(t *testing.T
 func TestNativeBuildNoChangeStillRefusesUnprovenOrUnverifiedClaims(t *testing.T) {
 	for _, name := range []string{"unclaimed no-op", "stale head", "dirty tree", "failed check", "claim but effort changed the tree", "blank evidence"} {
 		t.Run(name, func(t *testing.T) {
-			workspace, graph := planNativeBuild(t, nativeCheckpoint())
+			workspace, graph, evidence := planDelivered(t)
 			base := readHead(t, workspace, nativeCP)
 			var retained string
 			worker := nativeBuildWorker{run: func() (contract.Result, error) {
@@ -184,15 +185,15 @@ func TestNativeBuildNoChangeStillRefusesUnprovenOrUnverifiedClaims(t *testing.T)
 				switch name {
 				case "unclaimed no-op":
 				case "stale head":
-					res = claim(report(strings.Repeat("a", 40)), "delivered by commit "+readHead(t, ".", nativeCP))
+					res = claim(report(strings.Repeat("a", 40)), evidence)
 				case "dirty tree":
 					projecttest.WriteFile(t, "stray.txt", "uncommitted")
-					res = claim(res, "delivered by commit "+readHead(t, ".", nativeCP))
+					res = claim(res, evidence)
 				case "failed check":
-					res = claim(report(head, `"name":"hurl contract","status":"passed"`, `"name":"hurl contract","status":"failed"`), "delivered by commit "+readHead(t, ".", nativeCP))
+					res = claim(report(head, `"name":"hurl contract","status":"passed"`, `"name":"hurl contract","status":"failed"`), evidence)
 				case "claim but effort changed the tree":
 					retained = editBuild(t, "real work")
-					res = claim(report(retained), "delivered by commit "+readHead(t, ".", nativeCP))
+					res = claim(report(retained), evidence)
 				case "blank evidence":
 					res = claim(res, " ")
 				}
@@ -209,13 +210,13 @@ func TestNativeBuildNoChangeStillRefusesUnprovenOrUnverifiedClaims(t *testing.T)
 // A code-changing integration keeps its provenance trailer even when it carries a no_change claim
 // it does not meet, and the real change is never published as a no-op.
 func TestNativeBuildNoChangeClaimCannotPublishChangedTree(t *testing.T) {
-	workspace, graph := planNativeBuild(t, nativeCheckpoint())
+	workspace, graph, evidence := planDelivered(t)
 	base := readHead(t, workspace, nativeCP)
 	retained := ""
 	worker := nativeBuildWorker{run: func() (contract.Result, error) {
 		retained = editBuild(t, "changed tree")
 		res := report(retained)
-		res.Output = strings.Replace(res.Output, `"self_review"`, noChangeJSON(t)+`,"self_review"`, 1)
+		res.Output = strings.Replace(res.Output, `"self_review"`, noChangeJSON(evidence)+`,"self_review"`, 1)
 		return res, nil
 	}}
 	if _, err := runNativeBuild(t, graph, worker, nil); err == nil {
@@ -341,8 +342,16 @@ func TestNativeBuildManualHoldAndProviderLimitConsumeNoRetry(t *testing.T) {
 	}
 }
 
-// noChangeJSON is a no_change claim whose evidence names the Checkpoint tip
-// commit, which is reachable from itself.
-func noChangeJSON(t *testing.T) string {
-	return `"no_change":{"evidence":"delivered by commit ` + readHead(t, ".", nativeCP) + `"}`
+// noChangeJSON is a no_change claim carrying evidence.
+func noChangeJSON(evidence string) string {
+	return `"no_change":{"evidence":` + quote(evidence) + `}`
+}
+
+// planDelivered is a Build leaf whose scope a closed sibling already delivered on the
+// Checkpoint (the CLW-3437 shape), with the evidence a worker would cite.
+func planDelivered(t *testing.T) (workspace string, graph *bdtest.Fake, evidence string) {
+	t.Helper()
+	workspace, graph = planNativeBuild(t, nativeCheckpoint())
+	tip := deliverSibling(t, workspace, graph)
+	return workspace, graph, "ws-sibling delivered the scope; Checkpoint head " + tip
 }

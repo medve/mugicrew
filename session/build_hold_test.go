@@ -57,3 +57,50 @@ func TestHoldBuildBehindMainlineUnreadableIsOneRecordedHold(t *testing.T) {
 		t.Fatalf("records = %d, events = %d, want 1 and 1", records, paused)
 	}
 }
+
+// A hold whose pause write failed says so: the record must not claim a held bead that
+// is not held, and no attention event is logged for a pause that never happened.
+func TestHoldBuildRecordsAFailedPauseWrite(t *testing.T) {
+	evs := eventlogtest.Capture(t)
+	g := bdtest.New(t, bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open"})
+	g.FailOn("AddLabels", "ws-b", errors.New("bd down"))
+	err := HoldBuild(g.Bead("ws-b"), "retry-exhausted", "local-check", "suite still failing")
+	if err == nil || !strings.Contains(err.Error(), "bd down") {
+		t.Fatalf("err = %v, want the pause failure joined", err)
+	}
+	cs, _ := bd.Comments("ws-b")
+	if len(cs) != 1 {
+		t.Fatalf("records = %d, want 1", len(cs))
+	}
+	if strings.Contains(cs[0].Text, "Outcome: held as paused:not-built") || !strings.Contains(cs[0].Text, "FAILED") {
+		t.Fatalf("record claims a hold that was not written: %s", cs[0].Text)
+	}
+	for _, e := range *evs {
+		if e.Name == "effort.paused" {
+			t.Fatal("effort.paused logged for a pause that failed")
+		}
+	}
+}
+
+// An unmapped reason still leaves a complete record, never blank Attempted, Blocker and
+// Next trigger lines.
+func TestHoldBuildUnmappedReasonStillLeavesAnActionableRecord(t *testing.T) {
+	eventlogtest.Capture(t)
+	g := bdtest.New(t, bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open"})
+	_ = HoldBuild(g.Bead("ws-b"), "brand-new-reason", "some-cause", "something stopped")
+	cs, _ := bd.Comments("ws-b")
+	if len(cs) != 1 {
+		t.Fatalf("records = %d, want 1", len(cs))
+	}
+	for _, field := range []string{"Attempted:", "Blocker:", "Next trigger:"} {
+		line := ""
+		for _, l := range strings.Split(cs[0].Text, "\n") {
+			if strings.HasPrefix(l, field) {
+				line = strings.TrimSpace(strings.TrimPrefix(l, field))
+			}
+		}
+		if line == "" {
+			t.Errorf("%s is blank in: %s", field, cs[0].Text)
+		}
+	}
+}

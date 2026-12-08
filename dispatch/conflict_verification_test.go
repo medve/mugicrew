@@ -4,6 +4,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -40,6 +41,22 @@ func runConflict(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker) error {
 // runConflictOutcome is runConflict returning what Dispatch tells the loop.
 func runConflictOutcome(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker) (Outcome, error) {
 	t.Helper()
+	out, _, err := runConflictCalls(t, f, worker, func() (bool, bool) { return false, true })
+	return out, err
+}
+
+// backstopCalls is which backstop the effort tail ran: each plain Backstop with its
+// failed flag, and each BackstopUnverified.
+type backstopCalls struct {
+	failed     []bool
+	unverified int
+}
+
+// runConflictCalls is runConflictOutcome with the unverified backstop scripted (what it
+// reports as stranded, kept) and the calls the tail made returned.
+func runConflictCalls(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker, unverified func() (bool, bool)) (Outcome, *backstopCalls, error) {
+	t.Helper()
+	calls := &backstopCalls{}
 	workspace, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
@@ -49,9 +66,17 @@ func runConflictOutcome(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker) 
 	}
 	// The real backstop deletes the effort branch once the rewrite is published
 	// and the bead closed; a failed effort keeps it.
+	prevUnverified := backstopUnverified
+	t.Cleanup(func() { backstopUnverified = prevUnverified })
+	backstopUnverified = func(_ bd.Bead, _ string, teardown func(), _ io.Writer, _ bd.Serializer, _ ...any) (bool, bool) {
+		calls.unverified++
+		teardown()
+		return unverified()
+	}
 	prevBackstop := backstop
 	t.Cleanup(func() { backstop = prevBackstop })
 	backstop = func(_ bd.Bead, _ string, failed bool, teardown func(), _ io.Writer, _ bd.Serializer, _ ...any) (bool, bool) {
+		calls.failed = append(calls.failed, failed)
 		teardown()
 		if !failed {
 			projecttest.Git(t, workspace, "branch", "-D", "effort/"+conflictID)
@@ -70,7 +95,8 @@ func runConflictOutcome(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker) 
 		}()
 		return Reconcile(harnessCtx{&worker}, franky.Franky{}, b, intentPath(id))
 	}
-	return Dispatch(nil, franky.Franky{}, b, io.Discard, NewEffortID(), nil)
+	out, err := Dispatch(nil, franky.Franky{}, b, io.Discard, NewEffortID(), nil)
+	return out, calls, err
 }
 
 // resolve is the resolver's own work: commit the rewrite and publish it with the
@@ -85,15 +111,11 @@ func resolve(t *testing.T, tip string) string {
 }
 
 func TestNativeConflictUnverifiedResolutionStaysOpen(t *testing.T) {
-	for _, name := range []string{"no report", "check failed", "full suite skipped", "attested another head", "dirty after integrate", "never integrated", "retry report"} {
+	for _, name := range []string{"no report", "check failed", "full suite skipped", "attested another head", "dirty after integrate", "retry report"} {
 		t.Run(name, func(t *testing.T) {
 			workspace, graph, tip := planConflict(t)
 			var head string
 			worker := nativeBuildWorker{run: func() (contract.Result, error) {
-				if name == "never integrated" {
-					head = editBuild(t, "resolved but unpublished")
-					return report(head), nil
-				}
 				head = resolve(t, tip)
 				switch name {
 				case "no report":
@@ -276,5 +298,80 @@ func TestNativeConflictRejectsNoChangeClaim(t *testing.T) {
 	}
 	if got := commentsWith(t, conflictID, "Verification retry: "); len(got) != 1 || !strings.Contains(got[0], "no_change") {
 		t.Fatalf("retry text = %q", got)
+	}
+}
+
+// A resolver whose integrate stopped at a refusal exit (held, landed, off-pin, no cut
+// point) returns with its rewrite off the Checkpoint. That is not a failed
+// verification: the effort backstop must still settle the refusal as it did before
+// the verified-result gate (ADR 0468), so the bead takes no retry and no hold, and
+// the loop does not count it.
+func TestNativeConflictStoppedAtAnIntegrateRefusalReachesTheBackstopArms(t *testing.T) {
+	for _, name := range []string{"verified report, rewrite unpublished", "plain note, rewrite unpublished"} {
+		for _, c := range []struct {
+			arm      string
+			stranded bool
+			kept     bool
+		}{{"settled by a refusal arm", true, true}, {"clean integrate", false, true}} {
+			t.Run(name+"/"+c.arm, func(t *testing.T) {
+				workspace, graph, _ := planConflict(t)
+				var head string
+				worker := nativeBuildWorker{run: func() (contract.Result, error) {
+					head = editBuild(t, "resolved, integrate refused")
+					if name == "plain note, rewrite unpublished" {
+						return contract.Result{Output: "integrate exited 3: the container already landed; noted on the bead"}, nil
+					}
+					return report(head), nil
+				}}
+				out, calls, err := runConflictCalls(t, graph, worker, func() (bool, bool) { return c.stranded, c.kept })
+				if err == nil {
+					t.Fatal("an unpublished Conflict rewrite reported success")
+				}
+				if calls.unverified != 1 || len(calls.failed) != 0 {
+					t.Fatalf("backstop calls = %+v, want exactly one BackstopUnverified and no failed Backstop", calls)
+				}
+				b := graph.Bead(conflictID)
+				if b.Status != "open" || bd.Paused(b) || b.HasLabel(retryUsedLabel) || b.HasLabel(bd.ConflictUnpublishedLabel) {
+					t.Fatalf("a refusal must take no retry, no hold and leave no marker: %+v", b)
+				}
+				if got := commentsWith(t, conflictID, "Not built: "); len(got) != 0 {
+					t.Fatalf("a refusal was recorded as a hold: %q", got)
+				}
+				if out.Stranded != c.stranded || out.VerifyRetry == c.stranded {
+					t.Fatalf("outcome = %+v, want Stranded=%v and VerifyRetry=%v", out, c.stranded, !c.stranded)
+				}
+				if got := readHead(t, workspace, "effort/"+conflictID); got != head {
+					t.Fatal("the resolver's committed work was lost")
+				}
+				assertNativeReviewDue(t, false)
+			})
+		}
+	}
+}
+
+// Skipping the integrate stays the rule for a failed effort: a resolver that crashed,
+// or reported a retry, never gets its unpublished work squashed by the backstop.
+func TestNativeConflictFailureStillSkipsTheBackstopIntegrate(t *testing.T) {
+	for _, name := range []string{"crash", "retry report"} {
+		t.Run(name, func(t *testing.T) {
+			_, graph, _ := planConflict(t)
+			worker := nativeBuildWorker{run: func() (contract.Result, error) {
+				editBuild(t, "unpublished work")
+				if name == "crash" {
+					return contract.Result{Exit: 1}, nil
+				}
+				return contract.Result{Output: `{"build_result":"retry","cause":"local-check","detail":"suite not run after the rewrite"}`}, nil
+			}}
+			_, calls, err := runConflictCalls(t, graph, worker, func() (bool, bool) { return false, true })
+			if err == nil {
+				t.Fatal("a failed resolver reported success")
+			}
+			if calls.unverified != 0 || !slices.Equal(calls.failed, []bool{true}) {
+				t.Fatalf("backstop calls = %+v, want one failed Backstop and no BackstopUnverified", calls)
+			}
+			if graph.Bead(conflictID).HasLabel(bd.ConflictUnpublishedLabel) {
+				t.Fatal("a failure left the unpublished marker")
+			}
+		})
 	}
 }

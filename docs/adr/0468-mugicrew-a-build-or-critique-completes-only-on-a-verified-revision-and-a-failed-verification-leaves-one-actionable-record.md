@@ -30,18 +30,23 @@ evidence). The controller publishes that exact tree itself. Gaps remained.
 1. **`no_change` claim.** A `verified` result may carry
    `"no_change":{"evidence":"<where the scope already lives>"}`. Franky accepts
    it only when all of these hold:
-   - the evidence names a commit reachable from the Checkpoint tip, or a closed
-     sibling member of the same Checkpoint that delivered work
-     (`session.VerifyNoChangeEvidence`);
+   - the evidence, read whole (up to its 1024 characters), names a commit in
+     `mainline..checkpoint/<parent>` (work the Checkpoint carries that mainline
+     does not, never plain history), or a closed sibling member of the same
+     Checkpoint whose close delivered work and whose own trailer is on the
+     Checkpoint (`session.VerifyNoChangeEvidence`);
    - the clean attested HEAD is the current effort HEAD and its tree equals the
      Checkpoint tip's tree (`IntegrateVerifiedNoChange`, re-proved in Git);
    - the container is neither held by a checkout nor landed, the same refusal a
      squash gets, checked under the land lock against the same tip.
-   Nothing is committed. A refused claim is retryable (`ErrVerificationStale`),
-   and the retry text tells the worker to re-sync onto the tip or to name the
-   delivering commit or bead. A success writes a `No change: <evidence>` comment
+   Nothing is committed. A refused claim takes the one native retry. Evidence
+   that proves nothing has its own cause, `invalid-no-change-evidence`, and the
+   retry text tells the worker to name the delivering commit or bead or drop the
+   claim; a tree that differs from the tip, a stale HEAD or a moved tip is
+   `ErrVerificationStale`, and the text tells it to re-sync onto the tip. A success writes a `No change: <evidence>` comment
    and `no_change=true` on `integrate.done`. A pinned Critique rewrite cannot use
-   the claim, and its prompt does not offer it. Without a claim, an unchanged tree
+   the claim, and its prompt does not offer it; if one sends it anyway, the result
+   is invalid and takes the one native retry, as a Conflict's does. Without a claim, an unchanged tree
    still needs the bead's own trailer, so an unproven no-op is refused. Every
    check, the full suite and the self-review are still required on that HEAD, and
    the Checkpoint's Review still runs. Code-changing integrations still carry
@@ -66,7 +71,9 @@ evidence). The controller publishes that exact tree itself. Gaps remained.
    marks it `Outcome.VerifyRetry` (open, unpaused, label newly added) and the loop
    neither counts nor resets on it. A hold is `Stranded`, so it adds no second
    `paused:failing` and no second event. For a Conflict, which the backstop
-   settles, dispatch marks a pause Franky newly wrote `Stranded` too.
+   settles, dispatch marks a pause Franky newly wrote `Stranded` too, and
+   a Conflict deferred to the backstop (decision 5) `VerifyRetry` unless the
+   backstop paused it.
 5. **Conflict uses the same result.** A Conflict rewrites the Checkpoint and
    already publishes through the resolver's own `mugicrew integrate`, a
    replace-CAS whose exits (conflict, landed, off-pin re-pin, no cut point) the
@@ -83,6 +90,26 @@ evidence). The controller publishes that exact tree itself. Gaps remained.
    retry, then the single hold record of decision 3. `finish` closes `resolved`
    only after that. The prompt asks the resolver to verify before it integrates
    and not to integrate on a failure.
+
+   A resolver whose `mugicrew integrate` stopped at a refusal exit (held, landed,
+   off-pin, no cut point, a rebase left in the tree) returns with its rewrite off
+   the Checkpoint. That is not a failed verification, and the retry is not spent on
+   it. If the result is not an explicit `retry` or `hold` and the effort HEAD is not
+   contained in the Checkpoint tip, Franky leaves the Conflict open with
+   `build:verification-incomplete` and a one-shot `build:conflict-unpublished`
+   marker, and returns an error. Dispatch consumes the marker and runs
+   `session.BackstopUnverified`: every refusal arm behaves exactly as it did
+   before this ADR (held pauses `integrate-conflict`, landed closes it carried,
+   off-pin re-pins or closes it moot, no cut point pauses). Only a clean integrate
+   differs: the bead stays open, with the effort branch kept, for the verified
+   result it still needs. An explicit `retry` or `hold` result, or a worker that
+   failed, still skips the integrate, so unverified work is never published by
+   the backstop.
+
+   A Build and a Conflict differ on a dirty tree. A Build's dirty tree is held by
+   `FinishBuildTree` as a retained checkout before its result is read, so it is
+   a hold, not the granted retry. A Conflict has no such step, so its dirty tree
+   fails `VerifyEffortHead` as `ErrVerificationStale` and takes the retry.
 
 ## Not covered
 
