@@ -78,6 +78,9 @@ func HitlHook(stdin io.Reader, autoExit, grace func(sock string) time.Duration) 
 	} else if change && !graced.IsZero() {
 		args = append(args, ";", "set-option", "-u", "-t", pane, "@grace")
 	}
+	if at, msg, ok := turnEdge(event, time.Now()); ok {
+		args = append(args, ";", "set-option", "-t", pane, "@turnat", at, ";", "set-option", "-t", pane, "@turnmsg", msg)
+	}
 	if len(args) > 0 {
 		tmuxCmd(sock, args[1:]...).Run()
 	}
@@ -207,4 +210,28 @@ func waitEdge(event []byte, cur Waiting, setting func() time.Duration) Waiting {
 		}
 	}
 	return cur
+}
+
+// TurnMsgMax is how many runes of a turn's last assistant message the hook keeps in
+// @turnmsg: enough to say what the session stopped on, never the whole reply.
+const TurnMsgMax = 300
+
+// turnEdge is the turn identity a hook event records (ADR 0471): a Stop or a StopFailure
+// is an ended turn, stamped with now's unix nanoseconds (@turnat, which differs for every
+// turn) and the first TurnMsgMax runes of last_assistant_message on one line (@turnmsg,
+// tabs and newlines folded to a space, so the list-sessions row stays one row). Any other
+// event, bad JSON included, records nothing (ok false).
+func turnEdge(event []byte, now time.Time) (at, msg string, ok bool) {
+	var e struct {
+		Name    string `json:"hook_event_name"`
+		Message string `json:"last_assistant_message"`
+	}
+	if json.Unmarshal(event, &e) != nil || (e.Name != "Stop" && e.Name != "StopFailure") {
+		return "", "", false
+	}
+	line := strings.Join(strings.Fields(e.Message), " ")
+	if r := []rune(line); len(r) > TurnMsgMax {
+		line = string(r[:TurnMsgMax])
+	}
+	return strconv.FormatInt(now.UnixNano(), 10), line, true
 }

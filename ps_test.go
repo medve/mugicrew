@@ -184,7 +184,7 @@ func TestPsStagesJSONAndTable(t *testing.T) {
 		sawLimited = limited
 		return []loop.StageRow{
 			{ID: "s1", Kind: "signal", Title: "ready one", Priority: 0, Mode: "hitl", Stage: loop.Stage{Status: loop.StatusReadyNotDispatched, Cause: "human-launch-only:policy-off"}},
-			{ID: "s2", Kind: "signal", Title: "waits", Priority: 1, Mode: "hitl", Stage: loop.Stage{Status: loop.StatusAwaitingHumanDecision, Cause: "blocked-by-human-decision", Holders: []string{"pv"}}},
+			{ID: "s2", Kind: "signal", Title: "waits", Priority: 1, Mode: "hitl", Stage: loop.Stage{Status: loop.StatusAwaitingHumanDecision, Cause: "blocked-by-human-decision", Holders: []string{"pv"}, Locator: "tmux -S /s attach-session -t =s2"}},
 		}, nil
 	}
 	stubPs(t, nil, nil)
@@ -196,7 +196,7 @@ func TestPsStagesJSONAndTable(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 2 {
 		t.Fatalf("ps --stages --json = %v, %v", rows, err)
 	}
-	if rows[0]["status"] != "ready-not-dispatched" || rows[1]["status"] != "awaiting-human-decision" || rows[1]["cause"] != "blocked-by-human-decision" {
+	if rows[0]["status"] != "ready-not-dispatched" || rows[1]["status"] != "awaiting-human-decision" || rows[1]["cause"] != "blocked-by-human-decision" || rows[1]["locator"] != "tmux -S /s attach-session -t =s2" {
 		t.Errorf("rows = %v", rows)
 	}
 	if !sawLimited {
@@ -206,7 +206,7 @@ func TestPsStagesJSONAndTable(t *testing.T) {
 	if err := runPs([]string{"--stages"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"STATUS", "CAUSE", "ready-not-dispatched", "awaiting-human-decision", "pv", "waits"} {
+	for _, want := range []string{"STATUS", "CAUSE", "ready-not-dispatched", "awaiting-human-decision", "pv", "waits", "LOCATOR", "attach-session -t =s2"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("table missing %q:\n%s", want, out.String())
 		}

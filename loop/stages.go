@@ -99,11 +99,11 @@ func (e ProgressionEnv) runningHITL(b bd.Bead) Stage {
 	case session.Alive:
 		switch {
 		case s.Waiting == session.WaitAsk:
-			return Stage{Status: StatusAwaitingHumanDecision, Cause: "prompt-up" + auto}
+			return Stage{Status: StatusAwaitingHumanDecision, Cause: "prompt-up" + auto, Locator: sessionLocator(b.ID)}
 		case s.Waiting == session.WaitTurn && s.Armed():
 			return Stage{Status: StatusRunning, Cause: "closing:auto-exit-armed" + auto}
 		case s.Waiting == session.WaitTurn:
-			return Stage{Status: StatusAwaitingHumanDecision, Cause: "turn-ended-no-closing-line" + auto}
+			return Stage{Status: StatusAwaitingHumanDecision, Cause: "turn-ended-no-closing-line" + auto, Locator: sessionLocator(b.ID)}
 		}
 		return Stage{Status: StatusRunning, Cause: "live-session" + auto}
 	case session.Exited:
@@ -138,7 +138,7 @@ func (e ProgressionEnv) afkStage(b bd.Bead, onFrontier bool, frontier []bd.Bead,
 	switch {
 	case e.Limited:
 		return Stage{Status: StatusResourceWait, Cause: "provider-limit"}
-	case busy >= Pool("."):
+	case busy+e.Working >= Pool("."):
 		return Stage{Status: StatusResourceWait, Cause: "afk-pool-full"}
 	}
 	return Stage{Status: StatusReadyNotDispatched, Cause: "loop-candidate"}

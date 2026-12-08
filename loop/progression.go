@@ -19,7 +19,7 @@ import (
 	"jayulabs.org/mugicrew/session"
 )
 
-// Authorized progression (ADR 0470): an opt-in [progression] policy that lets the
+// Authorized progression (ADR 0471): an opt-in [progression] policy that lets the
 // loop launch an eligible technical HITL stage itself, as the human otherwise
 // presses launch. The registry rows stay as they are (ADR 0006, ADR 0129): the loop's
 // AFK path still never dispatches a Signal or Survey. This is a second, separate
@@ -40,7 +40,7 @@ const ProgressionLaunchedLabel = "progression:launched"
 // The defaults of an enabled policy: the conservative ones.
 const (
 	DefaultProgressionMaxPriority = 1 // P0 and P1
-	DefaultProgressionMaxSessions = 1
+	DefaultProgressionMaxWaiting  = 3 // policy sessions idle on a human's decision at once
 )
 
 // Progression is the resolved [progression] policy and where it came from.
@@ -48,7 +48,7 @@ type Progression struct {
 	Enabled     bool
 	Kinds       []contract.Kind // the covered kinds, a subset of ProgressionKinds
 	MaxPriority int             // launch a bead whose effective priority is at most this (P0 is 0)
-	MaxSessions int             // policy-launched sessions alive at once
+	MaxWaiting  int             // policy sessions idle on a human's decision at once (they hold no pool slot)
 	Initiatives []string        // when set, only beads under one of these ids (an ancestor or itself)
 	Labels      []string        // when set, only beads carrying one of these labels
 	Source      string          // "local" | "config.toml" | "default"
@@ -76,7 +76,7 @@ func readProgression(path string) (Progression, cfglayer.State) {
 			Enabled     *bool
 			Kinds       *[]string
 			MaxPriority *int `toml:"max_priority"`
-			MaxSessions *int `toml:"max_sessions"`
+			MaxWaiting  *int `toml:"max_waiting"`
 			Initiatives []string
 			Labels      []string
 		}
@@ -88,7 +88,7 @@ func readProgression(path string) (Progression, cfglayer.State) {
 	if c == nil {
 		return Progression{}, cfglayer.Missing
 	}
-	p := Progression{MaxPriority: DefaultProgressionMaxPriority, MaxSessions: DefaultProgressionMaxSessions, Initiatives: c.Initiatives, Labels: c.Labels}
+	p := Progression{MaxPriority: DefaultProgressionMaxPriority, MaxWaiting: DefaultProgressionMaxWaiting, Initiatives: c.Initiatives, Labels: c.Labels}
 	p.Kinds = slices.Clone(ProgressionKinds)
 	bad := func(what string, v any) (Progression, cfglayer.State) {
 		slog.Warn("config.unusable", "path", path, "progression", what, "value", fmt.Sprint(v))
@@ -112,11 +112,11 @@ func readProgression(path string) (Progression, cfglayer.State) {
 		}
 		p.MaxPriority = *c.MaxPriority
 	}
-	if c.MaxSessions != nil {
-		if *c.MaxSessions < 1 {
-			return bad("max_sessions", *c.MaxSessions)
+	if c.MaxWaiting != nil {
+		if *c.MaxWaiting < 1 {
+			return bad("max_waiting", *c.MaxWaiting)
 		}
-		p.MaxSessions = *c.MaxSessions
+		p.MaxWaiting = *c.MaxWaiting
 	}
 	return p, cfglayer.Set
 }
@@ -146,6 +146,8 @@ type Stage struct {
 	Status  StageStatus `json:"status"`
 	Cause   string      `json:"cause"`
 	Holders []string    `json:"holders,omitempty"`
+	// Locator is where a human finds the session that waits on them (an awaiting-human-decision stage with a live session).
+	Locator string `json:"locator,omitempty"`
 }
 
 // ProgressionEnv is what one tick (or one report) read: the live graph, the session
@@ -156,8 +158,33 @@ type ProgressionEnv struct {
 	Sessions   map[string]session.Info // the detached-session table
 	Limited    bool                    // a Plan usage limit holds claude dispatch (limitHeld)
 	AutoExitOn bool                    // auto_exit is above zero: a closing line ends the session
-	Free       int                     // free slots: pool minus AFK efforts minus live sessions
-	PolicyLive int                     // alive sessions on beads the policy launched
+	Free       int                     // free slots: pool minus AFK efforts, working policy sessions and a human's live sessions
+	Working    int                     // alive policy sessions that are working: each holds a pool slot
+	Waiting    int                     // alive policy sessions idle on a human's decision: they hold no slot, and are capped by MaxWaiting
+}
+
+// idleWaiting is whether a live session sits on the human: a prompt is up, or its turn
+// ended with no closing line armed. It does no work until the human answers, so it holds
+// no pool slot. A turn that armed Auto-exit is about to exit and still counts as working.
+func idleWaiting(s session.Info) bool {
+	return s.State == session.Alive && (s.Waiting == session.WaitAsk || (s.Waiting == session.WaitTurn && !s.Armed()))
+}
+
+// policySplit is the alive policy sessions of a session table, working and idle-waiting,
+// and the alive sessions that are not the policy's (a human's), by the label on their bead.
+func policySplit(open map[string]bd.Bead, sessions map[string]session.Info) (working, waiting, other int) {
+	for id, s := range sessions {
+		switch {
+		case s.State != session.Alive:
+		case !open[id].HasLabel(ProgressionLaunchedLabel):
+			other++
+		case idleWaiting(s):
+			waiting++
+		default:
+			working++
+		}
+	}
+	return working, waiting, other
 }
 
 // lookup is the open set as a bd lookup: an id outside it (closed, or unread) is a
@@ -260,11 +287,11 @@ func (e ProgressionEnv) HITLStage(b bd.Bead) (st Stage, eligible bool) {
 	if !e.AutoExitOn {
 		return Stage{Status: StatusReadyNotDispatched, Cause: "auto-exit-off"}, false
 	}
+	if e.Waiting >= e.Policy.MaxWaiting {
+		return Stage{Status: StatusResourceWait, Cause: "waiting-sessions-full"}, false
+	}
 	if e.Free <= 0 {
 		return Stage{Status: StatusResourceWait, Cause: "capacity-full"}, false
-	}
-	if e.PolicyLive >= e.Policy.MaxSessions {
-		return Stage{Status: StatusResourceWait, Cause: "policy-sessions-full"}, false
 	}
 	return Stage{Status: StatusReadyNotDispatched, Cause: "eligible"}, true
 }
@@ -338,6 +365,8 @@ func claimForProgression(b bd.Bead) (release func(), err error) {
 var (
 	readSessions = session.Sessions
 	startSession = session.Start
+	// sessionLocator is where a human finds a bead's session (progression.awaiting_decision, ps --stages).
+	sessionLocator = session.Locator
 	// stallAfter is how long a policy session may sit on an ended turn, with no
 	// closing line armed, before the loop records progression.stalled.
 	stallAfter = 10 * time.Minute
@@ -352,6 +381,51 @@ type launched struct {
 	started   bool
 	turnSince time.Time // zero unless the session sits on an ended turn
 	stalled   bool
+}
+
+// noticeTurns is the awaiting-decision step: every policy session whose turn ended with no
+// closing line armed is a decision waiting on the human, recorded as exactly one
+// progression.awaiting_decision per (bead, session, turn), the turn being the session's
+// @turnat stamp, so a later tick on the same turn is quiet and a new turn ending is a new
+// event. The evidence is the session table and the bead's label, so a loop restart loses
+// only the dedupe memory: it re-announces each turn still waiting, once.
+func (l *Loop) noticeTurns(env ProgressionEnv) {
+	l.mu.Lock()
+	var events []func()
+	for id, s := range env.Sessions {
+		b, ok := env.Open[id]
+		if !ok || !b.HasLabel(ProgressionLaunchedLabel) {
+			delete(l.noticed, id)
+			continue
+		}
+		if s.State != session.Alive || s.Waiting != session.WaitTurn || s.Armed() {
+			delete(l.noticed, id) // not on an ended turn: the next end is a new turn
+			continue
+		}
+		key := fmt.Sprintf("%s@%d", s.Session, s.TurnAt.UnixNano())
+		if l.noticed[id] == key {
+			continue
+		}
+		if l.noticed == nil {
+			l.noticed = map[string]string{}
+		}
+		l.noticed[id] = key
+		turn := ""
+		if !s.TurnAt.IsZero() {
+			turn = s.TurnAt.UTC().Format(time.RFC3339Nano)
+		}
+		attrs := append(eventlog.BeadAttrs(b), "session", s.Session, "turn", turn, "locator", sessionLocator(id), "message", s.TurnMsg)
+		events = append(events, func() { slog.Warn("progression.awaiting_decision", attrs...) })
+	}
+	for id := range l.noticed {
+		if _, ok := env.Sessions[id]; !ok { // the session is gone: forget its turn
+			delete(l.noticed, id)
+		}
+	}
+	l.mu.Unlock()
+	for _, f := range events {
+		f()
+	}
 }
 
 // progress is the policy step of a tick, after the AFK dispatch: it launches the
@@ -370,6 +444,7 @@ func (l *Loop) progress(ready, open []bd.Bead, busy int) {
 	}
 	env := newProgressionEnv(pol, open, sessions, l.limitHeld(), busy)
 	l.reviewLaunched(env)
+	l.noticeTurns(env)
 	var eligible []bd.Bead
 	seen := map[string]bool{}
 	for _, b := range ready {
@@ -385,31 +460,54 @@ func (l *Loop) progress(ready, open []bd.Bead, busy int) {
 	}
 	l.pruneWaits(seen)
 	for _, b := range env.order(eligible) {
-		if l.leaving() || env.Free <= 0 || env.PolicyLive >= pol.MaxSessions {
+		if l.leaving() || env.Free <= 0 {
 			break
 		}
 		if err := l.launchProgression(b); err != nil {
 			continue // the next eligible bead is independent
 		}
-		env.Free--
-		env.PolicyLive++
+		env.Free-- // a new session is working: it holds a slot until its turn ends
+		env.Working++
 	}
 }
 
-// newProgressionEnv assembles the env from a tick's reads. Free is the pool minus
-// the AFK efforts holding slots minus the alive sessions; a Pool of 0 (the
-// machine-local cap) therefore holds the policy too.
+// policyWorking is the alive policy sessions that are working, the slots they hold in
+// the shared pool: the AFK dispatch counts them with its efforts. It reads the session
+// table only when an open bead carries the policy's label, so a Workspace that never
+// turned the policy on pays nothing. An unreadable table counts none: it never stops
+// the AFK dispatch.
+func (l *Loop) policyWorking(open []bd.Bead) int {
+	byID := map[string]bd.Bead{}
+	for _, b := range open {
+		if b.HasLabel(ProgressionLaunchedLabel) {
+			byID[b.ID] = b
+		}
+	}
+	if len(byID) == 0 {
+		return 0
+	}
+	sessions, err := readSessions()
+	if err != nil {
+		return 0
+	}
+	working, _, _ := policySplit(byID, sessions)
+	return working
+}
+
+// newProgressionEnv assembles the env from a tick's reads. afkBusy is the AFK efforts
+// holding slots (without the policy's own sessions). Free is the shared pool minus
+// those, minus the policy sessions that are working, minus a human's live sessions;
+// a policy session idle on a decision holds no slot. A Pool of 0 (the machine-local
+// cap) therefore holds the policy too.
 func newProgressionEnv(pol Progression, open []bd.Bead, sessions map[string]session.Info, limited bool, afkBusy int) ProgressionEnv {
 	env := ProgressionEnv{Policy: pol, Open: map[string]bd.Bead{}, Sessions: sessions, Limited: limited,
-		AutoExitOn: AutoExitSetting(".").D > 0, Free: Pool(".") - afkBusy - session.Live(sessions)}
+		AutoExitOn: AutoExitSetting(".").D > 0}
 	for _, b := range open {
 		env.Open[b.ID] = b
 	}
-	for id, s := range sessions {
-		if s.State == session.Alive && env.Open[id].HasLabel(ProgressionLaunchedLabel) {
-			env.PolicyLive++
-		}
-	}
+	working, waiting, other := policySplit(env.Open, sessions)
+	env.Working, env.Waiting = working, waiting
+	env.Free = Pool(".") - afkBusy - working - other
 	return env
 }
 

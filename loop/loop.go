@@ -115,6 +115,7 @@ type Loop struct {
 
 	launches map[string]*launched // policy-launched sessions the loop remembers, to tell their evidence stages apart (progression.go); memory only
 	waits    map[string]string    // bead id → last progression.waiting cause logged, so a cause logs once per change; memory only
+	noticed  map[string]string    // bead id → "session@turn" of the last progression.awaiting_decision, one per turn; memory only
 
 	limitedUntil time.Time      // a Plan usage limit hit holds claude dispatch until then (reset + 1m); zero: no hold. Memory only
 	limit        contract.Limit // the hold's latest reset and where it came from
@@ -746,14 +747,15 @@ func (l *Loop) tick() error {
 	// "." is the Workspace root: Run chdirs there (chdirRepoRoot) before any tick.
 	orphaned := Orphans(inProgress)
 	inflight := CountInflight(inProgress, orphaned)
-	picked := selectDispatch(cands, Pool("."), inflight, held)
+	// A policy session that is working holds a slot of the same pool; one idle on a decision holds none (ADR 0471).
+	picked := selectDispatch(cands, Pool("."), inflight+l.policyWorking(open), held)
 	for _, b := range picked {
 		if l.leaving() { // a stop (or a restart) mid-tick claims nothing more
 			break
 		}
 		l.dispatch(b)
 	}
-	if !l.leaving() { // the opt-in policy step: eligible HITL stages, on the capacity the AFK pool left (ADR 0470)
+	if !l.leaving() { // the opt-in policy step: eligible HITL stages, on the capacity the AFK pool left (ADR 0471)
 		l.progress(ready, open, inflight+len(picked))
 	}
 	return nil

@@ -622,7 +622,9 @@ func unmarkArgs(sess string) []string {
 	return []string{";", "set-option", "-u", "-t", exact(sess) + ":", "@waiting",
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@closing",
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@autofinish",
-		";", "set-option", "-u", "-t", exact(sess) + ":", "@grace"}
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@grace",
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnat",
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnmsg"}
 }
 
 // resumePane is a paneArgs wrapper command started in resume mode, so hitl-run
@@ -1174,6 +1176,8 @@ type Info struct {
 	Waiting           Waiting
 	Closing           bool      // a live pane whose hitl-run close is running (ADR 0108 §2)
 	AutoExit          time.Time // its armed Auto-exit deadline, @autofinish (ADR 0111); zero is disarmed
+	TurnAt            time.Time // when its agent last ended a turn, @turnat (ADR 0471): the turn's identity; zero for a session that has not ended one
+	TurnMsg           string    // that turn's last assistant message, cut to TurnMsgMax runes, @turnmsg
 }
 
 // Waiting is a session's waiting bit, its @waiting option (ADR 0099 §3): what the
@@ -1206,7 +1210,7 @@ func Live(sessions map[string]Info) int {
 }
 
 // listFormat is the list-sessions -F row parseList reads, tab-separated.
-const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}"
+const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}\t#{@turnat}\t#{@turnmsg}"
 
 // Sessions reads the repo's mugicrew tmux server's session table, keyed by bead id
 // — the only liveness source (ADR 0036 §1, §4–5). No tmux, or a server that isn't
@@ -1270,7 +1274,7 @@ func parseList(out string) map[string]Info {
 	m := map[string]Info{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 10 || f[0] == "" {
+		if len(f) != 12 || f[0] == "" {
 			continue
 		}
 		s := Info{Session: f[1], Worktree: f[2], Profile: f[9], State: Alive}
@@ -1291,6 +1295,10 @@ func parseList(out string) map[string]Info {
 		s.Closing = s.State == Alive && f[7] != "" // a dead pane is exited, whatever @closing says
 		if n, err := strconv.ParseInt(f[8], 10, 64); err == nil {
 			s.AutoExit = time.Unix(n, 0)
+		}
+		if n, err := strconv.ParseInt(f[10], 10, 64); err == nil {
+			s.TurnAt = time.Unix(0, n)
+			s.TurnMsg = f[11]
 		}
 		m[f[0]] = s
 	}
@@ -1391,4 +1399,14 @@ func setSessionMouse(sock, target string, on bool) error {
 		return fmt.Errorf("tmux set-option mouse: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// Locator is where a human finds beadID's session: the tmux session name on the repo's
+// mugicrew server, as an exact attach target. "" when there is no tmux or no socket.
+func Locator(beadID string) string {
+	sock, err := serverSocket()
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("tmux -S %s attach-session -t %s", sock, exact(tmuxName(beadID)))
 }

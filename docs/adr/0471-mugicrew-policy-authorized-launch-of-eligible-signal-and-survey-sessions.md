@@ -1,4 +1,4 @@
-# ADR 0470: mugicrew a Workspace policy authorizes the loop to launch an eligible Signal or Survey session
+# ADR 0471: mugicrew a Workspace policy authorizes the loop to launch an eligible Signal or Survey session
 
 Status: Accepted
 Date: 2026-12-08
@@ -35,7 +35,7 @@ to go.
    `config.toml` (ADR 0112's layering; the local layer wins as a whole table) has
    `enabled` (default off), `kinds` (a subset of `signal` and `survey`; default both),
    `max_priority` (default 1, so P0 and P1; compared with the effective priority, ADR
-   0410), `max_sessions` (default 1), and the optional `initiatives` and `labels`
+   0410), `max_waiting` (default 3, item 4), and the optional `initiatives` and `labels`
    scopes. A malformed table, a mistyped value or an unknown kind warns
    `config.unusable` and reads off. The registry rows and `ModeOf` do not change: the
    AFK path still never dispatches a Signal or a Survey, `IsAFKLeaf` still says so,
@@ -51,14 +51,23 @@ to go.
    container, or a failure's); an open blocker over a blocks edge, on the bead or on
    its Chart or Checkpoint; an earlier policy launch (`progression:launched`); the
    kind, the priority threshold and the scope; a Plan usage limit (`limitHeld`);
-   Auto-exit off; a full pool; the policy's own session cap. Beads that pass launch in
+   Auto-exit off; the cap on sessions idle on a decision (`max_waiting`); a full pool. Beads that pass launch in
    effective priority, then own priority, then age, oldest first. Each bead is judged
    alone, so a blocked or held one never holds back an unrelated one.
-4. **Capacity is real.** Free slots are `Pool(".")` (the shared and machine-local
-   settings, and the `afk-pool-cap` a controller writes) minus the AFK efforts the
-   tick holds, this tick's picks included, minus every alive tmux session. A pool of
-   zero or an unreadable session table launches nothing. A wait for capacity or the
-   provider is recorded and the bead stays queued.
+4. **Capacity is the shared pool.** Free slots are `Pool(".")` (the shared and
+   machine-local settings, and the `afk-pool-cap` a controller writes) minus the AFK
+   efforts the tick holds, this tick's picks included, minus the policy sessions that
+   are **working**, minus a human's live sessions. A working policy session holds a
+   slot of the same pool the AFK dispatch draws on: the dispatch counts it with its
+   efforts (`policyWorking`), so the AFK path cannot take the slot either. A policy
+   session that ended its turn with no closing line, or has a prompt up, is idle on a
+   human's decision. It does no work, holds **no slot** and blocks no other eligible
+   launch. A session whose turn armed Auto-exit is finishing and still counts as working.
+   Idle sessions are capped apart by `max_waiting` (default 3): at the cap no further
+   policy launch starts and each waiting bead records `progression.waiting` with the
+   resource wait `waiting-sessions-full`, never a silent skip. A pool of zero or an
+   unreadable session table launches nothing. A wait for capacity or the provider is
+   recorded and the bead stays queued.
 5. **One claim.** The launch takes `dispatch.Claim`, the claim the loop takes for an
    AFK bead (the per-bead hold, then the status CAS, ADR 0052, ADR 0154), through the
    `claimBead` seam, in one function, `claimForProgression`. It runs after the
@@ -98,6 +107,16 @@ to go.
    `progression.waiting` with its one cause on each change. A successor that becomes
    ready is judged on the next tick like any other, so a queued item is never reported
    as resumed.
+   **A turn that waits on the human is surfaced once.** When a policy session's turn ends
+   with no closing line armed, the loop records exactly one `progression.awaiting_decision`
+   per (bead, session, turn): the bead id, the session id, the tmux locator (an attach
+   command for the session) and the first 300 characters of the last assistant message.
+   The turn's identity is `@turnat`, which `hitl-hook` stamps on every Stop or StopFailure
+   with the excerpt in `@turnmsg`, and `session.Sessions` reads back; a later tick on the
+   same turn is quiet, and a new turn ending is a new event even when no tick saw the
+   session working between them. The dedupe memory is the loop's: a restart re-announces
+   each turn still waiting once. `ps --stages` shows the same session as
+   awaiting-human-decision with that locator.
 10. **A status report.** `mugicrew ps --stages [--json]` classifies every open leaf
     stage with one status and cause: ready-not-dispatched, running,
     awaiting-human-decision, awaiting-external-owner, awaiting-prerequisite,
@@ -114,10 +133,12 @@ to go.
 - A session that ends a turn with no closing line holds its Drafts until a human
   exits it. The loop names the blocker; it does not force the exit, since a forced
   clean exit publishes whatever Drafts exist.
-- An interactive session counts against the capacity a policy launch may take, but the
-  AFK pick still ignores interactive sessions (spec §6.3), so the AFK path never
-  starves. Total agent concurrency can exceed the pool by the live sessions, as it
-  already does with a human's sessions.
+- A working policy session takes a slot of the shared pool, so policy launches and AFK
+  efforts together never exceed it. A human's own sessions still count against what a
+  policy launch may take but not against the AFK pick (spec §6.3), as before.
+- A session idle on a decision frees its slot, so up to `max_waiting` of them can sit
+  while other work runs. The cost is that total live sessions can exceed the pool by
+  that many, all of them waiting on the human, not working.
 
 ## Considered Options
 

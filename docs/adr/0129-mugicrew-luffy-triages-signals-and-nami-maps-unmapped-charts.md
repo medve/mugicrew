@@ -3,7 +3,7 @@
 Status: Accepted
 Amended by: ADR 0130 (§8: Nami pushes back on the Destination by narrowing, splitting or a hand-back)
 Amended by: ADR 0140 (§5-7: the Unmapped gate becomes a Survey leaf; the session claims and drafts as the Survey, parents on the Chart)
-Amended by: ADR 0470 (§1 and §6: a policy may launch the session; the registry rows are unchanged)
+Amended by: ADR 0471 (§1 and §6: a policy may launch the session; the registry rows are unchanged)
 Date: 2026-10-11
 Amends: ADR 0006, ADR 0035, ADR 0059 §7
 

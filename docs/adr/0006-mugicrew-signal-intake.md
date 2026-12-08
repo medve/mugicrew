@@ -2,7 +2,7 @@
 
 Status: Accepted
 Amended by: ADR 0129
-Amended by: ADR 0470 (the Activation gate becomes a Workspace policy)
+Amended by: ADR 0471 (the Activation gate becomes a Workspace policy)
 Date: 2026-09-19
 
 ## Context

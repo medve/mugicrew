@@ -384,3 +384,70 @@ func TestCalledByAgent(t *testing.T) {
 		}
 	}
 }
+
+// A Stop or StopFailure is an ended turn: it stamps @turnat and keeps the first
+// TurnMsgMax runes of the last assistant message on one line (ADR 0471). Any other
+// event, and bad JSON, records nothing.
+func TestTurnEdge(t *testing.T) {
+	at := time.Unix(1760000000, 5)
+	long := strings.Repeat("é", TurnMsgMax+40)
+	for _, c := range []struct {
+		name, event string
+		want        string
+		ok          bool
+	}{
+		{"stop", `{"hook_event_name":"Stop","last_assistant_message":"Which scope?\n\tPick one."}`, "Which scope? Pick one.", true},
+		{"stop failure", `{"hook_event_name":"StopFailure"}`, "", true},
+		{"long cut to the max in runes", `{"hook_event_name":"Stop","last_assistant_message":"` + long + `"}`, strings.Repeat("é", TurnMsgMax), true},
+		{"prompt", `{"hook_event_name":"UserPromptSubmit"}`, "", false},
+		{"bad json", `{`, "", false},
+	} {
+		gotAt, msg, ok := turnEdge([]byte(c.event), at)
+		if ok != c.ok || msg != c.want || (ok && gotAt != "1760000000000000005") {
+			t.Errorf("%s: turnEdge = (%q, %q, %v), want (1760000000000000005, %q, %v)", c.name, gotAt, msg, ok, c.want, c.ok)
+		}
+	}
+}
+
+// hitl-hook against real tmux (ADR 0471): each Stop records a new @turnat and the
+// excerpt of its last message, which Sessions reads back as the turn's identity; a tool
+// run records nothing, so the same turn reads the same.
+func TestHitlHookRecordsTurnRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	origSock := socket
+	socket = func() (string, error) { return sock, nil }
+	t.Cleanup(func() { socket = origSock; tmuxCmd(sock, "kill-server").Run() })
+	pane, err := tmuxCmd(sock, "-f", "/dev/null", "new-session", "-d", "-s", "mc-t", "-P", "-F", "#{pane_id}",
+		";", "set-option", "-t", "=mc-t:", "@bead", "mc-t").CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmux new-session: %v: %s", err, pane)
+	}
+	t.Setenv(paneVar, sock+","+strings.TrimSpace(string(pane)))
+	read := func() Info {
+		s, err := Sessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s["mc-t"]
+	}
+	if s := read(); !s.TurnAt.IsZero() {
+		t.Fatalf("a fresh session has TurnAt %v, want none", s.TurnAt)
+	}
+	HitlHook(strings.NewReader(`{"hook_event_name":"Stop","last_assistant_message":"Which scope?\nPick one."}`), noAutoExit, noGrace)
+	first := read()
+	if first.TurnAt.IsZero() || first.TurnMsg != "Which scope? Pick one." || first.Waiting != WaitTurn {
+		t.Fatalf("after the first Stop: %+v, want a stamped turn with the one-line excerpt", first)
+	}
+	HitlHook(strings.NewReader(`{"hook_event_name":"PostToolUse"}`), noAutoExit, noGrace)
+	if got := read(); got.TurnAt != first.TurnAt {
+		t.Errorf("a tool run changed TurnAt %v -> %v", first.TurnAt, got.TurnAt)
+	}
+	time.Sleep(2 * time.Millisecond)
+	HitlHook(strings.NewReader(`{"hook_event_name":"Stop","last_assistant_message":"Second turn."}`), noAutoExit, noGrace)
+	if got := read(); !got.TurnAt.After(first.TurnAt) || got.TurnMsg != "Second turn." {
+		t.Errorf("after the second Stop: %+v, want a later turn with its own excerpt", got)
+	}
+}

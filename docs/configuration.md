@@ -140,7 +140,7 @@ unless `enabled = true`.
 enabled = true
 kinds = ["signal", "survey"]  # the default; these are the only kinds a policy can cover
 max_priority = 1              # launch P0 and P1 (effective priority); default 1
-max_sessions = 1              # policy-launched sessions alive at once; default 1
+max_waiting = 3               # policy sessions idle on a decision at once; default 3
 initiatives = ["amw-uuf"]     # optional: only beads under one of these ids
 labels = ["area:corpus"]      # optional: only beads carrying one of these labels
 ```
@@ -153,9 +153,14 @@ itself, so an unattended session would have nothing to do: they are never covere
 A covered bead is launched when it is ready and none of these holds it: a manual
 pause (its own or a container's), a failure pause, an open blocker (a human decision,
 an outside owner or a prerequisite), an earlier policy launch, the priority threshold
-or scope, a usage limit, a full pool, or `auto_exit = "0"`. Capacity is the AFK pool
-(`concurrency`, and the machine-local `afk-pool-cap`) minus the AFK efforts and the
-live sessions. Beads launch in effective-priority order, oldest first, and a bead that
+or scope, a usage limit, a full pool, or `auto_exit = "0"`. Capacity is the shared AFK pool
+(`concurrency`, and the machine-local `afk-pool-cap`) minus the AFK efforts, minus the
+policy sessions that are working, minus a human's live sessions. A working policy
+session holds a pool slot, and the AFK dispatch counts it too. A policy session whose
+turn ended with no closing line, or that has a prompt up, is idle on a human's decision:
+it holds no slot and blocks no other launch. `max_waiting` caps those idle sessions; at
+the cap no further policy launch starts and the waiting beads record
+`progression.waiting` with the resource wait `waiting-sessions-full`. Beads launch in effective-priority order, oldest first, and a bead that
 cannot launch never holds back an unrelated one.
 
 The launch takes the loop's one claim (`dispatch.Claim`), then writes
@@ -177,11 +182,13 @@ awaiting a human decision.
 `operational-failure` (`verification-incomplete` is reserved for the verification
 repair). The loop's events keep the evidence stages apart: `progression.launched`
 (dispatch accepted), `progression.started` (a later tick saw the session alive),
-`progression.stalled` (a turn ended with no closing line, so its Drafts are not
+`progression.awaiting_decision` (once per bead, session and turn that ended with no
+closing line: bead id, session id, tmux locator, the first 300 characters of the last
+message; `ps --stages` shows the same locator), `progression.stalled` (a turn ended with no closing line, so its Drafts are not
 published), `progression.ended` (with the bead's outcome) and `progression.waiting`
 (the one cause that holds a ready bead, logged on change).
 
-See ADR 0470 (`docs/adr/0470-mugicrew-policy-authorized-launch-of-eligible-signal-and-survey-sessions.md`).
+See ADR 0471 (`docs/adr/0471-mugicrew-policy-authorized-launch-of-eligible-signal-and-survey-sessions.md`).
 
 ## The personal layer
 

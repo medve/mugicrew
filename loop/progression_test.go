@@ -72,8 +72,9 @@ func newProg(t *testing.T, config string, beads ...bd.Bead) *progHarness {
 	h := &progHarness{t: t, prompts: map[string]string{}, sessions: map[string]session.Info{}}
 	h.g = bdtest.New(t, beads...)
 	h.evs = eventlogtest.Capture(t)
-	oRead, oStart, oClaim := readSessions, startSession, claimBead
-	t.Cleanup(func() { readSessions, startSession, claimBead = oRead, oStart, oClaim })
+	oRead, oStart, oClaim, oLoc := readSessions, startSession, claimBead, sessionLocator
+	t.Cleanup(func() { readSessions, startSession, claimBead, sessionLocator = oRead, oStart, oClaim, oLoc })
+	sessionLocator = func(id string) string { return "tmux:" + id }
 	readSessions = func() (map[string]session.Info, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
@@ -120,7 +121,7 @@ func (h *progHarness) startedIDs() []string {
 	return slices.Clone(h.started)
 }
 
-const policyOn = "concurrency = 3\n[progression]\nenabled = true\nmax_sessions = 2\n"
+const policyOn = "concurrency = 3\n[progression]\nenabled = true\n"
 
 var t0 = time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
 
@@ -210,8 +211,10 @@ func TestProgressionIneligibleDoesNotStart(t *testing.T) {
 		{name: "failing pause", config: policyOn, bead: sig("x", 0, 0, func(b *bd.Bead) { b.Labels = append(b.Labels, "paused:failing") }), status: StatusOperationalFailure, wantCause: "paused:failing"},
 		{name: "provider exhausted", config: policyOn, bead: sig("x", 0, 0), limited: true, status: StatusResourceWait, wantCause: "provider-limit"},
 		{name: "pool full", config: policyOn, bead: sig("x", 0, 0), sessions: map[string]session.Info{"a": {State: session.Alive}, "b": {State: session.Alive}, "c": {State: session.Alive}}, status: StatusResourceWait, wantCause: "capacity-full"},
-		{name: "policy sessions full", config: "concurrency = 5\n[progression]\nenabled = true\nmax_sessions = 1\n", bead: sig("x", 0, 0), more: []bd.Bead{sig("live", 0, 0, func(b *bd.Bead) { b.Status = "in_progress"; b.Labels = append(b.Labels, ProgressionLaunchedLabel) })},
-			sessions: map[string]session.Info{"live": {State: session.Alive}}, status: StatusResourceWait, wantCause: "policy-sessions-full"},
+		{name: "waiting sessions full", config: "concurrency = 5\n[progression]\nenabled = true\nmax_waiting = 1\n", bead: sig("x", 0, 0), more: []bd.Bead{sig("live", 0, 0, func(b *bd.Bead) { b.Status = "in_progress"; b.Labels = append(b.Labels, ProgressionLaunchedLabel) })},
+			sessions: map[string]session.Info{"live": {State: session.Alive, Waiting: session.WaitTurn}}, status: StatusResourceWait, wantCause: "waiting-sessions-full"},
+		{name: "a working policy session holds a pool slot", config: "concurrency = 1\n[progression]\nenabled = true\n", bead: sig("x", 0, 0), more: []bd.Bead{sig("live", 0, 0, func(b *bd.Bead) { b.Status = "in_progress"; b.Labels = append(b.Labels, ProgressionLaunchedLabel) })},
+			sessions: map[string]session.Info{"live": {State: session.Alive}}, status: StatusResourceWait, wantCause: "capacity-full"},
 		{name: "over the priority threshold", config: policyOn, bead: sig("x", 2, 0), status: StatusReadyNotDispatched, wantCause: "human-launch-only:priority-P2-over-P1"},
 		{name: "policy disabled", config: "[progression]\nenabled = false\n", bead: sig("x", 0, 0), wantNoWaitEv: true},
 		{name: "kind not covered", config: "[progression]\nenabled = true\nkinds = [\"survey\"]\n", bead: sig("x", 0, 0), wantNoWaitEv: true},
@@ -308,15 +311,15 @@ func TestProgressionRepeatedLaunchFailurePauses(t *testing.T) {
 }
 
 // Launch order is effective priority, then own priority, then oldest first; each launch
-// spends a slot, so a one-session policy takes only the first.
+// spends a slot, so a one-slot pool takes only the first.
 func TestProgressionOrdersByPriorityThenAge(t *testing.T) {
 	beads := with(progBase, sig("p1-old", 1, 0), sig("p0-young", 0, time.Hour), sig("p0-old", 0, time.Minute))
-	h := newProg(t, "concurrency = 9\n[progression]\nenabled = true\nmax_sessions = 3\n", beads...)
+	h := newProg(t, "concurrency = 9\n[progression]\nenabled = true\n", beads...)
 	h.progress()
 	if got := h.startedIDs(); !slices.Equal(got, []string{"p0-old", "p0-young", "p1-old"}) {
 		t.Errorf("order = %v", got)
 	}
-	h = newProg(t, "concurrency = 9\n[progression]\nenabled = true\n", beads...)
+	h = newProg(t, "concurrency = 1\n[progression]\nenabled = true\n", beads...)
 	h.progress()
 	if got := h.startedIDs(); !slices.Equal(got, []string{"p0-old"}) {
 		t.Errorf("one slot: started %v, want the oldest P0", got)
@@ -326,7 +329,7 @@ func TestProgressionOrdersByPriorityThenAge(t *testing.T) {
 // A live session or an AFK-full pool counts against capacity: the pool minus AFK efforts
 // minus alive sessions is what the policy may take.
 func TestProgressionCountsAFKAndLiveSessions(t *testing.T) {
-	h := newProg(t, "concurrency = 3\n[progression]\nenabled = true\nmax_sessions = 3\n", with(progBase, sig("a", 0, 0), sig("b", 0, time.Second), sig("c", 0, 2*time.Second))...)
+	h := newProg(t, "concurrency = 3\n[progression]\nenabled = true\n", with(progBase, sig("a", 0, 0), sig("b", 0, time.Second), sig("c", 0, 2*time.Second))...)
 	h.sessions["other"] = session.Info{State: session.Alive} // a human's session: one slot
 	ready, _ := bd.Ready()
 	open, _ := bd.OpenList()
@@ -480,6 +483,12 @@ func TestStagesVocabulary(t *testing.T) {
 	if r := stageOf(rows, "hitl-turn"); !strings.Contains(r.Cause, "turn-ended-no-closing-line") {
 		t.Errorf("an ended turn with no closing line = %s", r.Cause)
 	}
+	if r := stageOf(rows, "hitl-turn"); r.Locator != "tmux:hitl-turn" {
+		t.Errorf("an awaiting-human-decision session carries its locator, got %q", r.Locator)
+	}
+	if r := stageOf(rows, "hitl-run"); r.Locator != "" {
+		t.Errorf("a working session needs no locator, got %q", r.Locator)
+	}
 	if lt := stageOf(rows, "lt"); lt.ID != "" {
 		t.Error("a Latch is mechanical: it is a holder, not a row")
 	}
@@ -537,18 +546,18 @@ func TestProgressionSettingLayers(t *testing.T) {
 	}
 	writeConfig(t, root, "[progression]\nenabled = true\n")
 	p := ProgressionSetting(root)
-	if !p.Enabled || p.MaxPriority != DefaultProgressionMaxPriority || p.MaxSessions != DefaultProgressionMaxSessions || !slices.Equal(p.Kinds, ProgressionKinds) || p.Source != "config.toml" {
+	if !p.Enabled || p.MaxPriority != DefaultProgressionMaxPriority || p.MaxWaiting != DefaultProgressionMaxWaiting || !slices.Equal(p.Kinds, ProgressionKinds) || p.Source != "config.toml" {
 		t.Errorf("enabled with defaults = %+v", p)
 	}
-	writeConfig(t, root, "[progression]\nenabled = true\nkinds = [\"survey\"]\nmax_priority = 0\nmax_sessions = 2\ninitiatives = [\"i1\"]\nlabels = [\"a\"]\n")
+	writeConfig(t, root, "[progression]\nenabled = true\nkinds = [\"survey\"]\nmax_priority = 0\nmax_waiting = 2\ninitiatives = [\"i1\"]\nlabels = [\"a\"]\n")
 	p = ProgressionSetting(root)
-	if !slices.Equal(p.Kinds, []contract.Kind{contract.KindSurvey}) || p.MaxPriority != 0 || p.MaxSessions != 2 || !slices.Equal(p.Initiatives, []string{"i1"}) || !slices.Equal(p.Labels, []string{"a"}) {
+	if !slices.Equal(p.Kinds, []contract.Kind{contract.KindSurvey}) || p.MaxPriority != 0 || p.MaxWaiting != 2 || !slices.Equal(p.Initiatives, []string{"i1"}) || !slices.Equal(p.Labels, []string{"a"}) {
 		t.Errorf("explicit = %+v", p)
 	}
 	for _, bad := range []string{
 		"[progression]\nenabled = true\nkinds = [\"pivot\"]\n", // a kind that asks a human the decision itself
 		"[progression]\nenabled = true\nmax_priority = 7\n",
-		"[progression]\nenabled = true\nmax_sessions = 0\n",
+		"[progression]\nenabled = true\nmax_waiting = 0\n",
 		"[progression]\nenabled = \"yes\"\n",
 	} {
 		writeConfig(t, root, bad)
@@ -629,5 +638,146 @@ func TestProgressionSurveyUnderP0ChartUsesEffectivePriority(t *testing.T) {
 	}
 	if st, why := lastWait(*h.evs, "sv2"); st != string(StatusReadyNotDispatched) || why != "human-launch-only:priority-P2-over-P0" {
 		t.Errorf("sv2 wait = %s/%s", st, why)
+	}
+}
+
+// Capacity is the shared pool: a policy session that is working holds a slot, one idle
+// on a decision holds none and so never blocks another eligible launch (ADR 0471). The
+// idle ones are capped apart by max_waiting, and a reached cap is a recorded resource wait.
+func TestProgressionWorkingHoldsASlotIdleWaitingDoesNot(t *testing.T) {
+	live := func(id string) bd.Bead {
+		return sig(id, 0, 0, func(b *bd.Bead) { b.Status = "in_progress"; b.Labels = append(b.Labels, ProgressionLaunchedLabel) })
+	}
+	idle := session.Info{State: session.Alive, Waiting: session.WaitTurn}
+	ask := session.Info{State: session.Alive, Waiting: session.WaitAsk}
+	closing := session.Info{State: session.Alive, Waiting: session.WaitTurn, AutoExit: t0}
+
+	// One slot, taken by a session idle on a decision and one with a prompt up: both free it.
+	h := newProg(t, "concurrency = 1\n[progression]\nenabled = true\n", with(progBase, live("w1"), live("w2"), sig("new", 0, time.Hour))...)
+	h.sessions["w1"], h.sessions["w2"] = idle, ask
+	h.progress()
+	if got := h.startedIDs(); !slices.Equal(got, []string{"new"}) {
+		t.Fatalf("started %v, want the new Signal on the slot the idle sessions do not hold", got)
+	}
+	// Now the new one works and holds the slot: nothing more starts, a recorded wait.
+	h.g.Seed(sig("next", 0, 2*time.Hour))
+	h.progress()
+	if got := h.startedIDs(); len(got) != 1 {
+		t.Fatalf("started %v, want no second launch while the pool's one slot is working", got)
+	}
+	if st, why := lastWait(*h.evs, "next"); st != string(StatusResourceWait) || why != "capacity-full" {
+		t.Errorf("wait = %s/%s, want a recorded resource wait for capacity-full", st, why)
+	}
+
+	// A session that armed Auto-exit is finishing, not idle: it still holds its slot.
+	h = newProg(t, "concurrency = 1\n[progression]\nenabled = true\n", with(progBase, live("fin"), sig("new", 0, time.Hour))...)
+	h.sessions["fin"] = closing
+	h.progress()
+	if got := h.startedIDs(); len(got) != 0 {
+		t.Errorf("started %v, want none: a closing session still holds the slot", got)
+	}
+
+	// The cap on idle sessions: at the cap nothing launches and the wait is recorded
+	// once, not skipped silently; below it, idle sessions never block.
+	h = newProg(t, "concurrency = 9\n[progression]\nenabled = true\nmax_waiting = 2\n", with(progBase, live("w1"), live("w2"), sig("new", 0, time.Hour))...)
+	h.sessions["w1"], h.sessions["w2"] = idle, idle
+	h.progress()
+	h.progress()
+	if got := h.startedIDs(); len(got) != 0 {
+		t.Fatalf("started %v at the waiting cap", got)
+	}
+	if st, why := lastWait(*h.evs, "new"); st != string(StatusResourceWait) || why != "waiting-sessions-full" {
+		t.Errorf("wait = %s/%s, want a recorded resource wait for waiting-sessions-full", st, why)
+	}
+	if n := countEvents(*h.evs, "progression.waiting"); n != 1 {
+		t.Errorf("progression.waiting events = %d, want one per change of cause, not one per tick", n)
+	}
+	h = newProg(t, "concurrency = 9\n[progression]\nenabled = true\nmax_waiting = 3\n", with(progBase, live("w1"), live("w2"), sig("new", 0, time.Hour))...)
+	h.sessions["w1"], h.sessions["w2"] = idle, idle
+	h.progress()
+	if got := h.startedIDs(); !slices.Equal(got, []string{"new"}) {
+		t.Errorf("started %v, want the launch under the waiting cap", got)
+	}
+}
+
+// The AFK dispatch counts the working policy sessions as pool slots too (and never an
+// idle one), and reads the session table only when a labelled bead is open.
+func TestPolicyWorkingCountsAgainstTheAFKPool(t *testing.T) {
+	live := func(id string) bd.Bead {
+		return sig(id, 0, 0, func(b *bd.Bead) { b.Status = "in_progress"; b.Labels = append(b.Labels, ProgressionLaunchedLabel) })
+	}
+	h := newProg(t, policyOn, with(progBase, live("work"), live("idle"), live("gone"), sig("plain", 0, 0))...)
+	h.sessions["work"] = session.Info{State: session.Alive}
+	h.sessions["idle"] = session.Info{State: session.Alive, Waiting: session.WaitTurn}
+	h.sessions["gone"] = session.Info{State: session.Exited}
+	h.sessions["plain"] = session.Info{State: session.Alive} // a human's, not the policy's: the AFK dispatch never counted it
+	open, _ := bd.OpenList()
+	if n := h.l.policyWorking(open); n != 1 {
+		t.Errorf("policyWorking = %d, want 1 (the working policy session only)", n)
+	}
+	reads := 0
+	oRead := readSessions
+	readSessions = func() (map[string]session.Info, error) { reads++; return oRead() }
+	if n := h.l.policyWorking([]bd.Bead{sig("plain", 0, 0)}); n != 0 || reads != 0 {
+		t.Errorf("policyWorking with no labelled bead = %d after %d reads, want 0 and no read", n, reads)
+	}
+}
+
+// A policy session whose turn ends without the closing line is a decision waiting on the
+// human: one progression.awaiting_decision per (bead, session, turn) with the locator
+// and the message excerpt, none on later ticks of the same turn, a new one when a new
+// turn ends. A turn that armed Auto-exit is finishing and records nothing.
+func TestProgressionAwaitingDecisionOncePerTurn(t *testing.T) {
+	h := newProg(t, policyOn, with(progBase, sig("a", 0, 0))...)
+	h.progress()
+	if n := countEvents(*h.evs, "progression.awaiting_decision"); n != 0 {
+		t.Fatalf("awaiting_decision at launch: %d", n)
+	}
+	endTurn := func(at time.Time, msg string) {
+		h.mu.Lock()
+		h.sessions["a"] = session.Info{State: session.Alive, Session: "sess-a", Waiting: session.WaitTurn, TurnAt: at, TurnMsg: msg}
+		h.mu.Unlock()
+	}
+	endTurn(t0.Add(time.Minute), "Which scope do you want for the chart?")
+	for range 6 {
+		h.progress()
+	}
+	var evs []eventlogtest.Event
+	for _, e := range *h.evs {
+		if e.Name == "progression.awaiting_decision" {
+			evs = append(evs, e)
+		}
+	}
+	if len(evs) != 1 {
+		t.Fatalf("awaiting_decision events = %d across 6 ticks of one turn, want exactly 1", len(evs))
+	}
+	e := evs[0]
+	if e.Attrs["bead"] != "a" || e.Attrs["session"] != "sess-a" || e.Attrs["locator"] != "tmux:a" || e.Attrs["message"] != "Which scope do you want for the chart?" || e.Attrs["turn"] == "" {
+		t.Errorf("event attrs = %v, want bead, session, locator, message and turn", e.Attrs)
+	}
+	// The human answers, the agent works, a tick sees it working, then a second turn ends.
+	h.mu.Lock()
+	h.sessions["a"] = session.Info{State: session.Alive, Session: "sess-a"}
+	h.mu.Unlock()
+	h.progress()
+	endTurn(t0.Add(2*time.Minute), "Second question.")
+	h.progress()
+	h.progress()
+	if n := countEvents(*h.evs, "progression.awaiting_decision"); n != 2 {
+		t.Errorf("events = %d after a second turn ended, want 2", n)
+	}
+	// A turn that ends between two ticks, never seen working, is still a new turn.
+	endTurn(t0.Add(3*time.Minute), "Third question.")
+	h.progress()
+	if n := countEvents(*h.evs, "progression.awaiting_decision"); n != 3 {
+		t.Errorf("events = %d after a third turn ended between ticks, want 3", n)
+	}
+	// A turn that armed Auto-exit records nothing.
+	h.mu.Lock()
+	h.sessions["a"] = session.Info{State: session.Alive, Session: "sess-a", Waiting: session.WaitTurn, TurnAt: t0.Add(4 * time.Minute), AutoExit: t0.Add(time.Hour)}
+	h.mu.Unlock()
+	h.progress()
+	if n := countEvents(*h.evs, "progression.awaiting_decision"); n != 3 {
+		t.Errorf("events = %d for a closing turn, want it still 3", n)
 	}
 }

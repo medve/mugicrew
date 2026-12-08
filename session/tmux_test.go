@@ -1267,19 +1267,20 @@ func TestTmuxFailureLeavesNoHandoffFiles(t *testing.T) {
 // under hitl-run, which exits 128+n for it), and an untagged
 // session is skipped (ADR 0036 §1).
 func TestParseList(t *testing.T) {
-	out := "ws-1.2\tsid-a\t/wt/a\t0\t\t\t\t\t\t\n" +
-		"ws-3\tsid-b\t\t1\t2\t\t\t\t\t\n" +
-		"ws-4\tsid-c\t\t1\t\t9\t\t\t\t\n" +
-		"ws-5\tsid-d\t\t1\t143\t\t\t\t\t\n" +
-		"ws-6\tsid-e\t\t1\t255\t\t\t\t\t\n" +
-		"ws-7\tsid-f\t\t0\t\t\tturn\t\t\t\n" +
-		"ws-8\tsid-g\t\t0\t\t\task\t\t\t\n" +
-		"ws-9\tsid-h\t\t0\t\t\tbogus\t\t\t\n" +
-		"ws-10\tsid-i\t\t0\t\t\tturn\t1\t\t\n" +
-		"ws-11\tsid-j\t\t1\t1\t\t\t1\t\t\n" +
-		"ws-12\tsid-k\t\t0\t\t\tturn\t\t1760000000\t\n" +
-		"ws-13\tsid-l\t\t1\t1\t\t\t\t\tdeepseek\n" +
-		"\t\t\t0\t\t\t\t\t\t\n"
+	out := "ws-1.2\tsid-a\t/wt/a\t0\t\t\t\t\t\t\t\t\n" +
+		"ws-3\tsid-b\t\t1\t2\t\t\t\t\t\t\t\n" +
+		"ws-4\tsid-c\t\t1\t\t9\t\t\t\t\t\t\n" +
+		"ws-5\tsid-d\t\t1\t143\t\t\t\t\t\t\t\n" +
+		"ws-6\tsid-e\t\t1\t255\t\t\t\t\t\t\t\n" +
+		"ws-7\tsid-f\t\t0\t\t\tturn\t\t\t\t\t\n" +
+		"ws-8\tsid-g\t\t0\t\t\task\t\t\t\t\t\n" +
+		"ws-9\tsid-h\t\t0\t\t\tbogus\t\t\t\t\t\n" +
+		"ws-10\tsid-i\t\t0\t\t\tturn\t1\t\t\t\t\n" +
+		"ws-11\tsid-j\t\t1\t1\t\t\t1\t\t\t\t\n" +
+		"ws-12\tsid-k\t\t0\t\t\tturn\t\t1760000000\t\t\t\n" +
+		"ws-13\tsid-l\t\t1\t1\t\t\t\t\tdeepseek\t\t\n" +
+		"ws-14\tsid-m\t\t0\t\t\tturn\t\t\t\t1760000000123456789\tAsk Anton: scope or not?\n" +
+		"\t\t\t0\t\t\t\t\t\t\t\t\n"
 	got := parseList(out)
 	want := map[string]Info{
 		"ws-1.2": {Session: "sid-a", Worktree: "/wt/a", State: Alive},
@@ -1300,12 +1301,14 @@ func TestParseList(t *testing.T) {
 		"ws-12": {Session: "sid-k", State: Alive, Waiting: WaitTurn, AutoExit: time.Unix(1760000000, 0)},
 		// The Agent Profile the session runs on, @profile (ADR 0122 §6); empty is the built-in.
 		"ws-13": {Session: "sid-l", State: Exited, RC: 1, Profile: "deepseek"},
+		// The turn the agent last ended (ADR 0471): @turnat in unix nanoseconds, @turnmsg its excerpt.
+		"ws-14": {Session: "sid-m", State: Alive, Waiting: WaitTurn, TurnAt: time.Unix(0, 1760000000123456789), TurnMsg: "Ask Anton: scope or not?"},
 	}
 	if !maps.Equal(got, want) {
 		t.Errorf("parseList = %+v, want %+v", got, want)
 	}
 	// A live TUI session carries no @bead: not listed, not counted (ADR 0065 §3).
-	if n := Live(parseList(out + "\t\t\t0\t\t\t\t\t\t\n")); n != 6 {
+	if n := Live(parseList(out + "\t\t\t0\t\t\t\t\t\t\t\t\n")); n != 7 {
 		t.Errorf("Live = %d, want 6: an untagged session must not count", n)
 	}
 	if len(parseList("")) != 0 {
@@ -1614,7 +1617,7 @@ func assertBar(t *testing.T, args []string, left string) {
 // spawn and respawn start disarmed, with no deadline), each as its own ;-chained command on session mc-a_2.
 func assertUnmarks(t *testing.T, args []string) {
 	t.Helper()
-	for _, opt := range []string{"@waiting", "@closing", "@autofinish", "@grace"} {
+	for _, opt := range []string{"@waiting", "@closing", "@autofinish", "@grace", "@turnat", "@turnmsg"} {
 		if !strings.Contains(" "+strings.Join(args, " ")+" ", " ; set-option -u -t =mc-a_2: "+opt+" ") {
 			t.Errorf("argv does not unset %s:\n%s", opt, strings.Join(args, " "))
 		}
