@@ -34,8 +34,10 @@ evidence). The controller publishes that exact tree itself. Gaps remained.
      member of the same Checkpoint whose close delivered work and whose own
      trailer is on the Checkpoint, or a commit in `mainline..checkpoint/<parent>`
      that carries such a member's trailer (a member's delivery, never plain
-     history or a hand commit). At most 8 distinct commits and 8 distinct beads
-     are looked up (`session.VerifyNoChangeEvidence`);
+     history or a hand commit). The Checkpoint's closed members and the trailers
+     ahead of mainline are each read once and the evidence is matched against them
+     in memory, so no number of other identifiers in it can refuse it
+     (`session.VerifyNoChangeEvidence`);
    - the clean attested HEAD is the current effort HEAD and its tree equals the
      Checkpoint tip's tree (`IntegrateVerifiedNoChange`, re-proved in Git);
    - the container is neither held by a checkout nor landed, the same refusal a
@@ -111,16 +113,28 @@ evidence). The controller publishes that exact tree itself. Gaps remained.
    The deferral path therefore integrates before Franky has a verified result: the
    backstop publishes a rewrite no one has verified. The open Conflict still
    blocks landing, and it closes only on a later verified result. The deferral is
-   bounded: a Conflict gets one. A second return with the rewrite still off the
-   Checkpoint is one `Not built:` record (reason `conflict-unpublished`) and one
-   `effort.paused` event, and it skips the integrate. An explicit `retry` or `hold`
-   result, a failed worker, a manual hold and a provider limit also skip it, so
-   only a resolver that stopped at a refusal reaches the backstop integrate.
+   bounded: a Conflict gets one. Once it is spent, only the arms that leave the
+   Conflict open and re-runnable with no state change are bounded: a clean
+   integrate and a transient exit end in one `Not built:` record (reason
+   `conflict-unpublished`) and one `effort.paused` event. Held, landed, off-pin
+   and no-cut-point still run their arms, as before this ADR, because each
+   changes the state the next run starts from (a pause, a close, a re-pin). An
+   explicit `retry` or `hold` result, a failed worker, a manual hold and a
+   provider limit skip the integrate, so only a resolver that stopped at a
+   refusal reaches the backstop integrate.
 
    A Build and a Conflict differ on a dirty tree. A Build's dirty tree is held by
    `FinishBuildTree` as a retained checkout before its result is read, so it is
    a hold, not the granted retry. A Conflict has no such step, so its dirty tree
    fails `VerifyEffortHead` as `ErrVerificationStale` and takes the retry.
+
+6. **The result is read from the end of the final message.** Franky takes the last
+   JSON object that carries `build_result` and is followed by nothing but an
+   optional closing code fence, so a ` ```json ` fence, prose before the object and
+   a pretty-printed object all read. A schema error is reported by field: an
+   unknown field names itself and the fields allowed in that object, and a missing
+   or wrong field names which one, in the retry text the worker receives. The
+   prompts state the exact required fields and ask for no code fence.
 
 ## Not covered
 

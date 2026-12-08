@@ -101,7 +101,9 @@ your clean committed tree before `mugicrew integrate`, and do not integrate
 while one fails: return the `retry` or `hold` result below with your work
 committed. After a successful integrate, the HEAD it left is the published one.
 If integrate replayed siblings onto your branch and moved HEAD, check that new
-HEAD again. Return one JSON object as your last line, naming that final HEAD:
+HEAD again. End your final message with one JSON object, as plain text with no code
+fence and nothing after it, naming that final HEAD. Its fields are exactly the ones
+below; `evidence` is where an explanation goes (there is no `reason` field):
 
 - When every required check has passed on that HEAD, return
   `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<full suite result>"},"self_review":{"status":"passed","evidence":"<completed self-review>"}}`.

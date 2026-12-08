@@ -1,10 +1,8 @@
 package franky
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"regexp"
@@ -46,57 +44,6 @@ type buildResult struct {
 
 var verifiedCommit = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
-func parseBuildResult(line string) (buildResult, error) {
-	var report buildResult
-	invalid := errors.New("missing or invalid structured Build result")
-	if len(line) == 0 || len(line) > 16<<10 {
-		return report, invalid
-	}
-	dec := json.NewDecoder(strings.NewReader(line))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&report) != nil || dec.Decode(new(any)) != io.EOF {
-		return report, invalid
-	}
-	switch report.Status {
-	case "verified":
-		if !verifiedCommit.MatchString(report.Head) || len(report.Checks) == 0 || report.SelfReview == nil ||
-			report.SelfReview.Status != "passed" || !shortEvidence(report.SelfReview.Evidence) ||
-			!validBuildCheck(report.BuildCheck) || !validBuildCheck(report.FullSuite) || report.Cause != "" || report.Detail != "" {
-			return report, invalid
-		}
-		if report.NoChange != nil && !shortEvidence(report.NoChange.Evidence) {
-			return report, errors.New("no_change needs evidence naming where the scope already lives")
-		}
-		seen := make(map[string]bool, len(report.Checks))
-		for _, check := range report.Checks {
-			name := strings.TrimSpace(check.Name)
-			if !validBuildCheck(&check) || !shortEvidence(name) || seen[name] {
-				return report, errors.New("Build result must contain unique, passing required checks with evidence")
-			}
-			seen[name] = true
-		}
-	case "retry", "hold", "behind-mainline":
-		if !shortEvidence(report.Detail) || report.Head != "" || len(report.Checks) != 0 || report.SelfReview != nil || report.BuildCheck != nil || report.FullSuite != nil || report.NoChange != nil {
-			return report, invalid
-		}
-		switch report.Status {
-		case "retry":
-			switch report.Cause {
-			case "test-environment", "migration-conflict", "local-check":
-			default:
-				return report, invalid
-			}
-		default:
-			if report.Cause != "" {
-				return report, invalid
-			}
-		}
-	default:
-		return report, invalid
-	}
-	return report, nil
-}
-
 func shortEvidence(s string) bool { return strings.TrimSpace(s) != "" && len(s) <= 1024 }
 
 func validBuildCheck(check *buildCheck) bool {
@@ -107,6 +54,7 @@ func validBuildCheck(check *buildCheck) bool {
 // close only after publishing the verified Git tree. Run-now can repair existing
 // retryable pauses, but a pause added while the worker ran always takes priority.
 func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res contract.Result) error {
+	line = buildResultLine(res.Output, line)
 	for _, cause := range bd.PausedCauses(fresh) {
 		if cause == bd.PausedManual || cause == bd.PausedAbandoned || !bd.PausedBy(started, cause) {
 			return fmt.Errorf("Build is held by paused:%s", cause)
@@ -261,6 +209,7 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 // retryAdvice tells the next worker what to do for a retry whose cause the worker
 // did not write itself.
 var retryAdvice = map[string]string{
+	"invalid-verification-result": " Fix exactly the field named above and end your final message with the corrected JSON object, with no prose after it.",
 	"invalid-no-change-evidence": " Name in the no_change evidence a closed sibling Build that delivered the scope and whose trailer is on the Checkpoint, or a commit that is on the Checkpoint but not on mainline and carries that sibling's trailer; or drop the claim and verify your own change.",
 	"checkpoint-moved":           " Re-sync this effort onto the current Checkpoint tip, rerun every required check on the new HEAD and report that HEAD. If the Checkpoint already holds this slice's whole scope, report verified with no_change evidence naming the delivering commit or closed sibling Build.",
 	"unbound-verification":       " Report the HEAD that is committed, clean and, for a Conflict, already published by mugicrew integrate.",
@@ -277,7 +226,7 @@ func retryBuild(b bd.Bead, cause, detail string) error {
 		return holdBuild(b, "retry-unrecorded", cause, fmt.Sprintf("could not record a bounded verification retry: %v", err))
 	}
 	if advice, ok := retryAdvice[cause]; ok {
-		detail += advice
+		detail = strings.TrimRight(detail, ". ") + ". " + strings.TrimSpace(advice)
 	}
 	slog.Info("effort.retry_scheduled", append(eventlog.BeadAttrs(b), "cause", cause)...)
 	return errors.Join(fmt.Errorf("verification needs a native retry: %s", detail),
@@ -295,9 +244,8 @@ var verifyConflictResolution = session.VerifyConflictResolution
 
 var conflictUnpublished = session.ConflictRewriteUnpublished
 
-// deferUnpublishedConflict leaves a Conflict open, once and without spending its
-// retry or holding it (a second deferral is held, so a resolver that never
-// integrates is bounded), when its resolver returned with the rewrite not on the Checkpoint
+// deferUnpublishedConflict leaves a Conflict open, without spending its
+// retry or holding it (the backstop holds a later deferral that would loop), when its resolver returned with the rewrite not on the Checkpoint
 // and no explicit retry or hold result. The resolver stopped at a refusal of
 // mugicrew integrate (a held or landed container, an off-pin tip, no cut point, a
 // rebase left in the tree), or never ran it, and the integrate backstop settles
@@ -315,13 +263,11 @@ func deferUnpublishedConflict(fresh bd.Bead, line string) (bool, error) {
 	if unpublished, err := conflictUnpublished(fresh, wt); err != nil || !unpublished {
 		return false, nil
 	}
-	if fresh.HasLabel(bd.ConflictDeferredLabel) {
-		// the one deferral is spent: the backstop already had its turn at this Conflict
-		return true, holdBuild(fresh, "conflict-unpublished", "conflict-rewrite-unpublished", "the Conflict's rewrite is still not on the Checkpoint after the integrate backstop's turn")
-	}
 	session.MarkVerificationIncomplete(fresh)
-	if err := bd.AddLabel(fresh.ID, bd.ConflictDeferredLabel); err != nil {
-		return true, fmt.Errorf("Conflict %s is not published and its deferral could not be recorded: %w", fresh.ID, err)
+	if !fresh.HasLabel(bd.ConflictDeferredLabel) { // a later deferral is dispatch's "spent": the backstop holds the arms that would loop
+		if err := bd.AddLabel(fresh.ID, bd.ConflictDeferredLabel); err != nil {
+			return true, fmt.Errorf("Conflict %s is not published and its deferral could not be recorded: %w", fresh.ID, err)
+		}
 	}
 	if err := bd.AddLabel(fresh.ID, bd.ConflictUnpublishedLabel); err != nil {
 		return true, fmt.Errorf("Conflict %s is not published and the marker could not be written: %w", fresh.ID, err)

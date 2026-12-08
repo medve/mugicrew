@@ -3,7 +3,6 @@ package dispatch
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,8 +12,11 @@ import (
 	"jayulabs.org/mugicrew/internal/projecttest"
 )
 
+// withMarker leaves what a deferral leaves behind: its one-shot marker and its record.
 func withMarker(g interface{ Mutate(string, func(*bd.Bead)) }) {
-	g.Mutate(conflictID, func(b *bd.Bead) { b.Labels = append(b.Labels, bd.ConflictUnpublishedLabel) })
+	g.Mutate(conflictID, func(b *bd.Bead) {
+		b.Labels = append(b.Labels, bd.ConflictUnpublishedLabel, bd.ConflictDeferredLabel, incompleteLabel)
+	})
 }
 
 // The marker is valid for the run that wrote it only. A stale one (a bd hiccup, a
@@ -118,11 +120,11 @@ func equalBools(got []bool, want ...bool) bool {
 	return true
 }
 
-// A resolver that commits every run but never integrates cannot loop: the first return
-// is deferred to the backstop, the second is one hold record and one event, and the
-// held Conflict reaches no backstop integrate.
-func TestNativeConflictDeferralIsBoundedToOne(t *testing.T) {
-	evs := eventlogtest.Capture(t)
+// A Conflict gets one deferral. The next return with the rewrite still off the
+// Checkpoint reaches the backstop with spent=true, which holds only the arms that
+// would loop (a clean integrate, a transient exit: session tests).
+func TestNativeConflictSecondDeferralIsMarkedSpent(t *testing.T) {
+	eventlogtest.Capture(t)
 	workspace, graph, _ := planConflict(t)
 	n := 0
 	forgetful := nativeBuildWorker{run: func() (contract.Result, error) {
@@ -135,29 +137,88 @@ func TestNativeConflictDeferralIsBoundedToOne(t *testing.T) {
 		return false, true
 	}
 	out, calls, err := runConflictCalls(t, graph, forgetful, publish)
-	if err == nil || calls.unverified != 1 || !out.VerifyRetry {
-		t.Fatalf("run 1 = %+v, %+v, %v; want one deferral", out, calls, err)
+	if err == nil || !equalBools(calls.spent, false) || !out.VerifyRetry {
+		t.Fatalf("run 1 = %+v, %+v, %v; want one unspent deferral", out, calls, err)
 	}
 	b := graph.Bead(conflictID)
-	if b.Status != "open" || bd.Paused(b) || !b.HasLabel(bd.ConflictDeferredLabel) || !b.HasLabel(incompleteLabel) {
+	if b.Status != "open" || bd.Paused(b) || !b.HasLabel(bd.ConflictDeferredLabel) || !b.HasLabel(incompleteLabel) || b.HasLabel(retryUsedLabel) {
 		t.Fatalf("after the deferral: %+v", b)
 	}
-	out, calls, err = runConflictCalls(t, graph, forgetful, publish)
-	if err == nil || calls.unverified != 0 || !equalBools(calls.failed, true) {
-		t.Fatalf("run 2 = %+v, %+v, %v; want a hold that skips the integrate", out, calls, err)
+	_, calls, err = runConflictCalls(t, graph, forgetful, publish)
+	if err == nil || !equalBools(calls.spent, true) || len(calls.failed) != 0 {
+		t.Fatalf("run 2 = %+v, %v; want the backstop called with spent=true and no failed Backstop", calls, err)
 	}
-	b = graph.Bead(conflictID)
-	if !bd.PausedBy(b, bd.PausedNotBuilt) || b.Status != "open" || !out.Stranded || out.VerifyRetry {
-		t.Fatalf("after the second return: %+v, %+v", b, out)
+}
+
+// After a spent deferral, a refusal that changes state (a held or landed container,
+// off-pin, no cut point) still runs its arm: the arms are not skipped, as on 3e0dd58.
+// Here the first return is settled by a pause, the human lifts it, and the second
+// return stops at a refusal again.
+func TestNativeConflictRefusalAfterASpentDeferralStillRunsItsArm(t *testing.T) {
+	_, graph, _ := planConflict(t)
+	n := 0
+	refusal := nativeBuildWorker{run: func() (contract.Result, error) {
+		n++
+		editBuild(t, fmt.Sprintf("rewrite, integrate refused %d", n))
+		return contract.Result{Output: "integrate exited 3: the container already landed; noted on the bead"}, nil
+	}}
+	pause := func() (bool, bool) { // the held arm: pauseConflict
+		if err := bd.Pause(conflictID, bd.PausedIntegrateConflict); err != nil {
+			t.Fatal(err)
+		}
+		return true, true
 	}
-	if got := commentsWith(t, conflictID, "Not built: "); len(got) != 1 || !strings.Contains(got[0], "conflict-unpublished") {
-		t.Fatalf("hold records = %q, want one naming conflict-unpublished", got)
+	if _, calls, err := runConflictCalls(t, graph, refusal, pause); err == nil || calls.unverified != 1 {
+		t.Fatalf("run 1 = %+v, %v", calls, err)
 	}
-	if n := countEvents(*evs, "effort.paused"); n != 1 {
-		t.Fatalf("effort.paused events = %d, want 1", n)
+	if err := bd.Unpause(conflictID, bd.PausedIntegrateConflict); err != nil { // the human releases the container
+		t.Fatal(err)
 	}
-	if b.HasLabel(retryUsedLabel) {
-		t.Fatal("a deferral must not spend the verification retry")
+	out, calls, err := runConflictCalls(t, graph, refusal, pause)
+	b := graph.Bead(conflictID)
+	if err == nil || calls.unverified != 1 || !equalBools(calls.spent, true) || len(calls.failed) != 0 {
+		t.Fatalf("run 2 = %+v, %v; want the refusal arms reached with spent=true", calls, err)
+	}
+	if !bd.PausedBy(b, bd.PausedIntegrateConflict) || bd.PausedBy(b, bd.PausedNotBuilt) || !out.Stranded {
+		t.Fatalf("the held arm did not run after the spent deferral: %+v, %+v", b, out)
+	}
+	if got := commentsWith(t, conflictID, "Not built: "); len(got) != 0 {
+		t.Fatalf("a refusal arm was replaced by a hold: %q", got)
+	}
+}
+
+// A Conflict deferred once, then verified and closed, keeps no deferral: reopened, its
+// next return is a first deferral again, not a hold.
+func TestNativeConflictVerifiedCloseClearsTheDeferral(t *testing.T) {
+	workspace, graph, _ := planConflict(t)
+	n := 0
+	forgetful := nativeBuildWorker{run: func() (contract.Result, error) {
+		n++
+		editBuild(t, fmt.Sprintf("unpublished rewrite %d", n))
+		return contract.Result{Output: "did not run integrate"}, nil
+	}}
+	publish := func() (bool, bool) {
+		projecttest.Git(t, workspace, "update-ref", "refs/heads/"+nativeCP, readHead(t, workspace, "effort/"+conflictID))
+		return false, true
+	}
+	if _, calls, err := runConflictCalls(t, graph, forgetful, publish); err == nil || calls.unverified != 1 {
+		t.Fatalf("setup: run 1 = %+v, %v", calls, err)
+	}
+	if !graph.Bead(conflictID).HasLabel(bd.ConflictDeferredLabel) {
+		t.Fatal("setup: the deferral was not recorded")
+	}
+	verified := nativeBuildWorker{run: func() (contract.Result, error) { return report(readHead(t, ".", "HEAD")), nil }}
+	if _, _, err := runConflictCalls(t, graph, verified, publish); err != nil {
+		t.Fatalf("verified run: %v", err)
+	}
+	b := graph.Bead(conflictID)
+	if b.Status != "closed" || b.HasLabel(bd.ConflictDeferredLabel) || b.HasLabel(incompleteLabel) {
+		t.Fatalf("the verified close kept its record: %+v", b)
+	}
+	graph.Mutate(conflictID, func(b *bd.Bead) { b.Status, b.CloseReason = "open", "" })
+	_, calls, err := runConflictCalls(t, graph, forgetful, publish)
+	if err == nil || !equalBools(calls.spent, false) || bd.Paused(graph.Bead(conflictID)) {
+		t.Fatalf("a reopened Conflict's first return was treated as spent: %+v, %v", calls, err)
 	}
 }
 

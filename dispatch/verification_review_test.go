@@ -2,7 +2,6 @@ package dispatch
 
 import (
 	"errors"
-	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -463,33 +462,56 @@ func TestNativeBuildNoChangeCommitMustCarryAMembersTrailer(t *testing.T) {
 	})
 }
 
-// A 1024-character evidence of distinct bead-like words costs a bounded number of
-// reads, and repeating one word costs one.
-func TestNativeBuildNoChangeEvidenceLookupsAreBoundedAndDeduped(t *testing.T) {
-	shows := func(t *testing.T, evidence string) int {
-		t.Helper()
-		_, graph := planNativeBuild(t, nativeCheckpoint())
-		before := len(graph.Calls())
-		if _, err := runNativeBuild(t, graph, noChangeWorker(t, evidence, nil, true), nil); err == nil {
-			t.Fatal("evidence naming nothing was accepted")
-		}
-		n := 0
-		for _, c := range graph.Calls()[before:] {
-			if strings.HasPrefix(c, "Show ws-0") {
-				n++
+// The evidence is matched in memory against the Checkpoint's members and the trailers
+// ahead of mainline, so how many identifier-like words come first never refuses valid
+// evidence, and no word costs a bd read.
+func TestNativeBuildNoChangeValidEvidenceSurvivesManyOtherIdentifiers(t *testing.T) {
+	kebab := "apps/case-search/src/search-results.component.ts, search-results.component.html, search-results.component.scss, filter-panel.component.ts, filter-panel.component.html, filter-panel.component.scss, result-card.component.ts, result-card.component.html, result-card.component.scss"
+	for name, evidence := range map[string]string{
+		"sibling first":                    "ws-sibling delivered the scope in search-results.component.ts and filter-panel.component.ts",
+		"after nine kebab-case file names": "The change is already in " + kebab + ", delivered by ws-sibling",
+		"after Jira keys":                  "CLW-1201, CLW-1202, CLW-1203, CLW-1204, CLW-1205, CLW-1206, CLW-1207, CLW-1208, CLW-1209 are related; ws-sibling delivered the scope",
+		"after nine numeric tokens":        "builds 1000001 1000002 1000003 1000004 1000005 1000006 1000007 1000008 1000009 predate the delivering commit %TIP%",
+	} {
+		t.Run(name, func(t *testing.T) {
+			workspace, graph := planNativeBuild(t, nativeCheckpoint())
+			graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Status = "open" })
+			tip := deliverSibling(t, workspace, graph)
+			evidence := strings.ReplaceAll(evidence, "%TIP%", tip)
+			before := len(graph.Calls())
+			worker := nativeBuildWorker{run: func() (contract.Result, error) {
+				return withEvidence(report(readHead(t, ".", "HEAD")), evidence), nil
+			}}
+			if _, err := runNativeBuild(t, graph, worker, nil); err != nil {
+				t.Fatalf("valid evidence refused: %v", err)
 			}
-		}
-		return n
+			if b := graph.Bead(nativeBuildID); b.Status != "closed" || b.CloseReason != bd.BuiltReason {
+				t.Fatalf("valid no_change evidence did not complete the Build: %+v", b)
+			}
+			for _, c := range graph.Calls()[before:] {
+				if strings.HasPrefix(c, "Show ws-0") || strings.HasPrefix(c, "Show CLW-") {
+					t.Fatalf("an evidence word cost a bd read: %q", c)
+				}
+			}
+		})
 	}
-	var sb strings.Builder
-	for i := 0; sb.Len()+8 <= 1024; i++ {
-		fmt.Fprintf(&sb, "ws-%04d ", i)
+}
+
+// "A closed sibling member of the same Checkpoint": a member re-parented elsewhere is
+// refused even though its trailer is on this Checkpoint.
+func TestNativeBuildNoChangeEvidenceNamingAMemberOfAnotherCheckpointIsRefused(t *testing.T) {
+	workspace, graph := planNativeBuild(t, nativeCheckpoint())
+	graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Status = "open" })
+	tip := deliverSibling(t, workspace, graph)
+	graph.Mutate("ws-sibling", func(b *bd.Bead) { b.Parent = "ws-another-checkpoint" })
+	worker := nativeBuildWorker{run: func() (contract.Result, error) {
+		return withEvidence(report(tip), "ws-sibling delivered the scope; commit "+tip), nil
+	}}
+	if _, err := runNativeBuild(t, graph, worker, nil); err == nil {
+		t.Fatal("evidence naming a member of another Checkpoint was accepted")
 	}
-	if n := shows(t, strings.TrimSpace(sb.String())); n > 8 {
-		t.Errorf("distinct tokens made %d bd.Show calls, want at most 8", n)
-	}
-	if n := shows(t, strings.TrimSpace(strings.Repeat("ws-0001 ", 100))); n > 1 {
-		t.Errorf("one repeated token made %d bd.Show calls, want 1", n)
+	if b := graph.Bead(nativeBuildID); b.Status != "open" || !b.HasLabel(retryUsedLabel) {
+		t.Fatalf("refusal must be one native retry: %+v", b)
 	}
 }
 
@@ -511,4 +533,48 @@ func TestNativeBuildNoChangeRetryTextStatesTheRuleOnce(t *testing.T) {
 	if n := strings.Count(strings.ToLower(got[0]), "name a "); n > 1 || strings.Contains(got[0], "checkpoint tip that") {
 		t.Fatalf("retry text repeats or garbles the rule: %q", got[0])
 	}
+}
+
+// Live diagnosis: workers wrapped the result in a ```json fence, or wrote a field the
+// schema does not have, and the Build paused with no usable message.
+func TestNativeBuildReadsAFencedResultAndNamesABadField(t *testing.T) {
+	fenced := func(res contract.Result, prose string) contract.Result {
+		res.Output = prose + "```json\n" + res.Output + "\n```"
+		return res
+	}
+	for name, wrap := range map[string]func(contract.Result) contract.Result{
+		"fenced":                  func(r contract.Result) contract.Result { return fenced(r, "") },
+		"prose then a fence":      func(r contract.Result) contract.Result { return fenced(r, "All required checks passed.\n\n") },
+		"valid plain line":        func(r contract.Result) contract.Result { return r },
+		"prose then a plain line": func(r contract.Result) contract.Result { r.Output = "Verified.\n" + r.Output; return r },
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, graph := planNativeBuild(t, nativeCheckpoint())
+			worker := nativeBuildWorker{run: func() (contract.Result, error) {
+				return wrap(report(editBuild(t, "verified revision"))), nil
+			}}
+			if _, err := runNativeBuild(t, graph, worker, nil); err != nil {
+				t.Fatal(err)
+			}
+			if b := graph.Bead(nativeBuildID); b.Status != "closed" || b.CloseReason != bd.BuiltReason {
+				t.Fatalf("a readable result did not complete the Build: %+v", b)
+			}
+		})
+	}
+	t.Run("unknown field", func(t *testing.T) {
+		_, graph := planNativeBuild(t, nativeCheckpoint())
+		worker := nativeBuildWorker{run: func() (contract.Result, error) {
+			res := report(editBuild(t, "verified revision"))
+			res.Output = strings.Replace(res.Output, `"build_check":{"status":"passed","evidence":"typecheck ok"}`, `"build_check":{"status":"passed","reason":"typecheck ok"}`, 1)
+			return res, nil
+		}}
+		out, err := runNativeBuild(t, graph, worker, nil)
+		if err == nil || !out.VerifyRetry {
+			t.Fatalf("unknown field = %+v, %v; want one native retry", out, err)
+		}
+		got := commentsWith(t, nativeBuildID, "Verification retry: ")
+		if len(got) != 1 || !strings.Contains(got[0], `build_check has unknown field "reason"`) || !strings.Contains(got[0], "status, evidence") {
+			t.Fatalf("retry text = %q, want the field named", got)
+		}
+	})
 }

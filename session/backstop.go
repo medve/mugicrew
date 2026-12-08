@@ -70,7 +70,7 @@ const BackstopEnv = "MUGICREW_BACKSTOP"
 // it, while the commutative writes (pause, unpause, comment, close, the Conflict edge) pass none.
 // attrs ride on effort.paused and the branch events.
 func Backstop(b bd.Bead, wt string, failed bool, teardown func(), out io.Writer, s bd.Serializer, attrs ...any) (stranded, kept bool) {
-	return backstop(b, wt, failed, false, teardown, out, s, attrs...)
+	return backstop(b, wt, failed, false, false, teardown, out, s, attrs...)
 }
 
 // BackstopUnverified is Backstop for a Conflict whose rewrite was not on its
@@ -79,11 +79,24 @@ func Backstop(b bd.Bead, wt string, failed bool, teardown func(), out io.Writer,
 // landed container, an off-pin re-pin or moot close, a missing cut point, a rebase
 // stopped in the tree. Only a clean integrate differs: the bead stays open for the
 // verified result it still needs, so the effort branch is kept.
-func BackstopUnverified(b bd.Bead, wt string, teardown func(), out io.Writer, s bd.Serializer, attrs ...any) (stranded, kept bool) {
-	return backstop(b, wt, false, true, teardown, out, s, attrs...)
+//
+// spent says the Conflict's one deferral is already used. The arms that leave the
+// Conflict open and re-runnable with no state change (a clean integrate, a
+// transient exit) then end in one Not built hold instead, so a resolver that never
+// integrates cannot loop. Every other arm still runs: each changes the state the
+// next run starts from (a pause, a close, a re-pin).
+func BackstopUnverified(b bd.Bead, wt string, spent bool, teardown func(), out io.Writer, s bd.Serializer, attrs ...any) (stranded, kept bool) {
+	return backstop(b, wt, false, true, spent, teardown, out, s, attrs...)
 }
 
-func backstop(b bd.Bead, wt string, failed, keepIntegrated bool, teardown func(), out io.Writer, s bd.Serializer, attrs ...any) (stranded, kept bool) {
+// holdSpentDeferral is the end of a deferral that was already spent: one record and
+// one event, the effort branch kept.
+func holdSpentDeferral(b bd.Bead) (stranded, kept bool) {
+	_ = HoldBuild(b, "conflict-unpublished", "conflict-rewrite-unpublished", "the Conflict's rewrite is still not on the Checkpoint after the integrate backstop's turn")
+	return true, true
+}
+
+func backstop(b bd.Bead, wt string, failed, keepIntegrated, spent bool, teardown func(), out io.Writer, s bd.Serializer, attrs ...any) (stranded, kept bool) {
 	branch := git.EffortBranch(b.ID)
 	attrs = append(slices.Clip(attrs), "branch", branch)
 	if failed || Swept(b.ID) {
@@ -109,6 +122,9 @@ func backstop(b bd.Bead, wt string, failed, keepIntegrated bool, teardown func()
 	case code == ExitIntegrated:
 		if keepIntegrated {
 			teardown()
+			if spent {
+				return holdSpentDeferral(b)
+			}
 			return false, true
 		}
 		// counted before the teardown: the host's count runs in the tree
@@ -174,6 +190,9 @@ func backstop(b bd.Bead, wt string, failed, keepIntegrated bool, teardown func()
 		teardown()
 		// ponytail: a failed reopen strands the bead as before; integrate.failed is its trace
 		_ = reopenIfClosed(b.ID, s)
+		if spent {
+			return holdSpentDeferral(b)
+		}
 		return false, true
 	}
 }

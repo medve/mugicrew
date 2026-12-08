@@ -520,13 +520,17 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 		}
 		e.out.Stranded = held && err != nil
 	} else if effortTree { // the backstop owns an effort tree's teardown (Spec D6)
-		var kept bool
-		if err != nil && unpublishedConflict(b) {
+		var kept, deferred, spent bool
+		if err != nil {
+			deferred, spent = unpublishedConflict(b)
+		}
+		if deferred {
 			// Franky left the Conflict open because its rewrite is off the Checkpoint:
 			// the resolver stopped at an integrate refusal. The backstop settles it as
-			// it always did (held, landed, off-pin, no cut point); only a clean
-			// integrate keeps the bead open for its verified result.
-			e.out.Stranded, kept = backstopUnverified(b, wt, teardown, out, hold, e.attrs...)
+			// it always did (held, landed, off-pin, no cut point); a clean integrate
+			// keeps the bead open for its verified result, and holds it when the
+			// deferral was already spent.
+			e.out.Stranded, kept = backstopUnverified(b, wt, spent, teardown, out, hold, e.attrs...)
 			e.out.VerifyRetry = !e.out.Stranded
 			clearClosedDeferral(b)
 		} else {
@@ -575,18 +579,20 @@ var backstopUnverified = session.BackstopUnverified
 // was off its Checkpoint, reporting whether it was there. The marker is one-shot:
 // preSpawn clears any left by an earlier run, so only the run that wrote it can
 // route its failure to the integrate backstop.
-func unpublishedConflict(b bd.Bead) bool {
+//
+// spent reports that the Conflict had already used its one deferral before this run.
+func unpublishedConflict(b bd.Bead) (deferred, spent bool) {
 	if b.Kind != contract.KindConflict {
-		return false
+		return false, false
 	}
 	cur, err := bd.Show(b.ID)
 	if err != nil || !cur.HasLabel(bd.ConflictUnpublishedLabel) {
-		return false
+		return false, false
 	}
 	if err := bd.RemoveLabel(b.ID, bd.ConflictUnpublishedLabel); err != nil {
 		slog.Warn("effort.label_clear_failed", "bead", b.ID, "label", bd.ConflictUnpublishedLabel, "error", err.Error())
 	}
-	return true
+	return true, b.HasLabel(bd.ConflictDeferredLabel)
 }
 
 // clearClosedDeferral ends the verification record of a deferred Conflict the

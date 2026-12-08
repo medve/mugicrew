@@ -48,3 +48,85 @@ func TestNoChangeIsOfferedToBuildsButNotToPinnedCritiqueRewrites(t *testing.T) {
 		t.Error("the Conflict prompt must point to the hold report and refuse no_change")
 	}
 }
+
+// The result is the last JSON object of the final message: plain, fenced, after prose,
+// or spread over lines. A message whose end is anything else keeps its last line.
+func TestBuildResultLineFindsTheLastObjectOfTheFinalMessage(t *testing.T) {
+	plain := verifiedLine("")
+	pretty := strings.NewReplacer(`,"`, ",\n  \"", `{"build_result"`, "{\n  \"build_result\"").Replace(plain)
+	for name, tc := range map[string]struct {
+		output string
+		want   string // "" = the fallback last line
+	}{
+		"valid plain line, unchanged":    {"checks ran\n" + plain, plain},
+		"plain line only":                {plain, plain},
+		"trailing newline":               {plain + "\n\n", plain},
+		"fenced json":                    {"```json\n" + plain + "\n```", plain},
+		"fence without a language":       {"```\n" + plain + "\n```\n", plain},
+		"prose then a fenced result":     {"All checks passed on the head.\n\n```json\n" + plain + "\n```", plain},
+		"pretty-printed in a fence":      {"Done.\n```json\n" + pretty + "\n```", plain},
+		"pretty-printed, no fence":       {"Done.\n" + pretty, plain},
+		"the last of two objects":        {`{"build_result":"hold","detail":"first"}` + "\nthen\n" + plain, plain},
+		"build_result not the first key": {`{"head":"` + verifiedHead + `","build_result":"hold","detail":"d"}`, `{"head":"` + verifiedHead + `","build_result":"hold","detail":"d"}`},
+		"prose after the object":         {plain + "\nDone!", ""},
+		"an object with no result":       {"see " + `{"a":1}`, ""},
+		"no object at all":               {"rejected", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			last := lastLine(tc.output)
+			want := tc.want
+			if want == "" {
+				want = last
+			}
+			if got := buildResultLine(tc.output, last); got != want {
+				t.Fatalf("buildResultLine = %q, want %q", got, want)
+			}
+			if tc.want != "" && !strings.Contains(name, "build_result not") {
+				if _, err := parseBuildResult(buildResultLine(tc.output, last)); err != nil {
+					t.Fatalf("the extracted result does not parse: %v", err)
+				}
+			}
+		})
+	}
+}
+
+func lastLine(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	return strings.TrimSpace(lines[len(lines)-1])
+}
+
+// A schema mistake is reported by field, with the fields that are allowed, so the
+// native retry can fix exactly that field.
+func TestParseBuildResultNamesTheBadField(t *testing.T) {
+	head := `"build_result":"verified","head":"` + verifiedHead + `","checks":[{"name":"c","status":"passed","evidence":"ok"}]`
+	for name, tc := range map[string]struct {
+		line string
+		want string
+	}{
+		"reason instead of evidence":    {`{` + head + `,"build_check":{"status":"passed","reason":"tsc clean"},"full_suite":{"status":"passed","evidence":"ok"},"self_review":{"status":"passed","evidence":"ok"}}`, `build_check has unknown field "reason"; its fields are status, evidence`},
+		"unknown top-level field":       {strings.Replace(verifiedLine(""), `"self_review"`, `"notes":"x","self_review"`, 1), `the Build result has unknown field "notes"`},
+		"unknown field in a check":      {strings.Replace(verifiedLine(""), `"name":"c"`, `"name":"c","reason":"r"`, 1), `checks[0] has unknown field "reason"`},
+		"missing evidence":              {strings.Replace(verifiedLine(""), `"full_suite":{"status":"passed","evidence":"ok"}`, `"full_suite":{"status":"passed"}`, 1), `"full_suite" needs "evidence"`},
+		"missing self_review":           {`{` + head + `,"build_check":{"status":"passed","evidence":"ok"},"full_suite":{"status":"passed","evidence":"ok"}}`, `"self_review" is missing`},
+		"self_review not-applicable":    {strings.Replace(verifiedLine(""), `"self_review":{"status":"passed"`, `"self_review":{"status":"not-applicable"`, 1), `"self_review" status is "not-applicable"; it must be "passed"`},
+		"short head":                    {strings.Replace(verifiedLine(""), verifiedHead, "abc1234", 1), `"head" must be the full 40- or 64-character`},
+		"no checks":                     {strings.Replace(verifiedLine(""), `"checks":[{"name":"c","status":"passed","evidence":"ok"}],`, "", 1), `"checks" must list at least one`},
+		"retry with an unknown cause":   {`{"build_result":"retry","cause":"flaky","detail":"d"}`, `"cause" must be test-environment`},
+		"hold without detail":           {`{"build_result":"hold"}`, `a hold result needs "detail"`},
+		"unknown status":                {`{"build_result":"done"}`, `"build_result" must be verified, retry, hold or behind-mainline (got "done")`},
+		"nested build_check not object": {strings.Replace(verifiedLine(""), `"build_check":{"status":"passed","evidence":"ok"}`, `"build_check":"passed"`, 1), `"build_check" must be an object`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := parseBuildResult(tc.line)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("parseBuildResult err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+	if _, err := parseBuildResult("rejected"); err == nil || !strings.Contains(err.Error(), "no structured Build result") {
+		t.Fatalf("prose = %v, want the no-result message", err)
+	}
+	if _, err := parseBuildResult(verifiedLine("")); err != nil {
+		t.Fatalf("a valid plain line must stay valid: %v", err)
+	}
+}

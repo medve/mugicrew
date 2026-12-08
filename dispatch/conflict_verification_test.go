@@ -50,6 +50,7 @@ func runConflictOutcome(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker) 
 type backstopCalls struct {
 	failed     []bool
 	unverified int
+	spent      []bool // the spent flag of each BackstopUnverified call
 }
 
 // runConflictCalls is runConflictOutcome with the unverified backstop scripted (what it
@@ -68,8 +69,9 @@ func runConflictCalls(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker, un
 	// and the bead closed; a failed effort keeps it.
 	prevUnverified := backstopUnverified
 	t.Cleanup(func() { backstopUnverified = prevUnverified })
-	backstopUnverified = func(_ bd.Bead, _ string, teardown func(), _ io.Writer, _ bd.Serializer, _ ...any) (bool, bool) {
+	backstopUnverified = func(_ bd.Bead, _ string, spent bool, teardown func(), _ io.Writer, _ bd.Serializer, _ ...any) (bool, bool) {
 		calls.unverified++
+		calls.spent = append(calls.spent, spent)
 		teardown()
 		return unverified()
 	}

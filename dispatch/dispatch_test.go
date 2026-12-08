@@ -43,7 +43,7 @@ func TestMain(m *testing.M) {
 		teardown()
 		return false, false
 	}
-	backstopUnverified = func(_ bd.Bead, _ string, teardown func(), _ io.Writer, _ bd.Serializer, _ ...any) (bool, bool) {
+	backstopUnverified = func(_ bd.Bead, _ string, _ bool, teardown func(), _ io.Writer, _ bd.Serializer, _ ...any) (bool, bool) {
 		teardown()
 		return false, true
 	}

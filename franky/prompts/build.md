@@ -98,8 +98,21 @@ Checkpoint's changes.
 {{- end}}
 Do not run `mugicrew integrate` yourself.
 
-For a Build or changed Critique, return one JSON object as your last line. Before
-returning any result, commit scoped work worth retaining. Leave a rebase you
+For a Build or changed Critique, end your final message with one JSON object and
+nothing after it. Write it as plain text, not inside a code fence. A result that
+cannot be read, or has an unknown or missing field, is sent back to you once with
+the field named. The required fields, by result:
+
+- `verified`: `build_result`, `head` (the full 40-character `git rev-parse HEAD`),
+  `checks` (one or more `{"name","status","evidence"}`), `build_check`,
+  `full_suite` and `self_review` (each `{"status","evidence"}`). `status` is
+  `passed` (or `not-applicable`, except for `self_review`), and `evidence` is the
+  command run and what it observed.{{if not .Replace}} The only other field is `no_change`.{{end}} There is
+  no `reason` field: the explanation goes in `evidence`.
+- `retry`, `hold` and `behind-mainline`: `build_result` and `detail`, plus `cause` for a
+  retry.
+
+Before returning any result, commit scoped work worth retaining. Leave a rebase you
 cannot resolve in place and report the hold so the controller preserves it.
 
 - When every required check and review has passed on your committed HEAD, return

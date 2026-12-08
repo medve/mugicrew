@@ -385,30 +385,14 @@ func HoldBuild(b bd.Bead, reason, cause, detail string) error {
 // Checkpoint proves. It is retryable under its own cause, not as a moved tip.
 var ErrNoChangeEvidence = errors.New("no_change evidence names no delivering commit or sibling on the Checkpoint")
 
-// noChangeLookups caps the distinct commits and the distinct beads one evidence
-// text may make Franky look up, so a 1024-character paste of identifiers costs a
-// bounded number of reads.
-const noChangeLookups = 8
-
-// deliveringMember is id as a closed member of b's Checkpoint, other than b, whose
-// close delivered work.
-func deliveringMember(b bd.Bead, id string) (bd.Bead, bool) {
-	if id == b.ID {
-		return bd.Bead{}, false
-	}
-	sib, err := bd.Show(id)
-	if err != nil || sib.Parent != b.Parent || !bd.IsMember(sib.Kind) || sib.Status != "closed" || !deliveredClose(sib.CloseReason) {
-		return bd.Bead{}, false
-	}
-	return sib, true
-}
-
 // VerifyNoChangeEvidence accepts a no_change claim only when its evidence, read
-// whole, names a closed sibling member of the same Checkpoint that delivered work
-// and whose own trailer is on the Checkpoint, or a commit in mainline..checkpoint
-// that carries such a member's trailer (a member's delivery, never plain history or
-// a hand commit). A refusal is retryable: the worker can name the delivering
-// commit or bead, or drop the claim and verify its own change.
+// whole, names a closed member of the same Checkpoint that delivered work and whose
+// own trailer is on the Checkpoint, or a commit in mainline..checkpoint that carries
+// such a member's trailer (a member's delivery, never plain history or a hand
+// commit). It reads the Checkpoint's members and the trailers ahead of mainline once
+// and matches the evidence's words in memory, so the number of words costs nothing.
+// A refusal is retryable: the worker can name the delivering commit or bead, or drop
+// the claim and verify its own change.
 func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) error {
 	repo, _, err := buildRepo(b, wt)
 	if err != nil {
@@ -418,67 +402,52 @@ func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) error {
 	if err != nil {
 		return err
 	}
-	tokens := strings.FieldsFunc(evidence, func(r rune) bool {
+	kids, err := bd.ListChildren(b.Parent)
+	if err != nil {
+		return err
+	}
+	members := map[string]bd.Bead{} // closed members of this Checkpoint that delivered work
+	for _, k := range kids {
+		if k.ID != b.ID && k.Parent == b.Parent && bd.IsMember(k.Kind) && k.Status == "closed" && deliveredClose(k.CloseReason) {
+			members[k.ID] = k
+		}
+	}
+	ahead, err := repo.TrailersAhead(repo.Mainline(), tip)
+	if err != nil {
+		return err
+	}
+	onCheckpoint := map[string]bool{} // trailer lines of the commits mainline lacks
+	for _, c := range ahead {
+		for _, line := range c.Trailers {
+			onCheckpoint[line] = true
+		}
+	}
+	for _, tok := range strings.FieldsFunc(evidence, func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '.' && r != '_'
-	})
-	seen := map[string]bool{}
-	commits, beads := 0, 0
-	for _, tok := range tokens {
+	}) {
 		tok = strings.Trim(tok, ".-_")
-		if len(tok) < 7 || seen[tok] {
+		if m, ok := members[tok]; ok && onCheckpoint[git.TrailerFor(string(m.Kind), m.ID)] {
+			return nil
+		}
+		if len(tok) < 7 || !hexOnly(strings.ToLower(tok)) {
 			continue
 		}
-		seen[tok] = true
-		if hexOnly(tok) {
-			if commits++; commits > noChangeLookups {
-				continue
-			}
-			if deliveryCommit(b, repo, tip, tok) {
+		for _, c := range ahead {
+			if strings.HasPrefix(c.SHA, strings.ToLower(tok)) && carriesMemberTrailer(c, members) {
 				return nil
 			}
-			continue
-		}
-		if !strings.Contains(tok, "-") {
-			continue
-		}
-		if beads++; beads > noChangeLookups {
-			continue
-		}
-		sib, ok := deliveringMember(b, tok)
-		if !ok {
-			continue
-		}
-		if n, err := trailerCount(repo, b.Parent, git.TrailerFor(string(sib.Kind), sib.ID)); err == nil && n > 0 {
-			return nil
 		}
 	}
 	return ErrNoChangeEvidence
 }
 
-// deliveryCommit reports whether rev is a commit in mainline..tip carrying the
-// trailer of a closed member that delivered work.
-func deliveryCommit(b bd.Bead, repo git.Repo, tip, rev string) bool {
-	sha, err := repo.Head(rev + "^{commit}")
-	if err != nil {
-		return false
-	}
-	if in, err := containsCommit(repo, tip, sha); err != nil || !in {
-		return false
-	}
-	if onMainline, err := containsCommit(repo, repo.Mainline(), sha); err != nil || onMainline {
-		return false
-	}
-	trailers, err := repo.CommitTrailers(sha)
-	if err != nil {
-		return false
-	}
-	for _, line := range trailers {
-		kind, id, ok := strings.Cut(line, ": ")
-		if !ok || id == "" || strings.ContainsAny(id, " \t") || !bd.IsMember(contract.Kind(strings.ToLower(kind))) {
-			continue
-		}
-		if _, ok := deliveringMember(b, id); ok {
-			return true
+// carriesMemberTrailer reports whether commit c has the trailer of one of members.
+func carriesMemberTrailer(c git.CommitTrailers, members map[string]bd.Bead) bool {
+	for _, line := range c.Trailers {
+		if _, id, ok := strings.Cut(line, ": "); ok {
+			if m, ok := members[id]; ok && line == git.TrailerFor(string(m.Kind), m.ID) {
+				return true
+			}
 		}
 	}
 	return false

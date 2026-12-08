@@ -3841,19 +3841,33 @@ func (r Repo) CommitSubject(sha string) (string, error) {
 	return r.run("log", "-1", "--format=%s", sha)
 }
 
-// CommitTrailers is the `Key: value` trailer lines of commit sha's message, in order.
-func (r Repo) CommitTrailers(sha string) ([]string, error) {
-	out, err := r.run("log", "-1", "--format=%(trailers:only,unfold)", sha)
+// CommitTrailers is one commit and its `Key: value` trailer lines.
+type CommitTrailers struct {
+	SHA      string
+	Trailers []string
+}
+
+// TrailersAhead lists the commits in base..tip, newest first, each with its trailer
+// lines, in one read.
+func (r Repo) TrailersAhead(base, tip string) ([]CommitTrailers, error) {
+	out, err := r.run("log", "--format=%x01%H%n%(trailers:only,unfold)", base+".."+tip)
 	if err != nil {
 		return nil, err
 	}
-	var lines []string
-	for _, l := range strings.Split(out, "\n") {
-		if l = strings.TrimSpace(l); l != "" {
-			lines = append(lines, l)
+	var commits []CommitTrailers
+	for _, rec := range strings.Split(out, "\x01") {
+		lines := strings.Split(rec, "\n")
+		if sha := strings.TrimSpace(lines[0]); sha != "" {
+			c := CommitTrailers{SHA: sha}
+			for _, l := range lines[1:] {
+				if l = strings.TrimSpace(l); l != "" {
+					c.Trailers = append(c.Trailers, l)
+				}
+			}
+			commits = append(commits, c)
 		}
 	}
-	return lines, nil
+	return commits, nil
 }
 
 // FetchCommit fetches sha from the child's Forge remote, so a pushed head some other

@@ -968,7 +968,7 @@ func TestBackstopUnverifiedRunsEveryRefusalArmLikeBackstop(t *testing.T) {
 				b := bd.Bead{ID: "mc-b", Kind: contract.KindConflict, Parent: "ws-cp"}
 				var s snap
 				if unverified {
-					s.stranded, s.kept = BackstopUnverified(b, "/wt", tearing(&did), io.Discard, liveHold())
+					s.stranded, s.kept = BackstopUnverified(b, "/wt", false, tearing(&did), io.Discard, liveHold())
 				} else {
 					s.stranded, s.kept = Backstop(b, "/wt", false, tearing(&did), io.Discard, liveHold())
 				}
@@ -1003,7 +1003,7 @@ func TestBackstopUnverifiedCleanIntegrateKeepsTheBeadAndBranch(t *testing.T) {
 	g := backstopGraph(t, &did, ExitIntegrated, false, "in_progress", "open", "")
 	g.Mutate("mc-b", func(b *bd.Bead) { b.Kind = contract.KindConflict })
 	b := bd.Bead{ID: "mc-b", Kind: contract.KindConflict, Parent: "ws-cp"}
-	stranded, kept := BackstopUnverified(b, "/wt", tearing(&did), io.Discard, liveHold())
+	stranded, kept := BackstopUnverified(b, "/wt", false, tearing(&did), io.Discard, liveHold())
 	if stranded || !kept {
 		t.Errorf("stranded, kept = %v, %v; want false, true", stranded, kept)
 	}
@@ -1013,4 +1013,72 @@ func TestBackstopUnverifiedCleanIntegrateKeepsTheBeadAndBranch(t *testing.T) {
 	if got := g.Bead("mc-b"); got.Status != "in_progress" {
 		t.Errorf("status = %q, want it left as it was", got.Status)
 	}
+}
+
+// A spent deferral holds only the arms that leave the Conflict open and re-runnable with
+// no state change: a clean integrate and a transient exit end in one Not built record
+// and one event. Every other arm runs exactly as for an unspent one.
+func TestBackstopUnverifiedSpentHoldsOnlyTheLoopingArms(t *testing.T) {
+	const pinned = "Fix.\nBase: b4se\nTip: 0ld"
+	for _, c := range []struct {
+		name     string
+		exit     int
+		rebasing bool
+		status   string
+		hold     bool
+	}{
+		{"clean integrate", ExitIntegrated, false, "in_progress", true},
+		{"transient", ExitTransient, false, "in_progress", true},
+		{"transient on a closed bead", ExitTransient, false, "closed", true},
+		{"held", ExitConflict, false, "in_progress", false},
+		{"landed", ExitLanded, false, "in_progress", false},
+		{"no cut point", ExitNoCutPoint, false, "in_progress", false},
+		{"transient mid-rebase", ExitTransient, true, "in_progress", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			run := func(spent bool) (stranded, kept bool, did []string, g *bdtest.Fake, evs *[]eventlogtest.Event) {
+				evs = eventlogtest.Capture(t)
+				g = backstopGraph(t, &did, c.exit, c.rebasing, c.status, "open", "")
+				g.Mutate("mc-b", func(b *bd.Bead) { b.Kind, b.Description = contract.KindConflict, pinned })
+				b := bd.Bead{ID: "mc-b", Kind: contract.KindConflict, Parent: "ws-cp"}
+				stranded, kept = BackstopUnverified(b, "/wt", spent, tearing(&did), io.Discard, liveHold())
+				return
+			}
+			stranded, kept, did, g, evs := run(true)
+			notBuilt := labelled(g, "mc-b", "paused:"+bd.PausedNotBuilt)
+			if notBuilt != c.hold {
+				t.Fatalf("paused:not-built = %v, want %v (did %q)", notBuilt, c.hold, did)
+			}
+			records := 0
+			cs, _ := bd.Comments("mc-b")
+			for _, cm := range cs {
+				if strings.HasPrefix(cm.Text, "Not built: ") {
+					records++
+				}
+			}
+			events := countEventsNamed(*evs, "effort.paused")
+			if c.hold {
+				if records != 1 || events != 1 || !stranded || !kept || g.Bead("mc-b").Status == "closed" {
+					t.Fatalf("hold = stranded %v kept %v, %d records, %d events, status %q", stranded, kept, records, events, g.Bead("mc-b").Status)
+				}
+				return
+			}
+			if records != 0 {
+				t.Fatalf("an arm that changes state was replaced by a hold: %d records", records)
+			}
+			wantStranded, wantKept, wantDid, _, _ := run(false)
+			if stranded != wantStranded || kept != wantKept || !slices.Equal(did, wantDid) {
+				t.Fatalf("spent run = %v, %v, %q; unspent = %v, %v, %q", stranded, kept, did, wantStranded, wantKept, wantDid)
+			}
+		})
+	}
+}
+
+func countEventsNamed(evs []eventlogtest.Event, name string) (n int) {
+	for _, e := range evs {
+		if e.Name == name {
+			n++
+		}
+	}
+	return n
 }
