@@ -3872,3 +3872,58 @@ func TestAdoptedGrillingAndPrototypeAreNotAFKLeaves(t *testing.T) {
 		}
 	}
 }
+
+// End to end on a real repo (ADR 0472): a closed Conflict whose effort tip sits on its own
+// Checkpoint while its cut ref is stale no longer holds the drain, so the Checkpoint's verdict
+// is the Review rather than CauseUndrained, and the reap deletes the leftover branch.
+func TestStaleCutEffortOnItsCheckpointDrainsAndIsReaped(t *testing.T) {
+	root := t.TempDir()
+	g := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	g("init", "-q", "-b", "main")
+	g("commit", "-q", "--allow-empty", "-m", "root")
+	cut := g("rev-parse", "HEAD")
+	g("branch", "checkpoint/cp", cut)
+	g("branch", "effort/cp.1", cut)
+	g("update-ref", "refs/mugicrew/cut/cp.1", cut)
+	g("checkout", "-q", "effort/cp.1")
+	g("commit", "-q", "--allow-empty", "-m", "conflict resolution")
+	g("checkout", "-q", "checkpoint/cp")
+	g("merge", "-q", "--ff-only", "effort/cp.1") // the Checkpoint carries the commit; the cut ref stays behind
+	g("checkout", "-q", "main")
+	set, tips, err := git.Repo(root).BranchRefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set.Held("cp.1") || !set.Integrated["cp.1"] {
+		t.Fatalf("effort cp.1 held = %v integrated = %v, want integrated", set.Held("cp.1"), set.Integrated["cp.1"])
+	}
+	cp := mk("cp", contract.KindCheckpoint, "open")
+	conflict := child(cp, "cp.1", contract.KindConflict, "closed")
+	review := child(cp, "cp.2", contract.KindReview, "closed")
+	v, err := checkpointArm(cp, ModeLoop, fakeView{
+		kids:    map[string][]bd.Bead{"cp": {conflict, review}},
+		efforts: set,
+		tips:    map[string]string{"cp": tips["cp"]},
+	})
+	if err != nil || !v.Runnable || v.Action != ActionReview {
+		t.Fatalf("verdict = %+v, %v; want runnable Review", v, err)
+	}
+
+	origC, origD := reapCheckedOut, reapDelete
+	t.Cleanup(func() { reapCheckedOut, reapDelete = origC, origD })
+	bdtest.New(t, bd.Bead{ID: "cp.1", Status: "closed"})
+	reapCheckedOut = func(git.Repo) (map[string]bool, error) { return map[string]bool{}, nil }
+	var deleted []string
+	reapDelete = func(_ git.Repo, b string) error { deleted = append(deleted, b); return nil }
+	reapIntegrated(set)
+	if !slices.Equal(deleted, []string{"effort/cp.1"}) {
+		t.Errorf("reaped %v, want [effort/cp.1]", deleted)
+	}
+}

@@ -49,7 +49,7 @@ func SpawnRemnantIfAbsent(container Bead, title, body, landingID string, s Seria
 	if err != nil {
 		return Bead{}, false, err
 	}
-	id, err := core.Create(spec)
+	id, err := createBead(spec)
 	if err != nil {
 		return Bead{}, false, err
 	}

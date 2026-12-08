@@ -288,7 +288,7 @@ func SpawnDiscoveredIfAbsent(originID, predID string, s Successor) (id string, c
 	if err != nil {
 		return "", false, err
 	}
-	id, err = core.Create(spec)
+	id, err = createBead(spec)
 	return id, err == nil, err
 }
 
@@ -383,7 +383,7 @@ func CreateLoopOffshootUnder(cause, title, body string, s Serializer) (string, e
 	if err != nil {
 		return "", err
 	}
-	return core.Create(spec)
+	return createBead(spec)
 }
 
 // SpawnOffshootSignalTitledIfAbsent is SpawnOffshootSignalIfAbsent keyed on the

@@ -3920,7 +3920,9 @@ func (r Repo) EffortRefs() (*EffortSet, error) {
 
 // BranchRefs is the effort set plus the checkpoint/<id> tips (id → sha), all off one
 // for-each-ref so the TUI's refresh spawns no extra process (Spec D1). The cut refs ride
-// the same pass: an effort whose tip equals its cut ref is Integrated.
+// the same pass: an effort whose tip equals its cut ref is Integrated. So is one whose tip is
+// reachable from its own Checkpoint (ADR 0472); that check costs one merge-base per held
+// effort per existing dotted-prefix ancestor checkpoint, and none for an effort without one.
 func (r Repo) BranchRefs() (efforts *EffortSet, tips map[string]string, err error) {
 	out, err := r.run("for-each-ref", "--format=%(refname) %(objectname)", "refs/heads/"+effortPrefix, "refs/heads/checkpoint/", cutRefPrefix)
 	if err != nil {
@@ -3943,9 +3945,36 @@ func (r Repo) BranchRefs() (efforts *EffortSet, tips map[string]string, err erro
 	for id, sha := range heads {
 		if cut, ok := cuts[id]; ok && cut == sha {
 			efforts.Integrated[id] = true
+			continue
+		}
+		// A tip already on the effort's own Checkpoint holds nothing past its container,
+		// whatever its cut ref says (ADR 0472): a Conflict resolved onto the Checkpoint leaves
+		// its effort at a commit the Checkpoint carries while the cut ref stays at the old cut.
+		if r.onOwnCheckpoint(id, sha, tips) {
+			efforts.Integrated[id] = true
 		}
 	}
 	return efforts, tips, nil
+}
+
+// onOwnCheckpoint is whether sha, the tip of effort/<id>, is reachable from the
+// checkpoint/<a> of one of id's dotted-prefix ancestors a (amw-spd.5.2 -> amw-spd.5) that
+// exists in tips. An id with no such ancestor spawns no git call and reads held, as does
+// any failed read. Cost: one merge-base per held effort per existing ancestor checkpoint.
+func (r Repo) onOwnCheckpoint(id, sha string, tips map[string]string) bool {
+	for a := id; ; {
+		i := strings.LastIndex(a, ".")
+		if i < 0 {
+			return false
+		}
+		a = a[:i]
+		if _, ok := tips[a]; !ok {
+			continue
+		}
+		if on, err := r.Contains("refs/heads/checkpoint/"+a, sha); err == nil && on {
+			return true
+		}
+	}
 }
 
 // CheckedOut is the set of branch names some worktree of the child has checked out,

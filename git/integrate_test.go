@@ -1217,3 +1217,129 @@ func TestNoopIntegrateMovesTheCutRefAndKeepsTheEffort(t *testing.T) {
 		t.Errorf("effort tip %s, want %s", tip, head)
 	}
 }
+
+// An effort whose tip is already on its OWN Checkpoint (a dotted-prefix ancestor of its id)
+// holds nothing, though its cut ref is behind it or absent (ADR 0472). A tip on another
+// initiative's Checkpoint, one with a commit its Checkpoint lacks, an id with no Checkpoint
+// ancestor and a failed read all still hold.
+func TestEffortRefsTreatsATipOnItsOwnCheckpointAsIntegrated(t *testing.T) {
+	newRepo(t)
+	base := mustGit(t, "rev-parse", "HEAD")
+	mustGit(t, "branch", "checkpoint/x", base)
+	mustGit(t, "branch", "checkpoint/y", base)
+	commit := func(branch, msg string) {
+		mustGit(t, "checkout", "-q", branch)
+		mustGit(t, "commit", "-q", "--allow-empty", "-m", msg)
+	}
+	for _, id := range []string{"x.1", "x.2", "x.3", "y.1", "lone"} {
+		mustGit(t, "branch", EffortBranch(id), base)
+	}
+	mustGit(t, "update-ref", cutRefPrefix+"x.1", base) // stale cut, tip on checkpoint/x
+	mustGit(t, "update-ref", cutRefPrefix+"x.3", base) // tip ahead of checkpoint/x
+	commit(EffortBranch("x.1"), "x1")
+	commit(EffortBranch("x.3"), "x3")
+	commit(EffortBranch("lone"), "lone") // no dotted ancestor
+	commit(EffortBranch("y.1"), "y1")    // goes onto checkpoint/x below: the wrong initiative
+	mustGit(t, "checkout", "-q", "checkpoint/x")
+	mustGit(t, "merge", "-q", "--ff-only", EffortBranch("x.1"))
+	mustGit(t, "merge", "-q", "--no-ff", "-m", "m", EffortBranch("y.1"))
+	mustGit(t, "checkout", "-q", "main")
+	got, _, err := Repo("").BranchRefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, wantHeld := range map[string]bool{
+		"x.1":  false, // stale cut, tip on its own checkpoint
+		"x.2":  false, // zero own commits, no cut ref, tip on its own checkpoint (an ancestor of it)
+		"x.3":  true,  // a commit checkpoint/x lacks
+		"y.1":  true,  // on checkpoint/x, but no checkpoint/y exists
+		"lone": true,  // no checkpoint ancestor: today's behaviour
+	} {
+		if got.Held(id) != wantHeld {
+			t.Errorf("Held(%s) = %v, want %v", id, got.Held(id), wantHeld)
+		}
+	}
+}
+
+// Two Checkpoints: an effort whose tip is on the other initiative's Checkpoint reads held,
+// and on its own reads integrated.
+func TestEffortRefsTipOnTheOtherInitiativesCheckpointStaysHeld(t *testing.T) {
+	newRepo(t)
+	base := mustGit(t, "rev-parse", "HEAD")
+	mustGit(t, "branch", "checkpoint/y", base)
+	mustGit(t, "branch", "checkpoint/z", base)
+	for _, id := range []string{"y.1", "z.1"} {
+		mustGit(t, "branch", EffortBranch(id), base)
+		mustGit(t, "update-ref", cutRefPrefix+id, base)
+		mustGit(t, "checkout", "-q", EffortBranch(id))
+		mustGit(t, "commit", "-q", "--allow-empty", "-m", id)
+	}
+	mustGit(t, "checkout", "-q", "checkpoint/z")
+	mustGit(t, "merge", "-q", "--ff-only", EffortBranch("y.1")) // y's work sits on z's checkpoint
+	mustGit(t, "merge", "-q", "--no-ff", "-m", "m", EffortBranch("z.1"))
+	mustGit(t, "checkout", "-q", "main")
+	got, _, err := Repo("").BranchRefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Held("y.1") {
+		t.Errorf("y.1 integrated, want held: its tip is only on checkpoint/z")
+	}
+	if got.Held("z.1") {
+		t.Errorf("z.1 held, want integrated: its tip is on checkpoint/z")
+	}
+}
+
+// A failed containment read (an effort tip that is not a commit) reads held, never integrated.
+func TestOnOwnCheckpointFailedReadIsHeld(t *testing.T) {
+	newRepo(t)
+	tips := map[string]string{"x": mustGit(t, "rev-parse", "HEAD")}
+	mustGit(t, "branch", "checkpoint/x")
+	if Repo("").onOwnCheckpoint("x.1", "0123456789abcdef0123456789abcdef01234567", tips) {
+		t.Error("onOwnCheckpoint with an unknown sha = true, want false")
+	}
+	if Repo("").onOwnCheckpoint("x", mustGit(t, "rev-parse", "HEAD"), tips) {
+		t.Error("an id with no dotted ancestor read integrated")
+	}
+}
+
+// A hyphenated id is matched by dotted prefix only: amw-ab.1 has the ancestor amw-ab, never
+// amw or amw-a, so a tip carried by checkpoint/amw and checkpoint/amw-a still reads held.
+func TestEffortRefsHyphenatedIdIgnoresUnrelatedPrefixCheckpoints(t *testing.T) {
+	newRepo(t)
+	base := mustGit(t, "rev-parse", "HEAD")
+	mustGit(t, "branch", EffortBranch("amw-ab.1"), base)
+	mustGit(t, "checkout", "-q", EffortBranch("amw-ab.1"))
+	mustGit(t, "commit", "-q", "--allow-empty", "-m", "work")
+	for _, cp := range []string{"amw", "amw-a"} {
+		mustGit(t, "branch", "checkpoint/"+cp, EffortBranch("amw-ab.1"))
+	}
+	mustGit(t, "checkout", "-q", "main")
+	got, _, err := Repo("").BranchRefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Held("amw-ab.1") {
+		t.Error("amw-ab.1 integrated, want held: only checkpoint/amw and checkpoint/amw-a carry its tip")
+	}
+}
+
+// A nested id reaches its Checkpoint through any dotted ancestor: x.1.2 with only checkpoint/x
+// (no checkpoint/x.1) carrying its tip reads integrated.
+func TestEffortRefsNestedIdFindsAnOuterCheckpoint(t *testing.T) {
+	newRepo(t)
+	base := mustGit(t, "rev-parse", "HEAD")
+	mustGit(t, "branch", EffortBranch("x.1.2"), base)
+	mustGit(t, "update-ref", cutRefPrefix+"x.1.2", base)
+	mustGit(t, "checkout", "-q", EffortBranch("x.1.2"))
+	mustGit(t, "commit", "-q", "--allow-empty", "-m", "work")
+	mustGit(t, "branch", "checkpoint/x", EffortBranch("x.1.2"))
+	mustGit(t, "checkout", "-q", "main")
+	got, _, err := Repo("").BranchRefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Held("x.1.2") {
+		t.Error("x.1.2 held, want integrated: checkpoint/x carries its tip")
+	}
+}

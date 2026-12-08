@@ -238,7 +238,13 @@ func TestReworkApprovalCritiqueIsBornDiscoveredFromTheApproval(t *testing.T) {
 	if _, err := ReworkApproval("ap", []string{critFile(t, "# A\n\nbody\n")}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(*calls) != 1 || !strings.Contains(strings.Join((*calls)[0], " "), "--deps discovered-from:ap") {
+	var writes [][]string // the creator read (show) the Draft rule makes is the only call let through
+	for _, c := range *calls {
+		if c[0] != "show" {
+			writes = append(writes, c)
+		}
+	}
+	if len(writes) != 1 || !strings.Contains(strings.Join(writes[0], " "), "--deps discovered-from:ap") {
 		t.Errorf("calls = %v: want one create carrying --deps discovered-from:ap", *calls)
 	}
 }
