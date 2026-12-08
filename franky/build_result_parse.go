@@ -15,6 +15,9 @@ var errNoBuildResult = errors.New(`no structured Build result: end your final me
 // resultTail bounds how much of the final message buildResultLine scans for the object.
 const resultTail = 32 << 10
 
+// resultCandidates bounds how many "{" positions buildResultLine tries, newest first.
+const resultCandidates = 64
+
 // buildResultLine is the Build result object ending the worker's final message: the
 // last JSON object that carries "build_result" and is followed by nothing but an
 // optional closing code fence, however many lines it spans and whether or not a code
@@ -24,9 +27,9 @@ func buildResultLine(output, last string) string {
 	if len(output) > resultTail {
 		output = output[len(output)-resultTail:]
 	}
-	for end := len(output); ; {
+	for end, tried := len(output), 0; ; tried++ {
 		i := strings.LastIndex(output[:end], "{")
-		if i < 0 {
+		if i < 0 || tried == resultCandidates {
 			return last
 		}
 		end = i

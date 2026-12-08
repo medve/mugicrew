@@ -209,10 +209,29 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 // retryAdvice tells the next worker what to do for a retry whose cause the worker
 // did not write itself.
 var retryAdvice = map[string]string{
-	"invalid-verification-result": " Fix exactly the field named above and end your final message with the corrected JSON object, with no prose after it.",
 	"invalid-no-change-evidence": " Name in the no_change evidence a closed sibling Build that delivered the scope and whose trailer is on the Checkpoint, or a commit that is on the Checkpoint but not on mainline and carries that sibling's trailer; or drop the claim and verify your own change.",
 	"checkpoint-moved":           " Re-sync this effort onto the current Checkpoint tip, rerun every required check on the new HEAD and report that HEAD. If the Checkpoint already holds this slice's whole scope, report verified with no_change evidence naming the delivering commit or closed sibling Build.",
 	"unbound-verification":       " Report the HEAD that is committed, clean and, for a Conflict, already published by mugicrew integrate.",
+}
+
+// retryAdviceFor is the advice for cause. An invalid result gets "fix the field named
+// above" only when its message names one.
+func retryAdviceFor(cause, detail string) string {
+	if cause == "invalid-verification-result" {
+		if strings.HasPrefix(detail, "invalid structured Build result: ") {
+			return "Fix exactly the field named above and end your final message with the corrected JSON object, with no prose after it."
+		}
+		return "End your final message with the JSON object, with no prose after it."
+	}
+	return retryAdvice[cause]
+}
+
+// withAdvice appends advice to detail as its own sentence.
+func withAdvice(detail, advice string) string {
+	if strings.TrimSpace(advice) == "" {
+		return detail
+	}
+	return strings.TrimRight(detail, ". ") + ". " + strings.TrimSpace(advice)
 }
 
 // The marker lives with the bead so a loop restart cannot grant another
@@ -225,9 +244,7 @@ func retryBuild(b bd.Bead, cause, detail string) error {
 	if err := bd.AddLabel(b.ID, bd.VerificationRetryUsedLabel); err != nil {
 		return holdBuild(b, "retry-unrecorded", cause, fmt.Sprintf("could not record a bounded verification retry: %v", err))
 	}
-	if advice, ok := retryAdvice[cause]; ok {
-		detail = strings.TrimRight(detail, ". ") + ". " + strings.TrimSpace(advice)
-	}
+	detail = withAdvice(detail, retryAdviceFor(cause, detail))
 	slog.Info("effort.retry_scheduled", append(eventlog.BeadAttrs(b), "cause", cause)...)
 	return errors.Join(fmt.Errorf("verification needs a native retry: %s", detail),
 		bd.AddComment(b.ID, "Verification retry: "+detail))

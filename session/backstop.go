@@ -89,10 +89,17 @@ func BackstopUnverified(b bd.Bead, wt string, spent bool, teardown func(), out i
 	return backstop(b, wt, false, true, spent, teardown, out, s, attrs...)
 }
 
+// Hold texts for a deferral that was already spent. A clean integrate published the
+// rewrite; a transient exit did not.
+const (
+	spentPublishedText = "published unverified: the resolver twice returned no verified result; run-now to verify"
+	spentTransientText = "the Conflict's rewrite is still not on the Checkpoint after the integrate backstop's turn"
+)
+
 // holdSpentDeferral is the end of a deferral that was already spent: one record and
 // one event, the effort branch kept.
-func holdSpentDeferral(b bd.Bead) (stranded, kept bool) {
-	_ = HoldBuild(b, "conflict-unpublished", "conflict-rewrite-unpublished", "the Conflict's rewrite is still not on the Checkpoint after the integrate backstop's turn")
+func holdSpentDeferral(b bd.Bead, detail string) (stranded, kept bool) {
+	_ = HoldBuild(b, "conflict-unpublished", "conflict-rewrite-unpublished", detail)
 	return true, true
 }
 
@@ -123,7 +130,7 @@ func backstop(b bd.Bead, wt string, failed, keepIntegrated, spent bool, teardown
 		if keepIntegrated {
 			teardown()
 			if spent {
-				return holdSpentDeferral(b)
+				return holdSpentDeferral(b, spentPublishedText)
 			}
 			return false, true
 		}
@@ -191,7 +198,7 @@ func backstop(b bd.Bead, wt string, failed, keepIntegrated, spent bool, teardown
 		// ponytail: a failed reopen strands the bead as before; integrate.failed is its trace
 		_ = reopenIfClosed(b.ID, s)
 		if spent {
-			return holdSpentDeferral(b)
+			return holdSpentDeferral(b, spentTransientText)
 		}
 		return false, true
 	}

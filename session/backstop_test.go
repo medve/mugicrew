@@ -1082,3 +1082,78 @@ func countEventsNamed(evs []eventlogtest.Event, name string) (n int) {
 	}
 	return n
 }
+
+// Off-pin arms (re-pin, moot) after a spent deferral run exactly as for an unspent one.
+func TestBackstopUnverifiedSpentStillRunsItsOffPinArm(t *testing.T) {
+	const pinned = "Fix.\nBase: b4se\nTip: 0ld"
+	type snap struct {
+		stranded, kept bool
+		did            []string
+		status, desc   string
+		reason         string
+		holds          int
+	}
+	for _, c := range []struct {
+		name   string
+		status string
+		onBase bool
+	}{
+		{"off-pin re-pin", "closed", false},
+		{"off-pin moot", "in_progress", true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			run := func(spent bool) snap {
+				eventlogtest.Capture(t)
+				var did []string
+				g := backstopGraph(t, &did, ExitOffPin, false, c.status, "open", "")
+				g.Mutate("mc-b", func(b *bd.Bead) { b.Kind, b.Description = contract.KindConflict, pinned })
+				swapSeam(t, &routeBead, func(bd.Bead) (route.Destination, error) { return route.Destination{Container: "checkpoint/ws-cp"}, nil })
+				swapSeam(t, &containerTip, func(git.Repo, string) (string, error) { return "n3w", nil })
+				swapSeam(t, &isAncestor, func(_ git.Repo, a, b string) bool { return c.onBase && a == "b4se" && b == "n3w" })
+				b := bd.Bead{ID: "mc-b", Kind: contract.KindConflict, Parent: "ws-cp"}
+				var s snap
+				s.stranded, s.kept = BackstopUnverified(b, "/wt", spent, tearing(&did), io.Discard, liveHold())
+				got := g.Bead("mc-b")
+				s.did, s.status, s.desc, s.reason = did, got.Status, got.Description, got.CloseReason
+				cs, _ := bd.Comments("mc-b")
+				for _, cm := range cs {
+					if strings.HasPrefix(cm.Text, "Not built: ") {
+						s.holds++
+					}
+				}
+				return s
+			}
+			unspent, spent := run(false), run(true)
+			if !reflect.DeepEqual(unspent, spent) || spent.holds != 0 {
+				t.Fatalf("a spent deferral changed the off-pin arm: unspent=%+v spent=%+v", unspent, spent)
+			}
+		})
+	}
+}
+
+// The spent hold says what is true of its arm: a clean integrate published the
+// rewrite, so the record says it was published unverified; a transient exit did not.
+func TestBackstopUnverifiedSpentHoldTextPerArm(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		exit int
+		want string
+		not  string
+	}{
+		{"clean integrate", ExitIntegrated, "published unverified", "still not on the Checkpoint"},
+		{"transient", ExitTransient, "still not on the Checkpoint", "published unverified"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			eventlogtest.Capture(t)
+			var did []string
+			g := backstopGraph(t, &did, c.exit, false, "in_progress", "open", "")
+			g.Mutate("mc-b", func(b *bd.Bead) { b.Kind = contract.KindConflict })
+			b := bd.Bead{ID: "mc-b", Kind: contract.KindConflict, Parent: "ws-cp"}
+			BackstopUnverified(b, "/wt", true, tearing(&did), io.Discard, liveHold())
+			notes := bd.NotBuiltNote("mc-b")
+			if !strings.Contains(notes, c.want) || strings.Contains(notes, c.not) {
+				t.Fatalf("hold text = %q, want %q and not %q", notes, c.want, c.not)
+			}
+		})
+	}
+}

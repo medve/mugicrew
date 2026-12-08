@@ -2,6 +2,7 @@ package dispatch
 
 import (
 	"errors"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -577,4 +578,23 @@ func TestNativeBuildReadsAFencedResultAndNamesABadField(t *testing.T) {
 			t.Fatalf("retry text = %q, want the field named", got)
 		}
 	})
+}
+
+// An abbreviated sha of the delivering commit is evidence from 7 characters up, never below.
+func TestNativeBuildNoChangeAbbreviatedShaBounds(t *testing.T) {
+	for _, tc := range []struct {
+		n  int
+		ok bool
+	}{{40, true}, {12, true}, {8, true}, {7, true}, {6, false}, {4, false}} {
+		t.Run(fmt.Sprintf("%d-chars", tc.n), func(t *testing.T) {
+			workspace, graph := planNativeBuild(t, nativeCheckpoint())
+			graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Status = "open" })
+			tip := deliverSibling(t, workspace, graph)
+			evidence := "the scope was delivered in commit " + tip[:tc.n]
+			worker := nativeBuildWorker{run: func() (contract.Result, error) { return withEvidence(report(tip), evidence), nil }}
+			if _, err := runNativeBuild(t, graph, worker, nil); (err == nil) != tc.ok {
+				t.Fatalf("evidence %q: accepted=%v, want %v", evidence, err == nil, tc.ok)
+			}
+		})
+	}
 }

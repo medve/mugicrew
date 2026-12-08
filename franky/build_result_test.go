@@ -130,3 +130,45 @@ func TestParseBuildResultNamesTheBadField(t *testing.T) {
 		t.Fatalf("a valid plain line must stay valid: %v", err)
 	}
 }
+
+// The retry text states the problem, then the advice as its own sentence.
+func TestWithAdviceJoinsAsASeparateSentence(t *testing.T) {
+	for name, tc := range map[string]struct{ detail, advice, want string }{
+		"no trailing punctuation": {"no_change evidence names nothing", " Name a sibling.", "no_change evidence names nothing. Name a sibling."},
+		"trailing period":         {"the head is stale.", " Re-sync.", "the head is stale. Re-sync."},
+		"trailing spaces":         {"the head is stale. ", "Re-sync.", "the head is stale. Re-sync."},
+		"no advice":               {"detail", "  ", "detail"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := withAdvice(tc.detail, tc.advice); got != tc.want {
+				t.Fatalf("withAdvice = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// "Fix exactly the field named above" is only said when the error names a field.
+func TestRetryAdviceForAnInvalidResultNamesAFieldOnlyWhenOneIsNamed(t *testing.T) {
+	_, fieldErr := parseBuildResult(`{"build_result":"hold"}`)
+	_, noResultErr := parseBuildResult("rejected")
+	if got := retryAdviceFor("invalid-verification-result", fieldErr.Error()); !strings.Contains(got, "field named above") {
+		t.Errorf("field error advice = %q", got)
+	}
+	if got := retryAdviceFor("invalid-verification-result", noResultErr.Error()); strings.Contains(got, "field named") || got == "" {
+		t.Errorf("no-result advice = %q, want advice that names no field", got)
+	}
+}
+
+// The backwards scan is bounded: a message ending in many unrelated objects costs a
+// bounded number of decodes and keeps its last line, while a normal result still reads.
+func TestBuildResultLineScanIsBounded(t *testing.T) {
+	junk := strings.Repeat(`{"a":1} {`, 200)
+	if got := buildResultLine(verifiedLine("")+"\n"+junk, "last line"); got != "last line" {
+		t.Fatalf("junk after the result = %q, want the fallback", got)
+	}
+	checks := strings.Repeat(`{"name":"c","status":"passed","evidence":"ok"},`, 20)
+	many := strings.Replace(verifiedLine(""), `"checks":[`, `"checks":[`+checks, 1)
+	if got := buildResultLine("done\n"+many, "x"); got != many {
+		t.Fatalf("a result with 21 checks was not read")
+	}
+}
