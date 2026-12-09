@@ -359,7 +359,7 @@ func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string, star
 	if raised, err := bd.RaiseIfPivoted(ctx, fresh, specID); err != nil || raised {
 		return err
 	}
-	if session.BuildKind(started.Kind) {
+	if session.BuildKind(started.Kind) || started.Kind == contract.KindConflict {
 		if fresh.Kind != started.Kind || fresh.Parent != started.Parent {
 			return fmt.Errorf("Build %s changed kind or Checkpoint while running", fresh.ID)
 		}

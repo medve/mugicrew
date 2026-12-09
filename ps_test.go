@@ -171,3 +171,47 @@ func TestPsListsRunningAFKApproval(t *testing.T) {
 		t.Errorf("ps omits the running AFK Approval:\n%s", out.String())
 	}
 }
+
+// ps --stages reports every open stage in the status vocabulary and writes nothing: a
+// ready Signal the policy does not cover reads ready-not-dispatched (a human launch),
+// never running, and a Signal waiting on a Pivot reads awaiting-human-decision.
+func TestPsStagesJSONAndTable(t *testing.T) {
+	op, ol := stageRows, loopLimited
+	t.Cleanup(func() { stageRows, loopLimited = op, ol })
+	var sawLimited bool
+	loopLimited = func() bool { return true }
+	stageRows = func(limited bool) ([]loop.StageRow, error) {
+		sawLimited = limited
+		return []loop.StageRow{
+			{ID: "s1", Kind: "signal", Title: "ready one", Priority: 0, Mode: "hitl", Stage: loop.Stage{Status: loop.StatusReadyNotDispatched, Cause: "human-launch-only:policy-off"}},
+			{ID: "s2", Kind: "signal", Title: "waits", Priority: 1, Mode: "hitl", Stage: loop.Stage{Status: loop.StatusAwaitingHumanDecision, Cause: "blocked-by-human-decision", Holders: []string{"pv"}, Locator: "tmux -S /s attach-session -t =s2"}},
+		}, nil
+	}
+	stubPs(t, nil, nil)
+	var out bytes.Buffer
+	if err := runPs([]string{"--stages", "--json"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 2 {
+		t.Fatalf("ps --stages --json = %v, %v", rows, err)
+	}
+	if rows[0]["status"] != "ready-not-dispatched" || rows[1]["status"] != "awaiting-human-decision" || rows[1]["cause"] != "blocked-by-human-decision" || rows[1]["locator"] != "tmux -S /s attach-session -t =s2" {
+		t.Errorf("rows = %v", rows)
+	}
+	if !sawLimited {
+		t.Error("the loop's usage-limit hold was not passed to the report")
+	}
+	out.Reset()
+	if err := runPs([]string{"--stages"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"STATUS", "CAUSE", "ready-not-dispatched", "awaiting-human-decision", "pv", "waits", "LOCATOR", "attach-session -t =s2"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("table missing %q:\n%s", want, out.String())
+		}
+	}
+	if err := runPs([]string{"--bogus"}, io.Discard); err == nil || !strings.Contains(err.Error(), "--stages") {
+		t.Errorf("bad flag = %v, want the usage naming --stages", err)
+	}
+}

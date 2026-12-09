@@ -589,7 +589,7 @@ func SpawnSuccessorIfAbsent(predID string, s Successor) (id string, created bool
 	if err != nil {
 		return "", false, err
 	}
-	id, err = core.Create(spec)
+	id, err = createBead(spec)
 	if err != nil {
 		return "", false, err
 	}
@@ -642,7 +642,7 @@ func createSuccessor(predID string, s Successor, extraDeps []string) (string, er
 	if err != nil {
 		return "", err
 	}
-	return core.Create(spec)
+	return createBead(spec)
 }
 
 // parseDeps reads "type:target" create deps as forward Edges. Only the typed edges a Draft
@@ -899,7 +899,7 @@ func SpawnChildIfAbsent(parentID string, s Successor) (id string, created bool, 
 	if err != nil {
 		return "", false, err
 	}
-	id, err = core.Create(spec)
+	id, err = createBead(spec)
 	if err != nil {
 		return "", false, err
 	}
@@ -983,7 +983,7 @@ func SpawnBlockingErrandUnder(containerID, key, title, body, raiser string, s Se
 	if raiser != "" {
 		spec.Deps = append(spec.Deps, Edge{Type: "discovered-from", To: raiser})
 	}
-	id, err = core.Create(spec)
+	id, err = createBead(spec)
 	if err != nil {
 		return "", false, err
 	}
@@ -1056,7 +1056,7 @@ func SpawnSurveyIfAbsent(chartID, title, drafter string) (id string, created boo
 	if err != nil {
 		return "", false, err
 	}
-	id, err = core.Create(spec)
+	id, err = createBead(spec)
 	if err != nil {
 		return "", false, err
 	}
@@ -1071,7 +1071,7 @@ func SpawnChild(parentID string, s Successor) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return core.Create(spec)
+	return createBead(spec)
 }
 
 // parseBeads maps a `bd --json` array blob (ready/list/children/show all return
@@ -1430,6 +1430,9 @@ func HeldHint(held []Bead) string {
 // loop and run-now share one bd actor, so an idempotent claim let both win. Only
 // an open bead moves; any other status — even our own claim — fails with nothing
 // written, and callers skip and record claim.failed. No lease is stamped.
+// The same update stamps a fresh execution token in the bead's metadata (ClaimKey), so
+// the claim names the execution that holds it and a stale one can be told apart
+// (ADR 0470); a refused claim stamps nothing.
 func Claim(id string) error { return core.Claim(id, "open") }
 
 // ErrClaimedSince is Claim's refusal when this actor already holds the bead (bd

@@ -1,6 +1,6 @@
 # ADR 0423: Hand-run verbs and the Initiative-ref race are outside the serializer contract
 
-Status: Accepted
+Status: Accepted. §1 amended by ADR 0470 for the crewmate-launching leg of `mugicrew reconcile`.
 Date: 2026-11-02
 
 Amends: ADR 0070 (mugicrew-one-bd-write-rule) §1, which says a read-then-write

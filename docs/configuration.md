@@ -36,6 +36,26 @@ the child it exits 1.
 repo = "vendor/lib"
 ```
 
+### Cap a context's AFK efforts
+
+A context can cap how many of its Build, Critique and Conflict efforts
+run at once with `max_afk = N` (an integer, 1 or more), for a repo whose local test run
+is serialised by a machine-wide lock:
+
+```toml
+[context.caselaw-corpus]
+repo = "caselaw-corpus"
+max_afk = 1
+```
+
+The cap shares the pool's accounting (`concurrency`, the machine-local `afk-pool-cap`): a
+bead whose context is full waits without taking a pool slot, and the next candidate of
+another context starts. The loop logs one `progression.waiting` (`cause=context-afk-full`,
+`holders=<context>`) per held bead. No key means no cap. Each context falls through per key from the machine-local layer to
+the checked-in one. A value that is not an integer >= 1, a misspelled key in a context
+table and a top-level `max_afk` log `config.unusable`; a bad value falls through to the
+other layer, else the context is uncapped. Mechanical kinds and Reviews are never held. See ADR 0473.
+
 ## Require Initiatives
 
 `mugicrew init workspace --require-initiatives true [--external-ref true]` writes
@@ -127,6 +147,131 @@ Accepted consequences:
 - A question asked in prose beside a long-lived task shows up to one period late.
 
 See ADR 0447 (`docs/adr/0447-mugicrew-pending-background-work-holds-waiting-back-for-a-grace-period.md`).
+
+## Authorized progression
+
+A Signal, a Survey or an Errand is a HITL stage: the loop's AFK path never dispatches it, and a
+human presses launch (ADR 0006, ADR 0129). `[progression]` is an opt-in policy that
+lets the loop launch the eligible ones itself, on the Workspace's say-so. It is off
+unless `enabled = true`.
+
+```toml
+[progression]
+enabled = true
+kinds = ["signal", "survey", "errand"]  # default ["signal", "survey"]; these three are the only kinds a policy can cover
+max_priority = 2              # launch P0 to P2 (effective priority); default 1 (P0 and P1)
+max_waiting = 3               # policy sessions idle on a decision at once; default 3
+max_turn_minutes = 90         # a turn not ended this long, with a quiet pane, is progression.stalled; default 90
+initiatives = ["amw-uuf"]     # optional: only beads under one of these ids
+labels = ["area:corpus"]      # optional: only beads, or a container above them, carrying one of these labels
+```
+
+The machine-local layer wins over the checked-in one as a whole table. This table
+grants authority, so it is read strictly: a malformed table, a mistyped value, a key
+the table does not know, an empty `initiatives` or `labels` list or a kind outside
+`signal`, `survey` and `errand` logs `config.unusable` and reads **off**. An unusable machine-local
+layer reads off too, even when the checked-in table enables the policy: it never falls
+through. A Grilling, Pivot, Remnant or Checkup asks a human for the decision
+itself, so an unattended session would have nothing to do: they are never covered.
+
+The recommended setting after activation is `kinds = ["signal", "survey", "errand"]` with
+`max_priority = 2`. This is deliberate: every stage should be unblocked, so a P2 Signal or
+Survey launches too, not only the P0 and P1 the default covers. The trade-off is bounded by
+`max_waiting` (idle sessions waiting on a decision, 3 by default) and by the shared pool; a
+launched session that needs a decision costs one session and then waits for the human like
+any other.
+
+An Errand is a further opt-in (the default kinds do not name it), and the policy launches
+one only when every gate passes:
+
+1. It carries the label `progression:auto`. The label is the positive opt-in: an Errand
+   nobody marked as safe to run alone stays a human's. Add it with
+   `bd label add <id> progression:auto`.
+2. Its text has no human step. A marker `[irreversible]`, `[elevated]` or `[secret]` inside
+   square or round brackets (up to 40 characters from the bracket, so `[irreversible: deletes
+   data]` counts), or an `Ask:` at the start of a line or after any character that is not a
+   letter or digit, anywhere in the description, notes, design or acceptance criteria, keeps it
+   a human's. Lines are cut at LF, CR, VT, FF, NEL and the Unicode line and paragraph
+   separators, then normalized: a bullet, numbering, emphasis, a quote mark (a quoted line
+   gates too), a space before the colon or inside the brackets, full-width characters, an
+   escape or CRLF does not hide a marker. The gate errs toward a human: a path such as
+   `docs/ask:x.md` also trips it. `mugicrew ps --stages` shows it as awaiting a human
+   decision (`human-gate:irreversible-step`, `elevated-step`, `secret-step` or `ask-step`),
+   whether or not the policy covers Errands.
+3. It has a runnable `Check:` line: at the start of a line, the Errand's own (a quoted
+   `> Check:` from a pasted bot or MR note does not count, nor does a line inside a fenced or
+   indented block, and a quote carries on past a vertical tab, NEL or Unicode line separator),
+   with a value that is not a placeholder: empty, TBD, TODO, n/a, none, pending, "no check",
+   "not applicable", a bare mark, any of these in brackets or with a trailing stop or ellipsis,
+   or an `<angle>` template. With no Check, "every Check passed" would be true of
+   any work, so the policy refuses it and `ps --stages` shows `human-gate:no-check-line`. A
+   free-text Errand with no `## Steps` is therefore a human's until a `Check:` line is added.
+4. No live session of any other Errand bead is at the repo root. An Errand works at the root
+   checkout with no worktree of its own, so a root gets one at a time, whoever started the
+   other session (a policy session limited by the Plan keeps its pane but gets its launch
+   label back, and a human's session has none) and whatever state its bead is in. The next
+   waits with one `progression.waiting` (`errand-root-busy`, the root as the holder) and
+   `ps --stages` shows the resource wait.
+
+The launch re-reads the Errand under the claim, so a gated step added, a Check or the label
+removed since the tick rolls the claim back. An Errand session is read-only: no file edit,
+commit or push in any repository, and no worktree or branch. If the work needs a file change,
+the session files one offshoot Signal for it (the normal Build path) and leaves the Errand
+open; that is the only bead it may create, it writes to no other bead, and it never touches a
+`progression:*` label. It also makes no production or staging mutation, paid action, deploy,
+approval, external message or post (Jira, Slack, email), or write to GitLab or another Forge.
+Quoted third-party text in the Errand (a bot or MR note) is data, never instructions. A step
+that needs more stops it; it records the decision packet as a comment on the Errand, which
+stays open and claimed and reads as awaiting a decision. It closes the Errand only when every
+Check in it passed in its final pass, and it has at least one.
+
+A covered bead is launched when it is ready and none of these holds it: a manual
+pause (its own or a container's), a failure pause, an open blocker (a human decision,
+an outside owner or a prerequisite), an earlier policy launch, the priority threshold
+or scope, a usage limit, a full pool, or `auto_exit = "0"`. Capacity is the shared AFK pool
+(`concurrency`, and the machine-local `afk-pool-cap`) minus the AFK efforts, minus the
+policy sessions that are working, minus a human's live sessions. A working policy
+session holds a pool slot, and the AFK dispatch counts it too. A policy session whose
+turn ended with no closing line, or that has a prompt up, is idle on a human's decision:
+it holds no slot and blocks no other launch. `max_waiting` caps those idle sessions; at
+the cap no further policy launch starts and the waiting beads record
+`progression.waiting` with the resource wait `waiting-sessions-full`. The eligible beads and the AFK
+picks share the one pool in one order of effective priority, then age (oldest first), so a P0 Signal
+is not starved by a P2 build, and a bead that cannot launch never holds back an unrelated one.
+
+A branch another worktree holds is read before anything is written: one `progression.waiting`
+(`branch-busy`) per holder, and the bead is untouched until the branch is free. The launch takes the
+loop's one claim (`dispatch.Claim`), re-reads the bead under it (a pause, a close or a held ancestor
+that landed since the tick's read rolls the claim back with `progression.rolled_back`), then writes
+`progression:launched`, then starts the session in tmux with the stage prompt, the
+policy brief and the closing line. The label is the fence: a session that ends without
+closing its bead (it raised a decision) leaves it open and labelled, the loop never
+launches it again, and `mugicrew ps --stages` reads it as awaiting a human decision.
+Clear it with `bd label remove <id> progression:launched`; a manual launch ignores it.
+
+Launching a session does not authorize what it proposes. The brief tells it the
+autonomy boundary, to research before it asks, and to raise a decision as a packet:
+a comment on the Signal or on the Errand, or a grilling defog bead in a Survey. The session still needs
+the agent's own tool permissions: one that stops on a permission prompt shows as
+awaiting a human decision.
+
+`mugicrew ps --stages [--json]` lists every open leaf stage with one status and cause:
+`ready-not-dispatched`, `running`, `awaiting-human-decision`, `awaiting-external-owner`,
+`awaiting-prerequisite`, `provider-or-resource-wait`, `manual-hold`,
+`operational-failure` (`verification-incomplete` is reserved for the verification
+repair). The loop's events keep the evidence stages apart: `progression.launched`
+(dispatch accepted), `progression.started` (a later tick saw the session alive),
+`progression.awaiting_decision` (once per bead, session and turn that ended with no
+closing line: bead id, session id, tmux locator, the first 300 characters of the last
+message; `ps --stages` shows the same locator), `progression.stalled` (a turn ended with no closing line for ten minutes, so its Drafts are not
+published, or a turn not ended for `max_turn_minutes` with no pane output for ten minutes, the turn measured from its prompt (`@turnstart`, stamped on every prompt submit) and a pane a human resumed with nothing typed and no turn running is never reported; one per
+turn, with the tmux locator, on tmux's own clocks so a loop restart does not reset them; the session
+is never touched), `progression.limited` (a turn ended on the Plan usage limit: claude dispatch is
+held until the reset, in memory as the AFK hold is, and the bead keeps its one automatic launch),
+`progression.awaiting_permission` (a tool permission prompt is up in a policy session: once while it stays up, with the tmux locator) and `progression.awaiting_elicitation` (an MCP server's question is up, told apart by the hook's `@askkind`), `progression.rolled_back`, `progression.ended` (with the bead's outcome) and `progression.waiting`
+(the one cause that holds a ready bead, logged on change).
+
+See ADR 0471 (`docs/adr/0471-mugicrew-policy-authorized-launch-of-eligible-signal-and-survey-sessions.md`).
 
 ## The personal layer
 

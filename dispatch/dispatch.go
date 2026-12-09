@@ -58,6 +58,7 @@ type effort struct {
 	inflight InflightFunc
 	out      Outcome // how the cut went, set by worktreeRun
 	intent   intent  // what the effort's Go flow handed its publish
+	token    string  // the execution token this effort's claim carries (bd.ClaimKey); "" leaves it unfenced (fence.go)
 }
 
 // intent is what an effort's Go flow handed its publish through contract.Publisher
@@ -69,6 +70,9 @@ type intent struct {
 	// Limit is set on a failed run that hit the Plan usage limit (Spec D3): the
 	// child's only channel to the parent for it.
 	Limit *contract.Limit
+	// Held is set on a run that ended on a verified hold (contract.ErrHeld): the child's
+	// channel to the parent for it, as Limit is (ADR 0473 §3).
+	Held bool
 }
 
 func (in intent) empty() bool { return in.Close == nil && len(in.Edges) == 0 }
@@ -109,11 +113,21 @@ type Outcome struct {
 	Aborted bool
 	// Stranded says the integrate backstop hit a conflict and paused the bead
 	// integrate-conflict (Spec D6), or found a closed Build's trailer missing from
-	// its Checkpoint and paused it not-built (ADR 0248), so the loop's failure count is untouched.
+	// its Checkpoint and paused it not-built (ADR 0248), or Franky held a Build or
+	// Conflict not-built on failed verification (ADR 0468), so the loop's failure
+	// count is untouched.
 	Stranded bool
+	// VerifyRetry says a failed effort was only granted its one native verification
+	// retry (ADR 0468): the bead stays open, unpaused and re-dispatchable, and the
+	// loop's failure count is untouched, because the retry is bounded by its own label.
+	VerifyRetry bool
 	// Limit is set when the effort ended on a Plan usage limit hit (a limited
 	// effort, Spec D3): the loop holds claude dispatch to its reset.
 	Limit *contract.Limit
+	// Stale says a newer execution holds the bead (its claim token differs from this
+	// effort's, fence.go), so this effort applied no result and released nothing; the
+	// loop counts no failure and the host reports it superseded (ADR 0470).
+	Stale bool
 }
 
 // InflightFunc reads the beads of live efforts in OTHER processes (the TUI and
@@ -282,6 +296,8 @@ func (e *effort) finish(err error) {
 func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer, id string, inflight InflightFunc) (Outcome, error) {
 	e := newEffort(b, id)
 	e.inflight = inflight
+	e.adopt(b)
+	defer effortTokens.Delete(id)
 	d, err := route.Route(b)
 	if err != nil { // unroutable (no membership edge): a failed effort, so the loop's silence loses nothing
 		e.started()
@@ -296,7 +312,7 @@ func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer
 		e.started()
 		var sctx contract.Ctx
 		if err = preSpawn(b.ID); err == nil {
-			sctx, err = assemble(ctx, b, e.attrs)
+			sctx, err = assemble(ctx, b, e.attrs, e.token)
 		}
 		if err == nil {
 			err = crew.Run(publishCtx{sctx, b.ID, &e.intent}, contract.Bead{ID: b.ID, Kind: b.Kind})
@@ -308,6 +324,9 @@ func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer
 	}
 	if busy { // nothing ran, so no started to leave dangling and no Drafts to touch; worktreeRun logged the skip
 		return e.out, err
+	}
+	if e.lost(b, "result") { // a newer execution holds the bead: apply nothing, release nothing (ADR 0470)
+		return e.out, nil
 	}
 	if err == nil {
 		if session.Swept(b.ID) { // every placement (ADR 0124)
@@ -337,12 +356,26 @@ func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer
 // effort's err.
 func (e *effort) fail(b bd.Bead, err error) error {
 	e.finish(err)
+	keep := contract.Kind("")
+	if e.held(err) {
+		// A verified hold is a human's next step: the offshoot Signals the session filed
+		// before it stopped reach the Initiative, not the delete below (ADR 0473 §3). If the
+		// publish fails they are kept as Drafts, never deleted.
+		ids, perr := bd.PublishKind(b.ID, contract.KindSignal)
+		eventlog.RecordDrafts("draft.published", b.ID, ids, perr, append(slices.Clone(e.attrs), "held", true)...)
+		if perr != nil {
+			keep = contract.KindSignal
+		}
+	}
 	// The handler closed its own bead, so the delete is serialized by the effort's
 	// dispatcher hold (ADR 0154), not by the claim; the caller holds it until done.
-	ids, branches, derr := bd.DeleteDrafts(b.ID, bd.UnderHold(b.ID, func() bool { return liveness.Holding(b.ID) }))
+	ids, branches, derr := bd.DeleteDraftsKeeping(b.ID, keep, bd.UnderHold(b.ID, func() bool { return liveness.Holding(b.ID) }))
 	// ponytail: a failed delete leaves the Drafts stalling the container (D9), as a crash does
 	eventlog.RecordDrafts("draft.deleted", b.ID, ids, derr, e.attrs...)
 	eventlog.RecordBranches(branches, e.attrs...)
+	for _, id := range ids { // a Draft never vanishes unrecorded: one event per id (ADR 0473 §3)
+		slog.Warn("draft.discarded", append(slices.Clone(e.attrs), "draft", id, "creator", b.ID)...)
+	}
 	e.release(b)
 	return err
 }
@@ -415,6 +448,9 @@ func (e *effort) deleteLanded(b bd.Bead, branch string) {
 // claim, never a blind release.
 func (e *effort) release(b bd.Bead) {
 	cur, serr := bd.Show(b.ID)
+	if serr == nil && e.superseded(cur, "release") { // the claim is a newer execution's, not ours to hand back
+		return
+	}
 	// ponytail: a failed re-read leaves Aborted false, so an aborted effort then
 	// counts toward paused:failing — accepted: it already carries paused:manual.
 	e.out.Aborted = bd.PausedBy(cur, bd.PausedManual)
@@ -500,6 +536,12 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 		err = rerr
 	}
 	e.out.Limit = e.intent.Limit
+	if e.lost(b, "integrate") { // a newer execution holds the bead: no integrate, pause or teardown (ADR 0470)
+		if effortTree {
+			detachTree(wt, e.attrs) // the work stays; the branch is freed for the newer execution's cut
+		}
+		return false, nil
+	}
 	if nativeBuild {
 		held, treeErr := finishBuildTree(b, wt, teardown, hold, e.out.Limit != nil)
 		if held && e.intent.Close != nil {
@@ -514,11 +556,28 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 		}
 		e.out.Stranded = held && err != nil
 	} else if effortTree { // the backstop owns an effort tree's teardown (Spec D6)
-		var kept bool
-		e.out.Stranded, kept = backstop(b, wt, err != nil, teardown, out, hold, e.attrs...)
+		var kept, deferred, spent bool
+		if err != nil {
+			deferred, spent = unpublishedConflict(b)
+		}
+		if deferred {
+			// Franky left the Conflict open because its rewrite is off the Checkpoint:
+			// the resolver stopped at an integrate refusal. The backstop settles it as
+			// it always did (held, landed, off-pin, no cut point); a clean integrate
+			// keeps the bead open for its verified result, and holds it when the
+			// deferral was already spent.
+			e.out.Stranded, kept = backstopUnverified(b, wt, spent, teardown, out, hold, e.attrs...)
+			e.out.VerifyRetry = !e.out.Stranded
+			clearClosedDeferral(b)
+		} else {
+			e.out.Stranded, kept = backstop(b, wt, err != nil, teardown, out, hold, e.attrs...)
+		}
 		if kept { // a handed close (a pivoted: one) would strand the live ref on a closed bead; keep it open to retry
 			e.intent.Close = nil
 		}
+	}
+	if err != nil {
+		classifyVerification(b, e)
 	}
 	return false, err
 }
@@ -537,12 +596,58 @@ func preSpawn(id string) error {
 	if bd.PausedBy(cur, bd.PausedManual) {
 		return errAborted
 	}
+	if cur.HasLabel(bd.ConflictUnpublishedLabel) { // a marker is valid for the run that wrote it only
+		if err := bd.RemoveLabel(id, bd.ConflictUnpublishedLabel); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
 // backstop is session.Backstop, a var so the cut-and-backstop wiring is testable
 // without a subprocess.
 var backstop = session.Backstop
+
+// backstopUnverified is session.BackstopUnverified, a var for the same reason.
+var backstopUnverified = session.BackstopUnverified
+
+// unpublishedConflict consumes the marker Franky left on a Conflict whose rewrite
+// was off its Checkpoint, reporting whether it was there. The marker is one-shot:
+// preSpawn clears any left by an earlier run, so only the run that wrote it can
+// route its failure to the integrate backstop.
+//
+// spent reports that the Conflict had already used its one deferral before this run.
+func unpublishedConflict(b bd.Bead) (deferred, spent bool) {
+	if b.Kind != contract.KindConflict {
+		return false, false
+	}
+	cur, err := bd.Show(b.ID)
+	if err != nil || !cur.HasLabel(bd.ConflictUnpublishedLabel) {
+		return false, false
+	}
+	if err := bd.RemoveLabel(b.ID, bd.ConflictUnpublishedLabel); err != nil {
+		slog.Warn("effort.label_clear_failed", "bead", b.ID, "label", bd.ConflictUnpublishedLabel, "error", err.Error())
+	}
+	return true, b.HasLabel(bd.ConflictDeferredLabel)
+}
+
+// clearClosedDeferral ends the verification record of a deferred Conflict the
+// backstop closed (landed: carried, off-pin: moot): a close clears it (ADR 0468).
+func clearClosedDeferral(b bd.Bead) {
+	cur, err := bd.Show(b.ID)
+	if err != nil || cur.Status != "closed" {
+		return
+	}
+	for _, label := range []string{bd.VerificationIncompleteLabel, bd.ConflictDeferredLabel} {
+		if !cur.HasLabel(label) {
+			continue
+		}
+		if err := bd.RemoveLabel(b.ID, label); err != nil {
+			slog.Warn("effort.label_clear_failed", "bead", b.ID, "label", label, "error", err.Error())
+		}
+	}
+}
+
 var finishBuildTree = session.FinishBuildTree
 
 // PublishEnv is eventlog.PublishEnv; see there.
@@ -657,6 +762,10 @@ func Reconcile(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, path string)
 		if werr := writeIntent(path, in); werr != nil {
 			err = errors.Join(err, werr)
 		}
+	} else if errors.Is(err, contract.ErrHeld) && path != "" { // a verified hold: the parent keeps the offshoot Signals
+		if werr := writeIntent(path, intent{Held: true}); werr != nil {
+			err = errors.Join(err, werr)
+		}
 	} else if err == nil && path != "" && !in.empty() {
 		err = writeIntent(path, in)
 	}
@@ -685,6 +794,9 @@ func reconcileCmd(self, worktree, beadID, effortID string, out io.Writer) *exec.
 	cmd := exec.Command(self, "reconcile", beadID)
 	cmd.Dir = worktree
 	cmd.Env = append(os.Environ(), eventlog.EffortEnv+"="+effortID, PublishEnv+"="+intentPath(effortID))
+	if tok, ok := effortTokens.Load(effortID); ok {
+		cmd.Env = append(cmd.Env, bd.ClaimTokenEnv+"="+tok.(string))
+	}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	return cmd
@@ -706,7 +818,7 @@ func writeIntent(path string, in intent) error {
 // Profiled ctx is first assembled for b's Agent Profile; an unrunnable one is the
 // error.
 func Sessions(ctx contract.Ctx, b bd.Bead) (contract.Ctx, error) {
-	return assemble(ctx, b, eventlog.BeadAttrs(b))
+	return assemble(ctx, b, eventlog.BeadAttrs(b), os.Getenv(bd.ClaimTokenEnv)) // the child's claim token rides its env
 }
 
 // Profiled is a Ctx that assembles each effort's ctx for its bead's kind (ADR
@@ -756,7 +868,7 @@ func Admit(ctx contract.Ctx, b bd.Bead, pause func(id, cause string) error) (ref
 // child re-resolves) fails the effort here as "agent profile: ..." and counts
 // toward paused:failing instead of Admit's paused:profile refusal. Route this
 // error through Admit's pause path if that window ever bites.
-func assemble(ctx contract.Ctx, b bd.Bead, attrs []any) (contract.Ctx, error) {
+func assemble(ctx contract.Ctx, b bd.Bead, attrs []any, token string) (contract.Ctx, error) {
 	if p, ok := ctx.(Profiled); ok {
 		pctx, name, err := p.ForKind(b.Kind)
 		if err != nil {
@@ -767,7 +879,7 @@ func assemble(ctx contract.Ctx, b bd.Bead, attrs []any) (contract.Ctx, error) {
 			attrs = append(attrs, "profile", name)
 		}
 	}
-	return sessionCtx{ctx, slices.Clip(attrs)}, nil
+	return sessionCtx{ctx, slices.Clip(attrs), token}, nil
 }
 
 // sessionCtx is the one place every Harness.Run caller routes through, so the
@@ -775,13 +887,17 @@ func assemble(ctx contract.Ctx, b bd.Bead, attrs []any) (contract.Ctx, error) {
 type sessionCtx struct {
 	contract.Ctx
 	attrs []any
+	token string // the claim token the session runs under, "" for none (fence.go)
 }
 
-func (c sessionCtx) Harness() contract.Harness { return sessionHarness{c.Ctx.Harness(), c.attrs} }
+func (c sessionCtx) Harness() contract.Harness {
+	return sessionHarness{c.Ctx.Harness(), c.attrs, c.token}
+}
 
 type sessionHarness struct {
 	contract.Harness
 	attrs []any
+	token string
 }
 
 func (h sessionHarness) HostIntegratesResearch() bool {
@@ -797,6 +913,23 @@ func (h sessionHarness) Run(ctx contract.Ctx, inv contract.Invocation) (contract
 	if inv.SessionID == "" {
 		inv.SessionID = contract.NewSessionID()
 	}
+	if err := liveSessions.refuse(); err != nil { // a signalled hand-run starts nothing more (fence.go)
+		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
+	}
+	var pgid int
+	prev := inv.OnStart
+	inv.OnStart = func(pid int) { // the backend's session leads its own group (ADR 0050)
+		pgid = pid
+		liveSessions.start(pid)
+		if prev != nil {
+			prev(pid)
+		}
+	}
+	defer func() {
+		if pgid != 0 {
+			liveSessions.end(pgid)
+		}
+	}()
 	attrs := append(h.attrs, "session", inv.SessionID)
 	slog.Info("session.started", attrs...)
 	start := time.Now()
@@ -812,5 +945,32 @@ func (h sessionHarness) Run(ctx contract.Ctx, inv contract.Invocation) (contract
 		attrs = append(attrs, "stderr", res.Stderr)
 	}
 	attrs = append(attrs, res.Cost.Attrs()...)
-	return res, eventlog.Record("session.ended", "session.failed", err, attrs...)
+	rec := eventlog.Record("session.ended", "session.failed", err, attrs...)
+	if err == nil && h.token != "" { // the session ended cleanly: is its claim still the bead's? (fence.go)
+		return res, errors.Join(rec, supersededBy(inv.BeadID, h.token, attrs))
+	}
+	return res, rec
+}
+
+// classifyVerification reads the bead after a failed effort and marks the two
+// verification outcomes the loop must not count as the bead failing (ADR 0468): a
+// native retry newly granted, and a Conflict Franky newly paused not-built, which
+// is a held bead like a Build's (Stranded).
+func classifyVerification(b bd.Bead, e *effort) {
+	cur, err := bd.Show(b.ID)
+	if err != nil || !cur.Open() {
+		return
+	}
+	switch {
+	case !bd.Paused(cur) && cur.HasLabel(bd.VerificationRetryUsedLabel) && !b.HasLabel(bd.VerificationRetryUsedLabel):
+		e.out.VerifyRetry = true
+	case b.Kind == contract.KindConflict && bd.PausedBy(cur, bd.PausedNotBuilt) && !bd.PausedBy(b, bd.PausedNotBuilt):
+		e.out.Stranded = true
+	}
+}
+
+// held is whether the effort ended on a verified hold: the run's error says so
+// (contract.ErrHeld, in process) or its child handed the Held flag over in its intent.
+func (e *effort) held(err error) bool {
+	return e.intent.Held || errors.Is(err, contract.ErrHeld)
 }

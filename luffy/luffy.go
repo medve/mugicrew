@@ -405,7 +405,7 @@ func approvalPromptAFKWait(approvalID string, chart, hasSpec bool, surgeries []b
 //
 // The dispatched Approval is claimed by the dispatching actor, and the re-approval
 // History write (appendHistory) runs under bd.UnderClaim of that Approval. A hand-run
-// `mugicrew reconcile` is outside the serializer contract (ADR 0423 (mugicrew-hand-run-verbs-and-the-initiative-ref-race…) §1).
+// `mugicrew reconcile` takes the same claim first (ADR 0470, which amends ADR 0423 §1).
 func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 	a, err := bd.Show(bead.ID)
 	if err != nil || !a.Open() {

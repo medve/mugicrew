@@ -1,0 +1,80 @@
+package git
+
+import (
+	"errors"
+	"os"
+	"strings"
+	"testing"
+)
+
+// VerifyEffortHead refuses a verification that is not for the clean effort HEAD, and
+// both refusals are the retryable ErrVerificationStale (ADR 0468), not a plain error.
+func TestVerifyEffortHeadRefusalsAreRetryable(t *testing.T) {
+	integrateRepo(t)
+	head := mustGit(t, "rev-parse", "HEAD")
+	if got, err := Repo("").VerifyEffortHead("b1", head); err != nil || got != head {
+		t.Fatalf("clean verified HEAD = %q, %v", got, err)
+	}
+	if _, err := Repo("").VerifyEffortHead("b1", strings.Repeat("a", 40)); !errors.Is(err, ErrVerificationStale) {
+		t.Fatalf("another head: %v, want ErrVerificationStale", err)
+	}
+	if err := os.WriteFile("stray.txt", []byte("uncommitted"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Repo("").VerifyEffortHead("b1", head); !errors.Is(err, ErrVerificationStale) {
+		t.Fatalf("dirty tree: %v, want ErrVerificationStale", err)
+	}
+	if _, err := Repo("").VerifyEffortHead("other", head); err == nil || errors.Is(err, ErrVerificationStale) {
+		t.Fatalf("another effort's checkout: %v, want a plain error", err)
+	}
+}
+
+// The no_change acceptance passes only against the tip the claim was compared with:
+// a container that moved under it is errMoved, so the caller retries against the new
+// tip instead of accepting a claim verified against a stale one.
+func TestAcceptNoChangeRefusesAMovedTip(t *testing.T) {
+	integrateRepo(t)
+	tip := mustGit(t, "rev-parse", integCP)
+	if err := Repo("").acceptNoChange(integCP, tip); err != nil {
+		t.Fatalf("current tip: %v", err)
+	}
+	siblingMoves(t, "sibling.txt", "moved")
+	if err := Repo("").acceptNoChange(integCP, tip); !errors.Is(err, errMoved) {
+		t.Fatalf("moved tip: %v, want errMoved", err)
+	}
+	moved := mustGit(t, "rev-parse", integCP)
+	if err := Repo("").acceptNoChange(integCP, moved); err != nil {
+		t.Fatalf("new tip: %v", err)
+	}
+}
+
+// TrailersAhead reads, in one call, the commits in base..tip with their trailer lines:
+// a squash's trailer paragraph, none for a plain commit, nothing for history already
+// on base.
+func TestTrailersAheadListsTheCommitsBaseLacksWithTheirTrailers(t *testing.T) {
+	integrateRepo(t)
+	base := mustGit(t, "rev-parse", integCP)
+	if got, err := Repo("").TrailersAhead(base, integCP); err != nil || len(got) != 0 {
+		t.Fatalf("nothing ahead = %+v, %v", got, err)
+	}
+	commit := func(msg ...string) string {
+		args := []string{"commit", "--allow-empty", "-q"}
+		for _, m := range msg {
+			args = append(args, "-m", m)
+		}
+		mustGit(t, args...)
+		return mustGit(t, "rev-parse", "HEAD")
+	}
+	plain := commit("chore: hand commit, no trailer")
+	member := commit("feat(b1): deliver the scope [b1]", "Build: b1\nReviewed-by: someone")
+	got, err := Repo("").TrailersAhead(base, "HEAD")
+	if err != nil || len(got) != 2 {
+		t.Fatalf("TrailersAhead = %+v, %v; want 2 commits", got, err)
+	}
+	if got[0].SHA != member || len(got[0].Trailers) != 2 || got[0].Trailers[0] != "Build: b1" || got[0].Trailers[1] != "Reviewed-by: someone" {
+		t.Fatalf("newest commit = %+v, want the member delivery with both trailers", got[0])
+	}
+	if got[1].SHA != plain || len(got[1].Trailers) != 0 {
+		t.Fatalf("older commit = %+v, want the hand commit with no trailers", got[1])
+	}
+}

@@ -142,7 +142,7 @@ func createUnparented(s Successor, title, description string, prio *int, ser Ser
 	if err != nil {
 		return "", err
 	}
-	return core.Create(spec)
+	return createBead(spec)
 }
 
 // NewSignal files a Signal as a chain head (spec §7.1): a kind:signal task with
@@ -185,7 +185,7 @@ func NewOffshoot(title, body, draftedBy, cause, container string, order Offshoot
 	if order == Prerequisite {
 		spec.Incoming = []Edge{{From: container, Type: "blocks"}}
 	}
-	return core.Create(spec)
+	return createBead(spec)
 }
 
 // NewSignalWithRef is NewSignal carrying an external ref (a jira-<KEY> intake).
@@ -245,7 +245,7 @@ func newRelated(s Successor, title, body string, target Bead, stamp bool, ser Se
 		return "", err
 	}
 	spec.Deps = []Edge{{Type: "related", To: target.ID}}
-	id, err := core.Create(spec)
+	id, err := createBead(spec)
 	if err != nil {
 		return "", err
 	}
@@ -334,7 +334,7 @@ func NewSurgeryUnder(title, problem, initiative string, required bool, s Seriali
 	if err := fetchBeforeCut(); err != nil { // before any create: a refused fetch leaves no orphan Checkpoint
 		return "", "", err
 	}
-	cp, err := core.Create(CreateSpec{Type: "epic", Labels: []string{"kind:" + string(contract.KindCheckpoint)}, NoInherit: true,
+	cp, err := createBead(CreateSpec{Type: "epic", Labels: []string{"kind:" + string(contract.KindCheckpoint)}, NoInherit: true,
 		Parent: initiative, Title: stripTitle(title, "kind", string(contract.KindCheckpoint)), Serializer: s})
 	if err != nil {
 		return "", "", err
@@ -431,7 +431,7 @@ func NewLatch(title, body, ref, draftedBy string, blocks []string) (id string, f
 		for _, b := range blocks {
 			spec.Incoming = append(spec.Incoming, Edge{From: b, Type: "blocks"})
 		}
-		id, err = core.Create(spec)
+		id, err = createBead(spec)
 		return err
 	})
 	if err != nil {
@@ -649,6 +649,21 @@ func SurgeriesOf(checkpointID string) ([]Bead, error) {
 	slices.SortStableFunc(out, func(a, b Bead) int { return a.Created.Compare(b.Created) })
 	return out, nil
 }
+
+// Verification labels (ADR 0468). RetryUsed records the one native verification
+// retry a Build, Critique or Conflict was granted; Incomplete marks required
+// verification that has not passed on a published revision, until a close.
+const (
+	VerificationRetryUsedLabel  = "build:verification-retry-used"
+	VerificationIncompleteLabel = "build:verification-incomplete"
+	// ConflictUnpublishedLabel tells dispatch a Conflict returned with its rewrite
+	// off the Checkpoint, so the integrate backstop settles it (ADR 0468).
+	ConflictUnpublishedLabel = "build:conflict-unpublished"
+	// ConflictDeferredLabel records the one deferral a Conflict is granted. A second
+	// return with the rewrite still off the Checkpoint is held, so a resolver that
+	// never integrates cannot loop (ADR 0468).
+	ConflictDeferredLabel = "build:conflict-deferred"
+)
 
 // Pause causes (ADR 0055 §2): each is its own additive paused:<cause> label, so
 // a bead may carry several (ADR 0070 §3). Only foreign-hold and profile clear

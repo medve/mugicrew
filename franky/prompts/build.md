@@ -38,6 +38,9 @@ Then, in order:
    you touch regularly, not only at the end.
 3. **Full suite.** Run the full test suite once at the end, and fix what it
    breaks.
+   A wait for a shared local test slot (a machine-wide lock another Build or
+   Critique holds) is a queue, not a failure: run long suites in the background
+   and wait for the slot's exit code before you call it stuck.
 4. **Self-review.** Read crew doc code-review.md and run it over your change
    (fixed point: the branch HEAD before your work; {{if .SpecID}}Spec source: {{.SpecID}}{{else if .Surgeries}}intent source: the Surgeries above{{else}}no Spec source{{end}}), then
    fix what it finds in this slice. This self-pass is your churn-reducer, not
@@ -98,8 +101,21 @@ Checkpoint's changes.
 {{- end}}
 Do not run `mugicrew integrate` yourself.
 
-For a Build or changed Critique, return one JSON object as your last line. Before
-returning any result, commit scoped work worth retaining. Leave a rebase you
+For a Build or changed Critique, end your final message with one JSON object and
+nothing after it. Write it as plain text, not inside a code fence. A result that
+cannot be read, or has an unknown or missing field, is sent back to you once with
+the field named. The required fields, by result:
+
+- `verified`: `build_result`, `head` (the full 40-character `git rev-parse HEAD`),
+  `checks` (one or more `{"name","status","evidence"}`), `build_check`,
+  `full_suite` and `self_review` (each `{"status","evidence"}`). `status` is
+  `passed` (or `not-applicable`, except for `self_review`), and `evidence` is the
+  command run and what it observed.{{if not .Replace}} The only other field is `no_change`.{{end}} There is
+  no `reason` field: the explanation goes in `evidence`.
+- `retry`, `hold` and `behind-mainline`: `build_result` and `detail`, plus `cause` for a
+  retry.
+
+Before returning any result, commit scoped work worth retaining. Leave a rebase you
 cannot resolve in place and report the hold so the controller preserves it.
 
 - When every required check and review has passed on your committed HEAD, return
@@ -110,6 +126,19 @@ cannot resolve in place and report the hold so the controller preserves it.
   only when the test ran and observed the expected result. A required check that
   did not run, failed unexpectedly, or ran against a different tree cannot count
   as passed.
+{{- if not .Replace}}
+- When the Checkpoint already contains this slice's whole scope (a sibling or
+  an earlier commit delivered it) and your effort adds nothing, commit nothing
+  and add `"no_change":{"evidence":"<where the scope already lives>"}` to the
+  `verified` object. The evidence must name a closed sibling Build that
+  delivered the scope, or a commit on the Checkpoint but not on mainline
+  (`git log <mainline>..HEAD`) that carries that sibling's `Build:` trailer; a
+  commit already on mainline or a hand commit does not count. Franky checks it, records the claim as a `No change:` comment and publishes no
+  commit. It refuses the claim unless your clean HEAD has exactly the
+  Checkpoint tip's tree. Every required check, the full suite and the
+  self-review must still have passed on that HEAD; independent review still
+  runs at the Checkpoint.
+{{- end}}
 - For an authorized recoverable local verification failure, return
   `{"build_result":"retry","cause":"test-environment","detail":"<failed or missing check, observed cause, authorized next action>"}`.
   Use `test-environment`, `migration-conflict`, or `local-check` as appropriate.

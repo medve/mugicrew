@@ -428,7 +428,7 @@ func (cli) RemoveLabel(ids []string, label string) error {
 }
 
 func (cli) Claim(id string, g IfStatus) error {
-	_, err := run("update", id, "--if-status", string(g), "--status", "in_progress", "--assignee", actor())
+	_, err := run("update", id, "--if-status", string(g), "--status", "in_progress", "--assignee", actor(), "--set-metadata", ClaimKey+"="+newClaimToken())
 	return classifyClaim(err)
 }
 

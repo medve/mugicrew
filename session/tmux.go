@@ -84,7 +84,24 @@ func tmuxCmd(sock string, args ...string) *exec.Cmd {
 // launcherOnlyEnv are the variables that never cross into tmux from a launcher:
 // a process descended from an AFK effort carries them, but neither a pane's agent
 // nor a tmux server mugicrew starts may.
-var launcherOnlyEnv = []string{eventlog.EffortEnv, eventlog.PublishEnv}
+var launcherOnlyEnv = []string{eventlog.EffortEnv, eventlog.PublishEnv, bd.ClaimTokenEnv}
+
+// claimEnv is extra plus the claim token of b's claim, when it holds one: the agent a
+// launcher starts runs inside that claim (ADR 0470), so its mugicrew calls read as the
+// claim's own and its session ends fenced on it. The launcher's own inherited token is never
+// passed on (launcherOnlyEnv): only this bead's current one.
+func claimEnv(b bd.Bead, extra map[string]string) map[string]string {
+	tok := bd.CurrentClaimToken(b.ID)
+	if tok == "" {
+		return extra
+	}
+	out := maps.Clone(extra)
+	if out == nil {
+		out = map[string]string{}
+	}
+	out[bd.ClaimTokenEnv] = tok
+	return out
+}
 
 // withoutLauncherOnly is a copy of env without any launcherOnlyEnv entry.
 func withoutLauncherOnly(env []string) []string {
@@ -561,7 +578,7 @@ func Start(b bd.Bead, ac contract.AgentCommand) error {
 	if err != nil {
 		return err
 	}
-	env, err := writeEnvFile(ac.Env)
+	env, err := writeEnvFile(claimEnv(b, ac.Env))
 	if err != nil {
 		return err
 	}
@@ -607,10 +624,13 @@ func Start(b bd.Bead, ac contract.AgentCommand) error {
 // dead pane in its kept worktree. No -k: tmux refuses to respawn a live pane, so a
 // stale "exited" read can't kill a running agent. The session and its @ tags stay;
 // the bar is set afresh for b, so a session launched by an older mugicrew gets it,
-// and the waiting bit and Closing mark are unset.
+// and the waiting bit and Closing mark are unset, and @resumed is set.
 func respawnArgs(sess, cwd string, pane []string, b bd.Bead) []string {
 	args := []string{"respawn-pane", "-t", exact(sess) + ":", "-c", literal(cwd)}
-	return append(append(append(appendPane(append(args, "--"), pane), ";"), setArgs(sess, bar(b))...), unmarkArgs(sess)...)
+	args = append(append(append(appendPane(append(args, "--"), pane), ";"), setArgs(sess, bar(b))...), unmarkArgs(sess)...)
+	// A resumed pane waits for its human to type: the loop's stall watch must not read its
+	// quiet as a turn that never ended, until its first turn ends (@turnat, set by the hook).
+	return append(args, ";", "set-option", "-t", exact(sess)+":", "@resumed", strconv.FormatInt(clockNow().UnixNano(), 10))
 }
 
 // unmarkArgs is the ;-led set-option argv unsetting session sess's waiting bit,
@@ -622,7 +642,11 @@ func unmarkArgs(sess string) []string {
 	return []string{";", "set-option", "-u", "-t", exact(sess) + ":", "@waiting",
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@closing",
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@autofinish",
-		";", "set-option", "-u", "-t", exact(sess) + ":", "@grace"}
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@grace",
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnat",
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnmsg",
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnstart",
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@askkind"}
 }
 
 // resumePane is a paneArgs wrapper command started in resume mode, so hitl-run
@@ -663,7 +687,7 @@ func Resume(b bd.Bead, s Info, h contract.Harness) error {
 			return err
 		}
 	}
-	env, err := writeEnvFile(ac.Env)
+	env, err := writeEnvFile(claimEnv(b, ac.Env))
 	if err != nil {
 		return err
 	}
@@ -1174,6 +1198,14 @@ type Info struct {
 	Waiting           Waiting
 	Closing           bool      // a live pane whose hitl-run close is running (ADR 0108 §2)
 	AutoExit          time.Time // its armed Auto-exit deadline, @autofinish (ADR 0111); zero is disarmed
+	TurnAt            time.Time // when its agent last ended a turn, @turnat (ADR 0471): the turn's identity; zero for a session that has not ended one
+	TurnMsg           string    // that turn's last assistant message, cut to TurnMsgMax runes, @turnmsg
+	Created           time.Time // when tmux created the session, #{session_created}: a clock a loop restart cannot reset
+	Activity          time.Time // the last output in its window, #{window_activity}; zero when tmux gave none
+	Resumed           bool      // a pane a human resumed (Resume): @resumed; the agent waits for the human until it ends a turn
+	ResumedAt         time.Time // when it was resumed, @resumed's nanoseconds: the clock a resumed pane's stall is measured from; zero for an older mugicrew's flag
+	TurnStart         time.Time // when its human last submitted a prompt, @turnstart (the hook): the working turn's start; zero before the first
+	AskKind           string    // what the up prompt is, @askkind: "permission" or "elicitation" (an MCP server's question); "" when unknown
 }
 
 // Waiting is a session's waiting bit, its @waiting option (ADR 0099 §3): what the
@@ -1206,7 +1238,7 @@ func Live(sessions map[string]Info) int {
 }
 
 // listFormat is the list-sessions -F row parseList reads, tab-separated.
-const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}"
+const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}\t#{@turnat}\t#{@turnmsg}\t#{session_created}\t#{window_activity}\t#{@resumed}\t#{@turnstart}\t#{@askkind}"
 
 // Sessions reads the repo's mugicrew tmux server's session table, keyed by bead id
 // — the only liveness source (ADR 0036 §1, §4–5). No tmux, or a server that isn't
@@ -1270,7 +1302,7 @@ func parseList(out string) map[string]Info {
 	m := map[string]Info{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 10 || f[0] == "" {
+		if len(f) != 17 || f[0] == "" {
 			continue
 		}
 		s := Info{Session: f[1], Worktree: f[2], Profile: f[9], State: Alive}
@@ -1292,6 +1324,24 @@ func parseList(out string) map[string]Info {
 		if n, err := strconv.ParseInt(f[8], 10, 64); err == nil {
 			s.AutoExit = time.Unix(n, 0)
 		}
+		if n, err := strconv.ParseInt(f[10], 10, 64); err == nil {
+			s.TurnAt = time.Unix(0, n)
+			s.TurnMsg = f[11]
+		}
+		if n, err := strconv.ParseInt(f[12], 10, 64); err == nil && n > 0 {
+			s.Created = time.Unix(n, 0)
+		}
+		if n, err := strconv.ParseInt(f[13], 10, 64); err == nil && n > 0 {
+			s.Activity = time.Unix(n, 0)
+		}
+		s.Resumed = f[14] != ""
+		if n, err := strconv.ParseInt(f[14], 10, 64); err == nil && n > 1 { // nanoseconds; a bare "1" is an older mugicrew's flag
+			s.ResumedAt = time.Unix(0, n)
+		}
+		if n, err := strconv.ParseInt(f[15], 10, 64); err == nil {
+			s.TurnStart = time.Unix(0, n)
+		}
+		s.AskKind = f[16]
 		m[f[0]] = s
 	}
 	return m
@@ -1391,4 +1441,14 @@ func setSessionMouse(sock, target string, on bool) error {
 		return fmt.Errorf("tmux set-option mouse: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+// Locator is where a human finds beadID's session: the tmux session name on the repo's
+// mugicrew server, as an exact attach target. "" when there is no tmux or no socket.
+func Locator(beadID string) string {
+	sock, err := serverSocket()
+	if err != nil {
+		return ""
+	}
+	return fmt.Sprintf("tmux -S %s attach-session -t %s", sock, exact(tmuxName(beadID)))
 }

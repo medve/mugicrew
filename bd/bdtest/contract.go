@@ -47,6 +47,40 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 		}
 	})
 
+	t.Run("a claim stamps its own execution token and a refused one writes none (ADR 0470)", func(t *testing.T) {
+		id := create(t, bd.CreateSpec{Title: "claimed"})
+		if err := c.Claim(id, "open"); err != nil {
+			t.Fatal(err)
+		}
+		first, err := c.Show(id)
+		tok := bd.ClaimTokenOf(first)
+		if err != nil || first.Status != "in_progress" || tok == "" {
+			t.Fatalf("Show after Claim = %s token %q, %v; want in_progress with a token", first.Status, tok, err)
+		}
+		if err := c.Claim(id, "open"); err == nil {
+			t.Fatal("a second Claim of a held bead succeeded")
+		}
+		if again, _ := c.Show(id); bd.ClaimTokenOf(again) != tok {
+			t.Errorf("a refused Claim changed the token to %q, want %q", bd.ClaimTokenOf(again), tok)
+		}
+		if err := c.Unclaim(id, bd.Mine()); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.Claim(id, "open"); err != nil {
+			t.Fatal(err)
+		}
+		if next, _ := c.Show(id); bd.ClaimTokenOf(next) == "" || bd.ClaimTokenOf(next) == tok {
+			t.Errorf("re-claim token = %q, want a new one (old %q)", bd.ClaimTokenOf(next), tok)
+		}
+		// a token that reads as a number is stored as one by bd; it must still read back
+		if err := c.SetField(id, bd.Metadata, `{"`+bd.ClaimKey+`":1234567890123456}`, bd.UnderClaim(id)); err != nil {
+			t.Fatal(err)
+		}
+		if num, _ := c.Show(id); bd.ClaimTokenOf(num) != "1234567890123456" {
+			t.Errorf("a numeric token reads back as %q, want its digits", bd.ClaimTokenOf(num))
+		}
+	})
+
 	t.Run("show of an unknown id is not found", func(t *testing.T) {
 		if _, err := c.Show("bdct-zz-nope"); !bd.IsNotFound(err) {
 			t.Fatalf("Show(unknown) = %v, want a not-found error", err)

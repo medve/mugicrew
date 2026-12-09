@@ -23,6 +23,7 @@ import (
 	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/chopper"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/dispatch"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/eventlog/eventlogtest"
 	"jayulabs.org/mugicrew/forge"
@@ -2392,7 +2393,11 @@ func TestTriageResolvesSignalProfile(t *testing.T) {
 	root = profileWorkspace(t, deepseekCatalog, "")
 	capt = eventlogtest.Capture(t)
 	got = nil
-	if err := triage(rootCtx{root}, sig); err != nil || got == nil || got.Env != nil {
+	// The inherited env, plus at most the claim token the launcher hands its agent (ADR 0470).
+	profileFree := func(c *exec.Cmd) bool {
+		return c.Env == nil || !slices.ContainsFunc(c.Env, func(kv string) bool { return strings.HasPrefix(kv, "ANTHROPIC_AUTH_TOKEN=") })
+	}
+	if err := triage(rootCtx{root}, sig); err != nil || got == nil || !profileFree(got) {
 		t.Fatalf("built-in triage = %v, cmd %+v; want an exec with the inherited env", err, got)
 	}
 	if _, ok := first(capt).Attrs["profile"]; ok {
@@ -4431,5 +4436,91 @@ func TestBackgroundGraceAtResolvesFromTheSocket(t *testing.T) {
 	notGit := t.TempDir()
 	if got := backgroundGraceAt(filepath.Join(notGit, "mugicrew", "tmux.sock")); got != 5*time.Minute {
 		t.Errorf("unresolvable = %v, want 5m", got)
+	}
+}
+
+// A hand-run `mugicrew reconcile` that would launch a session takes the claim every other
+// launch path takes (ADR 0470): a bead already in_progress is refused, naming its owner,
+// and nothing is claimed or launched. A reconcile an agent runs inside its claimed session
+// is not refused: it carries the claim's token (MUGICREW_CLAIM), or, from a launcher that
+// predates tokens, only the session markers.
+func TestRunReconcileRefusesAHeldBead(t *testing.T) {
+	t.Setenv("BEADS_DIR", t.TempDir())
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("MUGICREW_HITL_PANE", "") // a pane's agent is exempt; this is a shell
+	held := bdtest.Claimed(bd.Bead{ID: "mc-s", Kind: contract.KindSignal})
+	f := bdtest.New(t, held)
+	err := runReconcile([]string{"mc-s"})
+	if !errors.Is(err, dispatch.ErrClaimRefused) || !strings.Contains(err.Error(), "mc-s") || !strings.Contains(err.Error(), bdtest.Actor) {
+		t.Fatalf("runReconcile on a held bead = %v, want ErrClaimRefused naming the bead and its holder", err)
+	}
+	if i := slices.IndexFunc(f.Calls(), func(c string) bool { return strings.HasPrefix(c, "Claim") }); i >= 0 {
+		t.Errorf("calls %v: a refused launch still claimed", f.Calls())
+	}
+
+	// inside a claimed session: the launch is reached with no new claim taken
+	var launched []string
+	orig := reconcileRun
+	reconcileRun = func(_ contract.Ctx, _ contract.Crewmate, b bd.Bead, _ string) error {
+		launched = append(launched, b.ID)
+		return nil
+	}
+	t.Cleanup(func() { reconcileRun = orig })
+	g := bdtest.New(t, bd.Bead{ID: "mc-x", Kind: contract.KindSignal, Status: "open"}, bd.Bead{ID: "mc-y", Kind: contract.KindSignal, Status: "open"})
+	for _, id := range []string{"mc-x", "mc-y"} {
+		if err := g.Claim(id, "open"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tokX := bd.ClaimTokenOf(g.Bead("mc-x"))
+	t.Setenv(eventlog.EffortEnv, "ab12cd34")
+	t.Setenv(bd.ClaimTokenEnv, tokX)
+	if err := runReconcile([]string{"mc-x"}); err != nil || !slices.Equal(launched, []string{"mc-x"}) {
+		t.Errorf("runReconcile inside its own claim = %v, launched %v; want it to launch", err, launched)
+	}
+	if got := g.Bead("mc-x"); got.Status != "in_progress" || bd.ClaimTokenOf(got) != tokX {
+		t.Errorf("mc-x = %s token %q: the agent's reconcile must leave its launcher's claim as it was", got.Status, bd.ClaimTokenOf(got))
+	}
+	// the same session reconciling a different bead does not borrow its token
+	if err := runReconcile([]string{"mc-y"}); !errors.Is(err, dispatch.ErrClaimRefused) || len(launched) != 1 {
+		t.Errorf("reconcile of another bead under mc-x's token = %v, launched %v; want a refusal and no launch", err, launched)
+	}
+	// a launcher without tokens: the session markers alone keep the old exemption
+	t.Setenv(bd.ClaimTokenEnv, "")
+	if err := runReconcile([]string{"mc-y"}); err != nil || !slices.Equal(launched, []string{"mc-x", "mc-y"}) {
+		t.Errorf("runReconcile from a tokenless session = %v, launched %v; want it to launch", err, launched)
+	}
+}
+
+// A bare shell has no BEADS_DIR: the hand-run resolves the graph the dispatcher used before it
+// takes the claim, so a held bead is refused as held. With no graph to resolve the failure is
+// the lock dir's, reported as such and not as somebody else's claim.
+func TestRunReconcileInheritsTheGraph(t *testing.T) {
+	t.Setenv(eventlog.EffortEnv, "")
+	t.Setenv(bd.ClaimTokenEnv, "")
+	t.Setenv("MUGICREW_HITL_PANE", "")
+	t.Setenv("BEADS_DIR", "")
+	f := bdtest.New(t, bdtest.Claimed(bd.Bead{ID: "mc-s", Kind: contract.KindSignal}))
+	root := t.TempDir()
+	if out, err := exec.Command("git", "-C", root, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v: %s", err, out)
+	}
+	t.Chdir(root)
+	f.SetGraphDir(filepath.Join(root, ".beads"))
+	err := runReconcile([]string{"mc-s"})
+	if !errors.Is(err, dispatch.ErrClaimRefused) {
+		t.Errorf("runReconcile of a held bead from a bare shell = %v, want ErrClaimRefused", err)
+	}
+	if got := os.Getenv("BEADS_DIR"); got != filepath.Join(root, ".beads") {
+		t.Errorf("BEADS_DIR = %q, want the resolved graph", got)
+	}
+
+	// an open bead with no resolvable graph: the lock dir is the error, not a refusal
+	t.Setenv("BEADS_DIR", "")
+	bdtest.New(t, bd.Bead{ID: "mc-o", Kind: contract.KindSignal, Status: "open"}) // no graph dir seeded
+	err = runReconcile([]string{"mc-o"})
+	if err == nil || errors.Is(err, dispatch.ErrClaimRefused) || !strings.Contains(err.Error(), "BEADS_DIR") {
+		t.Errorf("runReconcile with no graph = %v, want a BEADS_DIR error that is not a claim refusal", err)
 	}
 }

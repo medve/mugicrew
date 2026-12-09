@@ -131,6 +131,9 @@ func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result,
 		exit, signal := eventlog.Exit(err)
 		return contract.Result{SessionID: inv.SessionID, Exit: exit, Signal: signal}, fmt.Errorf("start codex exec: %w", err)
 	}
+	if inv.OnStart != nil {
+		inv.OnStart(cmd.Process.Pid)
+	}
 	res, parseErr := parse(stdout)
 	// Drain even if a malformed/oversized line stopped the decoder.
 	_, _ = io.Copy(io.Discard, stdout)

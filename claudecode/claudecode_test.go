@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"jayulabs.org/mugicrew/contract"
@@ -702,5 +703,31 @@ func TestMeterCostResumeIgnoresOldHandoff(t *testing.T) {
 				t.Errorf("metered = %+v, want no continued-in, known=%v usd=%v", m, tc.known, tc.usd)
 			}
 		})
+	}
+}
+
+// The backend reports the pid of the session it started, once, while the process still runs and
+// leading its own process group, so a signalled dispatcher can stop exactly that group (ADR 0470).
+// A process that never starts reports none.
+func TestRunReportsTheSessionPid(t *testing.T) {
+	stubExec(t, `sleep 0.2; printf '%s' '{"result":"hi"}'`)
+	var pids []int
+	var leader bool
+	inv := contract.Invocation{Prompt: "p", BeadID: "mc-9", OnStart: func(pid int) {
+		pids = append(pids, pid)
+		pg, err := syscall.Getpgid(pid)
+		leader = err == nil && pg == pid
+	}}
+	if _, err := New("").Run(nil, inv); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(pids) != 1 || !leader {
+		t.Errorf("OnStart pids = %v, leads its own group = %v; want one pid that leads its group", pids, leader)
+	}
+
+	pids = nil
+	execCommand = func(string, ...string) *exec.Cmd { return exec.Command("/nonexistent/claude") }
+	if _, err := New("").Run(nil, inv); err == nil || len(pids) != 0 {
+		t.Errorf("a process that never started: err %v, OnStart pids %v; want an error and none", err, pids)
 	}
 }

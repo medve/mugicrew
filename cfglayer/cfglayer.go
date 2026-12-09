@@ -96,17 +96,26 @@ func commonDir(root string) (string, bool) {
 // Decode decodes one config file into cfg: Set when it decoded, Missing when there
 // is no file, Unusable (warned) when it is malformed or mistyped.
 func Decode(path string, cfg any) State {
+	_, state := DecodeMeta(path, cfg)
+	return state
+}
+
+// DecodeMeta is Decode that also returns the file's metadata, so a caller whose
+// setting must not read a mistyped key as a default can ask for the keys cfg did not
+// take (MetaData.Undecoded). The metadata is the zero value unless the state is Set.
+func DecodeMeta(path string, cfg any) (toml.MetaData, State) {
 	if path == "" {
-		return Missing
+		return toml.MetaData{}, Missing
 	}
-	if _, err := toml.DecodeFile(path, cfg); err != nil {
+	md, err := toml.DecodeFile(path, cfg)
+	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return Missing
+			return toml.MetaData{}, Missing
 		}
 		slog.Warn("config.unusable", "path", path, "err", err.Error())
-		return Unusable
+		return toml.MetaData{}, Unusable
 	}
-	return Set
+	return md, Set
 }
 
 // Context is one [context.<name>] entry: a subtree (Path) or a nested child repo
@@ -625,4 +634,64 @@ type upgradeLayer struct {
 func UnattendedUpgrade() bool {
 	var l upgradeLayer
 	return Decode(PersonalPath(), &l) == Set && l.Upgrade != nil && l.Upgrade.Unattended != nil && *l.Upgrade.Unattended
+}
+
+type capLayer struct {
+	Context map[string]struct {
+		MaxAFK any `toml:"max_afk"`
+	}
+}
+
+// contextKeys are the keys a [context.<name>] table reads; any other is a typo.
+var contextKeys = []string{"path", "repo", "gate", "gate_command", "sequences", "max_afk"}
+
+// ContextCaps is the per-context dispatch cap: each declared [context.<name>]
+// max_afk = N (N >= 1) maps name to N, at most N AFK efforts of that context run
+// at once (ADR 0473). Both layers are re-read every call and each context falls through
+// per key: the local layer's max_afk wins where it sets a usable one, else the shared
+// layer's applies. A max_afk that is not an integer >= 1 logs config.unusable and falls
+// through, leaving that context uncapped when no layer has a usable one. A key the table
+// does not read (a typo such as max-afk) and a top-level max_afk log config.unusable.
+// nil means no cap.
+func ContextCaps(root string) map[string]int {
+	var out map[string]int
+	for _, path := range []string{LocalPath(root), SharedPath(root)} {
+		var l capLayer
+		md, state := DecodeMeta(path, &l)
+		if state != Set {
+			continue
+		}
+		warnUnknownContextKeys(path, md)
+		for name, c := range l.Context {
+			if c.MaxAFK == nil {
+				continue
+			}
+			if _, done := out[name]; done {
+				continue
+			}
+			n, ok := c.MaxAFK.(int64)
+			if !ok || n < 1 {
+				slog.Warn("config.unusable", "path", path, "err", "context."+name+": max_afk must be an integer >= 1")
+				continue
+			}
+			if out == nil {
+				out = map[string]int{}
+			}
+			out[name] = int(n)
+		}
+	}
+	return out
+}
+
+// warnUnknownContextKeys logs each [context.<name>] key the table does not read, and a
+// top-level max_afk, which belongs in a context table.
+func warnUnknownContextKeys(path string, md toml.MetaData) {
+	for _, k := range md.Undecoded() {
+		switch {
+		case len(k) == 1 && k[0] == "max_afk":
+			slog.Warn("config.unusable", "path", path, "err", "max_afk belongs in a [context.<name>] table")
+		case len(k) >= 3 && k[0] == "context" && !slices.Contains(contextKeys, k[2]):
+			slog.Warn("config.unusable", "path", path, "err", k.String()+": unknown key in a context table")
+		}
+	}
 }

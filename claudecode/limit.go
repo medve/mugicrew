@@ -120,3 +120,54 @@ func proseReset(result string, at time.Time) time.Time {
 	}
 	return time.Time{}
 }
+
+// SessionLimit reports whether the session's transcript ENDS on a Plan usage limit
+// hit: its last conversation line is an API error with status 429 and a reset still
+// to come. An earlier limit the session recovered from, or a transcript that is gone,
+// is not a limit. It is the interactive twin of the headless result check, read from the
+// same transcript line resetTime reads.
+func (b *Backend) SessionLimit(sessionID string) (contract.Limit, bool) {
+	return sessionLimit(sessionID)
+}
+
+func sessionLimit(sessionID string) (contract.Limit, bool) {
+	if sessionID == "" {
+		return contract.Limit{}, false
+	}
+	path, err := transcript(sessionID)
+	if err != nil {
+		return contract.Limit{}, false
+	}
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return contract.Limit{}, false
+	}
+	lines := bytes.Split(b, []byte("\n"))
+	for i := len(lines) - 1; i >= 0; i-- {
+		var l struct {
+			Type     string `json:"type"`
+			APIError bool   `json:"isApiErrorMessage"`
+			Status   int    `json:"apiErrorStatus"`
+			Params   struct {
+				Info struct {
+					ResetsAt int64 `json:"resetsAt"`
+				} `json:"rate_limit_info"`
+			} `json:"apiErrorParams"`
+		}
+		if len(bytes.TrimSpace(lines[i])) == 0 || json.Unmarshal(lines[i], &l) != nil {
+			continue
+		}
+		if !l.APIError && l.Type != "assistant" && l.Type != "user" {
+			continue // cost-state, a snapshot, a system line: not the conversation's end
+		}
+		if !l.APIError || l.Status != 429 || l.Params.Info.ResetsAt <= 0 {
+			return contract.Limit{}, false
+		}
+		at := time.Unix(l.Params.Info.ResetsAt, 0)
+		if !at.After(now()) {
+			return contract.Limit{}, false
+		}
+		return contract.Limit{ResetsAt: at, Source: "message"}, true
+	}
+	return contract.Limit{}, false
+}

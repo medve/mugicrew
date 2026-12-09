@@ -1,6 +1,6 @@
 # ADR 0052: mugicrew claims a bead with a status compare-and-swap, not `bd --claim`
 
-Status: Accepted
+Status: Accepted. Amended by ADR 0470 (the claim now also stamps an execution token; the compare-and-swap is unchanged).
 Date: 2026-10-04
 
 ## Context

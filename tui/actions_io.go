@@ -186,19 +186,25 @@ func claimRunNow(ctx contract.Ctx, b bd.Bead, crews map[string]contract.Crewmate
 	if !ok {
 		return refuse(fmt.Sprintf("run-now: no crewmate %q wired for %s", e.Owner, b.ID))
 	}
-	// Re-derive the AFK pool's in-flight total from bd and honor the pool BEFORE
-	// claiming (Spec FR9). The loop and TUI are separate processes coordinating
-	// only through bd, so the trigger reuses the loop's own CountInflight and Pool —
-	// the same sources the loop reads, never re-spelled — counting every owner's AFK
-	// against the layered pool size (local override, then the Workspace's config.toml,
-	// then 3; ADR 0110), re-read on every press.
+	// Re-derive the pool's in-flight total from bd and the session table and honor the
+	// pool BEFORE claiming (Spec FR9). The loop and TUI are separate processes
+	// coordinating only through bd, so the trigger reuses the loop's own CountInflight,
+	// PolicyWorking and Pool — the same sources the loop reads, never re-spelled —
+	// counting every owner's AFK, and the authorized-progression sessions that are
+	// working (ADR 0471), against the layered pool size (local override, then the
+	// Workspace's config.toml, then 3; ADR 0110), re-read on every press. A policy
+	// session idle on a decision holds no slot, so it is not counted.
 	// ponytail: this is a check-then-claim across two processes, NOT atomic — bd has no
 	// claim-if-under-pool primitive, so loop and TUI reading the same count on one tick
 	// can overshoot the pool by one. Accepted: the land lock is the safety rule (ADR 0102), the
 	// pool only a throughput/cost budget the next tick re-reads (Spec FR34); NO
 	// cross-process lock is added (Spec FR22, ADR 0070 §4).
 	root, _ := git.RepoRoot() // unresolved ⇒ "" ⇒ the layers read relative to cwd, never a refusal
-	if n, pool := loop.CountInflight(inProgress, readOrphans(inProgress)), loop.Pool(root); n >= pool {
+	working := 0
+	if sessions, err := readSessions(); err == nil { // an unreadable table counts none, as the loop's does
+		working = loop.PolicyWorking(open, sessions)
+	}
+	if n, pool := loop.CountInflight(inProgress, readOrphans(inProgress))+working, loop.Pool(root); n >= pool {
 		return refuse(fmt.Sprintf("AFK pool full (%d/%d) — %s will run once an AFK effort finishes", n, pool, b.ID))
 	}
 	if refused, err := dispatch.Admit(ctx, b, bd.Pause); err != nil {

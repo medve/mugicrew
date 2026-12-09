@@ -1,6 +1,7 @@
 package bd
 
 import (
+	"errors"
 	"strings"
 
 	"jayulabs.org/mugicrew/contract"
@@ -21,6 +22,9 @@ func RunSession(ctx contract.Ctx, inv contract.Invocation, show func(string) (Be
 	res, runErr := ctx.Harness().Run(ctx, inv)
 	fresh, readErr := show(inv.BeadID)
 	if runErr != nil {
+		if errors.Is(runErr, ErrSuperseded) { // a newer execution's bead is not this session's to call done (ADR 0470)
+			return fresh, "", res, true, runErr
+		}
 		if readErr == nil && !fresh.Open() {
 			return fresh, "", res, false, nil
 		}

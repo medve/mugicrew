@@ -41,7 +41,7 @@ func NewErrand(f ErrandFiling) (id, line string, err error) {
 	for _, b := range f.Before {
 		spec.Incoming = append(spec.Incoming, Edge{From: b, Type: "blocks"}) // blocks:<b> on the cli
 	}
-	id, err = core.Create(spec)
+	id, err = createBead(spec)
 	if err != nil {
 		return "", "", err
 	}

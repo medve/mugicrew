@@ -1184,6 +1184,8 @@ type step struct {
 	manual   bool // the release re-read showed paused:manual (an abort)
 	stranded bool // the integrate backstop hit a conflict
 	limited  bool // the effort hit the Plan usage limit
+	stale    bool // a newer execution holds the bead (ADR 0470)
+	retry    bool // the effort was only granted its one native verification retry (ADR 0468)
 }
 
 var (
@@ -1195,6 +1197,9 @@ var (
 	stepAbort  = step{cut: dispatch.CutOK, err: errors.New("exit status -1"), manual: true}
 	stepStrand = step{cut: dispatch.CutOK, err: nil, stranded: true}
 	stepLimit  = step{cut: dispatch.CutOK, err: errors.New("usage limit"), limited: true}
+	stepStale  = step{cut: dispatch.CutOK, err: errors.New("superseded"), stale: true}
+	stepRetry  = step{cut: dispatch.CutOK, err: errors.New("verification needs a native retry"), retry: true}
+	stepHold   = step{cut: dispatch.CutOK, err: errors.New("Not built: verification retry exhausted"), stranded: true}
 )
 
 // failLoop is holdLoop with each l.dispatch(b) returning the next scripted step,
@@ -1205,7 +1210,7 @@ func failLoop(t *testing.T, steps ...step) (l *Loop, b bd.Bead, g *bdtest.Fake) 
 	i := 0
 	runEffort = func(contract.Ctx, contract.Crewmate, bd.Bead, io.Writer, string, dispatch.InflightFunc) (dispatch.Outcome, error) {
 		i++
-		o := dispatch.Outcome{Cut: steps[i-1].cut, Branch: "chart/mc-c", Aborted: steps[i-1].manual, Stranded: steps[i-1].stranded}
+		o := dispatch.Outcome{Cut: steps[i-1].cut, Branch: "chart/mc-c", Aborted: steps[i-1].manual, Stranded: steps[i-1].stranded, Stale: steps[i-1].stale, VerifyRetry: steps[i-1].retry}
 		if steps[i-1].limited {
 			o.Limit = &contract.Limit{Source: "fallback"}
 		}
@@ -1356,6 +1361,13 @@ func TestFailureCount(t *testing.T) {
 		// A limited effort neither counts nor resets (Spec FR 11).
 		{"limited doesn't count", []step{stepLimit, stepLimit, stepLimit}, false},
 		{"limited doesn't reset", []step{stepFailed, stepFailed, stepLimit, stepFailed}, true},
+		// A superseded effort's outcome is the newer execution's, not this bead's (ADR 0470).
+		{"stale doesn't count", []step{stepStale, stepStale, stepStale}, false},
+		{"stale doesn't reset", []step{stepFailed, stepFailed, stepStale, stepFailed}, true},
+		// The granted verification retry and the hold after it are the verification record, not the bead failing (ADR 0468).
+		{"verification retry doesn't count", []step{stepRetry, stepRetry, stepRetry}, false},
+		{"verification retry doesn't reset", []step{stepFailed, stepFailed, stepRetry, stepFailed}, true},
+		{"verification hold doesn't count", []step{stepRetry, stepHold, stepHold}, false},
 	} {
 		l, b, g := failLoop(t, c.steps...)
 		play(l, b, len(c.steps))
@@ -2023,6 +2035,46 @@ func TestTickLeavesChildOfLandedCheckpoint(t *testing.T) {
 	}
 	if got := g.Bead("ws-crit").Status; got != "deferred" {
 		t.Errorf("ws-crit = %s, want deferred, left alone", got)
+	}
+}
+
+// An open Build or Critique under a Checkpoint closed landed: <sha> is carried to one offshoot
+// Signal and closed superseded:, and the tick dispatches none of them (ADR 0473 §2).
+func TestTickCarriesOpenMembersOfLandedCheckpoint(t *testing.T) {
+	build := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open", Parent: "ws-cp", Title: "Slice", Labels: []string{"paused:not-built"}}
+	crit := bd.Bead{ID: "ws-crit", Kind: contract.KindCritique, Status: "open", Parent: "ws-cp", Title: "Fix"}
+	g := stubStragglers(t, obsoleteCP("landed: abc123"), build, crit)
+	claimBead = func(b bd.Bead) (*liveness.Hold, error) {
+		t.Errorf("claimed carried member %s", b.ID)
+		return nil, errors.New("no")
+	}
+	crew := map[string]contract.Crewmate{ownerOf(build): idleCrew{}}
+	if err := (&Loop{Crew: crew}).tick(); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"ws-b", "ws-crit"} {
+		got := g.Bead(id)
+		if got.Status != "closed" || !strings.HasPrefix(got.CloseReason, bd.CarriedByReason("")) {
+			t.Errorf("%s = %s %q, want closed superseded", id, got.Status, got.CloseReason)
+		}
+	}
+	if n := len(g.CreatedByRun()); n != 2 {
+		t.Errorf("created %d beads, want one Signal per member", n)
+	}
+	if err := (&Loop{Crew: crew}).tick(); err != nil || len(g.CreatedByRun()) != 2 {
+		t.Errorf("second tick must carry nothing more: %v, %d created", err, len(g.CreatedByRun()))
+	}
+}
+
+// A deferred Draft member of a landed Checkpoint is not carried: it is no member yet.
+func TestTickDoesNotCarryDeferredDraftsOfLandedCheckpoint(t *testing.T) {
+	draft := bd.Bead{ID: "ws-d", Kind: contract.KindBuild, Status: "deferred", Parent: "ws-cp", Title: "Draft"}
+	g := stubStragglers(t, obsoleteCP("landed: abc123"), draft)
+	if err := (&Loop{}).tick(); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.Bead("ws-d"); got.Status != "deferred" || len(g.CreatedByRun()) != 0 {
+		t.Errorf("draft = %s, created %d; want left deferred with no Signal", got.Status, len(g.CreatedByRun()))
 	}
 }
 
@@ -3858,5 +3910,60 @@ func TestAdoptedGrillingAndPrototypeAreNotAFKLeaves(t *testing.T) {
 		if IsAFKLeaf(bd.Bead{Kind: k, Status: "open", Description: "Adopted: effort/x (work of y, finished; integrate and close)"}) {
 			t.Errorf("%s is dispatched AFK", k)
 		}
+	}
+}
+
+// End to end on a real repo (ADR 0472): a closed Conflict whose effort tip sits on its own
+// Checkpoint while its cut ref is stale no longer holds the drain, so the Checkpoint's verdict
+// is the Review rather than CauseUndrained, and the reap deletes the leftover branch.
+func TestStaleCutEffortOnItsCheckpointDrainsAndIsReaped(t *testing.T) {
+	root := t.TempDir()
+	g := func(args ...string) string {
+		t.Helper()
+		out, err := exec.Command("git", append([]string{"-C", root, "-c", "user.email=t@e", "-c", "user.name=t"}, args...)...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	g("init", "-q", "-b", "main")
+	g("commit", "-q", "--allow-empty", "-m", "root")
+	cut := g("rev-parse", "HEAD")
+	g("branch", "checkpoint/cp", cut)
+	g("branch", "effort/cp.1", cut)
+	g("update-ref", "refs/mugicrew/cut/cp.1", cut)
+	g("checkout", "-q", "effort/cp.1")
+	g("commit", "-q", "--allow-empty", "-m", "conflict resolution")
+	g("checkout", "-q", "checkpoint/cp")
+	g("merge", "-q", "--ff-only", "effort/cp.1") // the Checkpoint carries the commit; the cut ref stays behind
+	g("checkout", "-q", "main")
+	set, tips, err := git.Repo(root).BranchRefs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if set.Held("cp.1") || !set.Integrated["cp.1"] {
+		t.Fatalf("effort cp.1 held = %v integrated = %v, want integrated", set.Held("cp.1"), set.Integrated["cp.1"])
+	}
+	cp := mk("cp", contract.KindCheckpoint, "open")
+	conflict := child(cp, "cp.1", contract.KindConflict, "closed")
+	review := child(cp, "cp.2", contract.KindReview, "closed")
+	v, err := checkpointArm(cp, ModeLoop, fakeView{
+		kids:    map[string][]bd.Bead{"cp": {conflict, review}},
+		efforts: set,
+		tips:    map[string]string{"cp": tips["cp"]},
+	})
+	if err != nil || !v.Runnable || v.Action != ActionReview {
+		t.Fatalf("verdict = %+v, %v; want runnable Review", v, err)
+	}
+
+	origC, origD := reapCheckedOut, reapDelete
+	t.Cleanup(func() { reapCheckedOut, reapDelete = origC, origD })
+	bdtest.New(t, bd.Bead{ID: "cp.1", Status: "closed"})
+	reapCheckedOut = func(git.Repo) (map[string]bool, error) { return map[string]bool{}, nil }
+	var deleted []string
+	reapDelete = func(_ git.Repo, b string) error { deleted = append(deleted, b); return nil }
+	reapIntegrated(set)
+	if !slices.Equal(deleted, []string{"effort/cp.1"}) {
+		t.Errorf("reaped %v, want [effort/cp.1]", deleted)
 	}
 }

@@ -1,7 +1,9 @@
 package bd
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -438,5 +440,96 @@ func TestPublishOpsAllRunsEveryClosingInOrder(t *testing.T) {
 	want := []Op{EdgeOp("ch", "d1", "supersedes"), OpenOp("d1", ""), CloseOp("rem", "respun: d1"), CloseOp("ch", "respun: d1")}
 	if !slices.Equal(ops, want) {
 		t.Fatalf("ops %v want %v", ops, want)
+	}
+}
+
+// fileDraftedBy files a Draft whose creator reads as creatorStatus and returns the batch
+// scripts and the bd calls it made.
+func fileDraftedBy(t *testing.T, creatorStatus string) (scripts []string, calls [][]string) {
+	t.Helper()
+	orun, obatch := run, runBatch
+	t.Cleanup(func() { run, runBatch = orun, obatch })
+	run = func(args ...string) (string, error) {
+		calls = append(calls, args)
+		switch args[0] {
+		case "create":
+			return "mc-new", nil
+		case "show":
+			return `[{"id":"mc-creator","status":"` + creatorStatus + `","issue_type":"task"}]`, nil
+		}
+		return "", nil
+	}
+	runBatch = func(script string) error { scripts = append(scripts, script); return nil }
+	spec, err := successorSpec("", Successor{Kind: contract.KindSignal, Title: "Follow up", Description: "d", DraftedBy: "mc-creator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := createBead(spec); err != nil || id != "mc-new" {
+		t.Fatalf("createBead = (%q, %v)", id, err)
+	}
+	return scripts, calls
+}
+
+// A Draft filed for a creator that is still open stays deferred: Publish opens it when the
+// creator closes.
+func TestDraftOfAnOpenCreatorStaysDeferred(t *testing.T) {
+	scripts, calls := fileDraftedBy(t, "in_progress")
+	if len(scripts) != 0 {
+		t.Errorf("batches = %q, want none", scripts)
+	}
+	for _, c := range calls {
+		if c[0] == "label" {
+			t.Errorf("label call %v: the drafted-by label must stay", c)
+		}
+	}
+}
+
+// A Draft filed after its creator closed is published at once: opened and its drafted-by
+// label removed, as Publish would have, since nothing publishes it later.
+func TestDraftOfAClosedCreatorIsPublishedAtOnce(t *testing.T) {
+	scripts, calls := fileDraftedBy(t, "closed")
+	if len(scripts) != 1 || !strings.Contains(scripts[0], "update mc-new status=open\n") {
+		t.Fatalf("batches = %q, want one opening mc-new", scripts)
+	}
+	var removed bool
+	for _, c := range calls {
+		if c[0] == "label" && slices.Contains(c, "mc-new") && slices.Contains(c, contract.DraftedBy("mc-creator")) {
+			removed = true
+		}
+	}
+	if !removed {
+		t.Errorf("drafted-by label not removed: %v", calls)
+	}
+}
+
+// An unreadable creator leaves the Draft deferred, returns no error and warns once with the
+// bead and creator, so the stuck Draft is traceable.
+func TestDraftWithUnreadableCreatorWarns(t *testing.T) {
+	orun, obatch := run, runBatch
+	prev := slog.Default()
+	var buf bytes.Buffer
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { run, runBatch = orun, obatch; slog.SetDefault(prev) })
+	var batches int
+	run = func(args ...string) (string, error) {
+		switch args[0] {
+		case "create":
+			return "mc-new", nil
+		case "show":
+			return "", errors.New("bd down")
+		}
+		return "", nil
+	}
+	runBatch = func(string) error { batches++; return nil }
+	spec, err := successorSpec("", Successor{Kind: contract.KindSignal, Title: "Follow up", DraftedBy: "mc-creator"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := createBead(spec); err != nil || id != "mc-new" {
+		t.Fatalf("createBead = (%q, %v), want (mc-new, nil)", id, err)
+	}
+	out := buf.String()
+	if batches != 0 || strings.Count(out, "draft.creator_unreadable") != 1 || !strings.Contains(out, "creator=mc-creator") || !strings.Contains(out, "bead=mc-new") {
+		t.Errorf("batches = %d, log = %q", batches, out)
 	}
 }

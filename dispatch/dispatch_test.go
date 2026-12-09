@@ -43,6 +43,10 @@ func TestMain(m *testing.M) {
 		teardown()
 		return false, false
 	}
+	backstopUnverified = func(_ bd.Bead, _ string, _ bool, teardown func(), _ io.Writer, _ bd.Serializer, _ ...any) (bool, bool) {
+		teardown()
+		return false, true
+	}
 	git.NewEffortWorktree = func(id, _, _ string) (string, func(), error) { return git.NewWorktree(git.EffortBranch(id)) }
 	sessions = func() (map[string]session.Info, error) { return nil, nil }
 	os.Exit(m.Run())

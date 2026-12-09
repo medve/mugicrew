@@ -190,7 +190,7 @@ func checkRaiseShape(r RaiseRequest) error {
 // claim the TUI launch holds. A hand-run invocation from a human shell, or `mugicrew pivot
 // raise` on an Errand no TUI launch has claimed, holds no claim and is outside that
 // contract (ADR 0423 (mugicrew-hand-run-verbs-and-the-initiative-ref-race…) §1); no
-// refusal or claim is added.
+// refusal or claim is added. (ADR 0470 changes only `mugicrew reconcile`.)
 func RaiseFromErrand(errandID string, r RaiseRequest) error {
 	if r.None() {
 		return errors.New(leg + ": nothing to raise; pass --critique, --pivot or --merge-into")

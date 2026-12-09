@@ -53,9 +53,9 @@ const RaiseMergesMeta = "raise_merges"
 // clean-exit publish does. It carries the Signal's dependents (carryReroute).
 //
 // Every Draft create and raise_merges write runs under bd.UnderClaim(<the Signal>), the
-// claim the triage launch holds. A hand-run invocation from a human shell holds no claim
-// and is outside that contract (ADR 0423 (mugicrew-hand-run-verbs-and-the-initiative-ref-race…) §1);
-// no refusal or claim is added.
+// claim the triage launch holds. A hand-run `reconcile --checkpoint` is a seed leg: it takes
+// no claim and is outside that contract (ADR 0423 (mugicrew-hand-run-verbs-and-the-initiative-ref-race…)
+// §1, as ADR 0470 leaves it); a hand-run that launches a session does claim (ADR 0470).
 func SeedReroute(sig bd.Bead, checkpoint string, items []RerouteItem, merges []RaiseMerge) error {
 	const leg = "reconcile --checkpoint"
 	if sig.Kind != contract.KindSignal {

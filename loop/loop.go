@@ -39,13 +39,16 @@ import (
 	"jayulabs.org/mugicrew/release"
 	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/selfexe"
+	"jayulabs.org/mugicrew/strand"
 )
 
 // DefaultPool is the AFK pool size when the Workspace sets none (Spec FR3;
 // Pool reads concurrency from .mugicrew/config.toml): at most that many AFK efforts
-// in flight at once across all crewmates, in any mix of owners. HITL sessions take
-// no slot. The loop and the TUI run-now both compare CountInflight against Pool, so
-// the two launch paths gate identically. The pool is a throughput/cost budget, not
+// in flight at once across all crewmates, in any mix of owners. A HITL session a
+// human launches takes no slot; a session the authorized-progression policy launched
+// takes one while it is working, and none while it waits on a human's decision (ADR
+// 0471, PolicyWorking). The loop and the TUI run-now both compare CountInflight plus
+// PolicyWorking against Pool, so the launch paths gate identically. The pool is a throughput/cost budget, not
 // a safety rule — the land lock and ref-only containers (ADR 0102) are — so any
 // value is safe; it may overshoot by one (ADR 0070 §4), and a lowered pool drains
 // naturally.
@@ -91,6 +94,7 @@ type Loop struct {
 	notify        chan struct{}       // non-blocking send after each effort ends: wakes drain
 	checking      bool                // a mainline eval/build is in flight (at most one)
 	skipped       string              // the last human-step release logged as upgrade.skipped, once per value
+	ctxWaits      map[string]string   // bead id -> the capped context its progression.waiting was logged for (ADR 0473)
 	waiting       string              // the target an upgrade.waiting was logged for
 	waitSince     time.Time           // when waiting was armed: the 24h cap counts from it
 	resumeCause   string              // overrides "cancel" in the next loop.resumed, set by an upgrade drain that reverted
@@ -112,6 +116,13 @@ type Loop struct {
 	holdChecked map[string]time.Time // Hold Errand id → last hold check end (ADR 0393); pruned when the Errand leaves the open set, memory only
 
 	checked map[string]time.Time // latch or Landing id → last effort end (Spec mc-8ymw.9 D5); memory only, so a restart makes every latch due once
+
+	launches  map[string]*launched // policy-launched sessions the loop remembers, to tell their evidence stages apart (progression.go); memory only
+	waits     map[string]string    // bead id → last progression.waiting cause logged, so a cause logs once per change; memory only
+	noticed   map[string]string    // bead id → "session@turn" of the last progression.awaiting_decision, one per turn; memory only
+	busy      map[string]string    // bead id → the path of the worktree holding its branch, as last logged progression.waiting branch-busy; memory only
+	stalledAt map[string]string    // bead id → the last progression.stalled key (cause, session, clock start), one per; memory only
+	turnFirst map[string]time.Time // bead id → first seen on an ended turn that carries no @turnat stamp; memory only
 
 	limitedUntil time.Time      // a Plan usage limit hit holds claude dispatch until then (reset + 1m); zero: no hold. Memory only
 	limit        contract.Limit // the hold's latest reset and where it came from
@@ -741,12 +752,15 @@ func (l *Loop) tick() error {
 		})
 	}
 	// "." is the Workspace root: Run chdirs there (chdirRepoRoot) before any tick.
-	for _, b := range selectDispatch(cands, Pool("."), CountInflight(inProgress, Orphans(inProgress)), held) {
-		if l.leaving() { // a stop (or a restart) mid-tick claims nothing more
-			break
-		}
-		l.dispatch(b)
-	}
+	orphaned := Orphans(inProgress)
+	inflight := CountInflight(inProgress, orphaned)
+	// A policy session that is working holds a slot of the same pool; one idle on a decision holds none (ADR 0471).
+	cc := newContextCap(capRunning(inProgress, orphaned), open)
+	picked := selectDispatchCapped(cands, Pool("."), inflight+l.policyWorking(open), held, cc)
+	l.noteContextWaits(cc, cands)
+	// The AFK picks and, when the opt-in policy is on, its eligible Signals and Surveys share the
+	// pool in one order of effective priority, then age: a P0 Signal is not starved by a P2 build.
+	l.dispatchShared(ready, open, picked, inflight)
 	return nil
 }
 
@@ -755,7 +769,7 @@ func (l *Loop) tick() error {
 // listing, Usopp's Approval, Jinbe's spawns) is force-closed with that
 // Checkpoint's own reason, one sweep.straggler each, before the tick dispatches.
 // A parent absent from open is closed, so only those are read, once each; a
-// quiet tick reads nothing. Any other close reason (a land) is left alone. A
+// quiet tick reads nothing. A Checkpoint closed landed: carries its still-open Build and Critique members to offshoot Signals instead (ADR 0473 §2); any other close reason is left alone. A
 // live pivot whose every gate target is closed is closed superseded:, as
 // closeOut does for siblings. It returns the ids it closed.
 func retireStragglers(open []bd.Bead) (map[string]bool, error) {
@@ -764,6 +778,7 @@ func retireStragglers(open []bd.Bead) (map[string]bool, error) {
 		listed[b.ID] = true
 	}
 	kids := map[string][]string{}
+	orphans := map[string][]bd.Bead{}
 	var parents []string
 	for _, b := range open {
 		if b.Parent == "" || listed[b.Parent] {
@@ -776,12 +791,21 @@ func retireStragglers(open []bd.Bead) (map[string]bool, error) {
 			continue
 		}
 		kids[b.Parent] = append(kids[b.Parent], b.ID)
+		orphans[b.Parent] = append(orphans[b.Parent], b)
 	}
 	retired := map[string]bool{}
 	for _, p := range parents {
 		cp, err := bd.Show(p)
 		if err != nil {
 			return nil, err
+		}
+		if cp.Status == "closed" && strings.HasPrefix(cp.CloseReason, bd.LandedReason) {
+			// A member still open under a landed Checkpoint can never integrate: carry it to one
+			// offshoot Signal (ADR 0473 §2), so no dispatch meets "no longer active".
+			for _, id := range carryLandedMembers(cp, orphans[p]) {
+				retired[id] = true
+			}
+			continue
 		}
 		if cp.Status != "closed" || !strings.HasPrefix(cp.CloseReason, bd.ObsoleteReason) {
 			continue
@@ -1114,8 +1138,10 @@ func (l *Loop) countHold(b bd.Bead, id string, o dispatch.Outcome) {
 func (l *Loop) countFailure(b bd.Bead, effortID string, o dispatch.Outcome, err error) {
 	switch {
 	case o.Cut == dispatch.CutBusy || o.Cut == dispatch.CutHeld: // nothing ran
+	case o.Stale: // a newer execution owns the bead: this effort's outcome is not the bead's (ADR 0470)
 	case o.Limit != nil: // a Plan usage limit hit blames no bead (Spec D4)
 	case o.Stranded: // a backstop conflict is paused integrate-conflict, not failing (Spec FR 43)
+	case o.VerifyRetry: // a granted native retry or Conflict deferral: each is bounded by its own label; a second Conflict deferral holds only where it would loop (ADR 0468)
 	case err == nil:
 		l.resetCount(&l.failing, b.ID)
 	case o.Aborted: // the human's stop, not the bead's failure
@@ -1412,7 +1438,8 @@ func ownerOf(b bd.Bead) string {
 // CountInflight re-derives the AFK pool's in-flight total from the in_progress
 // beads, whatever their owner (spec §6.4 step 1; ADR 0003: busy re-derived from
 // bd, never held in memory). Only mode:afk beads count: a human's in-progress HITL
-// bead (grilling/errand/signal) takes no pool slot (§6.3, Spec FR10).
+// bead (grilling/errand/signal) takes no pool slot (§6.3, Spec FR10); the slots of the
+// working sessions the authorized-progression policy launched are PolicyWorking's (ADR 0471).
 // Exported because the TUI run-now trigger reuses it (never re-spelled) to honor
 // the pool before claiming, so the two launch paths count inflight identically.
 // orphaned is the shared Orphaned-claim reading (Orphans, ADR 0391): an AFK bead it
@@ -1471,6 +1498,13 @@ func byEffectivePriority(cands, open []bd.Bead) []bd.Bead {
 // never bd's in_progress list, so a stranded claim still surfaces as effort.held.
 // Pure: it copies the held set and mutates only its copy.
 func selectDispatch(cands []bd.Bead, pool, inflight int, held map[string]bool) []bd.Bead {
+	return selectDispatchCapped(cands, pool, inflight, held, nil)
+}
+
+// selectDispatchCapped is selectDispatch with the per-context cap (ADR 0473): a candidate
+// whose context already runs max_afk efforts is skipped without spending a pool slot,
+// falling through to the next. A nil cap admits all.
+func selectDispatchCapped(cands []bd.Bead, pool, inflight int, held map[string]bool, cc *contextCap) []bd.Bead {
 	branches := maps.Clone(held)
 	if branches == nil {
 		branches = map[string]bool{}
@@ -1482,6 +1516,9 @@ func selectDispatch(cands []bd.Bead, pool, inflight int, held map[string]bool) [
 		}
 		br := containerStep(b)
 		if ownerOf(b) == "" || branches[br] {
+			continue
+		}
+		if !cc.admit(b) {
 			continue
 		}
 		picked = append(picked, b)
@@ -1635,4 +1672,22 @@ func (l *Loop) pollEvery() time.Duration {
 		return DefaultInterval
 	}
 	return l.Interval
+}
+
+// carryLandedMembers is strand.CarryOrphans over the repo that owns the Checkpoint. A
+// failure is logged and never fails the tick; the member stays open and the next tick
+// retries it. It returns the ids carried, which this tick must not dispatch.
+func carryLandedMembers(cp bd.Bead, members []bd.Bead) []string {
+	if !slices.ContainsFunc(members, strand.CarriesOrphan) {
+		return nil
+	}
+	head := git.Head
+	if r := contexts.RepoOf(cp); r != "" {
+		head = r.Head
+	}
+	carried, err := strand.CarryOrphans(cp, members, head)
+	if err != nil {
+		slog.Warn("member.carry_failed", append(eventlog.BeadAttrs(cp), "err", err.Error())...)
+	}
+	return carried
 }

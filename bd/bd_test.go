@@ -556,9 +556,17 @@ func TestNewSurgery(t *testing.T) {
 			"--title", "Tweak colour", "--description", "", "--silent"},
 		{"create", "--type", "task", "--labels", "kind:surgery", "--no-inherit-labels",
 			"--parent", "ws-cp", "--title", "Tweak colour", "--description", "rows too dim", "--silent"},
-		{"update", "ws-sg", "--if-status", "open", "--status", "in_progress", "--assignee", "alice"},
+		{"update", "ws-sg", "--if-status", "open", "--status", "in_progress", "--assignee", "alice", "--set-metadata", ClaimKey + "=<token>"},
 	}
-	if !reflect.DeepEqual(*calls, want) {
+	got := slices.Clone(*calls)
+	if n := len(got); n > 0 && len(got[n-1]) > 0 {
+		last := slices.Clone(got[n-1])
+		if i := len(last) - 1; strings.HasPrefix(last[i], ClaimKey+"=") {
+			last[i] = ClaimKey + "=<token>" // minted per claim
+		}
+		got[n-1] = last
+	}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("argv = %v\nwant %v", *calls, want)
 	}
 	if wantCut := [][2]string{{"checkpoint/ws-cp", "abc123"}}; !reflect.DeepEqual(*cuts, wantCut) {

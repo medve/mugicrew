@@ -3,6 +3,7 @@ package bd
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -149,7 +150,16 @@ type BranchOutcome struct {
 // and the outcomes of then deleting each deleted container Draft's branch, which never fail the Draft delete.
 // s is the Serializer the caller runs under (ADR 0070): the delete is a read-then-write.
 func DeleteDrafts(creator string, s Serializer) ([]string, []BranchOutcome, error) {
+	return DeleteDraftsKeeping(creator, "", s)
+}
+
+// DeleteDraftsKeeping is DeleteDrafts that leaves the creator's Drafts of kind keep
+// alone; keep "" keeps none (ADR 0473 §3: a held effort's Signals whose publish failed).
+func DeleteDraftsKeeping(creator string, keep contract.Kind, s Serializer) ([]string, []BranchOutcome, error) {
 	drafts, err := Drafts(creator)
+	if keep != "" {
+		drafts = slices.DeleteFunc(drafts, func(d Bead) bool { return d.Kind == keep })
+	}
 	if err != nil || len(drafts) == 0 {
 		return nil, nil, err
 	}
@@ -252,4 +262,64 @@ func TieDrafts(id string, kinds ...contract.Kind) error {
 		}
 	}
 	return nil
+}
+
+// createBead is core.Create plus the Draft rule for a creator that is already closed: a
+// Draft (deferred, drafted-by:<creator>) is published only when its creator closes
+// (Publish), so one filed after that close would never open. It is then published at once,
+// as Publish would have: open (a kind-prefixed title stripped) and without its drafted-by
+// label. Every filing path goes through here, so signal offshoot, errand new and the other
+// drafted-by callers share it. A failed creator read leaves the Draft as filed (the id is
+// still returned; the Draft is visible and publishable by hand). On a failed publish batch the
+// Draft already exists and its id is returned with the error, so a caller must not retry the create.
+func createBead(spec CreateSpec) (string, error) {
+	id, err := core.Create(spec)
+	if err != nil || !spec.Deferred {
+		return id, err
+	}
+	var label string
+	for _, l := range spec.Labels {
+		if strings.HasPrefix(l, contract.DraftedBy("")) {
+			label = l
+			break
+		}
+	}
+	if label == "" {
+		return id, nil
+	}
+	creatorID := strings.TrimPrefix(label, contract.DraftedBy(""))
+	creator, err := core.Show(creatorID)
+	if err != nil {
+		slog.Warn("draft.creator_unreadable", "bead", id, "creator", creatorID, "err", err)
+		return id, nil
+	}
+	if creator.Status != "closed" {
+		return id, nil
+	}
+	if err := core.Batch(publishOpsAll([]Bead{{ID: id, Title: spec.Title}}, nil, nil)); err != nil {
+		return id, err
+	}
+	_ = core.RemoveLabel([]string{id}, label)
+	return id, nil
+}
+
+// PublishKind makes the creator's Drafts of one kind normal beads in one bd batch and
+// leaves its other Drafts untouched. It adds no edge and closes nothing: a held effort's
+// offshoot Signals reach a human while the effort itself stays open (ADR 0473 §3). None
+// is a no-op returning nil.
+func PublishKind(creator string, kind contract.Kind) ([]string, error) {
+	drafts, err := Drafts(creator)
+	if err != nil {
+		return nil, err
+	}
+	drafts = slices.DeleteFunc(drafts, func(d Bead) bool { return d.Kind != kind })
+	if len(drafts) == 0 {
+		return nil, nil
+	}
+	if err := core.Batch(publishOpsAll(drafts, nil, nil)); err != nil {
+		return nil, err
+	}
+	ids := IDs(drafts)
+	_ = core.RemoveLabel(ids, contract.DraftedBy(creator))
+	return ids, nil
 }

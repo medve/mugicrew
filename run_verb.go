@@ -157,6 +157,11 @@ func hostWork(argv []string, effortID string, out io.Writer, set func(func(*disp
 
 	o, derr := runDispatch(ctx, c, b, out, effortID, loop.LiveAFK(bd.ListAll, liveness.Alive))
 	clean := derr == nil // the run's own return, before any lift error joins in
+	if o.Stale {         // a newer execution owns the bead: lift nothing, and the claim is not ours to release
+		hold.Release()
+		fmt.Fprintf(out, "mugicrew run: %s superseded: a newer execution holds the bead\n", b.ID)
+		return dispatch.RunFailed
+	}
 	var lerr error
 	var label string
 	lift := func(cause string, attrs ...any) {

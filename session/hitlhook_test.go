@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -382,5 +383,240 @@ func TestCalledByAgent(t *testing.T) {
 		if got := CalledByAgent(); got != tc.want {
 			t.Errorf("effort %q pane %q: %v, want %v", tc.effort, tc.pane, got, tc.want)
 		}
+	}
+}
+
+// A Stop or StopFailure is an ended turn: it stamps @turnat and keeps the first
+// TurnMsgMax runes of the last assistant message on one line (ADR 0471). Any other
+// event, and bad JSON, records nothing.
+func TestTurnEdge(t *testing.T) {
+	at := time.Unix(1760000000, 5)
+	long := strings.Repeat("é", TurnMsgMax+40)
+	for _, c := range []struct {
+		name, event string
+		want        string
+		ok          bool
+	}{
+		{"stop", `{"hook_event_name":"Stop","last_assistant_message":"Which scope?\n\tPick one."}`, "Which scope? Pick one.", true},
+		{"stop failure", `{"hook_event_name":"StopFailure"}`, "", true},
+		{"long cut to the max in runes", `{"hook_event_name":"Stop","last_assistant_message":"` + long + `"}`, strings.Repeat("é", TurnMsgMax), true},
+		{"prompt", `{"hook_event_name":"UserPromptSubmit"}`, "", false},
+		{"bad json", `{`, "", false},
+	} {
+		gotAt, msg, ok := turnEdge([]byte(c.event), at)
+		if ok != c.ok || msg != c.want || (ok && gotAt != "1760000000000000005") {
+			t.Errorf("%s: turnEdge = (%q, %q, %v), want (1760000000000000005, %q, %v)", c.name, gotAt, msg, ok, c.want, c.ok)
+		}
+	}
+}
+
+// hitl-hook against real tmux (ADR 0471): each Stop records a new @turnat and the
+// excerpt of its last message, which Sessions reads back as the turn's identity; a tool
+// run records nothing, so the same turn reads the same.
+func TestHitlHookRecordsTurnRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	origSock := socket
+	socket = func() (string, error) { return sock, nil }
+	t.Cleanup(func() { socket = origSock; tmuxCmd(sock, "kill-server").Run() })
+	pane, err := tmuxCmd(sock, "-f", "/dev/null", "new-session", "-d", "-s", "mc-t", "-P", "-F", "#{pane_id}",
+		";", "set-option", "-t", "=mc-t:", "@bead", "mc-t").CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmux new-session: %v: %s", err, pane)
+	}
+	t.Setenv(paneVar, sock+","+strings.TrimSpace(string(pane)))
+	read := func() Info {
+		s, err := Sessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s["mc-t"]
+	}
+	if s := read(); !s.TurnAt.IsZero() {
+		t.Fatalf("a fresh session has TurnAt %v, want none", s.TurnAt)
+	}
+	HitlHook(strings.NewReader(`{"hook_event_name":"Stop","last_assistant_message":"Which scope?\nPick one."}`), noAutoExit, noGrace)
+	first := read()
+	if first.TurnAt.IsZero() || first.TurnMsg != "Which scope? Pick one." || first.Waiting != WaitTurn {
+		t.Fatalf("after the first Stop: %+v, want a stamped turn with the one-line excerpt", first)
+	}
+	HitlHook(strings.NewReader(`{"hook_event_name":"PostToolUse"}`), noAutoExit, noGrace)
+	if got := read(); got.TurnAt != first.TurnAt {
+		t.Errorf("a tool run changed TurnAt %v -> %v", first.TurnAt, got.TurnAt)
+	}
+	time.Sleep(2 * time.Millisecond)
+	HitlHook(strings.NewReader(`{"hook_event_name":"Stop","last_assistant_message":"Second turn."}`), noAutoExit, noGrace)
+	if got := read(); !got.TurnAt.After(first.TurnAt) || got.TurnMsg != "Second turn." {
+		t.Errorf("after the second Stop: %+v, want a later turn with its own excerpt", got)
+	}
+}
+
+// cleanTurnMsg makes a message one safe tmux option value: control and format characters
+// gone (a NUL would make exec refuse the whole hook call), whitespace folded, the cut at
+// TurnMsgMax runes, trailing semicolons and backslashes trimmed.
+func TestCleanTurnMsg(t *testing.T) {
+	for _, c := range []struct{ name, in, want string }{
+		{"plain", "hello", "hello"},
+		{"semicolon", "Should I proceed;", "Should I proceed"},
+		{"only semicolon", ";", ""},
+		{"backslash semicolon", `done\;`, "done"},
+		{"semicolons after the cut", strings.Repeat("a", TurnMsgMax-1) + ";;;", strings.Repeat("a", TurnMsgMax-1)},
+		{"nul", "a\x00b", "ab"},
+		{"escape sequence", "x\x1b[31mred\x1b[0m", "x[31mred[0m"},
+		{"bidi override", "a‮b", "ab"},
+		{"unicode spaces", "a b c\u0085d\te\nf", "a b c d e f"},
+		{"inner semicolon kept", "a; b", "a; b"},
+		{"leading dash kept", "-t foo", "-t foo"},
+		{"empty", "", ""},
+	} {
+		if got := cleanTurnMsg(c.in); got != c.want {
+			t.Errorf("%s: cleanTurnMsg(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+}
+
+// Messages that broke the hook's tmux call before cleaning (ADR 0471): one ending in a
+// semicolon cut the call short and left the old excerpt, and one holding a NUL made exec
+// refuse it, so not even the waiting bit was set. On real tmux each Stop now sets the
+// waiting bit and the turn's own, cleaned excerpt.
+func TestHitlHookHostileMessagesRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	origSock := socket
+	socket = func() (string, error) { return sock, nil }
+	t.Cleanup(func() { socket = origSock; tmuxCmd(sock, "kill-server").Run() })
+	pane, err := tmuxCmd(sock, "-f", "/dev/null", "new-session", "-d", "-s", "mc-h", "-P", "-F", "#{pane_id}",
+		";", "set-option", "-t", "=mc-h:", "@bead", "mc-h").CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmux new-session: %v: %s", err, pane)
+	}
+	t.Setenv(paneVar, sock+","+strings.TrimSpace(string(pane)))
+	for _, c := range []struct{ name, msg, want string }{
+		{"plain", "hello", "hello"},
+		{"trailing semicolon", "Should I proceed;", "Should I proceed"},
+		{"only semicolon", ";", ""},
+		{"backslash semicolon", `done\;`, "done"},
+		{"leading dash", "-t foo", "-t foo"},
+		{"nul", "a\x00b", "ab"},
+		{"escape sequence", "x\x1b[31mred\x1b[0m", "x[31mred[0m"},
+		{"format injection", "#{session_name} #(echo hi)", "#{session_name} #(echo hi)"},
+		{"very long", strings.Repeat("x", 5000), strings.Repeat("x", TurnMsgMax)},
+	} {
+		ev, _ := json.Marshal(map[string]any{"hook_event_name": "Stop", "last_assistant_message": c.msg})
+		HitlHook(strings.NewReader(string(ev)), noAutoExit, noGrace)
+		s, err := Sessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := s["mc-h"]
+		if got.Waiting != WaitTurn || got.TurnAt.IsZero() || got.TurnMsg != c.want {
+			t.Errorf("%s: waiting=%q turnAt zero=%v msg=%q, want a turn ended with msg %q", c.name, got.Waiting, got.TurnAt.IsZero(), got.TurnMsg, c.want)
+		}
+		HitlHook(strings.NewReader(`{"hook_event_name":"UserPromptSubmit"}`), noAutoExit, noGrace)
+	}
+}
+
+// Sessions reads the tmux-held clocks a loop restart cannot reset: when the session was
+// created and when its window last produced output.
+func TestSessionsReadCreatedAndActivityRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	origSock := socket
+	socket = func() (string, error) { return sock, nil }
+	t.Cleanup(func() { socket = origSock; tmuxCmd(sock, "kill-server").Run() })
+	if out, err := tmuxCmd(sock, "-f", "/dev/null", "new-session", "-d", "-s", "mc-c", "sh", "-c", "echo hi; sleep 30",
+		";", "set-option", "-t", "=mc-c:", "@bead", "mc-c").CombinedOutput(); err != nil {
+		t.Fatalf("tmux new-session: %v: %s", err, out)
+	}
+	s, err := Sessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := s["mc-c"]
+	if got.Created.IsZero() || got.Activity.IsZero() || time.Since(got.Created) > time.Minute {
+		t.Errorf("Created=%v Activity=%v, want both read from tmux and recent", got.Created, got.Activity)
+	}
+}
+
+// A UserPromptSubmit stamps the working turn's start; an ended turn or a tool run does not.
+func TestTurnStartEdge(t *testing.T) {
+	now := time.Unix(0, 1760000000123456789)
+	if at, ok := turnStartEdge([]byte(`{"hook_event_name":"UserPromptSubmit"}`), now); !ok || at != "1760000000123456789" {
+		t.Errorf("UserPromptSubmit = %q %v, want the nanosecond stamp", at, ok)
+	}
+	for _, ev := range []string{`{"hook_event_name":"Stop"}`, `{"hook_event_name":"PostToolUse"}`, `not json`, ``} {
+		if _, ok := turnStartEdge([]byte(ev), now); ok {
+			t.Errorf("%q stamped a turn start", ev)
+		}
+	}
+}
+
+// A permission request and an MCP elicitation both set the ask bit, but are told apart.
+func TestAskKindEdge(t *testing.T) {
+	for ev, want := range map[string]string{
+		`{"hook_event_name":"PermissionRequest"}`:                                         "permission",
+		`{"hook_event_name":"Notification","notification_type":"elicitation_dialog"}`:     "elicitation",
+		`{"hook_event_name":"Notification","notification_type":"elicitation_url_dialog"}`: "elicitation",
+	} {
+		if kind, ok := askKindEdge([]byte(ev)); !ok || kind != want {
+			t.Errorf("%s = %q %v, want %q", ev, kind, ok, want)
+		}
+	}
+	for _, ev := range []string{`{"hook_event_name":"Notification","notification_type":"idle_prompt"}`, `{"hook_event_name":"Stop"}`, `x`} {
+		if _, ok := askKindEdge([]byte(ev)); ok {
+			t.Errorf("%s set an ask kind", ev)
+		}
+	}
+}
+
+// On real tmux, the hook stamps @turnstart on a prompt submit and records what kind of
+// ask is up, and Sessions reads both.
+func TestHitlHookRecordsTurnStartAndAskKindRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	origSock := socket
+	socket = func() (string, error) { return sock, nil }
+	t.Cleanup(func() { socket = origSock; tmuxCmd(sock, "kill-server").Run() })
+	pane, err := tmuxCmd(sock, "-f", "/dev/null", "new-session", "-d", "-s", "mc-t", "-P", "-F", "#{pane_id}",
+		";", "set-option", "-t", "=mc-t:", "@bead", "mc-t").CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmux new-session: %v: %s", err, pane)
+	}
+	t.Setenv(paneVar, sock+","+strings.TrimSpace(string(pane)))
+	read := func() Info {
+		s, err := Sessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s["mc-t"]
+	}
+	if s := read(); !s.TurnStart.IsZero() || s.AskKind != "" {
+		t.Fatalf("a fresh session = %+v, want no turn start and no ask kind", s)
+	}
+	HitlHook(strings.NewReader(`{"hook_event_name":"UserPromptSubmit"}`), noAutoExit, noGrace)
+	first := read()
+	if first.TurnStart.IsZero() || first.Waiting != NotWaiting {
+		t.Fatalf("after a prompt submit: %+v, want a turn start", first)
+	}
+	HitlHook(strings.NewReader(`{"hook_event_name":"PermissionRequest"}`), noAutoExit, noGrace)
+	if s := read(); s.Waiting != WaitAsk || s.AskKind != "permission" || s.TurnStart != first.TurnStart {
+		t.Errorf("after a permission request: %+v", s)
+	}
+	HitlHook(strings.NewReader(`{"hook_event_name":"Notification","notification_type":"elicitation_dialog"}`), noAutoExit, noGrace)
+	if s := read(); s.Waiting != WaitAsk || s.AskKind != "elicitation" {
+		t.Errorf("after an elicitation: %+v", s)
+	}
+	time.Sleep(2 * time.Millisecond)
+	HitlHook(strings.NewReader(`{"hook_event_name":"UserPromptSubmit"}`), noAutoExit, noGrace)
+	if s := read(); !s.TurnStart.After(first.TurnStart) || s.Waiting != NotWaiting {
+		t.Errorf("after the next prompt submit: %+v, want a later turn start", s)
 	}
 }

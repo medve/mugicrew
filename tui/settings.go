@@ -1183,10 +1183,10 @@ type settingsState struct {
 	mouse       loop.Mouse
 	theme       loop.Theme
 	painted     string // the preset applyTheme last installed through the Model; "" = none yet
-	inflight    int
-	orphaned    int // AFK claims no live host holds: they hold no pool slot
-	staged      int // the pool row's staged value; 0 = nothing staged
-	stagedFrom  int // the pool in force when staging began
+	inflight    int    // the pool slots in use: AFK efforts plus working policy sessions (ADR 0471)
+	orphaned    int    // AFK claims no live host holds: they hold no pool slot
+	staged      int    // the pool row's staged value; 0 = nothing staged
+	stagedFrom  int    // the pool in force when staging began
 	exitStaged  bool
 	stagedExit  time.Duration
 	exitFrom    time.Duration

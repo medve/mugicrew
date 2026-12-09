@@ -132,6 +132,10 @@ func Pids(id string) []int {
 // a temp dir.
 var lockDir string
 
+// ErrHeldByOther is Acquire's refusal when another dispatcher holds the effort: the only
+// Acquire error that means "somebody else has it" rather than "the lock could not be taken".
+var ErrHeldByOther = errors.New("held by another dispatcher")
+
 // acquireCap bounds Acquire's retry: running out means another dispatcher holds it.
 const acquireCap = 100 * time.Millisecond
 
@@ -207,7 +211,7 @@ func Acquire(id string) (*Hold, error) {
 			return nil, err
 		}
 		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("effort %s held by another dispatcher: %w", id, err)
+			return nil, fmt.Errorf("effort %s %w: %w", id, ErrHeldByOther, err)
 		}
 		time.Sleep(time.Millisecond)
 	}
