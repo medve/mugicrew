@@ -40,7 +40,7 @@ Then, in order:
    breaks.
    A wait for a shared local test slot (a machine-wide lock another Build or
    Critique holds) is a queue, not a failure: run long suites in the background
-   and wait at least 120 minutes for the exit code before you call it stuck.
+   and wait for the slot's exit code before you call it stuck.
 4. **Self-review.** Read crew doc code-review.md and run it over your change
    (fixed point: the branch HEAD before your work; {{if .SpecID}}Spec source: {{.SpecID}}{{else if .Surgeries}}intent source: the Surgeries above{{else}}no Spec source{{end}}), then
    fix what it finds in this slice. This self-pass is your churn-reducer, not

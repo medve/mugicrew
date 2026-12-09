@@ -87,3 +87,95 @@ func TestCarryOrphansFailedHeadLeavesMemberOpen(t *testing.T) {
 		t.Errorf("a failed read must leave the member open, got %s", got.Status)
 	}
 }
+
+// A member a run-now claims between the caller's listing and the close is not closed.
+func TestCarryOrphansSkipsAMemberClaimedMidCarry(t *testing.T) {
+	f, cp := orphanGraph(t)
+	members := []bd.Bead{f.Bead("b1")}
+	racing := func(string) (string, error) {
+		f.Mutate("b1", func(b *bd.Bead) { b.Status, b.Assignee = "in_progress", "tui-run-now" })
+		return "deadbeef", nil
+	}
+	carried, err := CarryOrphans(cp, members, racing)
+	if err != nil || len(carried) != 0 {
+		t.Fatalf("carried %v, %v; want nothing", carried, err)
+	}
+	if got := f.Bead("b1"); got.Status != "in_progress" || got.Assignee != "tui-run-now" {
+		t.Errorf("b1 = %s %q, want the live claim untouched", got.Status, got.Assignee)
+	}
+}
+
+// A member already claimed in bd when the carry starts, though the caller listed it open, is skipped.
+func TestCarryOrphansSkipsAMemberClaimedBeforeTheCarry(t *testing.T) {
+	f, cp := orphanGraph(t)
+	listed := f.Bead("b1")
+	f.Mutate("b1", func(b *bd.Bead) { b.Status, b.Assignee = "in_progress", "x" })
+	if carried, err := CarryOrphans(cp, []bd.Bead{listed}, head); err != nil || len(carried) != 0 {
+		t.Fatalf("carried %v, %v", carried, err)
+	}
+	if n := len(f.CreatedByRun()); n != 0 {
+		t.Errorf("%d Signals filed for a claimed member", n)
+	}
+}
+
+// A deferred Draft member is never carried.
+func TestCarryOrphansSkipsDeferredDrafts(t *testing.T) {
+	f, cp := orphanGraph(t)
+	f.Seed(bd.Bead{ID: "d1", Kind: contract.KindBuild, Status: "deferred", Parent: "cp", Title: "draft"})
+	if carried, err := CarryOrphans(cp, []bd.Bead{f.Bead("d1")}, head); err != nil || len(carried) != 0 {
+		t.Fatalf("carried %v, %v", carried, err)
+	}
+	if got := f.Bead("d1"); got.Status != "deferred" {
+		t.Errorf("draft = %s, want deferred", got.Status)
+	}
+}
+
+// A member an open Remnant of the Checkpoint is blocked on is the Remnant's: the loop leaves it.
+func TestCarryOrphansLeavesMembersTheRemnantHolds(t *testing.T) {
+	cp := bd.Bead{ID: "cp", Kind: contract.KindCheckpoint, Status: "closed", CloseReason: "landed: abc123", Parent: "init", Container: true}
+	m := bd.Bead{ID: "b1", Kind: contract.KindBuild, Status: "open", Parent: "cp", Labels: []string{"paused:not-built"}}
+	rem := bd.Bead{ID: "rem", Kind: contract.KindRemnant, Status: "open", Title: "Remnant of cp", Related: []string{"cp"},
+		BlockedBy: []string{"b1"}, Description: "Remnant of cp\nLanded: abc123\n"}
+	f := bdtest.New(t, cp, rem, m, bd.Bead{ID: "init", Kind: contract.KindInitiative, Status: "open", Container: true},
+		bd.Bead{ID: "c1", Kind: contract.KindCritique, Status: "open", Parent: "cp", Title: "free"})
+	carried, err := CarryOrphans(cp, []bd.Bead{f.Bead("b1"), f.Bead("c1")}, head)
+	if err != nil || !slices.Equal(carried, []string{"c1"}) {
+		t.Fatalf("carried %v, %v; want only the member the Remnant does not hold", carried, err)
+	}
+	if got := f.Bead("b1"); got.Status != "open" {
+		t.Errorf("held member = %s, want open for the Remnant", got.Status)
+	}
+	if blockers, _ := bd.OpenBlockers("rem"); len(blockers) != 1 {
+		t.Errorf("Remnant blockers = %v, want b1 still blocking", bd.IDs(blockers))
+	}
+}
+
+// A closed same-titled Signal is not "the" carry Signal: the member gets an open one.
+func TestCarryOrphansDoesNotPointAtAClosedSignal(t *testing.T) {
+	f, cp := orphanGraph(t)
+	f.Seed(bd.Bead{ID: "old", Kind: contract.KindSignal, Status: "closed", CloseReason: "rejected: not wanted",
+		Title: "Slice one: carried after cp landed", DiscoveredFrom: []string{"b1"}})
+	if carried, err := CarryOrphans(cp, []bd.Bead{f.Bead("b1")}, head); err != nil || len(carried) != 1 {
+		t.Fatalf("carried %v, %v", carried, err)
+	}
+	reason := f.Bead("b1").CloseReason
+	if strings.HasSuffix(reason, "carried to old") {
+		t.Fatalf("member closed pointing at a closed Signal: %q", reason)
+	}
+	sig := f.Bead(strings.TrimPrefix(reason, "superseded: landed before this member; carried to "))
+	if !sig.Open() {
+		t.Errorf("carry Signal = %s, want open", sig.Status)
+	}
+}
+
+// A very long member title still fits bd's limit.
+func TestCarryOrphansLongTitleFits(t *testing.T) {
+	f, cp := orphanGraph(t)
+	f.Mutate("b1", func(b *bd.Bead) { b.Title = strings.Repeat("x", 490) })
+	if _, err := CarryOrphans(cp, []bd.Bead{f.Bead("b1")}, head); err != nil {
+		t.Fatal(err)
+	}
+	if n := len([]rune(f.CreatedByRun()[0].Title)); n > 500 {
+		t.Errorf("Signal title is %d runes, over bd's 500", n)
+	}
+}

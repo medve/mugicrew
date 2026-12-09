@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"crypto/rand"
 	_ "embed"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -408,6 +409,20 @@ type LimitError struct {
 
 func (e *LimitError) Error() string { return e.Err.Error() }
 func (e *LimitError) Unwrap() error { return e.Err }
+
+// ErrHeld marks a Build, Critique or Conflict effort that ended on a verified hold: its
+// bead is paused:not-built with the record written (ADR 0473 §3). A HeldError matches it
+// through errors.Is.
+var ErrHeld = errors.New("effort held")
+
+// HeldError is the error a hold returns; Err is the hold's own detail, so the message is
+// unchanged. A dispatch child hands it to its parent as the intent's Held flag, as it
+// hands a LimitError's Limit.
+type HeldError struct{ Err error }
+
+func (e *HeldError) Error() string        { return e.Err.Error() }
+func (e *HeldError) Unwrap() error        { return e.Err }
+func (e *HeldError) Is(target error) bool { return target == ErrHeld }
 
 // Harness is the single choke point for spawning an agent (spec §5). Run is the
 // AFK path (exec headless, block till done); LaunchCommand is the HITL path

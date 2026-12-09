@@ -755,15 +755,9 @@ func (l *Loop) tick() error {
 	orphaned := Orphans(inProgress)
 	inflight := CountInflight(inProgress, orphaned)
 	// A policy session that is working holds a slot of the same pool; one idle on a decision holds none (ADR 0471).
-	var running []bd.Bead
-	for _, b := range inProgress {
-		if registry.IsMode(b.Kind, b.Labels, registry.AFK) && !orphaned[b.ID] {
-			running = append(running, b)
-		}
-	}
-	cc := newContextCap(running)
+	cc := newContextCap(capRunning(inProgress, orphaned), open)
 	picked := selectDispatchCapped(cands, Pool("."), inflight+l.policyWorking(open), held, cc)
-	l.noteContextWaits(cc)
+	l.noteContextWaits(cc, cands)
 	// The AFK picks and, when the opt-in policy is on, its eligible Signals and Surveys share the
 	// pool in one order of effective priority, then age: a P0 Signal is not starved by a P2 build.
 	l.dispatchShared(ready, open, picked, inflight)

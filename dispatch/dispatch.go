@@ -70,6 +70,9 @@ type intent struct {
 	// Limit is set on a failed run that hit the Plan usage limit (Spec D3): the
 	// child's only channel to the parent for it.
 	Limit *contract.Limit
+	// Held is set on a run that ended on a verified hold (contract.ErrHeld): the child's
+	// channel to the parent for it, as Limit is (ADR 0473 §3).
+	Held bool
 }
 
 func (in intent) empty() bool { return in.Close == nil && len(in.Edges) == 0 }
@@ -353,15 +356,20 @@ func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer
 // effort's err.
 func (e *effort) fail(b bd.Bead, err error) error {
 	e.finish(err)
-	if held := e.heldBuild(b); held {
+	keep := contract.Kind("")
+	if e.held(err) {
 		// A verified hold is a human's next step: the offshoot Signals the session filed
-		// before it stopped reach the Initiative, not the delete below (ADR 0473 §3).
+		// before it stopped reach the Initiative, not the delete below (ADR 0473 §3). If the
+		// publish fails they are kept as Drafts, never deleted.
 		ids, perr := bd.PublishKind(b.ID, contract.KindSignal)
 		eventlog.RecordDrafts("draft.published", b.ID, ids, perr, append(slices.Clone(e.attrs), "held", true)...)
+		if perr != nil {
+			keep = contract.KindSignal
+		}
 	}
 	// The handler closed its own bead, so the delete is serialized by the effort's
 	// dispatcher hold (ADR 0154), not by the claim; the caller holds it until done.
-	ids, branches, derr := bd.DeleteDrafts(b.ID, bd.UnderHold(b.ID, func() bool { return liveness.Holding(b.ID) }))
+	ids, branches, derr := bd.DeleteDraftsKeeping(b.ID, keep, bd.UnderHold(b.ID, func() bool { return liveness.Holding(b.ID) }))
 	// ponytail: a failed delete leaves the Drafts stalling the container (D9), as a crash does
 	eventlog.RecordDrafts("draft.deleted", b.ID, ids, derr, e.attrs...)
 	eventlog.RecordBranches(branches, e.attrs...)
@@ -754,6 +762,10 @@ func Reconcile(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, path string)
 		if werr := writeIntent(path, in); werr != nil {
 			err = errors.Join(err, werr)
 		}
+	} else if errors.Is(err, contract.ErrHeld) && path != "" { // a verified hold: the parent keeps the offshoot Signals
+		if werr := writeIntent(path, intent{Held: true}); werr != nil {
+			err = errors.Join(err, werr)
+		}
 	} else if err == nil && path != "" && !in.empty() {
 		err = writeIntent(path, in)
 	}
@@ -957,13 +969,8 @@ func classifyVerification(b bd.Bead, e *effort) {
 	}
 }
 
-// heldBuild is whether b is a Build or Critique whose session ended on a verified
-// hold (paused:not-built, written by session.HoldBuild before the effort returned its
-// error). A failed re-read is not a hold: the Drafts then take the ordinary delete.
-func (e *effort) heldBuild(b bd.Bead) bool {
-	if !session.BuildKind(b.Kind) {
-		return false
-	}
-	cur, err := bd.Show(b.ID)
-	return err == nil && bd.PausedBy(cur, bd.PausedNotBuilt)
+// held is whether the effort ended on a verified hold: the run's error says so
+// (contract.ErrHeld, in process) or its child handed the Held flag over in its intent.
+func (e *effort) held(err error) bool {
+	return e.intent.Held || errors.Is(err, contract.ErrHeld)
 }

@@ -59,22 +59,29 @@ type briefHarness struct {
 
 func (h briefHarness) LaunchCommand(inv Invocation) (LaunchCommand, error) {
 	inv.Prompt += "\n\n" + ProgressionBrief(h.kind)
-	inv.Allow = append(slices.Clone(inv.Allow), ProgressionAllow(h.kind)...)
+	inv.Allow = append(slices.Clone(inv.Allow), ProgressionAllow(h.kind, inv.BeadID)...)
 	return h.Harness.LaunchCommand(inv)
 }
 
-// ProgressionAllow is the permission rules a policy-launched session of kind gets on top
-// of the human launch's: exactly the commands its brief tells it to run. A human decision
-// on record is then not refused by the auto-mode classifier for want of a person at the
-// prompt (ADR 0473 §4). They are claude permissions.allow rules, so each names one
-// command prefix; no rule widens what the brief already limits (a Survey, which runs none
-// of these, gets none, and no rule covers bd writes beyond a comment and an Errand's own close).
-func ProgressionAllow(kind Kind) []string {
+// ProgressionAllow is the permission rules a policy-launched session of kind on bead id
+// gets on top of the human launch's: the commands its brief tells it to run, each bound
+// to its own bead where the command names one. A human decision on record is then not
+// refused by the auto-mode classifier for want of a person at the prompt (ADR 0473 §4).
+// They are claude permissions.allow rules naming one command prefix, so they widen
+// nothing the brief limits: `bd close <id>` closes only that Errand, `bd comments add
+// <id>` comments only on it, `mugicrew reconcile <id>` reconciles only that Signal. Only
+// `mugicrew signal offshoot` is not bound to the bead, because the brief lets the
+// session file an offshoot Signal whose cause is the bead and the verb carries its own
+// refusals. A Survey runs none of these and gets none, and an empty id gets no rule.
+func ProgressionAllow(kind Kind, id string) []string {
+	if id == "" {
+		return nil
+	}
 	switch kind {
 	case KindSignal:
-		return []string{"Bash(mugicrew reconcile:*)", "Bash(mugicrew signal offshoot:*)", "Bash(bd comments add:*)"}
+		return []string{"Bash(mugicrew reconcile " + id + ":*)", "Bash(bd comments add " + id + ":*)", "Bash(mugicrew signal offshoot:*)"}
 	case KindErrand:
-		return []string{"Bash(mugicrew signal offshoot:*)", "Bash(bd comments add:*)", "Bash(bd close:*)"}
+		return []string{"Bash(bd close " + id + ":*)", "Bash(bd comments add " + id + ":*)", "Bash(mugicrew signal offshoot:*)"}
 	}
 	return nil
 }

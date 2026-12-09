@@ -2066,6 +2066,18 @@ func TestTickCarriesOpenMembersOfLandedCheckpoint(t *testing.T) {
 	}
 }
 
+// A deferred Draft member of a landed Checkpoint is not carried: it is no member yet.
+func TestTickDoesNotCarryDeferredDraftsOfLandedCheckpoint(t *testing.T) {
+	draft := bd.Bead{ID: "ws-d", Kind: contract.KindBuild, Status: "deferred", Parent: "ws-cp", Title: "Draft"}
+	g := stubStragglers(t, obsoleteCP("landed: abc123"), draft)
+	if err := (&Loop{}).tick(); err != nil {
+		t.Fatal(err)
+	}
+	if got := g.Bead("ws-d"); got.Status != "deferred" || len(g.CreatedByRun()) != 0 {
+		t.Errorf("draft = %s, created %d; want left deferred with no Signal", got.Status, len(g.CreatedByRun()))
+	}
+}
+
 // A quiet tick (every parent listed) makes no extra bd read (Spec FR14).
 func TestTickQuietMakesNoStragglerReads(t *testing.T) {
 	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "in_progress"}

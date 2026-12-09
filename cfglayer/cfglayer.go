@@ -642,20 +642,31 @@ type capLayer struct {
 	}
 }
 
+// contextKeys are the keys a [context.<name>] table reads; any other is a typo.
+var contextKeys = []string{"path", "repo", "gate", "gate_command", "sequences", "max_afk"}
+
 // ContextCaps is the per-context dispatch cap: each declared [context.<name>]
 // max_afk = N (N >= 1) maps name to N, at most N AFK efforts of that context run
-// at once (ADR 0473). It is read like Contexts: both layers re-read every call and the
-// local layer wins as a whole table. A max_afk that is not an integer >= 1 logs
-// config.unusable and leaves that one context uncapped; nil means no cap.
+// at once (ADR 0473). Both layers are re-read every call and each context falls through
+// per key: the local layer's max_afk wins where it sets a usable one, else the shared
+// layer's applies. A max_afk that is not an integer >= 1 logs config.unusable and falls
+// through, leaving that context uncapped when no layer has a usable one. A key the table
+// does not read (a typo such as max-afk) and a top-level max_afk log config.unusable.
+// nil means no cap.
 func ContextCaps(root string) map[string]int {
+	var out map[string]int
 	for _, path := range []string{LocalPath(root), SharedPath(root)} {
 		var l capLayer
-		if Decode(path, &l) != Set || len(l.Context) == 0 {
+		md, state := DecodeMeta(path, &l)
+		if state != Set {
 			continue
 		}
-		var out map[string]int
+		warnUnknownContextKeys(path, md)
 		for name, c := range l.Context {
 			if c.MaxAFK == nil {
+				continue
+			}
+			if _, done := out[name]; done {
 				continue
 			}
 			n, ok := c.MaxAFK.(int64)
@@ -668,7 +679,19 @@ func ContextCaps(root string) map[string]int {
 			}
 			out[name] = int(n)
 		}
-		return out
 	}
-	return nil
+	return out
+}
+
+// warnUnknownContextKeys logs each [context.<name>] key the table does not read, and a
+// top-level max_afk, which belongs in a context table.
+func warnUnknownContextKeys(path string, md toml.MetaData) {
+	for _, k := range md.Undecoded() {
+		switch {
+		case len(k) == 1 && k[0] == "max_afk":
+			slog.Warn("config.unusable", "path", path, "err", "max_afk belongs in a [context.<name>] table")
+		case len(k) >= 3 && k[0] == "context" && !slices.Contains(contextKeys, k[2]):
+			slog.Warn("config.unusable", "path", path, "err", k.String()+": unknown key in a context table")
+		}
+	}
 }

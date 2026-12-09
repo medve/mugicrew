@@ -150,7 +150,16 @@ type BranchOutcome struct {
 // and the outcomes of then deleting each deleted container Draft's branch, which never fail the Draft delete.
 // s is the Serializer the caller runs under (ADR 0070): the delete is a read-then-write.
 func DeleteDrafts(creator string, s Serializer) ([]string, []BranchOutcome, error) {
+	return DeleteDraftsKeeping(creator, "", s)
+}
+
+// DeleteDraftsKeeping is DeleteDrafts that leaves the creator's Drafts of kind keep
+// alone; keep "" keeps none (ADR 0473 §3: a held effort's Signals whose publish failed).
+func DeleteDraftsKeeping(creator string, keep contract.Kind, s Serializer) ([]string, []BranchOutcome, error) {
 	drafts, err := Drafts(creator)
+	if keep != "" {
+		drafts = slices.DeleteFunc(drafts, func(d Bead) bool { return d.Kind == keep })
+	}
 	if err != nil || len(drafts) == 0 {
 		return nil, nil, err
 	}

@@ -378,7 +378,11 @@ func HoldBuild(b bd.Bead, reason, cause, detail string) error {
 		slog.Warn("effort.paused", append(eventlog.BeadAttrs(b), "cause", bd.PausedNotBuilt, "reason", reason, "verification", "incomplete",
 			"note", detail, "attempted", rec[0], "blocker", rec[1], "next_trigger", rec[2])...)
 	}
-	return errors.Join(errors.New(detail), pauseErr, commentErr)
+	held := errors.New(detail)
+	if pauseErr == nil { // only a written hold is a hold: a failed pause write leaves the bead dispatchable
+		held = &contract.HeldError{Err: held}
+	}
+	return errors.Join(held, pauseErr, commentErr)
 }
 
 // ErrNoChangeEvidence is a no_change claim whose evidence names nothing the

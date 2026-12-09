@@ -38,7 +38,7 @@ repo = "vendor/lib"
 
 ### Cap a context's AFK efforts
 
-A context can cap how many of its AFK efforts (Builds, Critiques, any `mode:afk` bead)
+A context can cap how many of its Build, Critique and Conflict efforts
 run at once with `max_afk = N` (an integer, 1 or more), for a repo whose local test run
 is serialised by a machine-wide lock:
 
@@ -51,8 +51,10 @@ max_afk = 1
 The cap shares the pool's accounting (`concurrency`, the machine-local `afk-pool-cap`): a
 bead whose context is full waits without taking a pool slot, and the next candidate of
 another context starts. The loop logs one `progression.waiting` (`cause=context-afk-full`,
-`holders=<context>`) per held bead. No key means no cap. A value that is not an integer
->= 1 logs `config.unusable` and leaves that context uncapped. See ADR 0473.
+`holders=<context>`) per held bead. No key means no cap. Each context falls through per key from the machine-local layer to
+the checked-in one. A value that is not an integer >= 1, a misspelled key in a context
+table and a top-level `max_afk` log `config.unusable`; a bad value falls through to the
+other layer, else the context is uncapped. Mechanical kinds and Reviews are never held. See ADR 0473.
 
 ## Require Initiatives
 

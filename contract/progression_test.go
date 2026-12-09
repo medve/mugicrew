@@ -1,6 +1,7 @@
 package contract
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -158,36 +159,34 @@ func TestProgressionErrandBriefDoesNotAllowPublicationOrAssertDocumentation(t *t
 }
 
 // A policy launch passes the commands its brief tells the session to run as permission
-// rules; a Survey runs none, and a human launch (no brief wrapper) carries none (ADR 0473 §4).
+// rules, each bound to the launch's own bead; a Survey runs none, and an empty bead id gets
+// no rule (ADR 0473 §4).
 func TestProgressionLaunchCarriesTheBriefsCommandsAsAllowRules(t *testing.T) {
-	launch := func(kind Kind) []string {
+	launch := func(kind Kind, id string) []string {
 		h := &recordingHarness{}
-		if _, err := WithProgressionBrief(WithClosingLine(harnessCtx{h}), kind).Harness().LaunchCommand(Invocation{BeadID: "mc-x", Prompt: "P"}); err != nil {
+		if _, err := WithProgressionBrief(WithClosingLine(harnessCtx{h}), kind).Harness().LaunchCommand(Invocation{BeadID: id, Prompt: "P"}); err != nil {
 			t.Fatal(err)
 		}
 		return h.inv.Allow
 	}
-	sig := strings.Join(launch(KindSignal), " ")
-	for _, want := range []string{"Bash(mugicrew reconcile:*)", "Bash(mugicrew signal offshoot:*)", "Bash(bd comments add:*)"} {
-		if !strings.Contains(sig, want) {
-			t.Errorf("Signal allow = %q, lacks %q", sig, want)
-		}
+	sig := launch(KindSignal, "amw-s1")
+	want := []string{"Bash(mugicrew reconcile amw-s1:*)", "Bash(bd comments add amw-s1:*)", "Bash(mugicrew signal offshoot:*)"}
+	if !slices.Equal(sig, want) {
+		t.Errorf("Signal allow = %v, want %v", sig, want)
 	}
-	if strings.Contains(sig, "bd close") {
-		t.Errorf("Signal allow = %q: reconcile closes a Signal, no bd close rule", sig)
+	errand := launch(KindErrand, "amw-e1")
+	want = []string{"Bash(bd close amw-e1:*)", "Bash(bd comments add amw-e1:*)", "Bash(mugicrew signal offshoot:*)"}
+	if !slices.Equal(errand, want) {
+		t.Errorf("Errand allow = %v, want %v", errand, want)
 	}
-	errand := strings.Join(launch(KindErrand), " ")
-	if !strings.Contains(errand, "Bash(bd close:*)") || strings.Contains(errand, "reconcile") {
-		t.Errorf("Errand allow = %q, want its own close and no reconcile", errand)
-	}
-	if got := launch(KindSurvey); len(got) != 0 {
+	if got := launch(KindSurvey, "amw-v1"); len(got) != 0 {
 		t.Errorf("Survey allow = %v, want none", got)
 	}
-	for _, rules := range [][]string{launch(KindSignal), launch(KindErrand)} {
-		for _, r := range rules {
-			if r == "Bash(*)" || r == "Bash" || strings.HasPrefix(r, "Bash(bd:") {
-				t.Errorf("rule %q is broader than a brief command", r)
-			}
-		}
+	if got := launch(KindSignal, ""); len(got) != 0 {
+		t.Errorf("no bead id: allow = %v, want none", got)
+	}
+	// another launch's rules never name this bead
+	if other := launch(KindSignal, "amw-s2"); slices.Contains(other, "Bash(mugicrew reconcile amw-s1:*)") {
+		t.Errorf("a rule for amw-s1 leaked into amw-s2's launch: %v", other)
 	}
 }

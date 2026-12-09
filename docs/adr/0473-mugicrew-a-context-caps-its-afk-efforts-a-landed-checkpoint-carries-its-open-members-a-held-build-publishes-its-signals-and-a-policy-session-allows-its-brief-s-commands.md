@@ -34,7 +34,7 @@ Four defects seen live on 2026-12-09 after release 703a196.
 
 ## Decision
 
-### 1. `[context.<name>] max_afk` caps one context's AFK efforts
+### 1. `[context.<name>] max_afk` caps one context's worker efforts
 
 ```toml
 [context.caselaw-corpus]
@@ -42,86 +42,116 @@ repo = "caselaw-corpus"
 max_afk = 1
 ```
 
-- **Meaning.** At most `max_afk` AFK efforts of that context run at once. It is an
-  integer >= 1, an optional key of the context table, read from both layers with the local
-  layer winning as a whole table, like `gate`. A value that is not an integer >= 1 logs
-  `config.unusable` and leaves that one context uncapped; the rest of the table is
-  unaffected. No key means no cap, and then no bead is read for it.
+- **Meaning.** At most `max_afk` Build, Critique and Conflict efforts of that context run
+  at once. These are the kinds that run a worker session whose suite takes the shared test
+  slot. Mechanical kinds (Landing, Rollback, MR Watch, Latch, a Checkpoint's land step) and
+  Review, Research and the rest are neither counted nor held. `max_afk` is an integer >= 1.
+- **Config.** Both layers are re-read every call. Each context falls through per key: the
+  local layer's usable `max_afk` wins, else the shared layer's applies, even when the local
+  layer declares the context for other keys. A value that is not an integer >= 1 logs
+  `config.unusable` and falls through; with no usable value the context is uncapped. A key
+  a context table does not read (a typo such as `max-afk`) and a top-level `max_afk` log
+  `config.unusable` as well. No key anywhere means no cap, and then no bead is read for it.
 - **Same pool accounting.** The cap is a second condition in `selectDispatch`, after the
   shared pool, the container-step and the owner checks: a candidate whose context is full is
   skipped without spending a pool slot and selection falls through to the next candidate, so
-  an unrelated context still fills the pool. The count is the AFK efforts that hold a pool
-  slot (`CountInflight`'s set: in progress, `mode:afk`, not orphaned) plus this tick's picks.
+  an unrelated context still fills the pool. The count is the running capped-kind efforts
+  among `CountInflight`'s set (in progress, `mode:afk`, not orphaned) plus this tick's picks.
   Policy sessions are HITL and count only in the pool, as before.
 - **Context of a leaf.** Leaves carry no `context:` label (ADR 0166), so the context is the
-  bead's own label, else the nearest ancestor's (at most four reads, cached per tick).
-  An unreadable ancestor places the bead in no context: the cap never holds what it cannot
-  place.
+  bead's own label, else the nearest ancestor's (at most four steps). Ancestors are read from
+  the tick's open list; `bd.Show` is called only for an id missing from it, once per
+  ancestor id per tick, so a quiet tick reads nothing. A candidate whose ancestor cannot be
+  read is not held (the cap never holds what it cannot place). A running effort whose
+  ancestor cannot be read counts against every capped context and logs `context.unresolved`,
+  so a transient read failure never admits one effort too many.
 - **Wait cause.** A bead the cap holds back logs one `progression.waiting` with
   `status=provider-or-resource-wait`, `cause=context-afk-full`, `holders=<context>` and
-  `max_afk`, again only when the context it waits on changes. The TUI run-now path and
-  `ps --stages` are unchanged: the cap is the loop's dispatch rule.
+  `max_afk`. It is told again only when the context it waits on changes: a bead is forgotten
+  once it is admitted or is no longer a candidate, not when a full pool keeps the tick from
+  reaching it. `ps --stages` and the TUI run-now path are unchanged: the cap is the loop's
+  dispatch rule.
 - **Prompt.** The Build and Critique prompt (`franky/prompts/build.md`) says a wait for a
   shared local test slot is a queue, not a failure: run long suites in the background and
-  wait at least 120 minutes for the exit code.
+  wait for the slot's exit code before calling it stuck. It names no fixed duration, since
+  the lock and its holders belong to the repo.
 
 ### 2. A landed Checkpoint carries its open Build and Critique members
 
 The loop's straggler backstop (ADR 0124) already reads each closed parent of an open bead
 once per tick. For a parent closed `landed: <sha>` it now carries each open `build` or
-`critique` member that is not claimed and not a Draft (`strand.CarryOrphans`):
+`critique` member that is not claimed, assigned or a Draft (`strand.CarryOrphans`):
 
 1. File one offshoot Signal under the Checkpoint's Initiative (the member is the cause,
-   so `OffshootPlacement` finds the Initiative). Its title is the member's, suffixed
-   `: carried after <checkpoint> landed`, its description is the member's followed by a
-   paragraph naming `Branch: effort/<id>` and `Head: <sha>` (or that the branch was never
-   cut). It is born open, never a Draft: published at once.
+   so `OffshootPlacement` finds the Initiative). Its title is the member's (cut to fit bd's
+   limit), suffixed `: carried after <checkpoint> landed`; its description is the member's
+   followed by a paragraph naming `Branch: effort/<id>` and `Head: <sha>` (or that the
+   branch was never cut). It is born open, never a Draft: published at once.
 2. Close the member `superseded: landed before this member; carried to <signal>`, over any
    open blocker. `effort/<id>` is kept; the Signal names it.
 
+Guards. The member is re-read before the Signal is filed and again just before the close,
+and skipped when it is in progress, assigned, closed or a Draft by then, so a run-now that
+claims it mid-carry keeps it. A member an open Remnant of the Checkpoint is blocked on is
+the Remnant's (`strand.File` keeps and adopts the paused and running children): the loop
+leaves it, so the Remnant's blocker is never closed without its `Child:` or `Kept:` line.
 Idempotent: a closed member is not listed again, and a Signal made before a crash (the
-member still open) is found by its title on the member's `discovered-from` edges and
-reused. A claimed member is left to its own integrate refusal (ADR 0201). A failure logs
-`member.carry_failed`, leaves the member open and retries next tick. Each carry logs
-`member.carried`. The carried ids are not dispatched in the tick. Under gitlab the
-Remnant (ADR 0434) already sweeps a landed Checkpoint's children, so this finds none there.
-Other member kinds (Conflict, Review, Approval) keep their own paths.
+member still open) is found by its title on the member's `discovered-from` edges and reused;
+a same-titled Signal that is already closed is a human's earlier verdict, so the member gets
+a fresh one under a ` (carried again)` title. A failure logs `member.carry_failed`, leaves
+the member open and retries next tick. Each carry logs `member.carried`. The carried ids are
+not dispatched in the tick. Other member kinds (Conflict, Review, Approval) keep their own paths.
 
-`superseded:` does not start with `obsolete:`, so the member does not read as swept: it
-closes with its own effort and Drafts as a closed member would, and the closed landed
-Checkpoint is not held by it (ADR 0201 §3).
+Close reason. The reason is `superseded:`, not the `obsolete: container landed` family of
+ADR 0201. That family exists so a child closed under an *open* container does not hold its
+drain and so the effort tail of an in-flight child reads it as swept (`Swept`, `retire`).
+Neither applies here: the Checkpoint is already closed `landed:` and its drain gates read the
+landed trailer first (ADR 0201 §3), and a claimed member, the only one with an effort tail,
+is never carried. A carried member has no Drafts of its own to retire.
 
-### 3. A held Build publishes its Signal Drafts and never drops a Draft unrecorded
+### 3. A held effort publishes its Signal Drafts and never drops a Draft unrecorded
 
-When a Build or Critique effort fails and the bead is `paused:not-built` (a verified hold
-written by `session.HoldBuild`, which includes an exhausted retry), `effort.fail` first
-publishes the effort's `kind:signal` Drafts in one batch (`bd.PublishKind`), recording
-`draft.published` with `held=true`, then deletes the rest as before. A hold is a human's
-next step, so the offshoot Signal the session filed must reach the Initiative. Every
-Draft the delete removes now also records one `draft.discarded` (Warn) with its id and
-creator, besides the existing `draft.deleted`. A failure that is not a hold (a native
-retry, a crash) still deletes every Draft so the retry does not adopt them (ADR 0059 §6).
-A later run-now of the held bead may file its Signal again; the human closes the duplicate.
+`session.HoldBuild` returns a typed hold error (`contract.HeldError`, matching
+`contract.ErrHeld` through `errors.Is`, message unchanged) only when its `paused:not-built`
+write succeeded. A dispatch child hands it to its parent as the intent's `Held` flag, as it
+hands a `LimitError`'s `Limit`; an in-process run returns it directly. `effort.fail` treats
+an effort as held when `errors.Is(err, contract.ErrHeld)` or the flag is set, not from a
+label: `paused:not-built` outlives a hold (only a success lifts it), so a run-now retry that
+died for another reason would read as held. It covers Build, Critique and Conflict, every
+kind `HoldBuild` is reached for.
 
-### 4. A policy-launched session allows the commands its brief names
+For a held effort `effort.fail` first publishes the effort's `kind:signal` Drafts in one
+batch (`bd.PublishKind`), recording `draft.published` with `held=true`, then deletes the rest.
+A hold is a human's next step, so the offshoot Signal the session filed must reach the
+Initiative. If the publish fails, those Signal Drafts are kept (`bd.DeleteDraftsKeeping`),
+`draft.failed` is recorded and the rest are still deleted: a transient batch failure never
+loses the Signal. Every Draft the delete removes also records one `draft.discarded` (Warn)
+with its id and creator, besides the existing `draft.deleted`. A failure that is not a hold
+(a native retry, a crash) still deletes every Draft so the retry does not adopt them
+(ADR 0059 §6). A later run-now of the held bead may file its Signal again; the human closes
+the duplicate. The published Signal carries only the edges its own Draft was created with.
+
+### 4. A policy-launched session allows the commands its brief names, for its own bead
 
 `contract.Invocation` gains `Allow`, extra `permissions.allow` rules for the HITL launch.
-`WithProgressionBrief` sets it from `ProgressionAllow(kind)`, and the claude harness adds
-it to the `--settings` it already passes:
+`WithProgressionBrief` sets it from `ProgressionAllow(kind, inv.BeadID)`, and the claude
+harness adds it to the `--settings` it already passes:
 
-| Kind | Rules |
+| Kind | Rules (`<id>` is the launched bead) |
 |---|---|
-| Signal | `Bash(mugicrew reconcile:*)`, `Bash(mugicrew signal offshoot:*)`, `Bash(bd comments add:*)` |
-| Errand | `Bash(mugicrew signal offshoot:*)`, `Bash(bd comments add:*)`, `Bash(bd close:*)` |
+| Signal | `Bash(mugicrew reconcile <id>:*)`, `Bash(bd comments add <id>:*)`, `Bash(mugicrew signal offshoot:*)` |
+| Errand | `Bash(bd close <id>:*)`, `Bash(bd comments add <id>:*)`, `Bash(mugicrew signal offshoot:*)` |
 | Survey | none |
 
-These are exactly the commands the brief tells the session to run. A rule grants no
-authority the brief withholds (an Errand still files no other bead, a Signal still does
-not reconcile without a recorded decision); it removes only the prompt the classifier
-would raise. No blanket `Bash(*)` or `bd` rule is added, because Claude drops broad rules in
-auto mode and they would widen the session. Resume passes no extra rule: a human is attached.
-This is not verified against a live auto-mode classifier; the first policy Signal that
-reconciles after release is the check.
+These are the commands the brief tells the session to run, each bound to its own bead
+where the command names one, so a rule never lets a session reconcile, comment on or close
+another bead. `mugicrew signal offshoot` is the one rule not bound to the bead: the Signal
+and Errand briefs let the session file an offshoot whose cause is its bead, and the verb
+carries its own refusals. A rule grants no authority the brief withholds; it removes only the
+prompt the classifier would raise. No blanket `Bash(*)` or `bd` rule is added, because Claude
+drops broad rules in auto mode and they would widen the session. An empty bead id gets no rule.
+Resume passes no extra rule: a human is attached. This is not verified against a live
+auto-mode classifier; the first policy Signal that reconciles after release is the check.
 
 ## Consequences
 
@@ -129,4 +159,4 @@ reconciles after release is the check.
   queue in bd instead of at the lock. The cap does not shorten a suite.
 - A landed Checkpoint with an open member stops stalling: one Signal per member, nothing lost.
 - A held Build's Signal can duplicate on a later run-now; accepted over losing it.
-- Hand-edited machine-local config with a mistyped `max_afk` warns and runs uncapped.
+- A mistyped `max_afk` or key warns and the context runs uncapped (unless the other layer has a usable value).

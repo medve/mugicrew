@@ -104,3 +104,19 @@ func TestHoldBuildUnmappedReasonStillLeavesAnActionableRecord(t *testing.T) {
 		}
 	}
 }
+
+// A written hold is a typed hold error (contract.ErrHeld) with its message unchanged; a hold
+// whose pause write failed is not one, so dispatch never publishes for a bead that is not held.
+func TestHoldBuildReturnsATypedHoldOnlyWhenWritten(t *testing.T) {
+	eventlogtest.Capture(t)
+	g := bdtest.New(t, bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open"})
+	err := HoldBuild(g.Bead("ws-b"), "retry-exhausted", "local-check", "suite still failing")
+	if !errors.Is(err, contract.ErrHeld) || err.Error() != "suite still failing" {
+		t.Fatalf("err = %v (held=%v), want the typed hold with its message", err, errors.Is(err, contract.ErrHeld))
+	}
+	g2 := bdtest.New(t, bd.Bead{ID: "ws-c", Kind: contract.KindBuild, Status: "open"})
+	g2.FailOn("AddLabels", "ws-c", errors.New("bd down"))
+	if err := HoldBuild(g2.Bead("ws-c"), "retry-exhausted", "x", "y"); errors.Is(err, contract.ErrHeld) {
+		t.Errorf("a failed pause write returned a hold: %v", err)
+	}
+}
