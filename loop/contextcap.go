@@ -51,7 +51,7 @@ type capRefusal struct {
 // ancestorContext is the resolved context of one ancestor bead, cached by its id for the tick.
 type ancestorContext struct {
 	name string
-	ok   bool
+	ok   bool // false: the read failed; cached for the tick so a persistent failure costs one read
 }
 
 // capRunning is the in-progress beads that hold a pool slot and may count against a
@@ -117,16 +117,15 @@ func (c *contextCap) ancestor(id string, depth int) (string, bool) {
 	if !found {
 		var err error
 		if b, err = bd.Show(id); err != nil {
-			return "", false // not cached: a later lookup may succeed
+			c.anc[id] = ancestorContext{} // cached: one failing read per ancestor per tick
+			return "", false
 		}
 	}
 	name, ok := bd.ContextOf(b), true
 	if name == "" && b.Parent != "" && depth < contextOwnerDepth {
 		name, ok = c.ancestor(b.Parent, depth+1)
 	}
-	if ok {
-		c.anc[id] = ancestorContext{name, true}
-	}
+	c.anc[id] = ancestorContext{name, ok}
 	return name, ok
 }
 

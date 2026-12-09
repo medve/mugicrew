@@ -170,12 +170,12 @@ func TestProgressionLaunchCarriesTheBriefsCommandsAsAllowRules(t *testing.T) {
 		return h.inv.Allow
 	}
 	sig := launch(KindSignal, "amw-s1")
-	want := []string{"Bash(mugicrew reconcile amw-s1:*)", "Bash(bd comments add amw-s1:*)", "Bash(mugicrew signal offshoot:*)"}
+	want := []string{"Bash(mugicrew reconcile amw-s1:*)", "Bash(mugicrew duplicate amw-s1:*)", "Bash(bd comments add amw-s1:*)", "Bash(mugicrew signal offshoot:*)"}
 	if !slices.Equal(sig, want) {
 		t.Errorf("Signal allow = %v, want %v", sig, want)
 	}
 	errand := launch(KindErrand, "amw-e1")
-	want = []string{"Bash(bd close amw-e1:*)", "Bash(bd comments add amw-e1:*)", "Bash(mugicrew signal offshoot:*)"}
+	want = []string{"Bash(bd close amw-e1 --reason completed)", "Bash(bd comments add amw-e1:*)", "Bash(mugicrew signal offshoot:*)"}
 	if !slices.Equal(errand, want) {
 		t.Errorf("Errand allow = %v, want %v", errand, want)
 	}

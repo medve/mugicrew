@@ -264,7 +264,11 @@ func retainBuildTree(b bd.Bead, wt, path string, limited bool) error {
 	if !bd.Paused(b) {
 		err = bd.Pause(b.ID, bd.PausedNotBuilt)
 	}
-	return errors.Join(errors.New(detail), err, bd.AddComment(b.ID, "Retained Build work: "+detail))
+	held := errors.New(detail)
+	if err == nil { // the bead is paused now or already was: a held effort (ADR 0473 §3)
+		held = &contract.HeldError{Err: held}
+	}
+	return errors.Join(held, err, bd.AddComment(b.ID, "Retained Build work: "+detail))
 }
 
 func validUnverifiedClose(b bd.Bead, wt string) bool {

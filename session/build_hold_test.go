@@ -120,3 +120,22 @@ func TestHoldBuildReturnsATypedHoldOnlyWhenWritten(t *testing.T) {
 		t.Errorf("a failed pause write returned a hold: %v", err)
 	}
 }
+
+// A retained checkout of an unclosed Build is a hold (the bead is paused not-built), so its
+// effort's Signal Drafts publish; a closed bead is not held, and a failed pause is not a hold.
+func TestRetainBuildTreeReturnsATypedHoldOnlyForAnUnclosedPausedBead(t *testing.T) {
+	eventlogtest.Capture(t)
+	g := bdtest.New(t, bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open"},
+		bd.Bead{ID: "ws-c", Kind: contract.KindBuild, Status: "closed"},
+		bd.Bead{ID: "ws-d", Kind: contract.KindBuild, Status: "open"})
+	if err := retainBuildTree(g.Bead("ws-b"), "/wt", "/wt", false); !errors.Is(err, contract.ErrHeld) {
+		t.Errorf("unclosed Build: err = %v, want a typed hold", err)
+	}
+	if err := retainBuildTree(g.Bead("ws-c"), "/wt", "/wt", false); err != nil {
+		t.Errorf("closed Build: err = %v, want none", err)
+	}
+	g.FailOn("AddLabels", "ws-d", errors.New("bd down"))
+	if err := retainBuildTree(g.Bead("ws-d"), "/wt", "/wt", false); err == nil || errors.Is(err, contract.ErrHeld) {
+		t.Errorf("failed pause write: err = %v, want an untyped error", err)
+	}
+}

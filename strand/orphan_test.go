@@ -38,10 +38,10 @@ func TestCarryOrphansFilesOneSignalPerMemberAndClosesIt(t *testing.T) {
 		t.Fatalf("carried = %v, want b1,c1 (a claimed member is left to its own integrate)", carried)
 	}
 	b := f.Bead("b1")
-	if b.Status != "closed" || !strings.HasPrefix(b.CloseReason, "superseded: landed before this member; carried to ") {
+	if b.Status != "closed" || !strings.HasPrefix(b.CloseReason, bd.CarriedByReason("")) {
 		t.Fatalf("b1 = %s %q", b.Status, b.CloseReason)
 	}
-	sig := strings.TrimPrefix(b.CloseReason, "superseded: landed before this member; carried to ")
+	sig := strings.TrimPrefix(b.CloseReason, bd.CarriedByReason(""))
 	s := f.Bead(sig)
 	if s.Status != "open" || s.Parent != "init" || !s.HasLabel("kind:signal") {
 		t.Errorf("signal = %+v, want open kind:signal under init", s)
@@ -88,20 +88,25 @@ func TestCarryOrphansFailedHeadLeavesMemberOpen(t *testing.T) {
 	}
 }
 
-// A member a run-now claims between the caller's listing and the close is not closed.
-func TestCarryOrphansSkipsAMemberClaimedMidCarry(t *testing.T) {
+// The member is claimed before anything is filed and held through the carry, so a run-now
+// cannot take it in a window; the claim is released when the carry skips or fails it.
+func TestCarryOrphansHoldsTheClaimThroughTheCarryAndReleasesOnFailure(t *testing.T) {
 	f, cp := orphanGraph(t)
-	members := []bd.Bead{f.Bead("b1")}
-	racing := func(string) (string, error) {
-		f.Mutate("b1", func(b *bd.Bead) { b.Status, b.Assignee = "in_progress", "tui-run-now" })
-		return "deadbeef", nil
+	var during bd.Bead
+	if _, err := CarryOrphans(cp, []bd.Bead{f.Bead("b1")}, func(string) (string, error) {
+		during = f.Bead("b1")
+		return "", errors.New("git broke")
+	}); err == nil {
+		t.Fatal("want the head failure")
 	}
-	carried, err := CarryOrphans(cp, members, racing)
-	if err != nil || len(carried) != 0 {
-		t.Fatalf("carried %v, %v; want nothing", carried, err)
+	if during.Status != "in_progress" || during.Assignee != bdtest.Actor {
+		t.Errorf("during the carry b1 = %s %q, want claimed by the carry", during.Status, during.Assignee)
 	}
-	if got := f.Bead("b1"); got.Status != "in_progress" || got.Assignee != "tui-run-now" {
-		t.Errorf("b1 = %s %q, want the live claim untouched", got.Status, got.Assignee)
+	if got := f.Bead("b1"); got.Status != "open" || got.Assignee != "" {
+		t.Errorf("after a failed carry b1 = %s %q, want the claim released", got.Status, got.Assignee)
+	}
+	if n := len(f.CreatedByRun()); n != 0 {
+		t.Errorf("%d Signals filed before the failure", n)
 	}
 }
 
@@ -162,7 +167,7 @@ func TestCarryOrphansDoesNotPointAtAClosedSignal(t *testing.T) {
 	if strings.HasSuffix(reason, "carried to old") {
 		t.Fatalf("member closed pointing at a closed Signal: %q", reason)
 	}
-	sig := f.Bead(strings.TrimPrefix(reason, "superseded: landed before this member; carried to "))
+	sig := f.Bead(strings.TrimPrefix(reason, bd.CarriedByReason("")))
 	if !sig.Open() {
 		t.Errorf("carry Signal = %s, want open", sig.Status)
 	}
@@ -177,5 +182,19 @@ func TestCarryOrphansLongTitleFits(t *testing.T) {
 	}
 	if n := len([]rune(f.CreatedByRun()[0].Title)); n > 500 {
 		t.Errorf("Signal title is %d runes, over bd's 500", n)
+	}
+}
+
+// A paused member's Signal says a retained checkout may remain, naming where to look.
+func TestCarryOrphansMentionsTheRetainedCheckoutOfAPausedMember(t *testing.T) {
+	f, cp := orphanGraph(t) // b1 is paused:not-built, c1 is not
+	if _, err := CarryOrphans(cp, []bd.Bead{f.Bead("b1"), f.Bead("c1")}, head); err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"b1": true, "c1": false} {
+		sig := f.Bead(strings.TrimPrefix(f.Bead(id).CloseReason, bd.CarriedByReason("")))
+		if got := strings.Contains(sig.Description, "retained checkout") && strings.Contains(sig.Description, "bd comments "+id); got != want {
+			t.Errorf("%s Signal mentions the retained checkout = %v, want %v:\n%s", id, got, want, sig.Description)
+		}
 	}
 }

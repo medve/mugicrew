@@ -2054,7 +2054,7 @@ func TestTickCarriesOpenMembersOfLandedCheckpoint(t *testing.T) {
 	}
 	for _, id := range []string{"ws-b", "ws-crit"} {
 		got := g.Bead(id)
-		if got.Status != "closed" || !strings.HasPrefix(got.CloseReason, "superseded: landed before this member; carried to ") {
+		if got.Status != "closed" || !strings.HasPrefix(got.CloseReason, bd.CarriedByReason("")) {
 			t.Errorf("%s = %s %q, want closed superseded", id, got.Status, got.CloseReason)
 		}
 	}

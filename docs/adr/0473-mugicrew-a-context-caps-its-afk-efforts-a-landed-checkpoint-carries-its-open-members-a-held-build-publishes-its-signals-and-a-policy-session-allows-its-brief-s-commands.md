@@ -52,7 +52,7 @@ max_afk = 1
   `config.unusable` and falls through; with no usable value the context is uncapped. A key
   a context table does not read (a typo such as `max-afk`) and a top-level `max_afk` log
   `config.unusable` as well. No key anywhere means no cap, and then no bead is read for it.
-- **Same pool accounting.** The cap is a second condition in `selectDispatch`, after the
+- **Same pool accounting.** The cap is a second condition in `selectDispatchCapped` (`selectDispatch` is its no-cap form; the tick calls the capped one), after the
   shared pool, the container-step and the owner checks: a candidate whose context is full is
   skipped without spending a pool slot and selection falls through to the next candidate, so
   an unrelated context still fills the pool. The count is the running capped-kind efforts
@@ -87,12 +87,19 @@ once per tick. For a parent closed `landed: <sha>` it now carries each open `bui
    limit), suffixed `: carried after <checkpoint> landed`; its description is the member's
    followed by a paragraph naming `Branch: effort/<id>` and `Head: <sha>` (or that the
    branch was never cut). It is born open, never a Draft: published at once.
-2. Close the member `superseded: landed before this member; carried to <signal>`, over any
-   open blocker. `effort/<id>` is kept; the Signal names it.
+2. Close the member `obsolete: container landed; carried by <signal>`
+   (`bd.CarriedByReason`), over any open blocker. `effort/<id>` is kept; the Signal names it.
+   This is the reason ADR 0201 gives a child carried out from under a landed container, so
+   Jinbe's MR close-out reads "not shipped with this MR: carried by <title>" for a filed
+   Critique, and the member reads as swept. It does not hold the drain (ADR 0201 §2).
+   When the member is paused the Signal adds that a retained checkout with uncommitted work
+   may remain, named in the member's comments.
 
-Guards. The member is re-read before the Signal is filed and again just before the close,
-and skipped when it is in progress, assigned, closed or a Draft by then, so a run-now that
-claims it mid-carry keeps it. A member an open Remnant of the Checkpoint is blocked on is
+Guards. The member is claimed first (`bd.Claim`, the same atomic status claim every launch
+path takes) before anything is filed, and the claim is released on any skip or failure. A
+run-now that claims it first makes the carry skip it with `member.carry_skipped`; one that
+comes later is refused. So there is no window between a re-read and the close, and a skipped
+member leaves no stray Signal. A member an open Remnant of the Checkpoint is blocked on is
 the Remnant's (`strand.File` keeps and adopts the paused and running children): the loop
 leaves it, so the Remnant's blocker is never closed without its `Child:` or `Kept:` line.
 Idempotent: a closed member is not listed again, and a Signal made before a crash (the
@@ -101,13 +108,6 @@ a same-titled Signal that is already closed is a human's earlier verdict, so the
 a fresh one under a ` (carried again)` title. A failure logs `member.carry_failed`, leaves
 the member open and retries next tick. Each carry logs `member.carried`. The carried ids are
 not dispatched in the tick. Other member kinds (Conflict, Review, Approval) keep their own paths.
-
-Close reason. The reason is `superseded:`, not the `obsolete: container landed` family of
-ADR 0201. That family exists so a child closed under an *open* container does not hold its
-drain and so the effort tail of an in-flight child reads it as swept (`Swept`, `retire`).
-Neither applies here: the Checkpoint is already closed `landed:` and its drain gates read the
-landed trailer first (ADR 0201 §3), and a claimed member, the only one with an effort tail,
-is never carried. A carried member has no Drafts of its own to retire.
 
 ### 3. A held effort publishes its Signal Drafts and never drops a Draft unrecorded
 
@@ -118,7 +118,11 @@ hands a `LimitError`'s `Limit`; an in-process run returns it directly. `effort.f
 an effort as held when `errors.Is(err, contract.ErrHeld)` or the flag is set, not from a
 label: `paused:not-built` outlives a hold (only a success lifts it), so a run-now retry that
 died for another reason would read as held. It covers Build, Critique and Conflict, every
-kind `HoldBuild` is reached for.
+kind `HoldBuild` is reached for. A retained checkout of an unclosed Build
+(`retainBuildTree`, the paused write succeeded or the bead was already paused) returns the
+same typed hold. The integrate backstop's `holdSpentDeferral` calls `HoldBuild` but discards
+its error, so that hold is untyped: a Conflict ending there still has its Signal Drafts
+deleted (with `draft.discarded` per id).
 
 For a held effort `effort.fail` first publishes the effort's `kind:signal` Drafts in one
 batch (`bd.PublishKind`), recording `draft.published` with `held=true`, then deletes the rest.
@@ -139,13 +143,15 @@ harness adds it to the `--settings` it already passes:
 
 | Kind | Rules (`<id>` is the launched bead) |
 |---|---|
-| Signal | `Bash(mugicrew reconcile <id>:*)`, `Bash(bd comments add <id>:*)`, `Bash(mugicrew signal offshoot:*)` |
-| Errand | `Bash(bd close <id>:*)`, `Bash(bd comments add <id>:*)`, `Bash(mugicrew signal offshoot:*)` |
+| Signal | `Bash(mugicrew reconcile <id>:*)`, `Bash(mugicrew duplicate <id>:*)`, `Bash(bd comments add <id>:*)`, `Bash(mugicrew signal offshoot:*)` |
+| Errand | `Bash(bd close <id> --reason completed)`, `Bash(bd comments add <id>:*)`, `Bash(mugicrew signal offshoot:*)` |
 | Survey | none |
 
 These are the commands the brief tells the session to run, each bound to its own bead
 where the command names one, so a rule never lets a session reconcile, comment on or close
-another bead. `mugicrew signal offshoot` is the one rule not bound to the bead: the Signal
+another bead. An Errand's close is the exact command its brief gives. A prefix rule cannot
+see flags, so the rules do not stop `mugicrew reconcile <id> --initiative …` or `--checkpoint …`:
+the brief remains the guard for those. `mugicrew signal offshoot` is the one rule not bound to the bead: the Signal
 and Errand briefs let the session file an offshoot whose cause is its bead, and the verb
 carries its own refusals. A rule grants no authority the brief withholds; it removes only the
 prompt the classifier would raise. No blanket `Bash(*)` or `bd` rule is added, because Claude

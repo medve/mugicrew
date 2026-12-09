@@ -69,7 +69,9 @@ func (h briefHarness) LaunchCommand(inv Invocation) (LaunchCommand, error) {
 // refused by the auto-mode classifier for want of a person at the prompt (ADR 0473 §4).
 // They are claude permissions.allow rules naming one command prefix, so they widen
 // nothing the brief limits: `bd close <id>` closes only that Errand, `bd comments add
-// <id>` comments only on it, `mugicrew reconcile <id>` reconciles only that Signal. Only
+// <id>` comments only on it, `mugicrew reconcile <id>` reconciles only that Signal, and an
+// Errand's close is the exact command its brief gives (`--reason completed`). A prefix rule
+// cannot see flags: the brief stays the guard for `--initiative` and `--checkpoint`. Only
 // `mugicrew signal offshoot` is not bound to the bead, because the brief lets the
 // session file an offshoot Signal whose cause is the bead and the verb carries its own
 // refusals. A Survey runs none of these and gets none, and an empty id gets no rule.
@@ -79,9 +81,9 @@ func ProgressionAllow(kind Kind, id string) []string {
 	}
 	switch kind {
 	case KindSignal:
-		return []string{"Bash(mugicrew reconcile " + id + ":*)", "Bash(bd comments add " + id + ":*)", "Bash(mugicrew signal offshoot:*)"}
+		return []string{"Bash(mugicrew reconcile " + id + ":*)", "Bash(mugicrew duplicate " + id + ":*)", "Bash(bd comments add " + id + ":*)", "Bash(mugicrew signal offshoot:*)"}
 	case KindErrand:
-		return []string{"Bash(bd close " + id + ":*)", "Bash(bd comments add " + id + ":*)", "Bash(mugicrew signal offshoot:*)"}
+		return []string{"Bash(bd close " + id + " --reason completed)", "Bash(bd comments add " + id + ":*)", "Bash(mugicrew signal offshoot:*)"}
 	}
 	return nil
 }

@@ -149,22 +149,38 @@ func TestContextCapReadsScaleWithAncestors(t *testing.T) {
 }
 
 // A running effort whose ancestor cannot be read counts against every capped context, so a
-// transient read failure never admits one effort too many.
+// transient read failure never admits one effort too many; the failed read is cached for the tick.
 func TestContextCapUnreadableAncestorOfRunningCountsConservatively(t *testing.T) {
 	f, b := capFixture(t, map[string]int{"corpus": 1})
 	var buf bytes.Buffer
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	f.FailOn("Show", "cp-a", errors.New("bd show: dolt busy"))
-	run := bd.Bead{ID: "r1", Kind: contract.KindBuild, Status: "in_progress", Parent: "cp-a"}
+	f.FailOn("Show", "cp-b", errors.New("bd show: dolt busy"))
+	run := bd.Bead{ID: "r1", Kind: contract.KindBuild, Status: "in_progress", Parent: "cp-b"}
 	cc := newContextCap([]bd.Bead{run}, nil)
-	f.Heal("Show", "cp-a")
 	if got := pickIDs(selectDispatchCapped([]bd.Bead{b["a1"]}, 5, 1, nil, cc)); got != "" {
-		t.Errorf("picked %q while an unplaceable effort runs under max_afk=1", got)
+		t.Errorf("picked %q: an unplaceable running effort must hold the capped corpus slot", got)
 	}
 	if !strings.Contains(buf.String(), "context.unresolved") || !strings.Contains(buf.String(), "bead=r1") {
 		t.Errorf("no context.unresolved event naming r1:\n%s", buf.String())
+	}
+}
+
+// A persistently unreadable ancestor is read once per tick, however many candidates sit under it.
+func TestContextCapCachesFailedAncestorReads(t *testing.T) {
+	f, _ := capFixture(t, map[string]int{"corpus": 1})
+	f.FailOn("Show", "cp-a", errors.New("bd show: dolt busy"))
+	var cands []bd.Bead
+	for i := 0; i < 20; i++ {
+		cands = append(cands, bd.Bead{ID: fmt.Sprintf("x%d", i), Kind: contract.KindBuild, Status: "open", Parent: "cp-a"})
+	}
+	cc := newContextCap(nil, nil)
+	if got := selectDispatchCapped(cands, 50, 0, nil, cc); len(got) != 20 {
+		t.Errorf("picked %d, want all 20 (unplaceable candidates are not held)", len(got))
+	}
+	if n := showCalls(f); n != 1 {
+		t.Errorf("%d bd.Show calls for one unreadable ancestor, want 1", n)
 	}
 }
 
@@ -279,5 +295,35 @@ func TestContextCapsConfig(t *testing.T) {
 	}
 	if cs := cfglayer.Contexts(root); len(cs) != 4 {
 		t.Errorf("max_afk must not disturb the context declarations: %v", cs)
+	}
+}
+
+// Through the real tick, an orphaned claimed corpus Build holds no cap slot.
+func TestTickOrphanedClaimHoldsNoCapSlot(t *testing.T) {
+	oClaim, oRun, oOrph, oTrees, oDecl, oCaps := claimBead, runEffort, readOrphans, effortTrees, declaredContexts, contextCaps
+	effortTrees = func() (map[string]string, bool) { return nil, true }
+	t.Cleanup(func() {
+		effortTrees, declaredContexts, contextCaps = oTrees, oDecl, oCaps
+		claimBead, runEffort, readOrphans = oClaim, oRun, oOrph
+	})
+	readOrphans = func([]liveness.Effort, []int) map[string]bool { return map[string]bool{"r1": true} }
+	declaredContexts = func(string) map[string]string { return map[string]string{"corpus": "corpus"} }
+	contextCaps = func(string) map[string]int { return map[string]int{"corpus": 1} }
+	k := bd.Bead{ID: "k", Kind: contract.KindCheckpoint, Status: "open", Labels: []string{"context:corpus"}}
+	r1 := bd.Bead{ID: "r1", Kind: contract.KindBuild, Status: "in_progress", Assignee: "gone", Parent: "k"}
+	b1 := bd.Bead{ID: "b1", Kind: contract.KindBuild, Status: "open", Parent: "k"}
+	stubLoopReads(t, k, r1, b1)
+	var claimed []string
+	claimBead = func(b bd.Bead) (*liveness.Hold, error) {
+		claimed = append(claimed, b.ID)
+		return nil, errors.New("stop")
+	}
+	l := &Loop{Crew: map[string]contract.Crewmate{"franky": nil}}
+	if err := l.tick(); err != nil {
+		t.Fatal(err)
+	}
+	l.wg.Wait()
+	if len(claimed) != 1 || claimed[0] != "b1" {
+		t.Errorf("claimed %v, want b1: an orphaned claim must not hold the corpus slot", claimed)
 	}
 }
