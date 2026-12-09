@@ -2,6 +2,7 @@ package contract
 
 import (
 	_ "embed"
+	"slices"
 	"strings"
 )
 
@@ -58,5 +59,22 @@ type briefHarness struct {
 
 func (h briefHarness) LaunchCommand(inv Invocation) (LaunchCommand, error) {
 	inv.Prompt += "\n\n" + ProgressionBrief(h.kind)
+	inv.Allow = append(slices.Clone(inv.Allow), ProgressionAllow(h.kind)...)
 	return h.Harness.LaunchCommand(inv)
+}
+
+// ProgressionAllow is the permission rules a policy-launched session of kind gets on top
+// of the human launch's: exactly the commands its brief tells it to run. A human decision
+// on record is then not refused by the auto-mode classifier for want of a person at the
+// prompt (ADR 0473 §4). They are claude permissions.allow rules, so each names one
+// command prefix; no rule widens what the brief already limits (a Survey, which runs none
+// of these, gets none, and no rule covers bd writes beyond a comment and an Errand's own close).
+func ProgressionAllow(kind Kind) []string {
+	switch kind {
+	case KindSignal:
+		return []string{"Bash(mugicrew reconcile:*)", "Bash(mugicrew signal offshoot:*)", "Bash(bd comments add:*)"}
+	case KindErrand:
+		return []string{"Bash(mugicrew signal offshoot:*)", "Bash(bd comments add:*)", "Bash(bd close:*)"}
+	}
+	return nil
 }

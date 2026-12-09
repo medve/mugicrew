@@ -254,6 +254,11 @@ type Invocation struct {
 	BeadID    string
 	SessionID string
 	ReadOnly  bool // drop the edit tools from the session (registry Entry.ReadOnly, ADR 0191)
+	// Allow is extra permission rules the HITL launch adds to the session's settings
+	// (permissions.allow, claude's rule syntax). A policy launch sets the few commands its
+	// brief tells the session to run, so an unattended session is not refused them by the
+	// auto-mode classifier (ADR 0473 §4). Harnesses without permission rules ignore it.
+	Allow []string
 	// OnStart, when set, is called by a backend with the pid of the session process it has
 	// just started, which leads its own process group (ADR 0050), so the dispatcher knows
 	// which group to stop on a signal (ADR 0470). A backend that cannot start the process

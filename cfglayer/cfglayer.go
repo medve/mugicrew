@@ -635,3 +635,40 @@ func UnattendedUpgrade() bool {
 	var l upgradeLayer
 	return Decode(PersonalPath(), &l) == Set && l.Upgrade != nil && l.Upgrade.Unattended != nil && *l.Upgrade.Unattended
 }
+
+type capLayer struct {
+	Context map[string]struct {
+		MaxAFK any `toml:"max_afk"`
+	}
+}
+
+// ContextCaps is the per-context dispatch cap: each declared [context.<name>]
+// max_afk = N (N >= 1) maps name to N, at most N AFK efforts of that context run
+// at once (ADR 0473). It is read like Contexts: both layers re-read every call and the
+// local layer wins as a whole table. A max_afk that is not an integer >= 1 logs
+// config.unusable and leaves that one context uncapped; nil means no cap.
+func ContextCaps(root string) map[string]int {
+	for _, path := range []string{LocalPath(root), SharedPath(root)} {
+		var l capLayer
+		if Decode(path, &l) != Set || len(l.Context) == 0 {
+			continue
+		}
+		var out map[string]int
+		for name, c := range l.Context {
+			if c.MaxAFK == nil {
+				continue
+			}
+			n, ok := c.MaxAFK.(int64)
+			if !ok || n < 1 {
+				slog.Warn("config.unusable", "path", path, "err", "context."+name+": max_afk must be an integer >= 1")
+				continue
+			}
+			if out == nil {
+				out = map[string]int{}
+			}
+			out[name] = int(n)
+		}
+		return out
+	}
+	return nil
+}

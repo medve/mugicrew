@@ -36,6 +36,24 @@ the child it exits 1.
 repo = "vendor/lib"
 ```
 
+### Cap a context's AFK efforts
+
+A context can cap how many of its AFK efforts (Builds, Critiques, any `mode:afk` bead)
+run at once with `max_afk = N` (an integer, 1 or more), for a repo whose local test run
+is serialised by a machine-wide lock:
+
+```toml
+[context.caselaw-corpus]
+repo = "caselaw-corpus"
+max_afk = 1
+```
+
+The cap shares the pool's accounting (`concurrency`, the machine-local `afk-pool-cap`): a
+bead whose context is full waits without taking a pool slot, and the next candidate of
+another context starts. The loop logs one `progression.waiting` (`cause=context-afk-full`,
+`holders=<context>`) per held bead. No key means no cap. A value that is not an integer
+>= 1 logs `config.unusable` and leaves that context uncapped. See ADR 0473.
+
 ## Require Initiatives
 
 `mugicrew init workspace --require-initiatives true [--external-ref true]` writes

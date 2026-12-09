@@ -215,7 +215,7 @@ func (b *Backend) LaunchCommand(inv contract.Invocation) (contract.LaunchCommand
 	if inv.BeadID != "" {
 		argv = append(argv, "--name", inv.BeadID)
 	}
-	settings, err := hitlSettings()
+	settings, err := hitlSettings(inv.Allow...)
 	if err != nil {
 		return nil, err
 	}
@@ -236,8 +236,9 @@ func (b *Backend) LaunchCommand(inv contract.Invocation) (contract.LaunchCommand
 // per-session directory-trust dialog; a rule is not a working directory and
 // names only a path, so it stays content-blind. Claude Code merges it with the
 // user's and Workspace's hooks and permissions and no file is written; a policy
-// that silences hooks just means never waiting.
-func hitlSettings() (string, error) {
+// that silences hooks just means never waiting. extra is further allow rules a policy
+// launch names (Invocation.Allow); resume passes none, since a human is attached then.
+func hitlSettings(extra ...string) (string, error) {
 	grant, err := crewDocsRead()
 	if err != nil {
 		return "", err
@@ -269,7 +270,7 @@ func hitlSettings() (string, error) {
 		DisableAllHooks bool                 `json:"disableAllHooks"`
 		Hooks           map[string][]matcher `json:"hooks"`
 		Permissions     permissions          `json:"permissions"`
-	}{false, hooks, permissions{[]string{grant}}})
+	}{false, hooks, permissions{append([]string{grant}, extra...)}})
 	return string(js), err
 }
 

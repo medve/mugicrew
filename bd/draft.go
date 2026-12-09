@@ -293,3 +293,24 @@ func createBead(spec CreateSpec) (string, error) {
 	_ = core.RemoveLabel([]string{id}, label)
 	return id, nil
 }
+
+// PublishKind makes the creator's Drafts of one kind normal beads in one bd batch and
+// leaves its other Drafts untouched. It adds no edge and closes nothing: a held effort's
+// offshoot Signals reach a human while the effort itself stays open (ADR 0473 §3). None
+// is a no-op returning nil.
+func PublishKind(creator string, kind contract.Kind) ([]string, error) {
+	drafts, err := Drafts(creator)
+	if err != nil {
+		return nil, err
+	}
+	drafts = slices.DeleteFunc(drafts, func(d Bead) bool { return d.Kind != kind })
+	if len(drafts) == 0 {
+		return nil, nil
+	}
+	if err := core.Batch(publishOpsAll(drafts, nil, nil)); err != nil {
+		return nil, err
+	}
+	ids := IDs(drafts)
+	_ = core.RemoveLabel(ids, contract.DraftedBy(creator))
+	return ids, nil
+}

@@ -39,6 +39,7 @@ import (
 	"jayulabs.org/mugicrew/release"
 	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/selfexe"
+	"jayulabs.org/mugicrew/strand"
 )
 
 // DefaultPool is the AFK pool size when the Workspace sets none (Spec FR3;
@@ -93,6 +94,7 @@ type Loop struct {
 	notify        chan struct{}       // non-blocking send after each effort ends: wakes drain
 	checking      bool                // a mainline eval/build is in flight (at most one)
 	skipped       string              // the last human-step release logged as upgrade.skipped, once per value
+	ctxWaits      map[string]string   // bead id -> the capped context its progression.waiting was logged for (ADR 0473)
 	waiting       string              // the target an upgrade.waiting was logged for
 	waitSince     time.Time           // when waiting was armed: the 24h cap counts from it
 	resumeCause   string              // overrides "cancel" in the next loop.resumed, set by an upgrade drain that reverted
@@ -753,7 +755,15 @@ func (l *Loop) tick() error {
 	orphaned := Orphans(inProgress)
 	inflight := CountInflight(inProgress, orphaned)
 	// A policy session that is working holds a slot of the same pool; one idle on a decision holds none (ADR 0471).
-	picked := selectDispatch(cands, Pool("."), inflight+l.policyWorking(open), held)
+	var running []bd.Bead
+	for _, b := range inProgress {
+		if registry.IsMode(b.Kind, b.Labels, registry.AFK) && !orphaned[b.ID] {
+			running = append(running, b)
+		}
+	}
+	cc := newContextCap(running)
+	picked := selectDispatchCapped(cands, Pool("."), inflight+l.policyWorking(open), held, cc)
+	l.noteContextWaits(cc)
 	// The AFK picks and, when the opt-in policy is on, its eligible Signals and Surveys share the
 	// pool in one order of effective priority, then age: a P0 Signal is not starved by a P2 build.
 	l.dispatchShared(ready, open, picked, inflight)
@@ -765,7 +775,7 @@ func (l *Loop) tick() error {
 // listing, Usopp's Approval, Jinbe's spawns) is force-closed with that
 // Checkpoint's own reason, one sweep.straggler each, before the tick dispatches.
 // A parent absent from open is closed, so only those are read, once each; a
-// quiet tick reads nothing. Any other close reason (a land) is left alone. A
+// quiet tick reads nothing. A Checkpoint closed landed: carries its still-open Build and Critique members to offshoot Signals instead (ADR 0473 §2); any other close reason is left alone. A
 // live pivot whose every gate target is closed is closed superseded:, as
 // closeOut does for siblings. It returns the ids it closed.
 func retireStragglers(open []bd.Bead) (map[string]bool, error) {
@@ -774,6 +784,7 @@ func retireStragglers(open []bd.Bead) (map[string]bool, error) {
 		listed[b.ID] = true
 	}
 	kids := map[string][]string{}
+	orphans := map[string][]bd.Bead{}
 	var parents []string
 	for _, b := range open {
 		if b.Parent == "" || listed[b.Parent] {
@@ -786,12 +797,21 @@ func retireStragglers(open []bd.Bead) (map[string]bool, error) {
 			continue
 		}
 		kids[b.Parent] = append(kids[b.Parent], b.ID)
+		orphans[b.Parent] = append(orphans[b.Parent], b)
 	}
 	retired := map[string]bool{}
 	for _, p := range parents {
 		cp, err := bd.Show(p)
 		if err != nil {
 			return nil, err
+		}
+		if cp.Status == "closed" && strings.HasPrefix(cp.CloseReason, bd.LandedReason) {
+			// A member still open under a landed Checkpoint can never integrate: carry it to one
+			// offshoot Signal (ADR 0473 §2), so no dispatch meets "no longer active".
+			for _, id := range carryLandedMembers(cp, orphans[p]) {
+				retired[id] = true
+			}
+			continue
 		}
 		if cp.Status != "closed" || !strings.HasPrefix(cp.CloseReason, bd.ObsoleteReason) {
 			continue
@@ -1484,6 +1504,13 @@ func byEffectivePriority(cands, open []bd.Bead) []bd.Bead {
 // never bd's in_progress list, so a stranded claim still surfaces as effort.held.
 // Pure: it copies the held set and mutates only its copy.
 func selectDispatch(cands []bd.Bead, pool, inflight int, held map[string]bool) []bd.Bead {
+	return selectDispatchCapped(cands, pool, inflight, held, nil)
+}
+
+// selectDispatchCapped is selectDispatch with the per-context cap (ADR 0473): a candidate
+// whose context already runs max_afk efforts is skipped without spending a pool slot,
+// falling through to the next. A nil cap admits all.
+func selectDispatchCapped(cands []bd.Bead, pool, inflight int, held map[string]bool, cc *contextCap) []bd.Bead {
 	branches := maps.Clone(held)
 	if branches == nil {
 		branches = map[string]bool{}
@@ -1495,6 +1522,9 @@ func selectDispatch(cands []bd.Bead, pool, inflight int, held map[string]bool) [
 		}
 		br := containerStep(b)
 		if ownerOf(b) == "" || branches[br] {
+			continue
+		}
+		if !cc.admit(b) {
 			continue
 		}
 		picked = append(picked, b)
@@ -1648,4 +1678,22 @@ func (l *Loop) pollEvery() time.Duration {
 		return DefaultInterval
 	}
 	return l.Interval
+}
+
+// carryLandedMembers is strand.CarryOrphans over the repo that owns the Checkpoint. A
+// failure is logged and never fails the tick; the member stays open and the next tick
+// retries it. It returns the ids carried, which this tick must not dispatch.
+func carryLandedMembers(cp bd.Bead, members []bd.Bead) []string {
+	if !slices.ContainsFunc(members, strand.CarriesOrphan) {
+		return nil
+	}
+	head := git.Head
+	if r := contexts.RepoOf(cp); r != "" {
+		head = r.Head
+	}
+	carried, err := strand.CarryOrphans(cp, members, head)
+	if err != nil {
+		slog.Warn("member.carry_failed", append(eventlog.BeadAttrs(cp), "err", err.Error())...)
+	}
+	return carried
 }

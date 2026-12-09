@@ -2038,6 +2038,34 @@ func TestTickLeavesChildOfLandedCheckpoint(t *testing.T) {
 	}
 }
 
+// An open Build or Critique under a Checkpoint closed landed: <sha> is carried to one offshoot
+// Signal and closed superseded:, and the tick dispatches none of them (ADR 0473 §2).
+func TestTickCarriesOpenMembersOfLandedCheckpoint(t *testing.T) {
+	build := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open", Parent: "ws-cp", Title: "Slice", Labels: []string{"paused:not-built"}}
+	crit := bd.Bead{ID: "ws-crit", Kind: contract.KindCritique, Status: "open", Parent: "ws-cp", Title: "Fix"}
+	g := stubStragglers(t, obsoleteCP("landed: abc123"), build, crit)
+	claimBead = func(b bd.Bead) (*liveness.Hold, error) {
+		t.Errorf("claimed carried member %s", b.ID)
+		return nil, errors.New("no")
+	}
+	crew := map[string]contract.Crewmate{ownerOf(build): idleCrew{}}
+	if err := (&Loop{Crew: crew}).tick(); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"ws-b", "ws-crit"} {
+		got := g.Bead(id)
+		if got.Status != "closed" || !strings.HasPrefix(got.CloseReason, "superseded: landed before this member; carried to ") {
+			t.Errorf("%s = %s %q, want closed superseded", id, got.Status, got.CloseReason)
+		}
+	}
+	if n := len(g.CreatedByRun()); n != 2 {
+		t.Errorf("created %d beads, want one Signal per member", n)
+	}
+	if err := (&Loop{Crew: crew}).tick(); err != nil || len(g.CreatedByRun()) != 2 {
+		t.Errorf("second tick must carry nothing more: %v, %d created", err, len(g.CreatedByRun()))
+	}
+}
+
 // A quiet tick (every parent listed) makes no extra bd read (Spec FR14).
 func TestTickQuietMakesNoStragglerReads(t *testing.T) {
 	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "in_progress"}

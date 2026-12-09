@@ -353,12 +353,21 @@ func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer
 // effort's err.
 func (e *effort) fail(b bd.Bead, err error) error {
 	e.finish(err)
+	if held := e.heldBuild(b); held {
+		// A verified hold is a human's next step: the offshoot Signals the session filed
+		// before it stopped reach the Initiative, not the delete below (ADR 0473 §3).
+		ids, perr := bd.PublishKind(b.ID, contract.KindSignal)
+		eventlog.RecordDrafts("draft.published", b.ID, ids, perr, append(slices.Clone(e.attrs), "held", true)...)
+	}
 	// The handler closed its own bead, so the delete is serialized by the effort's
 	// dispatcher hold (ADR 0154), not by the claim; the caller holds it until done.
 	ids, branches, derr := bd.DeleteDrafts(b.ID, bd.UnderHold(b.ID, func() bool { return liveness.Holding(b.ID) }))
 	// ponytail: a failed delete leaves the Drafts stalling the container (D9), as a crash does
 	eventlog.RecordDrafts("draft.deleted", b.ID, ids, derr, e.attrs...)
 	eventlog.RecordBranches(branches, e.attrs...)
+	for _, id := range ids { // a Draft never vanishes unrecorded: one event per id (ADR 0473 §3)
+		slog.Warn("draft.discarded", append(slices.Clone(e.attrs), "draft", id, "creator", b.ID)...)
+	}
 	e.release(b)
 	return err
 }
@@ -946,4 +955,15 @@ func classifyVerification(b bd.Bead, e *effort) {
 	case b.Kind == contract.KindConflict && bd.PausedBy(cur, bd.PausedNotBuilt) && !bd.PausedBy(b, bd.PausedNotBuilt):
 		e.out.Stranded = true
 	}
+}
+
+// heldBuild is whether b is a Build or Critique whose session ended on a verified
+// hold (paused:not-built, written by session.HoldBuild before the effort returned its
+// error). A failed re-read is not a hold: the Drafts then take the ordinary delete.
+func (e *effort) heldBuild(b bd.Bead) bool {
+	if !session.BuildKind(b.Kind) {
+		return false
+	}
+	cur, err := bd.Show(b.ID)
+	return err == nil && bd.PausedBy(cur, bd.PausedNotBuilt)
 }
