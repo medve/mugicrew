@@ -251,8 +251,9 @@ func (b *Backend) containerOrSocketProfile(options launchOptions, verify func(st
 		}
 		options.sandbox = "danger-full-access"
 		options.autoReview = false
-		// Never+full-access auto-approves MCP calls in Codex. Keep the user
-		// approval path: interactive sessions prompt; AFK exec cannot consent.
+		// Never+full-access auto-approves MCP calls in Codex. Request the
+		// user approval path. Some exec versions override this to never;
+		// callers must verify tool filters, not assume this gates MCP writes.
 		var overrides []string
 		for _, override := range options.overrides {
 			if !strings.HasPrefix(override, "approval_policy=") {

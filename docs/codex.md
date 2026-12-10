@@ -129,9 +129,10 @@ available; only container ID, name and running status are retrieved. A missing
 or mismatched identity fails closed. Docker environments that do not expose the
 hostname mount in this form are unsupported by this opt-in.
 
-AFK, interactive, resume and instruction probes then use per-command
+AFK, interactive, resume and instruction probes then request per-command
 `danger-full-access` with `approval_policy="on-request"` and the user approval
-reviewer. This preserves the user approval path for requests the CLI actually
+reviewer. Some CLI exec versions override the requested approval policy to
+`never`; check the effective session metadata. This preserves the user approval path for requests the CLI actually
 raises. It does not guarantee that the CLI asks about every MCP mutation:
 verify configured tool filters against the installed CLI before exposing
 connected writers. This deliberately avoids full-access plus `never`, which
@@ -151,7 +152,7 @@ rules and integrations. The container-name check prevents accidental execution
 in the wrong runtime; it is not protection against someone controlling Docker.
 Leave this variable unset to retain the normal Codex sandbox and socket policy.
 
-### Beads over a scoped Unix socket (native sandbox)
+### Beads over a scoped Unix socket
 
 When AFK Codex cannot dial the local Dolt server, use Dolt's documented
 Unix-socket transport on a supported CLI. Bind Dolt to localhost and give it
