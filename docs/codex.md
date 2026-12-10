@@ -114,7 +114,44 @@ missing terminal event or failed turn is reported as an error. The log's
 Use `codex resume THREAD_ID` from the relevant workspace to inspect it. The
 legacy MugiCrew transcript viewer is still Claude-specific.
 
-### Beads over a scoped Unix socket
+### Operator-approved external container isolation
+
+For a runtime whose operator explicitly authorizes the container as the sole
+technical isolation boundary, a **machine-local** Codex profile may set:
+
+    env = { MUGICREW_CODEX_CONTAINER_RUNTIME = "your-worker-container" }
+
+The value is the exact Docker container name. This is an explicit permission
+change, not a remedy to enable automatically when the native sandbox fails.
+The adapter verifies Linux, Docker's container marker, and that its own hostname
+mount belongs to the running named container. Docker CLI inspection must be
+available; only container ID, name and running status are retrieved. A missing
+or mismatched identity fails closed. Docker environments that do not expose the
+hostname mount in this form are unsupported by this opt-in.
+
+AFK, interactive, resume and instruction probes then use per-command
+`danger-full-access` with `approval_policy="on-request"` and the user approval
+reviewer. This preserves the user approval path for requests the CLI actually
+raises. It does not guarantee that the CLI asks about every MCP mutation:
+verify configured tool filters against the installed CLI before exposing
+connected writers. This deliberately avoids full-access plus `never`, which
+Codex treats as approval for MCP tools. This does not change global
+Codex configuration, trust, Docker security settings or approval beads. It
+cannot be combined with `MUGICREW_CODEX_APPROVE_FOR_ME`. Socket and assigned-Git
+permission profiles are bypassed because the process already has container
+access, including nested repository worktrees. The Beads connection environment
+still selects the graph; this option does not configure that connection.
+
+Read-only stages retain explicit no-mutation instructions, including when
+resuming, but **are not technically read-only** in this mode. Container access
+does not enforce the user's restrictions on production, secrets, Git pushes or
+external messages. Claude permissions and hooks are not imported; do not claim
+equivalent command enforcement without separately checking configured Codex
+rules and integrations. The container-name check prevents accidental execution
+in the wrong runtime; it is not protection against someone controlling Docker.
+Leave this variable unset to retain the normal Codex sandbox and socket policy.
+
+### Beads over a scoped Unix socket (native sandbox)
 
 When AFK Codex cannot dial the local Dolt server, use Dolt's documented
 Unix-socket transport on a supported CLI. Bind Dolt to localhost and give it
