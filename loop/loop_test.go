@@ -2741,10 +2741,11 @@ func TestCandidatesLatchDueOnlyAfterInterval(t *testing.T) {
 	now = func() time.Time { return t0 }
 	l := &Loop{JiraPoll: 15 * time.Minute}
 	l.checked = map[string]time.Time{
-		"fresh": t0.Add(-5 * time.Minute),
-		"stale": t0.Add(-16 * time.Minute),
-		"build": t0, // stamped, but not a latch
-		"gone":  t0, // no longer ready
+		"fresh":        t0.Add(-5 * time.Minute),
+		"stale":        t0.Add(-16 * time.Minute),
+		"build":        t0, // stamped, but not a latch
+		"gone":         t0, // temporarily absent from ready
+		"expired-gone": t0.Add(-16 * time.Minute),
 	}
 	ready := []bd.Bead{
 		{ID: "new", Kind: contract.KindLatch, Status: "open"},
@@ -2759,8 +2760,11 @@ func TestCandidatesLatchDueOnlyAfterInterval(t *testing.T) {
 	if want := []string{"new", "stale", "build"}; !slices.Equal(bd.IDs(got), want) {
 		t.Errorf("candidates = %v, want %v", bd.IDs(got), want)
 	}
-	if _, ok := l.checked["gone"]; ok || len(l.checked) != 3 {
-		t.Errorf("checked = %v, want only ready ids kept", l.checked)
+	if _, ok := l.checked["gone"]; !ok || len(l.checked) != 4 {
+		t.Errorf("checked = %v, want ready ids and fresh absent stamp kept", l.checked)
+	}
+	if _, ok := l.checked["expired-gone"]; ok {
+		t.Errorf("checked = %v, want expired absent stamp pruned", l.checked)
 	}
 }
 

@@ -34,6 +34,12 @@ func TestPacingSurvivesTransientFrontierAbsence(t *testing.T) {
 			if len(picks) != 1 || picks[0].ID != research.ID {
 				t.Fatalf("polling consumed the last slot instead of research: %v", bd.IDs(picks))
 			}
+			if kind == contract.KindMRWatch {
+				clock = clock.Add(time.Minute)
+				if l.paceNotDue(b) {
+					t.Fatal("longer retention extended the MR watch's own poll interval")
+				}
+			}
 			clock = clock.Add(16 * time.Minute)
 			l.pruneChecked(nil)
 			if _, ok := l.checked[b.ID]; ok {
@@ -43,5 +49,15 @@ func TestPacingSurvivesTransientFrontierAbsence(t *testing.T) {
 				t.Fatal("expired polling delay still holds the bead")
 			}
 		})
+	}
+}
+
+func TestZeroPollIntervalsDoNotRetainAbsentStamps(t *testing.T) {
+	l := &Loop{}
+	b := bd.Bead{ID: "poll", Kind: contract.KindMRWatch}
+	l.stampChecked(b)
+	l.pruneChecked(nil)
+	if len(l.checked) != 0 || l.paceNotDue(b) {
+		t.Fatal("zero polling intervals retained or paced an absent bead")
 	}
 }
