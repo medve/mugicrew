@@ -74,8 +74,10 @@ func runResearch(ctx contract.Ctx, bead contract.Bead) error {
 	if hostPublishes {
 		prompt = hostResearchPrompt(bead.ID)
 	}
-	prompt = contract.WithDecisionSources(prompt, bead.ID)
-	inv, err := contract.NewInvocation(bead.ID, contexts.FocusUnder(prompt, bead.ID, bd.Show))
+	b, _ := bd.Show(bead.ID)
+	b.ID = bead.ID
+	prompt = contract.WithDecisionSources(prompt, b.DecisionSourceIDs()...)
+	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, b.Parent, bd.Show))
 	if err != nil {
 		return err
 	}
@@ -404,8 +406,9 @@ func (Nami) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchCommand
 		if open {
 			prompt = escalationGrillingPrompt(bead.ID, cc)
 		}
-		prompt = contract.WithDecisionSources(prompt, bead.ID, b.Parent)
-		prompt = contexts.FocusUnder(prompt, bead.ID, bd.Show)
+		b.ID = bead.ID
+		prompt = contract.WithDecisionSources(prompt, b.DecisionSourceIDs()...)
+		prompt = contexts.FocusByID(prompt, b.Parent, bd.Show)
 	case contract.KindSurvey:
 		b, err := bd.Show(bead.ID)
 		if err != nil {
@@ -414,7 +417,7 @@ func (Nami) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchCommand
 		if b.Parent == "" {
 			return nil, fmt.Errorf("nami.Launch: survey %s has no parent Chart", bead.ID)
 		}
-		prompt = contract.WithDecisionSources(chartingPrompt(bead.ID, b.Parent), bead.ID, b.Parent)
+		prompt = contract.WithDecisionSources(chartingPrompt(bead.ID, b.Parent), b.DecisionSourceIDs()...)
 		prompt = contexts.FocusByID(prompt, b.Parent, bd.Show)
 	case contract.KindRemnant:
 		chart, ok, err := bd.RemnantLanded(bead.ID)
@@ -904,7 +907,7 @@ func reconcileChart(ctx contract.Ctx, chart bd.Bead) error {
 		// itself; the handler stays thin (no re-read, no close — ADR 0021). The Chart
 		// stays open, so dispatch releases the caller's claim (ADR 0034) and the next
 		// tick re-dispatches into the land branch (after STAMP) or a re-drain-check.
-		prompt := contract.WithDecisionSources(promoteOrStampPrompt(chart.ID), chart.ID)
+		prompt := contract.WithDecisionSources(promoteOrStampPrompt(chart.ID), chart.DecisionSourceIDs()...)
 		inv, err := contract.NewInvocation(chart.ID, contexts.Focus(prompt, chart))
 		if err != nil {
 			return err
@@ -1027,7 +1030,8 @@ func reconcileChart(ctx contract.Ctx, chart bd.Bead) error {
 		if err != nil {
 			return err
 		}
-		inv, err := contract.NewInvocation(specID, contexts.Focus(speccingPromptWith(chart.ID, remnant), chart))
+		prompt := contract.WithDecisionSources(speccingPromptWith(chart.ID, remnant), spec.DecisionSourceIDs(chart.ID, chart.CausedBy)...)
+		inv, err := contract.NewInvocation(specID, contexts.Focus(prompt, chart))
 		if err != nil {
 			return err
 		}

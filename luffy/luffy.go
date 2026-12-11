@@ -67,7 +67,8 @@ func (Luffy) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 	var prompt string
 	switch bead.Kind {
 	case contract.KindSignal:
-		sig, _ := bd.Show(bead.ID) // a failed read only drops the Jira section
+		sig, _ := bd.Show(bead.ID)
+		sig.ID = bead.ID // Keep the stage's own lookup in the prompt if this read failed.
 		var require []string
 		set := initiativesSetting()
 		offers := adoptionOffers(bead.ID)
@@ -81,6 +82,7 @@ func (Luffy) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 		require = append(require, memberSectionFor(sig)) // a parented Signal gets no requireSection
 		require = append(require, looseSectionFor(sig, offers, set.Required))
 		prompt = triagePrompt(bead.ID, sig.ExternalRef, bd.ContextOf(sig), sig.Description, declaredContexts(), offers, require...)
+		prompt = contract.WithDecisionSources(prompt, sig.DecisionSourceIDs()...)
 	case contract.KindInitiative:
 		ini, err := bd.Show(bead.ID)
 		if err != nil {
@@ -88,11 +90,14 @@ func (Luffy) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 		}
 		prompt = cutPrompt(bead.ID, !bd.HasDoneWhen(ini.Description))
 	case contract.KindApproval:
-		parent, chart, specID, surgeries, err := intentBehind(bead.ID)
+		a, err := bd.Show(bead.ID)
 		if err != nil {
 			return nil, fmt.Errorf("luffy.Launch: %w", err)
 		}
-		a, _ := bd.Show(bead.ID) // a failed read only drops the fallback line
+		parent, chart, specID, surgeries, err := intentBehind(a)
+		if err != nil {
+			return nil, fmt.Errorf("luffy.Launch: %w", err)
+		}
 		strategy, err := git.LandStrategyName()
 		if err != nil {
 			slog.Warn("luffy.launch_strategy_read_failed", "bead", bead.ID, "err", err) // reads as local, as StampModeSnapshots does
@@ -103,7 +108,7 @@ func (Luffy) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 		if err != nil {
 			return nil, fmt.Errorf("luffy.Launch: respin packet: %w", err)
 		}
-		prompt = contract.WithDecisionSources(prompt, bead.ID, parent.ID, specID)
+		prompt = contract.WithDecisionSources(prompt, a.DecisionSourceIDs(specID)...)
 		prompt = contexts.FocusUnder(prompt, bead.ID, bd.Show)
 	default:
 		return nil, fmt.Errorf("luffy.Launch: kind %q is not a launchable HITL kind", bead.Kind)
@@ -223,10 +228,9 @@ var paneProcedure string
 // intentBehind is whether the Approval's parent is a Chart (which picks the prompt and
 // skips the Checkpoint-only intent read), and otherwise which Spec it serves and
 // its Surgeries in filing order (none when the Approval has no parent).
-func intentBehind(approvalID string) (parent bd.Bead, chart bool, specID string, surgeries []bd.Bead, err error) {
-	approval, err := bd.Show(approvalID)
-	if err != nil || approval.Parent == "" {
-		return bd.Bead{}, false, "", nil, err
+func intentBehind(approval bd.Bead) (parent bd.Bead, chart bool, specID string, surgeries []bd.Bead, err error) {
+	if approval.Parent == "" {
+		return bd.Bead{}, false, "", nil, nil
 	}
 	parent, err = bd.Show(approval.Parent)
 	if err != nil {
@@ -416,7 +420,7 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 		return fmt.Errorf("luffy.Run: approval %s carries no Commit: pin", bead.ID)
 	}
 	patchID, _ := git.ParsePatchID(a.Description) // a Chart's Approval carries one beside the pin; the session must keep it
-	parent, chart, specID, surgeries, err := intentBehind(bead.ID)
+	parent, chart, specID, surgeries, err := intentBehind(a)
 	if err != nil {
 		return fmt.Errorf("luffy.Run: %w", err)
 	}
@@ -435,8 +439,8 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 	if err != nil {
 		return fmt.Errorf("luffy: respin packet: %w", err)
 	}
-	prompt = contract.WithDecisionSources(prompt, bead.ID, parent.ID, specID)
-	inv, err := contract.NewInvocation(bead.ID, contexts.FocusUnder(prompt, bead.ID, bd.Show))
+	prompt = contract.WithDecisionSources(prompt, a.DecisionSourceIDs(specID)...)
+	inv, err := contract.NewInvocation(bead.ID, contexts.Focus(prompt, parent))
 	if err != nil {
 		return err
 	}

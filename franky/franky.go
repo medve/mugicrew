@@ -306,7 +306,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		_, replace = git.ParseTip(bead.Description)
 	}
 	prompt := implementPrompt(promptArgs{BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, Replace: base != "" && replace, SpecID: specID, Surgeries: surgeries})
-	prompt = contract.WithDecisionSources(prompt, bead.ID, bead.Parent, specID)
+	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)
 	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
@@ -328,7 +328,7 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 		return err
 	}
 	prompt := conflictPrompt(promptArgs{BeadID: bead.ID, Base: base, SpecID: specID, Surgeries: surgeries})
-	prompt = contract.WithDecisionSources(prompt, bead.ID, bead.Parent, specID)
+	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)
 	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
