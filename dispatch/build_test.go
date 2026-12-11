@@ -226,8 +226,14 @@ func TestNativeBuildRejectsUnverifiedExits(t *testing.T) {
 			if (outcome.Limit != nil) != (name == "plan limit") || outcome.Aborted != (name == "manual pause") {
 				t.Fatalf("dispatch outcome = %+v", outcome)
 			}
-			if name == "access hold" && !bd.PausedBy(b, bd.PausedNotBuilt) {
-				t.Fatal("access hold must stop automatic retries")
+			if name == "access hold" {
+				if !bd.PausedBy(b, bd.PausedNotBuilt) {
+					t.Fatal("access hold must stop automatic retries")
+				}
+				comments, err := graph.Comments(nativeBuildID)
+				if err != nil || len(comments) != 1 || !strings.Contains(comments[0].Text, "Blocker: the human decision or access") {
+					t.Fatalf("access hold lost the human boundary: %v, %v", comments, err)
+				}
 			}
 			if name == "wrong worktree" {
 				t.Cleanup(func() { _ = git.RemoveWorktree(retainedPath) })

@@ -113,7 +113,7 @@ the field named. The required fields, by result:
   command run and what it observed.{{if not .Replace}} The only other field is `no_change`.{{end}} There is
   no `reason` field: the explanation goes in `evidence`.
 - `retry`, `hold` and `behind-mainline`: `build_result` and `detail`, plus `cause` for a
-  retry.
+  retry or a hold on a separate technical repair.
 
 Before returning any result, commit scoped work worth retaining. Leave a rebase you
 cannot resolve in place and report the hold so the controller preserves it.
@@ -148,6 +148,8 @@ cannot resolve in place and report the hold so the controller preserves it.
   return `{"build_result":"behind-mainline","detail":"<what is missing>"}`.
 - When progress requires access, approval, a product decision, or other human
   action, return `{"build_result":"hold","detail":"<specific blocker and required action>"}`.
+
+{{template "verification-repair" .}}
 
 ## Every bead you file is a Draft
 

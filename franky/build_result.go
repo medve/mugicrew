@@ -85,6 +85,9 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		}
 		return retryBuild(fresh, report.Cause, report.Detail)
 	case "hold":
+		if report.Cause == "technical-repair" {
+			return holdBuild(fresh, "technical-repair", report.Cause, report.Detail)
+		}
 		return holdBuild(fresh, "needs-human", "hold", report.Detail)
 	case "behind-mainline":
 		if started.Kind == contract.KindConflict {

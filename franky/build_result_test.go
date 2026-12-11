@@ -49,6 +49,38 @@ func TestNoChangeIsOfferedToBuildsButNotToPinnedCritiqueRewrites(t *testing.T) {
 	}
 }
 
+func TestVerificationRepairHandoffRendersForTheOwningStage(t *testing.T) {
+	for _, tc := range []struct {
+		id     string
+		prompt func(promptArgs) string
+	}{
+		{"repair-build", implementPrompt},
+		{"repair-conflict", conflictPrompt},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			brief := tc.prompt(promptArgs{BeadID: tc.id, Checkpoint: "repair-checkpoint"})
+			for _, want := range []string{
+				"Franky records it on " + tc.id,
+				"retained effort commit, the failed or missing check",
+				"Retry cleanup discards every Draft",
+				"Reuse a matching published repair",
+				"mugicrew signal offshoot --from " + tc.id + " --drafted-by " + tc.id,
+				"A verified hold publishes Signal Drafts only",
+				`"build_result":"hold","cause":"technical-repair"`,
+				"pending publication",
+				"`bd show <repair-id>` after cleanup",
+				"bd dep list <consumer-id> --direction=down -t blocks --json",
+				"a leaf-only blocker, file with `--order none`",
+				"Preserve any manual hold",
+			} {
+				if !strings.Contains(brief, want) {
+					t.Errorf("rendered brief lacks %q", want)
+				}
+			}
+		})
+	}
+}
+
 // The result is the last JSON object of the final message: plain, fenced, after prose,
 // or spread over lines. A message whose end is anything else keeps its last line.
 func TestBuildResultLineFindsTheLastObjectOfTheFinalMessage(t *testing.T) {
@@ -113,6 +145,8 @@ func TestParseBuildResultNamesTheBadField(t *testing.T) {
 		"no checks":                     {strings.Replace(verifiedLine(""), `"checks":[{"name":"c","status":"passed","evidence":"ok"}],`, "", 1), `"checks" must list at least one`},
 		"retry with an unknown cause":   {`{"build_result":"retry","cause":"flaky","detail":"d"}`, `"cause" must be test-environment`},
 		"hold without detail":           {`{"build_result":"hold"}`, `a hold result needs "detail"`},
+		"hold with retry cause":         {`{"build_result":"hold","cause":"local-check","detail":"d"}`, `a hold result's optional "cause" must be technical-repair`},
+		"retry with hold cause":         {`{"build_result":"retry","cause":"technical-repair","detail":"d"}`, `"cause" must be test-environment`},
 		"unknown status":                {`{"build_result":"done"}`, `"build_result" must be verified, retry, hold or behind-mainline (got "done")`},
 		"nested build_check not object": {strings.Replace(verifiedLine(""), `"build_check":{"status":"passed","evidence":"ok"}`, `"build_check":"passed"`, 1), `"build_check" must be an object`},
 	} {
