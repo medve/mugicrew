@@ -1369,9 +1369,10 @@ func TestNamiFocusLineByteIdentity(t *testing.T) {
 			f := bdtest.New(t, bd.Bead{ID: "ws-chart", Kind: contract.KindChart, Labels: []string{label}},
 				bd.Bead{ID: "ws-leaf", Kind: contract.KindResearch, Status: "open", Parent: "ws-chart"})
 			h := &stubHarness{}
-			h.onRun = func() { // the session reads no container on a no-context Workspace; then it closes the bead
-				if noShow && slices.ContainsFunc(f.Calls(), func(c string) bool { return strings.HasPrefix(c, "Show ") }) {
-					t.Errorf("bd show on a no-context Workspace: %q", f.Calls())
+			h.onRun = func() {
+				// The leaf provides the decision pointers. Focus still skips the container.
+				if noShow && !slices.Equal(f.Calls(), []string{"Show ws-leaf"}) {
+					t.Errorf("expected only the decision-source read on a no-context Workspace, got %q", f.Calls())
 				}
 				f.Mutate("ws-leaf", func(b *bd.Bead) { b.Status = "closed" })
 			}

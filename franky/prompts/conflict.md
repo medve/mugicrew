@@ -120,6 +120,8 @@ A Conflict result never carries `no_change`. A missing, failed, partial or stale
 result keeps the Conflict open with its
 work saved; it is never closed resolved.
 
+{{template "verification-repair" .}}
+
 ## Every bead you file is a Draft
 
 {{.Draft}}

@@ -1,0 +1,334 @@
+package testqueue
+
+import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"jayulabs.org/mugicrew/internal/projecttest"
+)
+
+func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "fixture-poll" {
+		exe, err := os.Executable()
+		if err == nil {
+			err = (Queue{Dir: os.Args[2]}).Poll(Limits{Heavy: 1, Light: 2}, func(e Entry) (int, bool) {
+				return 1, e.Owner != "ws-fail"
+			}, exe)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) == 3 && os.Args[1] == WorkerVerb {
+		if err := RunWorker(os.Args[2], verifyFixtureRuntime); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+func TestQueueRunsIndependentClassesAndAdoptsActiveSupervisor(t *testing.T) {
+	root := t.TempDir()
+	projecttest.Git(t, root, "init", "-b", "main", "--template=")
+	projecttest.Git(t, root, "config", "user.name", "Fixture")
+	projecttest.Git(t, root, "config", "user.email", "fixture@example.invalid")
+	projecttest.WriteFile(t, filepath.Join(root, ".gitignore"), "release\n")
+	projecttest.WriteFile(t, filepath.Join(root, "Makefile"), `test-api:
+	@echo "running $$PWD"
+	@while [ ! -e release ]; do sleep 0.02; done
+	@echo "finished $$PWD"
+	@test "$$(basename "$$PWD")" != ws-fail
+check-search:
+	@echo "light $$PWD"
+`)
+	projecttest.Commit(t, root)
+	queue := AtCommon(filepath.Join(root, ".git"))
+	priority := map[string]int{"ws-first": 1, "ws-second": 1, "ws-fail": 0, "ws-light": 2}
+	requests := make(map[string]Request)
+	for _, id := range []string{"ws-first", "ws-second", "ws-fail", "ws-light"} {
+		path := filepath.Join(t.TempDir(), id)
+		projecttest.Git(t, root, "worktree", "add", "-b", "effort/"+id, path)
+		out, err := exec.Command("git", "-C", path, "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := "test-api"
+		if id == "ws-light" {
+			target = "check-search"
+		} else {
+			t.Cleanup(func() { _ = os.WriteFile(filepath.Join(path, "release"), nil, 0600) })
+		}
+		r := Request{Owner: id, Head: strings.TrimSpace(string(out)), Root: path, Dir: path, Argv: []string{"make", target}, Attempt: 1, Runtime: "fixture-runtime"}
+		requests[id] = r
+		qid, err := queue.Submit(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if again, err := queue.Submit(r); err != nil || again != qid {
+			t.Fatalf("duplicate submit = %q, %v, first = %q", again, err, qid)
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	poll := func(q Queue, heavy int, admitFail bool) {
+		t.Helper()
+		if err := q.Poll(Limits{Heavy: heavy, Light: 2}, func(e Entry) (int, bool) {
+			return priority[e.Owner], admitFail || e.Owner != "ws-fail"
+		}, exe); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The process admitting the first tests exits while the heavy child is
+	// active. A replacement process must account for the inherited run lock.
+	if out, err := exec.Command(exe, "fixture-poll", queue.Dir).CombinedOutput(); err != nil {
+		t.Fatalf("first poll: %s %v", out, err)
+	}
+	waitStatus(t, queue, "ws-first", Running)
+	waitStatus(t, queue, "ws-second", Queued)
+	waitStatus(t, queue, "ws-light", Done)
+
+	// A new observer/dispatcher can see the inherited run lock. Opening a
+	// second heavy slot admits the higher-priority newcomer ahead of ws-second.
+	reopened := Queue{Dir: queue.Dir}
+	poll(reopened, 1, true)
+	waitStatus(t, reopened, "ws-first", Running)
+	waitStatus(t, reopened, "ws-fail", Queued)
+	poll(reopened, 2, true)
+	waitStatus(t, reopened, "ws-fail", Running)
+	waitStatus(t, reopened, "ws-second", Queued)
+	poll(reopened, 0, true)
+	waitStatus(t, reopened, "ws-first", Running)
+	for _, id := range []string{"ws-first", "ws-fail"} {
+		if err := os.WriteFile(filepath.Join(requests[id].Dir, "release"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]int{"ws-first": 0, "ws-fail": 2, "ws-light": 0} {
+		e := waitStatus(t, reopened, id, Done)
+		log, err := os.ReadFile(e.Result.Log)
+		if err != nil || e.Result.Exit != want || !strings.Contains(string(log), requests[id].Dir) {
+			t.Fatalf("%s: result %+v, log %q, read error %v", id, e.Result, log, err)
+		}
+	}
+	poll(reopened, 0, true)
+	waitStatus(t, reopened, "ws-second", Queued)
+	poll(reopened, 1, true)
+	waitStatus(t, reopened, "ws-second", Running)
+	if err := os.WriteFile(filepath.Join(requests["ws-second"].Dir, "release"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if result := waitStatus(t, reopened, "ws-second", Done).Result; result.Exit != 0 {
+		t.Fatalf("second heavy: %+v", result)
+	}
+}
+
+func waitStatus(t *testing.T, q Queue, owner string, want Status, request ...string) Entry {
+	t.Helper()
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		entries, err := q.Entries()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if e.Owner == owner && e.Status == want && (len(request) == 0 || e.ID == request[0]) {
+				return e
+			}
+		}
+	}
+	t.Fatalf("%s did not reach %s", owner, want)
+	return Entry{}
+}
+
+func TestRepeatedRequestResumesWithItsOwnReceipt(t *testing.T) {
+	dir := t.TempDir()
+	q := AtCommon(dir)
+	a := Request{Owner: "stage", Root: dir, Dir: dir, Head: strings.Repeat("a", 40), Runtime: "fixture-runtime", Attempt: 1, Argv: []string{"make", "first"}}
+	b := a
+	b.Argv = []string{"make", "second"}
+	for _, r := range []Request{a, b} {
+		id, err := q.Submit(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == b.id() {
+			if _, err := q.Submit(a); err == nil {
+				t.Fatal("old receipt displaced a pending test")
+			}
+		}
+		if err := writeJSON(q.path(id, "result.json"), Result{Log: r.Argv[1]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if id, err := q.Submit(a); err != nil || id != a.id() {
+		t.Fatalf("repeat = %q, %v", id, err)
+	}
+	latest, err := AtCommon(dir).Latest(a.Owner)
+	if err != nil || latest.ID != a.id() || latest.Status != Done || latest.Result.Log != "first" {
+		t.Fatalf("resumed with %+v, %v", latest, err)
+	}
+}
+
+func TestCommandClassificationAndForegroundHelper(t *testing.T) {
+	for _, tc := range []struct {
+		argv []string
+		want Class
+	}{
+		{[]string{"make", "test-api"}, Heavy},
+		{[]string{"make", "test-db"}, Heavy},
+		{[]string{"make", "check-search"}, Light},
+		{[]string{"go", "test", "./loop", "-run", "TestPool"}, Light},
+		{[]string{"go", "test", "./loop", "-run=TestPool"}, Light},
+		{[]string{"go", "test", "./..."}, Heavy},
+		{[]string{"pnpm", "nx", "run", "caselaw-web-app:test", "--include=widget.spec.ts"}, Light},
+		{[]string{"pnpm", "nx", "run", "caselaw-web-app:test"}, Heavy},
+		{[]string{"pnpm", "nx", "run", "caselaw-api:test", "--", "server.spec.ts"}, Heavy},
+		{[]string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts"}, Light},
+		{[]string{"bash", "-euo", "pipefail", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts"}, Light},
+		{[]string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts", "--full"}, Heavy},
+		{[]string{"custom-test-runner"}, Heavy},
+	} {
+		if got := classify(tc.argv); got != tc.want {
+			t.Errorf("%q classified as %s, want %s", tc.argv, got, tc.want)
+		}
+	}
+	argv := []string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "a.ts", "--full"}
+	if got, err := foreground(argv, t.TempDir()); err != nil || got[len(got)-1] != "--worker" {
+		t.Errorf("suite remains detached: %q", got)
+	}
+	for _, command := range [][]string{
+		{"bash", "-c", "tools/dev-helpers/test-run.sh . --full"},
+		{"bash", "-n", "tools/dev-helpers/test-run.sh", ".", "--full"},
+		{"bash", "-o", "noexec", "tools/dev-helpers/test-run.sh", ".", "--full"},
+		{"bash", "--version", "tools/dev-helpers/test-run.sh", ".", "--full"},
+	} {
+		if _, err := foreground(command, t.TempDir()); err == nil {
+			t.Errorf("accepted unsupported helper invocation %q", command)
+		}
+	}
+}
+
+func TestQueueWaitsForProjectHelperExit(t *testing.T) {
+	path := t.TempDir()
+	projecttest.Git(t, path, "init", "-b", "effort/ws-helper", "--template=")
+	projecttest.Git(t, path, "config", "user.name", "Fixture")
+	projecttest.Git(t, path, "config", "user.email", "fixture@example.invalid")
+	projecttest.WriteFile(t, filepath.Join(path, "test-run.sh"), `for arg do
+  if [ "$arg" = --worker ]; then
+    echo 'actual suite failed'
+    echo 'done: exit=7'
+    exit 7
+  fi
+done
+(sleep 0.1; exit 7) >/dev/null 2>&1 &
+echo 'background launch accepted'
+exit 0
+`)
+	projecttest.Commit(t, path)
+	head, err := exec.Command("git", "-C", path, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := AtCommon(filepath.Join(path, ".git"))
+	_, err = q.Submit(Request{Owner: "ws-helper", Head: strings.TrimSpace(string(head)), Root: path, Dir: path, Argv: []string{"bash", "-o", "pipefail", "./test-run.sh", ".", "--files", "a.spec.ts", "--full"}, Attempt: 1, Runtime: "fixture-runtime"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Poll(Limits{Heavy: 1}, func(Entry) (int, bool) { return 0, true }, exe); err != nil {
+		t.Fatal(err)
+	}
+	result := waitStatus(t, q, "ws-helper", Done).Result
+	log, err := os.ReadFile(result.Log)
+	if err != nil || result.Exit != 7 || !strings.Contains(string(log), "done: exit=7") || strings.Contains(string(log), "background launch accepted") {
+		t.Fatalf("helper result = %+v, log %q, read error %v", result, log, err)
+	}
+}
+
+func verifyFixtureRuntime(runtime string) error {
+	if runtime != "fixture-runtime" {
+		return fmt.Errorf("fixture rejected runtime %q", runtime)
+	}
+	return nil
+}
+
+func TestQueueWorkerRejectsInvalidIdentityRuntimeAndHelperCheckout(t *testing.T) {
+	path := t.TempDir()
+	foreign := filepath.Join(t.TempDir(), "other-checkout")
+	marker := filepath.Join(t.TempDir(), "ran")
+	projecttest.Git(t, path, "init", "-b", "effort/ws-guard", "--template=")
+	projecttest.Git(t, path, "config", "user.name", "Fixture")
+	projecttest.Git(t, path, "config", "user.email", "fixture@example.invalid")
+	projecttest.WriteFile(t, filepath.Join(path, "test-run.sh"), "touch "+marker+"\n")
+	projecttest.Commit(t, path)
+	projecttest.Git(t, path, "worktree", "add", "--detach", foreign, "HEAD")
+	head, err := exec.Command("git", "-C", path, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := AtCommon(filepath.Join(path, ".git"))
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		change func(*Entry)
+		want   string
+	}{
+		{"different command", func(e *Entry) { e.Argv = []string{"touch", marker} }, "does not match its queue identity"},
+		{"renamed identity", func(e *Entry) { e.ID = strings.Repeat("b", 64) }, "does not match its queue identity"},
+		{"missing runtime", func(e *Entry) { e.Runtime = "" }, "needs an approved runtime"},
+		{"unapproved runtime", nil, "fixture rejected runtime"},
+		{"different helper checkout", nil, "checkout does not match the retained checkout"},
+	}
+	for i, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			owner := "ws-guard"
+			r := Request{Owner: owner, Head: strings.TrimSpace(string(head)), Root: path, Dir: path,
+				Argv:    []string{"/bin/bash", "-o", "pipefail", "./test-run.sh", ".", "--files", "a.spec.ts", "--full"},
+				Attempt: i + 1, Runtime: "fixture-runtime"}
+			switch tc.name {
+			case "unapproved runtime":
+				r.Runtime = "other-runtime"
+			case "different helper checkout":
+				r.Argv[4] = foreign
+			}
+			id, err := q.Submit(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.change != nil {
+				entry := Entry{ID: id, Request: r, Class: Heavy}
+				tc.change(&entry)
+				if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := q.Poll(Limits{Heavy: 1}, func(e Entry) (int, bool) { return 0, e.ID == id }, exe); err != nil {
+				t.Fatal(err)
+			}
+			result := waitStatus(t, q, owner, Done, id).Result
+			log, err := os.ReadFile(result.Log)
+			if err != nil || result.Exit != -1 || !strings.Contains(result.Error, tc.want) || !strings.Contains(string(log), tc.want) {
+				t.Fatalf("result = %+v, log %q, read error %v", result, log, err)
+			}
+			if _, err := os.Stat(marker); !os.IsNotExist(err) {
+				t.Fatalf("rejected command changed the marker: %v", err)
+			}
+		})
+	}
+}

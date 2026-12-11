@@ -38,9 +38,6 @@ Then, in order:
    you touch regularly, not only at the end.
 3. **Full suite.** Run the full test suite once at the end, and fix what it
    breaks.
-   A wait for a shared local test slot (a machine-wide lock another Build or
-   Critique holds) is a queue, not a failure: run long suites in the background
-   and wait for the slot's exit code before you call it stuck.
 4. **Self-review.** Read crew doc code-review.md and run it over your change
    (fixed point: the branch HEAD before your work; {{if .SpecID}}Spec source: {{.SpecID}}{{else if .Surgeries}}intent source: the Surgeries above{{else}}no Spec source{{end}}), then
    fix what it finds in this slice. This self-pass is your churn-reducer, not
@@ -113,7 +110,7 @@ the field named. The required fields, by result:
   command run and what it observed.{{if not .Replace}} The only other field is `no_change`.{{end}} There is
   no `reason` field: the explanation goes in `evidence`.
 - `retry`, `hold` and `behind-mainline`: `build_result` and `detail`, plus `cause` for a
-  retry.
+  retry or a hold on a separate technical repair.
 
 Before returning any result, commit scoped work worth retaining. Leave a rebase you
 cannot resolve in place and report the hold so the controller preserves it.
@@ -148,6 +145,8 @@ cannot resolve in place and report the hold so the controller preserves it.
   return `{"build_result":"behind-mainline","detail":"<what is missing>"}`.
 - When progress requires access, approval, a product decision, or other human
   action, return `{"build_result":"hold","detail":"<specific blocker and required action>"}`.
+
+{{template "verification-repair" .}}
 
 ## Every bead you file is a Draft
 

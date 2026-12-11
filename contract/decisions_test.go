@@ -17,9 +17,14 @@ func TestWithDecisionSources(t *testing.T) {
 	}
 	flat := strings.Join(strings.Fields(prompt), " ")
 	for _, requirement := range []string{
+		"At the start of the stage or a fresh continuation",
+		"the retained revision or artifact, its verified state, the next unfinished action, and who owns it",
+		"prerequisite has actually reached the required state",
 		"who decided it, when, what it covered",
 		"this action, scope, actor, and environment",
 		"Keep any conditions and prerequisites",
+		"check for supersession or revocation",
+		"Applying a decision still requires the original authority",
 		"generic note, agent recommendation, or silence grants nothing",
 		"already authorized for this role and task without asking again",
 		"explicit Approval or landing gates still apply",

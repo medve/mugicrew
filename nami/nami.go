@@ -74,8 +74,10 @@ func runResearch(ctx contract.Ctx, bead contract.Bead) error {
 	if hostPublishes {
 		prompt = hostResearchPrompt(bead.ID)
 	}
-	prompt = contract.WithDecisionSources(prompt, bead.ID)
-	inv, err := contract.NewInvocation(bead.ID, contexts.FocusUnder(prompt, bead.ID, bd.Show))
+	b, _ := bd.Show(bead.ID)
+	b.ID = bead.ID
+	prompt = contract.WithDecisionSources(prompt, b.DecisionSourceIDs()...)
+	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, b.Parent, bd.Show))
 	if err != nil {
 		return err
 	}
@@ -120,10 +122,6 @@ func publishHostResearch(b bd.Bead, reason string) error {
 		strings.HasPrefix(doc, "../") || strings.ContainsAny(doc, "\\\r\n\t") || strings.TrimSpace(gist) == "" {
 		return fmt.Errorf("research %s: invalid document pointer", b.ID)
 	}
-	id, err := git.CurrentEffort()
-	if err != nil || id != b.ID {
-		return fmt.Errorf("research %s: not in its assigned effort worktree", b.ID)
-	}
 	chart, err := bd.Show(b.Parent)
 	if err != nil {
 		return err
@@ -134,17 +132,45 @@ func publishHostResearch(b bd.Bead, reason string) error {
 	if !slices.ContainsFunc(contract.ChartSections(strings.Split(chart.Description, "\n")), func(s contract.Section) bool { return s.Name == "Decisions-so-far" }) {
 		return fmt.Errorf("research %s: Chart has no Decisions-so-far section", b.ID)
 	}
+	repo, err := childTreeOfID(b.Parent)
+	if err != nil {
+		return err
+	}
+	repoDoc := doc
+	if repo != "" {
+		_, dir := contexts.RepoDirOf(chart)
+		var qualified bool
+		repoDoc, qualified = strings.CutPrefix(doc, dir+"/")
+		if !qualified || repoDoc == "" || !git.IsRepoRoot(string(repo)) {
+			return fmt.Errorf("research %s: document must name its declared child worktree", b.ID)
+		}
+		prefix, err := exec.Command("git", "-C", string(repo), "rev-parse", "--show-prefix").Output()
+		if err != nil || strings.TrimSpace(string(prefix)) != "" {
+			return fmt.Errorf("research %s: declared child is not a Git worktree root", b.ID)
+		}
+	}
+	id, err := repo.CurrentEffort()
+	if err != nil || id != b.ID {
+		return fmt.Errorf("research %s: not in its assigned effort worktree", b.ID)
+	}
+	readGit := func(args ...string) ([]byte, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = string(repo)
+		return cmd.Output()
+	}
 	ref := git.BranchName("chart", b.Parent)
-	diff, err := exec.Command("git", "diff", "--name-status", "--no-renames", "-z", ref+"...HEAD", "--").Output()
-	if err != nil || (string(diff) != "A\x00"+doc+"\x00" && string(diff) != "M\x00"+doc+"\x00") {
+	diff, err := readGit("diff", "--name-status", "--no-renames", "-z", ref+"...HEAD", "--")
+	if err != nil || (string(diff) != "A\x00"+repoDoc+"\x00" && string(diff) != "M\x00"+repoDoc+"\x00") {
 		return fmt.Errorf("research %s: effort must change only the named document", b.ID)
 	}
-	listing, err := exec.Command("git", "--literal-pathspecs", "ls-tree", "HEAD", "--", doc).Output()
+	listing, err := readGit("--literal-pathspecs", "ls-tree", "HEAD", "--", repoDoc)
 	if err != nil || !strings.HasPrefix(string(listing), "100644 blob ") {
 		return fmt.Errorf("research %s: expected a regular committed research document", b.ID)
 	}
 	var output strings.Builder
-	if code := integrateVerb(&output); code != contract.ExitIntegrated {
+	// Integration remains in the host cwd: it owns the locks and resolves the
+	// nested effort through its normal child probe.
+	if code := integrate(&output); code != contract.ExitIntegrated {
 		return fmt.Errorf("research %s: integrate exited %d: %s", b.ID, code, strings.TrimSpace(output.String()))
 	}
 	return bd.EditChartBody(b.Parent, "Decisions-so-far", fmt.Sprintf("- %s: %s (%s)", b.ID, gist, doc), false)
@@ -380,8 +406,9 @@ func (Nami) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchCommand
 		if open {
 			prompt = escalationGrillingPrompt(bead.ID, cc)
 		}
-		prompt = contract.WithDecisionSources(prompt, bead.ID, b.Parent)
-		prompt = contexts.FocusUnder(prompt, bead.ID, bd.Show)
+		b.ID = bead.ID
+		prompt = contract.WithDecisionSources(prompt, b.DecisionSourceIDs()...)
+		prompt = contexts.FocusByID(prompt, b.Parent, bd.Show)
 	case contract.KindSurvey:
 		b, err := bd.Show(bead.ID)
 		if err != nil {
@@ -390,7 +417,7 @@ func (Nami) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchCommand
 		if b.Parent == "" {
 			return nil, fmt.Errorf("nami.Launch: survey %s has no parent Chart", bead.ID)
 		}
-		prompt = contract.WithDecisionSources(chartingPrompt(bead.ID, b.Parent), bead.ID, b.Parent)
+		prompt = contract.WithDecisionSources(chartingPrompt(bead.ID, b.Parent), b.DecisionSourceIDs()...)
 		prompt = contexts.FocusByID(prompt, b.Parent, bd.Show)
 	case contract.KindRemnant:
 		chart, ok, err := bd.RemnantLanded(bead.ID)
@@ -880,7 +907,7 @@ func reconcileChart(ctx contract.Ctx, chart bd.Bead) error {
 		// itself; the handler stays thin (no re-read, no close — ADR 0021). The Chart
 		// stays open, so dispatch releases the caller's claim (ADR 0034) and the next
 		// tick re-dispatches into the land branch (after STAMP) or a re-drain-check.
-		prompt := contract.WithDecisionSources(promoteOrStampPrompt(chart.ID), chart.ID)
+		prompt := contract.WithDecisionSources(promoteOrStampPrompt(chart.ID), chart.DecisionSourceIDs()...)
 		inv, err := contract.NewInvocation(chart.ID, contexts.Focus(prompt, chart))
 		if err != nil {
 			return err
@@ -1003,7 +1030,8 @@ func reconcileChart(ctx contract.Ctx, chart bd.Bead) error {
 		if err != nil {
 			return err
 		}
-		inv, err := contract.NewInvocation(specID, contexts.Focus(speccingPromptWith(chart.ID, remnant), chart))
+		prompt := contract.WithDecisionSources(speccingPromptWith(chart.ID, remnant), spec.DecisionSourceIDs(chart.ID, chart.CausedBy)...)
+		inv, err := contract.NewInvocation(specID, contexts.Focus(prompt, chart))
 		if err != nil {
 			return err
 		}

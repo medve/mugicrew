@@ -102,7 +102,7 @@ func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result,
 	if err != nil {
 		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
 	}
-	if !inv.ReadOnly && b.Env["MUGICREW_CODEX_BEADS_SOCKET"] != "" {
+	if !inv.ReadOnly && b.Env[containerRuntimeEnv] == "" && b.Env["MUGICREW_CODEX_BEADS_SOCKET"] != "" {
 		if cfg := b.effortGitProfile(inv.BeadID); cfg != "" {
 			options.overrides = append(options.overrides, cfg)
 		}
@@ -113,7 +113,7 @@ func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result,
 	}
 	args := append([]string{"exec", "--json", "--color", "never"}, options.launchArgs()...)
 	loader := instructionLoader{cwd: ".", exe: exe, env: b.commandEnv(), configArgs: options.probeArgs()}
-	prompt, err := loader.projectPrompt(inv.Prompt)
+	prompt, err := loader.projectPrompt(b.stagePrompt(inv.Prompt, inv.ReadOnly))
 	if err != nil {
 		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
 	}
@@ -190,17 +190,22 @@ func (b *Backend) LaunchCommand(inv contract.Invocation) (contract.LaunchCommand
 		return nil, err
 	}
 	argv := append([]string{"codex"}, options.launchArgs()...)
-	argv = append(argv, "--", inv.Prompt+notes)
+	argv = append(argv, "--", b.stagePrompt(inv.Prompt, inv.ReadOnly)+notes)
 	return contract.AgentCommand{
 		Argv: argv,
 		Env:  b.Env,
 		ResolveArgv: func(cwd string) ([]string, error) {
+			if name := b.Env[containerRuntimeEnv]; name != "" {
+				if err := verifyContainerRuntime(name); err != nil {
+					return nil, err
+				}
+			}
 			exe, err := b.executableIn(cwd)
 			if err != nil {
 				return nil, err
 			}
 			loader := instructionLoader{cwd: cwd, exe: exe, env: b.commandEnv(), configArgs: options.probeArgs()}
-			prompt, err := loader.projectPrompt(inv.Prompt)
+			prompt, err := loader.projectPrompt(b.stagePrompt(inv.Prompt, inv.ReadOnly))
 			if err != nil {
 				return nil, err
 			}
@@ -222,13 +227,42 @@ func (b *Backend) ResumeCommand(id string, readOnly bool) (contract.AgentCommand
 		return contract.AgentCommand{}, err
 	}
 	argv := append([]string{"codex", "resume"}, options.launchArgs()...)
-	return contract.AgentCommand{Argv: append(argv, "--", id), SessionID: id, Env: b.Env}, nil
+	argv = append(argv, "--", id)
+	if b.Env[containerRuntimeEnv] != "" && readOnly {
+		argv = append(argv, b.stagePrompt("Continue this session in read-only mode.", true))
+	}
+	return contract.AgentCommand{Argv: argv, SessionID: id, Env: b.Env}, nil
 }
 
 // socketProfile uses a native Codex permission profile for an explicitly
 // configured local Beads socket. It never permits TCP, other Unix sockets,
 // or broadening filesystem access, and it never combines with auto-review.
 func (b *Backend) socketProfile(options launchOptions) (launchOptions, error) {
+	return b.containerOrSocketProfile(options, verifyContainerRuntime)
+}
+
+func (b *Backend) containerOrSocketProfile(options launchOptions, verify func(string) error) (launchOptions, error) {
+	if value := b.Env[containerRuntimeEnv]; value != "" {
+		if b.Env["MUGICREW_CODEX_APPROVE_FOR_ME"] == "1" {
+			return launchOptions{}, fmt.Errorf("Codex: container runtime and automatic approval cannot be combined")
+		}
+		if err := verify(value); err != nil {
+			return launchOptions{}, err
+		}
+		options.sandbox = "danger-full-access"
+		options.autoReview = false
+		// Never+full-access auto-approves MCP calls in Codex. Request the
+		// user approval path. Some exec versions override this to never;
+		// callers must verify tool filters, not assume this gates MCP writes.
+		var overrides []string
+		for _, override := range options.overrides {
+			if !strings.HasPrefix(override, "approval_policy=") {
+				overrides = append(overrides, override)
+			}
+		}
+		options.overrides = append(overrides, `approval_policy="on-request"`, `approvals_reviewer="user"`)
+		return options, nil
+	}
 	return b.socketProfileWith(options, verifySocketPath)
 }
 
