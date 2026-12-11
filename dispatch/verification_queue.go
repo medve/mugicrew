@@ -42,7 +42,6 @@ func verificationInput(b bd.Bead, q testqueue.Queue) (in intent, wt string, tear
 	if err != nil {
 		return in, wt, teardown, err
 	}
-	in.TestEnabled = in.TestEnabled || wt != ""
 	in.TestReceipt = &contract.LocalTestReceipt{
 		ID: e.ID, Head: e.Head, Argv: e.Argv, Attempt: e.Attempt,
 		Exit: e.Result.Exit, Log: e.Result.Log, Error: e.Result.Error,
@@ -75,6 +74,9 @@ func handOverVerification(path string, b bd.Bead, test contract.LocalTest, runti
 }
 
 func submitVerification(b bd.Bead, wt string, q testqueue.Queue, r testqueue.Request) error {
+	if q.Dir == "" {
+		return errors.New("this dispatch has no local test queue")
+	}
 	if r.Owner != b.ID || r.Root != wt || r.Runtime == "" {
 		return errors.New("test request does not own this effort checkout")
 	}
@@ -84,13 +86,6 @@ func submitVerification(b bd.Bead, wt string, q testqueue.Queue, r testqueue.Req
 	}
 	if dir != r.Dir {
 		return errors.New("test request names a different repository")
-	}
-	if q.Dir == "" {
-		common, err := git.CommonDirOf(".")
-		if err != nil {
-			return err
-		}
-		q = testqueue.AtCommon(common)
 	}
 	id, err := q.Submit(r)
 	if err != nil {

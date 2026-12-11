@@ -51,6 +51,9 @@ func (r Request) validate() error {
 	if r.Owner == "" || !filepath.IsAbs(r.Dir) || !filepath.IsAbs(r.Root) || r.Attempt < 1 || len(r.Argv) == 0 || r.Argv[0] == "" {
 		return errors.New("invalid test request owner, checkout, attempt or command")
 	}
+	if strings.TrimSpace(r.Runtime) == "" {
+		return errors.New("test request needs an approved runtime")
+	}
 	if _, err := hex.DecodeString(r.Head); err != nil || len(r.Head) != 40 && len(r.Head) != 64 {
 		return errors.New("test request needs a full Git revision")
 	}
@@ -263,8 +266,8 @@ func writeJSON(path string, value any) error {
 func classify(argv []string) Class {
 	tool := filepath.Base(argv[0])
 	args := argv[1:]
-	if (tool == "bash" || tool == "sh") && len(args) > 0 && filepath.Base(args[0]) == "test-run.sh" {
-		tool, args = "test-run.sh", args[1:]
+	if helper := testHelperIndex(argv); helper >= 0 {
+		tool, args = "test-run.sh", argv[helper+1:]
 	}
 	switch tool {
 	case "go":

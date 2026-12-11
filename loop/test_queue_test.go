@@ -37,7 +37,7 @@ func TestTestQueueDefersManualHoldAndShowsStages(t *testing.T) {
 	common := filepath.Join(root, "common")
 	q := testqueue.AtCommon(common)
 	bead := bd.Bead{ID: "ws-held", Status: "open", Labels: []string{"paused:manual"}}
-	_, err := q.Submit(testqueue.Request{Owner: bead.ID, Head: strings.Repeat("0", 40), Root: root, Dir: root, Argv: []string{"make", "test-api"}, Attempt: 1})
+	_, err := q.Submit(testqueue.Request{Owner: bead.ID, Head: strings.Repeat("0", 40), Root: root, Dir: root, Argv: []string{"make", "test-api"}, Attempt: 1, Runtime: "fixture-runtime"})
 	if err != nil {
 		t.Fatal(err)
 	}

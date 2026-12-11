@@ -39,6 +39,15 @@ func TestNativeBuildKeepsDirectVerificationForUnsupportedHarness(t *testing.T) {
 }
 
 func TestNativeBuildYieldsAndContinuesWithActualQueueResult(t *testing.T) {
+	testNativeBuildContinuesWithQueueReceipt(t, false)
+}
+
+func TestRunNowReceivesResultWithoutNewQueuePermission(t *testing.T) {
+	testNativeBuildContinuesWithQueueReceipt(t, true)
+}
+
+func testNativeBuildContinuesWithQueueReceipt(t *testing.T, runNow bool) {
+	t.Helper()
 	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true}
 	draft := bdtest.Draft(nativeBuildID, bd.Bead{ID: "ws-draft", Kind: contract.KindCritique, Parent: nativeCPID})
 	workspace, graph := planNativeBuild(t, cp, draft)
@@ -133,7 +142,23 @@ func TestNativeBuildYieldsAndContinuesWithActualQueueResult(t *testing.T) {
 		if cwd != wt || readHead(t, ".", "HEAD") != head || !strings.Contains(prompt, result.Log) || !strings.Contains(prompt, "Exit: 0") {
 			t.Fatalf("continuation did not receive saved checkout or actual result: %s", cwd)
 		}
+		if enabled := strings.Contains(prompt, `"build_result":"queue-test"`); enabled == runNow {
+			t.Fatalf("queue submission enabled = %v during direct run-now = %v", enabled, runNow)
+		}
 		return buildAttestation(head, "passed"), nil
+	}
+	if runNow {
+		// The resume receipt is read-only. Even a direct call cannot discover a
+		// queue from cwd and orphan a new test while there is no loop.
+		ctx = nil
+		saved, err := q.Latest(nativeBuildID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved.Attempt++
+		if err := submitVerification(graph.Bead(nativeBuildID), wt, testqueue.Queue{}, saved.Request); err == nil {
+			t.Fatal("run-now accepted a request without a servicing loop")
+		}
 	}
 	if out, err := runNativeBuildIn(t, ctx, graph, worker, nil); err != nil || out.TestWait {
 		t.Fatalf("verified continuation = %+v, %v", out, err)
@@ -143,5 +168,8 @@ func TestNativeBuildYieldsAndContinuesWithActualQueueResult(t *testing.T) {
 	}
 	if got := graph.Bead(draft.ID); got.Status != "open" {
 		t.Fatalf("Draft did not reach ordinary publication: %+v", got)
+	}
+	if entries, err := q.Entries(); err != nil || len(entries) != 1 {
+		t.Fatalf("continuation submitted unexpected requests: %+v, %v", entries, err)
 	}
 }
