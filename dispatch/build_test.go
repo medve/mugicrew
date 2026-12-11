@@ -30,10 +30,17 @@ var nativeEffortCut = git.NewEffortWorktree // save before TestMain installs its
 
 type nativeBuildWorker struct {
 	stubHarness
-	run func() (contract.Result, error)
+	run     func() (contract.Result, error)
+	prompt  *string
+	runtime string
 }
 
-func (w nativeBuildWorker) Run(contract.Ctx, contract.Invocation) (contract.Result, error) {
+func (w nativeBuildWorker) VerificationRuntime() string { return w.runtime }
+
+func (w nativeBuildWorker) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
+	if w.prompt != nil {
+		*w.prompt = inv.Prompt
+	}
 	return w.run()
 }
 
@@ -56,6 +63,10 @@ func planNativeBuild(t *testing.T, cp bd.Bead, extra ...bd.Bead) (workspace stri
 }
 
 func runNativeBuild(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker, beforeIntentRead func()) (Outcome, error) {
+	return runNativeBuildIn(t, nil, f, worker, beforeIntentRead)
+}
+
+func runNativeBuildIn(t *testing.T, ctx contract.Ctx, f *bdtest.Fake, worker nativeBuildWorker, beforeIntentRead func()) (Outcome, error) {
 	t.Helper()
 	workspace, err := os.Getwd()
 	if err != nil {
@@ -80,7 +91,7 @@ func runNativeBuild(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker, befo
 		}
 		return err
 	}
-	return Dispatch(nil, franky.Franky{}, b, io.Discard, NewEffortID(), nil)
+	return Dispatch(ctx, franky.Franky{}, b, io.Discard, NewEffortID(), nil)
 }
 
 func readHead(t *testing.T, dir, ref string) string {
@@ -226,8 +237,14 @@ func TestNativeBuildRejectsUnverifiedExits(t *testing.T) {
 			if (outcome.Limit != nil) != (name == "plan limit") || outcome.Aborted != (name == "manual pause") {
 				t.Fatalf("dispatch outcome = %+v", outcome)
 			}
-			if name == "access hold" && !bd.PausedBy(b, bd.PausedNotBuilt) {
-				t.Fatal("access hold must stop automatic retries")
+			if name == "access hold" {
+				if !bd.PausedBy(b, bd.PausedNotBuilt) {
+					t.Fatal("access hold must stop automatic retries")
+				}
+				comments, err := graph.Comments(nativeBuildID)
+				if err != nil || len(comments) != 1 || !strings.Contains(comments[0].Text, "Blocker: the human decision or access") {
+					t.Fatalf("access hold lost the human boundary: %v, %v", comments, err)
+				}
 			}
 			if name == "wrong worktree" {
 				t.Cleanup(func() { _ = git.RemoveWorktree(retainedPath) })

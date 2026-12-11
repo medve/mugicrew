@@ -113,7 +113,8 @@ func TestLaunchSurvivesFailingOfferSeam(t *testing.T) {
 	if _, err := (Luffy{}).Launch(stubCtx{h}, contract.Bead{ID: "ws-sig", Kind: contract.KindSignal}); err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	if !strings.HasSuffix(h.inv.Prompt, triagePrompt("ws-sig", "", "", "", declaredContexts(), nil)) {
-		t.Error("a failing offer read must yield the base triage prompt")
+	base := triagePrompt("ws-sig", "", "", "", declaredContexts(), nil)
+	if !strings.HasSuffix(h.inv.Prompt, contract.WithDecisionSources(base, "ws-sig")) {
+		t.Error("a failing offer read must yield base triage and the Signal's own decision pointer")
 	}
 }

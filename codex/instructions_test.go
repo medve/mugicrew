@@ -240,13 +240,16 @@ func TestHITLIncludesInstructionsThroughNativeSandbox(t *testing.T) {
 	default:
 		t.Skipf("%s does not advertise a supported sandbox command", strings.TrimSpace(version))
 	}
-	// Preflight the actual sandbox so a host that cannot nest the sandbox
-	// reports that limitation separately from a failure to expand the include.
-	out, err := run(append(sandbox, "--", "/bin/cat", "CLAUDE.md")...)
-	if err != nil && strings.Contains(out, "sandbox-exec: sandbox_apply: Operation not permitted") {
-		t.Skip("host forbids nested Seatbelt sandboxes")
+	// Require native discovery in both cases: a missing project instruction
+	// must not accidentally satisfy the denied-read assertion.
+	loader := instructionLoader{cwd: dir, exe: native, env: os.Environ()}
+	if !strings.Contains(loader.nativeProjectInstructions(), strings.TrimSpace(includeClaude)) {
+		t.Fatal("native Codex did not discover the fixture include")
 	}
-	if err != nil || !strings.Contains(out, marker) {
+	out, err := run(append(sandbox, "--", "/bin/cat", "CLAUDE.md")...)
+	hostDenied := err != nil && (runtime.GOOS == "linux" && strings.Contains(out, "bwrap: No permissions to create a new namespace") ||
+		runtime.GOOS == "darwin" && strings.Contains(out, "sandbox-exec: sandbox_apply: Operation not permitted"))
+	if !hostDenied && (err != nil || !strings.Contains(out, marker)) {
 		t.Fatalf("native sandbox preflight: %v\n%s", err, out)
 	}
 
@@ -258,7 +261,13 @@ func TestHITLIncludesInstructionsThroughNativeSandbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(args[len(args)-1], marker) {
+	prompt := args[len(args)-1]
+	if hostDenied {
+		if prompt != "crew prompt"+notes {
+			t.Fatal("launch imported unverified instructions after the host denied the sandbox read")
+		}
+		t.Log("verified denied sandbox read; positive native read requires a host that permits the sandbox")
+	} else if !strings.Contains(prompt, marker) {
 		t.Fatal("launch prompt omitted the marker from the native sandbox")
 	}
 }

@@ -28,3 +28,40 @@ offshoot Signal, never an Errand, so intake gates it like any other work. Read c
 doc signal-filing.md and file it in its offshoot form, discovered-from {{.}};
 the description holds what is needed and why.
 {{- end}}
+
+{{define "verification-repair" -}}
+## Hand off failed verification
+
+Put the evidence in your result's `detail`. Franky records it on {{.BeadID}}.
+Name the retained effort commit, the failed or missing check, the command and
+observed result or log, and the next action and its owner. Read the existing
+verification comments and retained work before repeating a check or filing work.
+
+- If this effort can fix the problem within its scope, use its native `retry`.
+  Retry cleanup discards every Draft. Leave the evidence and the action on this
+  bead so the retry can run directly from the retained work.
+- If a separate technical repair must happen before this effort can resume,
+  check for an owner before filing. Inspect the existing blockers, the Initiative's
+  relevant work and `bd dep list {{.BeadID}} --direction=up -t discovered-from --json`.
+  Follow successors of earlier Signals to find the live repair owner.
+  Reuse a matching published repair and name its current owner in `detail`.
+  If a failed publish left your matching Signal Draft deferred, reuse it for
+  publication and keep its status pending.
+  If there is no owner, read crew doc signal-filing.md and file one Signal Draft
+  using `mugicrew signal offshoot --from {{.BeadID}} --drafted-by {{.BeadID}}`.
+  Include the same evidence, the affected consumer, and the repair deliverable.
+  A verified hold publishes Signal Drafts only. Return
+  `{"build_result":"hold","cause":"technical-repair","detail":"<evidence, repair ID, blocked consumer and next action>"}`.
+  Mark a newly filed Signal as pending publication. The next owner
+  must use `bd show <repair-id>` after cleanup to confirm it was published.
+- Check the actual order with `bd dep list <consumer-id> --direction=down -t blocks --json`.
+  `--order prerequisite` targets the cause's container. Use it only when that
+  is an intended gate. For a leaf-only blocker, file with `--order none` and
+  keep the leaf held pending the repair. A container's land gate does not block
+  a Build's own verification. If the needed consumer edge is missing, record
+  the exact consumer and who must arrange the dependency. Do not claim it is
+  wired or add edges outside the filing procedure. State what repair receipt
+  must exist before resuming {{.BeadID}} and rerunning its required checks.
+- If a person must make a decision or grant access, report that specific hold
+  and the allowed next action. Preserve any manual hold.
+{{- end}}

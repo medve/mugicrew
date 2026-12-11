@@ -25,6 +25,7 @@ import (
 	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/session"
+	"jayulabs.org/mugicrew/testqueue"
 )
 
 // TestMain keeps tests that don't capture events from appending to the real repo's
@@ -37,6 +38,13 @@ import (
 var chartDest, _ = route.Route(bd.Bead{ID: "chart1", Kind: contract.KindChart})
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == testqueue.WorkerVerb {
+		if err := testqueue.RunWorker(os.Args[2], verifyTestSuiteRuntime); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	eventlogtest.Discard()
 	git.SetGraphID("testgraphroot") // Compose, Anchor and revert read the Graph id; never ask a live bd
 	backstop = func(_ bd.Bead, _ string, _ bool, teardown func(), _ io.Writer, _ bd.Serializer, _ ...any) (bool, bool) {

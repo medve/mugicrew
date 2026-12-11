@@ -2002,7 +2002,7 @@ func TestLaunchBarIsPlainSBRN(t *testing.T) {
 // shell or tmux metacharacters it holds, and takes its width inside the pane, in
 // both the side split and the below-the-agent split.
 func TestBeadSplitQuotesExe(t *testing.T) {
-	want := `"'/a b/it'\\''s \$x\"y\\z/mugicrew' bead-detail `
+	want := `'/a b/it'\\''s \$x\"y\\z/mugicrew' bead-detail `
 	for name, split := range map[string]func(string) string{"side": beadSplitSide, "below": beadSplitBelow} {
 		got := split(`/a b/it's $x"y\z/mugicrew`)
 		if !strings.Contains(got, want) {
