@@ -77,7 +77,7 @@ func (q Queue) start(e Entry, executable string) error {
 
 // RunWorker executes a single saved request while holding the inherited lock.
 // The loop may exit or adopt a different binary while this process runs.
-func RunWorker(path string) error {
+func RunWorker(path string, verifyRuntime func(string) error) error {
 	lock := os.NewFile(3, "test-queue run lock")
 	defer lock.Close()
 	dir := filepath.Dir(path)
@@ -101,7 +101,7 @@ func RunWorker(path string) error {
 	if err := os.WriteFile(filepath.Join(dir, "started"), nil, 0600); err != nil {
 		return err
 	}
-	result := run(e, filepath.Join(dir, "output.log"))
+	result := run(e, filepath.Join(dir, "output.log"), verifyRuntime)
 	if err := writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func RunWorker(path string) error {
 	return nil
 }
 
-func run(e Entry, log string) Result {
+func run(e Entry, log string, verifyRuntime func(string) error) Result {
 	result := Result{Exit: -1, Log: log}
 	out, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
 	if err != nil {
@@ -117,6 +117,18 @@ func run(e Entry, log string) Result {
 		return result
 	}
 	defer out.Close()
+	if e.Runtime != "" {
+		if verifyRuntime == nil {
+			result.Error = "no verifier for the saved test runtime"
+			fmt.Fprintln(out, result.Error)
+			return result
+		}
+		if err := verifyRuntime(e.Runtime); err != nil {
+			result.Error = err.Error()
+			fmt.Fprintln(out, err)
+			return result
+		}
+	}
 	if _, err := git.Repo(e.Dir).VerifyEffortHead(e.Owner, e.Head); err != nil {
 		result.Error = err.Error()
 		fmt.Fprintln(out, err)
@@ -126,6 +138,11 @@ func run(e Entry, log string) Result {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = e.Dir, out, out
 	err = cmd.Run()
+	if head, headErr := git.Repo(e.Dir).Head("HEAD"); headErr != nil || head != e.Head {
+		result.Error = "the effort revision changed while the test ran"
+		fmt.Fprintln(out, result.Error)
+		return result
+	}
 	var exit *exec.ExitError
 	switch {
 	case err == nil:

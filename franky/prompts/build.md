@@ -38,9 +38,6 @@ Then, in order:
    you touch regularly, not only at the end.
 3. **Full suite.** Run the full test suite once at the end, and fix what it
    breaks.
-   A wait for a shared local test slot (a machine-wide lock another Build or
-   Critique holds) is a queue, not a failure: run long suites in the background
-   and wait for the slot's exit code before you call it stuck.
 4. **Self-review.** Read crew doc code-review.md and run it over your change
    (fixed point: the branch HEAD before your work; {{if .SpecID}}Spec source: {{.SpecID}}{{else if .Surgeries}}intent source: the Surgeries above{{else}}no Spec source{{end}}), then
    fix what it finds in this slice. This self-pass is your churn-reducer, not

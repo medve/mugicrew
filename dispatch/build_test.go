@@ -30,10 +30,17 @@ var nativeEffortCut = git.NewEffortWorktree // save before TestMain installs its
 
 type nativeBuildWorker struct {
 	stubHarness
-	run func() (contract.Result, error)
+	run     func() (contract.Result, error)
+	prompt  *string
+	runtime string
 }
 
-func (w nativeBuildWorker) Run(contract.Ctx, contract.Invocation) (contract.Result, error) {
+func (w nativeBuildWorker) VerificationRuntime() string { return w.runtime }
+
+func (w nativeBuildWorker) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
+	if w.prompt != nil {
+		*w.prompt = inv.Prompt
+	}
 	return w.run()
 }
 
@@ -56,6 +63,10 @@ func planNativeBuild(t *testing.T, cp bd.Bead, extra ...bd.Bead) (workspace stri
 }
 
 func runNativeBuild(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker, beforeIntentRead func()) (Outcome, error) {
+	return runNativeBuildIn(t, nil, f, worker, beforeIntentRead)
+}
+
+func runNativeBuildIn(t *testing.T, ctx contract.Ctx, f *bdtest.Fake, worker nativeBuildWorker, beforeIntentRead func()) (Outcome, error) {
 	t.Helper()
 	workspace, err := os.Getwd()
 	if err != nil {
@@ -80,7 +91,7 @@ func runNativeBuild(t *testing.T, f *bdtest.Fake, worker nativeBuildWorker, befo
 		}
 		return err
 	}
-	return Dispatch(nil, franky.Franky{}, b, io.Discard, NewEffortID(), nil)
+	return Dispatch(ctx, franky.Franky{}, b, io.Discard, NewEffortID(), nil)
 }
 
 func readHead(t *testing.T, dir, ref string) string {

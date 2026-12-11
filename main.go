@@ -45,6 +45,7 @@ import (
 	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/chopper"
 	"jayulabs.org/mugicrew/claudecode"
+	"jayulabs.org/mugicrew/codex"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/dispatch"
 	"jayulabs.org/mugicrew/eventlog"
@@ -98,7 +99,7 @@ func main() {
 	}
 	if len(os.Args) == 3 && os.Args[1] == testqueue.WorkerVerb {
 		slog.SetDefault(eventlog.Open(func(msg string) { fmt.Fprintln(os.Stderr, msg) }).Logger(testqueue.WorkerVerb))
-		if err := testqueue.RunWorker(os.Args[2]); err != nil {
+		if err := testqueue.RunWorker(os.Args[2], codex.VerifyVerificationRuntime); err != nil {
 			slog.Error("test_queue.worker_failed", "error", err)
 			exit(1)
 		}

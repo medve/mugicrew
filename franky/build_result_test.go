@@ -147,7 +147,7 @@ func TestParseBuildResultNamesTheBadField(t *testing.T) {
 		"hold without detail":           {`{"build_result":"hold"}`, `a hold result needs "detail"`},
 		"hold with retry cause":         {`{"build_result":"hold","cause":"local-check","detail":"d"}`, `a hold result's optional "cause" must be technical-repair`},
 		"retry with hold cause":         {`{"build_result":"retry","cause":"technical-repair","detail":"d"}`, `"cause" must be test-environment`},
-		"unknown status":                {`{"build_result":"done"}`, `"build_result" must be verified, retry, hold or behind-mainline (got "done")`},
+		"unknown status":                {`{"build_result":"done"}`, `"build_result" must be queue-test, verified, retry, hold or behind-mainline (got "done")`},
 		"nested build_check not object": {strings.Replace(verifiedLine(""), `"build_check":{"status":"passed","evidence":"ok"}`, `"build_check":"passed"`, 1), `"build_check" must be an object`},
 	} {
 		t.Run(name, func(t *testing.T) {

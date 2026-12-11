@@ -728,7 +728,8 @@ func (l *Loop) tick() error {
 	}
 	gone := func(b bd.Bead) bool { return retired[b.ID] }
 	ready, open = slices.DeleteFunc(ready, gone), slices.DeleteFunc(open, gone)
-	if err := l.pollTests(open); err != nil {
+	tests, err := l.pollTests(open)
+	if err != nil {
 		slog.Error("test_queue.poll_failed", "error", err)
 	}
 	resume(ready)
@@ -740,6 +741,9 @@ func (l *Loop) tick() error {
 		return err
 	}
 	cands = byEffectivePriority(cands, open)
+	cands = slices.DeleteFunc(cands, func(b bd.Bead) bool {
+		return tests[b.ID] != ""
+	})
 	held := map[string]bool{}
 	l.mu.Lock()
 	for _, b := range l.inflight {
@@ -1089,10 +1093,16 @@ func (l *Loop) dispatch(b bd.Bead) {
 			l.wg.Done()
 		}()
 		defer hold.Release() // after every bd write on b (ADR 0154)
-		o, err := run(l.Ctx, crew, b, os.Stdout, id, live)
+		ctx := l.Ctx
+		if l.CommonDir != "" {
+			ctx = dispatch.WithTestQueue(ctx, l.CommonDir)
+		}
+		o, err := run(ctx, crew, b, os.Stdout, id, live)
 		l.stampChecked(b)
-		l.countHold(b, id, o)
-		l.countFailure(b, id, o, err)
+		if !o.TestWait {
+			l.countHold(b, id, o)
+			l.countFailure(b, id, o, err)
+		}
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		delete(l.inflight, id)

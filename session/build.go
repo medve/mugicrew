@@ -78,6 +78,16 @@ func integrateVerified(b bd.Bead, wt, head string, noChange bool) error {
 // plan-limited Build. Dispatch admits it under the same claim and profile gate
 // as a fresh cut; the marker cannot make a foreign or manual checkout runnable.
 func ResumeLimitedBuildTree(b bd.Bead) (string, func(), error) {
+	return resumeBuildTree(b, func(wt string) bool { return hasLimitMarker(b, wt) })
+}
+
+// ResumeVerificationTree adopts the specific controller checkout saved with a
+// completed test request. The worktree registry still proves its ownership.
+func ResumeVerificationTree(b bd.Bead, saved string) (string, func(), error) {
+	return resumeBuildTree(b, func(wt string) bool { return wt == saved })
+}
+
+func resumeBuildTree(b bd.Bead, matches func(string) bool) (string, func(), error) {
 	cp, err := bd.Show(b.Parent)
 	if err != nil {
 		return "", nil, err
@@ -97,7 +107,7 @@ func ResumeLimitedBuildTree(b bd.Bead) (string, func(), error) {
 			wt = filepath.Dir(wt)
 		}
 	}
-	if !git.IsTempWorktree(wt) || filepath.Join(wt, childDir) != holder.Path || !hasLimitMarker(b, wt) {
+	if !git.IsTempWorktree(wt) || filepath.Join(wt, childDir) != holder.Path || !matches(wt) {
 		return "", nil, nil
 	}
 	owner, err := git.CommonDirOf(".")
@@ -117,6 +127,17 @@ func ResumeLimitedBuildTree(b bd.Bead) (string, func(), error) {
 			_ = os.Remove(filepath.Dir(wt))
 		}
 	}, nil
+}
+
+// VerificationRepo returns the repository of a committed verification request,
+// including the declared nested repository when the Workspace hosts it.
+func VerificationRepo(b bd.Bead, wt, head string) (string, error) {
+	r, _, err := buildRepo(b, wt)
+	if err != nil {
+		return "", err
+	}
+	_, err = r.VerifyEffortHead(b.ID, head)
+	return string(r), err
 }
 
 func limitMarkerPath(wt string) string {

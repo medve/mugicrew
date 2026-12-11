@@ -13,8 +13,21 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	if len(os.Args) == 3 && os.Args[1] == "fixture-poll" {
+		exe, err := os.Executable()
+		if err == nil {
+			err = (Queue{Dir: os.Args[2]}).Poll(Limits{Heavy: 1, Light: 2}, func(e Entry) (int, bool) {
+				return 1, e.Owner != "ws-fail"
+			}, exe)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	if len(os.Args) == 3 && os.Args[1] == WorkerVerb {
-		if err := RunWorker(os.Args[2]); err != nil {
+		if err := RunWorker(os.Args[2], nil); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -76,7 +89,11 @@ check-search:
 			t.Fatal(err)
 		}
 	}
-	poll(queue, 1, false)
+	// The process admitting the first tests exits while the heavy child is
+	// active. A replacement process must account for the inherited run lock.
+	if out, err := exec.Command(exe, "fixture-poll", queue.Dir).CombinedOutput(); err != nil {
+		t.Fatalf("first poll: %s %v", out, err)
+	}
 	waitStatus(t, queue, "ws-first", Running)
 	waitStatus(t, queue, "ws-second", Queued)
 	waitStatus(t, queue, "ws-light", Done)
@@ -142,10 +159,13 @@ func TestCommandClassificationAndForegroundHelper(t *testing.T) {
 		{[]string{"make", "test-db"}, Heavy},
 		{[]string{"make", "check-search"}, Light},
 		{[]string{"go", "test", "./loop", "-run", "TestPool"}, Light},
+		{[]string{"go", "test", "./loop", "-run=TestPool"}, Light},
 		{[]string{"go", "test", "./..."}, Heavy},
 		{[]string{"pnpm", "nx", "run", "caselaw-web-app:test", "--include=widget.spec.ts"}, Light},
 		{[]string{"pnpm", "nx", "run", "caselaw-web-app:test"}, Heavy},
 		{[]string{"pnpm", "nx", "run", "caselaw-api:test", "--", "server.spec.ts"}, Heavy},
+		{[]string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts"}, Light},
+		{[]string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts", "--full"}, Heavy},
 		{[]string{"custom-test-runner"}, Heavy},
 	} {
 		if got := classify(tc.argv); got != tc.want {
@@ -155,5 +175,45 @@ func TestCommandClassificationAndForegroundHelper(t *testing.T) {
 	argv := []string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "a.ts", "--full"}
 	if got := foreground(argv); got[len(got)-1] != "--worker" {
 		t.Errorf("suite remains detached: %q", got)
+	}
+}
+
+func TestQueueWaitsForProjectHelperExit(t *testing.T) {
+	path := t.TempDir()
+	projecttest.Git(t, path, "init", "-b", "effort/ws-helper", "--template=")
+	projecttest.Git(t, path, "config", "user.name", "Fixture")
+	projecttest.Git(t, path, "config", "user.email", "fixture@example.invalid")
+	projecttest.WriteFile(t, filepath.Join(path, "test-run.sh"), `for arg do
+  if [ "$arg" = --worker ]; then
+    echo 'actual suite failed'
+    echo 'done: exit=7'
+    exit 7
+  fi
+done
+(sleep 0.1; exit 7) >/dev/null 2>&1 &
+echo 'background launch accepted'
+exit 0
+`)
+	projecttest.Commit(t, path)
+	head, err := exec.Command("git", "-C", path, "rev-parse", "HEAD").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := AtCommon(filepath.Join(path, ".git"))
+	_, err = q.Submit(Request{Owner: "ws-helper", Head: strings.TrimSpace(string(head)), Root: path, Dir: path, Argv: []string{"bash", "./test-run.sh", ".", "--files", "a.spec.ts", "--full"}, Attempt: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Poll(Limits{Heavy: 1}, func(Entry) (int, bool) { return 0, true }, exe); err != nil {
+		t.Fatal(err)
+	}
+	result := waitStatus(t, q, "ws-helper", Done).Result
+	log, err := os.ReadFile(result.Log)
+	if err != nil || result.Exit != 7 || !strings.Contains(string(log), "done: exit=7") || strings.Contains(string(log), "background launch accepted") {
+		t.Fatalf("helper result = %+v, log %q, read error %v", result, log, err)
 	}
 }

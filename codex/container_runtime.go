@@ -14,6 +14,18 @@ import (
 
 const containerRuntimeEnv = "MUGICREW_CODEX_CONTAINER_RUNTIME"
 
+// VerificationRuntime names the operator-approved container for local tests.
+// A host-sandbox Codex profile delegates no such execution to the controller.
+func (b *Backend) VerificationRuntime() string {
+	return b.Env[containerRuntimeEnv]
+}
+
+// VerifyVerificationRuntime repeats the named-runtime check when a resumed
+// controller is about to launch a persisted test.
+func VerifyVerificationRuntime(name string) error {
+	return verifyContainerRuntime(name)
+}
+
 // The operator explicitly delegates isolation to this one named container.
 // This guard prevents accidental use on the host or a different container; it
 // is not an authentication boundary against someone controlling Docker itself.

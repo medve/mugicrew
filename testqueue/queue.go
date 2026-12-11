@@ -44,6 +44,7 @@ type Request struct {
 	Dir     string   `json:"dir"`
 	Argv    []string `json:"argv"`
 	Attempt int      `json:"attempt"`
+	Runtime string   `json:"runtime,omitempty"`
 }
 
 func (r Request) validate() error {
@@ -124,6 +125,16 @@ func (q Queue) Entries() (entries []Entry, err error) {
 		return err
 	})
 	return entries, err
+}
+
+func (q Queue) Latest(owner string) (Entry, error) {
+	entries, err := q.Entries()
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Owner == owner {
+			return entries[i], nil
+		}
+	}
+	return Entry{}, err
 }
 
 // Poll adopts existing supervisors before admitting pending requests. priority
@@ -251,26 +262,47 @@ func writeJSON(path string, value any) error {
 
 func classify(argv []string) Class {
 	tool := filepath.Base(argv[0])
+	args := argv[1:]
+	if (tool == "bash" || tool == "sh") && len(args) > 0 && filepath.Base(args[0]) == "test-run.sh" {
+		tool, args = "test-run.sh", args[1:]
+	}
 	switch tool {
 	case "go":
-		if len(argv) > 1 && argv[1] == "test" && slices.Contains(argv, "-run") && !slices.Contains(argv, "./...") {
+		if len(args) > 0 && args[0] == "test" && slices.ContainsFunc(args, func(arg string) bool {
+			return arg == "-run" || strings.HasPrefix(arg, "-run=")
+		}) && !slices.ContainsFunc(args, func(arg string) bool { return strings.HasSuffix(arg, "...") }) {
 			return Light
 		}
 	case "make":
-		if len(argv) == 2 && slices.Contains([]string{"check-lineage", "check-search", "check-adapters"}, argv[1]) {
+		if len(args) == 1 && slices.Contains([]string{"check-lineage", "check-search", "check-adapters"}, args[0]) {
 			return Light
 		}
-	case "pnpm", "nx":
-		// Focused unit test files are light even in the web app. API and
-		// database targets can start services even when given a test filter.
-		args := strings.Join(argv[1:], " ")
-		if strings.Contains(args, "test") && !strings.Contains(args, "api") && !strings.Contains(args, "-db") {
-			for _, arg := range argv[1:] {
-				if strings.Contains(arg, ".spec.") || strings.Contains(arg, ".test.") {
-					return Light
-				}
+	case "pnpm":
+		if len(args) > 0 && args[0] == "nx" {
+			return classify(args)
+		}
+	case "nx":
+		if len(args) > 2 && args[0] == "run" && strings.HasSuffix(args[1], ":test") && !serviceTest(args[1]) && slices.ContainsFunc(args[2:], unitSpec) {
+			return Light
+		}
+	case "test-run.sh":
+		if i := slices.Index(args, "--files"); i >= 0 && i+1 < len(args) && !slices.Contains(args, "--full") {
+			files := args[i+1:]
+			if end := slices.IndexFunc(files, func(arg string) bool { return strings.HasPrefix(arg, "--") }); end >= 0 {
+				files = files[:end]
+			}
+			if len(files) > 0 && !slices.ContainsFunc(files, func(path string) bool { return serviceTest(path) || !unitSpec(path) }) {
+				return Light
 			}
 		}
 	}
 	return Heavy
+}
+
+func unitSpec(arg string) bool {
+	return strings.Contains(arg, ".spec.") || strings.Contains(arg, ".test.")
+}
+
+func serviceTest(arg string) bool {
+	return strings.Contains(arg, "-api") || strings.Contains(arg, "-db") || strings.Contains(arg, "e2e")
 }

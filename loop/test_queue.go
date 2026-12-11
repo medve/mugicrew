@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"errors"
 	"log/slog"
 
 	"jayulabs.org/mugicrew/bd"
@@ -40,20 +41,21 @@ func readTestLimit(heavy bool) func(string) (int, cfglayer.State) {
 	}
 }
 
-func (l *Loop) pollTests(open []bd.Bead) error {
+func (l *Loop) pollTests(open []bd.Bead) (map[string]testqueue.Status, error) {
 	if l.CommonDir == "" {
-		return nil
+		return nil, nil
 	}
 	executable, err := selfexe.Path()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	byID := make(map[string]bd.Bead, len(open))
 	for _, b := range open {
 		byID[b.ID] = b
 	}
 	lookup := func(id string) (bd.Bead, bool) { b, ok := byID[id]; return b, ok }
-	return testqueue.AtCommon(l.CommonDir).Poll(testLimits("."), func(e testqueue.Entry) (int, bool) {
+	q := testqueue.AtCommon(l.CommonDir)
+	pollErr := q.Poll(testLimits("."), func(e testqueue.Entry) (int, bool) {
 		b, ok := lookup(e.Owner)
 		if !ok || b.Status != "open" || bd.Paused(b) {
 			return 0, false
@@ -69,4 +71,20 @@ func (l *Loop) pollTests(open []bd.Bead) error {
 		p, _ := bd.EffectivePriority(b, lookup)
 		return p, true
 	}, executable)
+	pending, err := pendingTests(q)
+	return pending, errors.Join(pollErr, err)
+}
+
+func pendingTests(q testqueue.Queue) (map[string]testqueue.Status, error) {
+	entries, err := q.Entries()
+	if err != nil {
+		return nil, err
+	}
+	pending := make(map[string]testqueue.Status)
+	for _, e := range entries {
+		if e.Status != testqueue.Done {
+			pending[e.Owner] = e.Status
+		}
+	}
+	return pending, nil
 }

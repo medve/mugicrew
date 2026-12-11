@@ -62,7 +62,11 @@ var (
 // schemaError names the first unknown or malformed field of the result object, with
 // the fields that are allowed there, so the worker's retry can fix exactly that.
 func schemaError(raw map[string]json.RawMessage) error {
-	if err := unknownField("the Build result", raw, topFields); err != nil {
+	fields := topFields
+	if string(raw["build_result"]) == `"queue-test"` {
+		fields = []string{"build_result", "head", "command", "attempt"}
+	}
+	if err := unknownField("the Build result", raw, fields); err != nil {
 		return err
 	}
 	for _, key := range []string{"build_check", "full_suite", "self_review"} {
@@ -152,6 +156,10 @@ func parseBuildResult(line string) (buildResult, error) {
 		return report, invalidResult(err.Error())
 	}
 	switch report.Status {
+	case "queue-test":
+		if !verifiedCommit.MatchString(report.Head) || len(report.Command) == 0 || report.Command[0] == "" || report.Attempt < 1 {
+			return report, invalidResult(`a queue-test result needs the full "head", a nonempty "command" argv array and a positive "attempt"`)
+		}
 	case "verified":
 		if !verifiedCommit.MatchString(report.Head) {
 			return report, invalidResult(`"head" must be the full 40- or 64-character output of git rev-parse HEAD`)
@@ -208,7 +216,7 @@ func parseBuildResult(line string) (buildResult, error) {
 			return report, invalidResult(fmt.Sprintf(`a %s result has no "cause"`, report.Status))
 		}
 	default:
-		return report, invalidResult(fmt.Sprintf(`"build_result" must be verified, retry, hold or behind-mainline (got %q)`, report.Status))
+		return report, invalidResult(fmt.Sprintf(`"build_result" must be queue-test, verified, retry, hold or behind-mainline (got %q)`, report.Status))
 	}
 	return report, nil
 }
