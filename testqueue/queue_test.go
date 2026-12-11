@@ -150,6 +150,35 @@ func waitStatus(t *testing.T, q Queue, owner string, want Status, request ...str
 	return Entry{}
 }
 
+func TestRepeatedRequestResumesWithItsOwnReceipt(t *testing.T) {
+	dir := t.TempDir()
+	q := AtCommon(dir)
+	a := Request{Owner: "stage", Root: dir, Dir: dir, Head: strings.Repeat("a", 40), Runtime: "fixture-runtime", Attempt: 1, Argv: []string{"make", "first"}}
+	b := a
+	b.Argv = []string{"make", "second"}
+	for _, r := range []Request{a, b} {
+		id, err := q.Submit(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == b.id() {
+			if _, err := q.Submit(a); err == nil {
+				t.Fatal("old receipt displaced a pending test")
+			}
+		}
+		if err := writeJSON(q.path(id, "result.json"), Result{Log: r.Argv[1]}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if id, err := q.Submit(a); err != nil || id != a.id() {
+		t.Fatalf("repeat = %q, %v", id, err)
+	}
+	latest, err := AtCommon(dir).Latest(a.Owner)
+	if err != nil || latest.ID != a.id() || latest.Status != Done || latest.Result.Log != "first" {
+		t.Fatalf("resumed with %+v, %v", latest, err)
+	}
+}
+
 func TestCommandClassificationAndForegroundHelper(t *testing.T) {
 	for _, tc := range []struct {
 		argv []string

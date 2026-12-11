@@ -92,7 +92,7 @@ type Queue struct{ Dir string }
 func (q Queue) path(id, name string) string { return filepath.Join(q.Dir, id, name) }
 
 // Submit persists one request. Repeating the same request returns the existing
-// ID even across controller restarts. Array order is arrival order under lock.
+// ID even across controller restarts. Pending entries stay in arrival order.
 func (q Queue) Submit(r Request) (string, error) {
 	id := r.id()
 	if err := r.validate(); err != nil {
@@ -103,13 +103,24 @@ func (q Queue) Submit(r Request) (string, error) {
 		if err != nil {
 			return err
 		}
-		for _, entry := range entries {
+		newerReceipt := false
+		for i := len(entries) - 1; i >= 0; i-- {
+			entry := entries[i]
+			if entry.Owner != r.Owner {
+				continue
+			}
 			if entry.ID == id {
+				if newerReceipt {
+					// Latest must return the requested receipt on resumption.
+					entries = append(slices.Delete(entries, i, i+1), entry)
+					return writeJSON(filepath.Join(q.Dir, "queue.json"), entries)
+				}
 				return nil
 			}
-			if entry.Owner == r.Owner && entry.Status != Done {
+			if entry.Status != Done {
 				return errors.New("stage already has a pending test request")
 			}
+			newerReceipt = true
 		}
 		if err := os.MkdirAll(q.path(id, ""), 0700); err != nil {
 			return err
