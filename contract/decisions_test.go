@@ -24,7 +24,7 @@ func TestWithDecisionSources(t *testing.T) {
 		"this action, scope, actor, and environment",
 		"Keep any conditions and prerequisites",
 		"check for supersession or revocation",
-		"applying a decision still requires the original authority",
+		"Applying a decision still requires the original authority",
 		"generic note, agent recommendation, or silence grants nothing",
 		"already authorized for this role and task without asking again",
 		"explicit Approval or landing gates still apply",
