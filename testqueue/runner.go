@@ -173,7 +173,10 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 // worker mode preserves the same planning/concurrency and waits for the actual
 // suite, including its final `done: exit=` marker, under the supervisor.
 func foreground(argv []string, dir string) ([]string, error) {
-	helper := testHelperIndex(argv)
+	helper, err := testHelperIndex(argv)
+	if err != nil {
+		return nil, err
+	}
 	if helper < 0 {
 		return argv, nil
 	}
@@ -198,20 +201,48 @@ func foreground(argv []string, dir string) ([]string, error) {
 	return args, nil
 }
 
-func testHelperIndex(argv []string) int {
+func testHelperIndex(argv []string) (int, error) {
 	switch filepath.Base(argv[0]) {
 	case "test-run.sh":
-		return 0
+		return 0, nil
 	case "bash", "sh":
-		for i, arg := range argv[1:] {
-			if strings.HasPrefix(arg, "-") {
-				continue
-			}
-			if filepath.Base(arg) == "test-run.sh" {
-				return i + 1
-			}
-			break
+		if i := shellScriptIndex(argv); i < len(argv) && filepath.Base(argv[i]) == "test-run.sh" {
+			return i, nil
+		}
+		if slices.ContainsFunc(argv[1:], func(arg string) bool { return strings.Contains(arg, "test-run.sh") }) {
+			return -1, errors.New("invoke test-run.sh as a script with the retained checkout as its first argument")
 		}
 	}
-	return -1
+	return -1, nil
+}
+
+// Bind direct Bash and sh invocations with the usual execution flags. Other
+// helper forms can suppress execution or leave the checkout unbound.
+func shellScriptIndex(argv []string) int {
+	for i := 1; i < len(argv); i++ {
+		switch arg := argv[i]; {
+		case arg == "--":
+			return i + 1
+		case arg == "--noprofile" || arg == "--norc":
+			continue
+		case strings.HasPrefix(arg, "-"):
+			flags := arg[1:]
+			if flags == "" {
+				return len(argv)
+			}
+			if strings.HasSuffix(flags, "o") {
+				if i+1 >= len(argv) || argv[i+1] != "pipefail" {
+					return len(argv)
+				}
+				flags = strings.TrimSuffix(flags, "o")
+				i++
+			}
+			if strings.Trim(flags, "eux") != "" {
+				return len(argv)
+			}
+		default:
+			return i
+		}
+	}
+	return len(argv)
 }

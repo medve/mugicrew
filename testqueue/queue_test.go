@@ -165,6 +165,7 @@ func TestCommandClassificationAndForegroundHelper(t *testing.T) {
 		{[]string{"pnpm", "nx", "run", "caselaw-web-app:test"}, Heavy},
 		{[]string{"pnpm", "nx", "run", "caselaw-api:test", "--", "server.spec.ts"}, Heavy},
 		{[]string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts"}, Light},
+		{[]string{"bash", "-euo", "pipefail", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts"}, Light},
 		{[]string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts", "--full"}, Heavy},
 		{[]string{"custom-test-runner"}, Heavy},
 	} {
@@ -175,6 +176,16 @@ func TestCommandClassificationAndForegroundHelper(t *testing.T) {
 	argv := []string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "a.ts", "--full"}
 	if got, err := foreground(argv, t.TempDir()); err != nil || got[len(got)-1] != "--worker" {
 		t.Errorf("suite remains detached: %q", got)
+	}
+	for _, command := range [][]string{
+		{"bash", "-c", "tools/dev-helpers/test-run.sh . --full"},
+		{"bash", "-n", "tools/dev-helpers/test-run.sh", ".", "--full"},
+		{"bash", "-o", "noexec", "tools/dev-helpers/test-run.sh", ".", "--full"},
+		{"bash", "--version", "tools/dev-helpers/test-run.sh", ".", "--full"},
+	} {
+		if _, err := foreground(command, t.TempDir()); err == nil {
+			t.Errorf("accepted unsupported helper invocation %q", command)
+		}
 	}
 }
 
@@ -200,7 +211,7 @@ exit 0
 		t.Fatal(err)
 	}
 	q := AtCommon(filepath.Join(path, ".git"))
-	_, err = q.Submit(Request{Owner: "ws-helper", Head: strings.TrimSpace(string(head)), Root: path, Dir: path, Argv: []string{"bash", "./test-run.sh", ".", "--files", "a.spec.ts", "--full"}, Attempt: 1, Runtime: "fixture-runtime"})
+	_, err = q.Submit(Request{Owner: "ws-helper", Head: strings.TrimSpace(string(head)), Root: path, Dir: path, Argv: []string{"bash", "-o", "pipefail", "./test-run.sh", ".", "--files", "a.spec.ts", "--full"}, Attempt: 1, Runtime: "fixture-runtime"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -259,13 +270,13 @@ func TestQueueWorkerRejectsInvalidIdentityRuntimeAndHelperCheckout(t *testing.T)
 		t.Run(tc.name, func(t *testing.T) {
 			owner := "ws-guard"
 			r := Request{Owner: owner, Head: strings.TrimSpace(string(head)), Root: path, Dir: path,
-				Argv:    []string{"/bin/bash", "-e", "./test-run.sh", ".", "--files", "a.spec.ts", "--full"},
+				Argv:    []string{"/bin/bash", "-o", "pipefail", "./test-run.sh", ".", "--files", "a.spec.ts", "--full"},
 				Attempt: i + 1, Runtime: "fixture-runtime"}
 			switch tc.name {
 			case "unapproved runtime":
 				r.Runtime = "other-runtime"
 			case "different helper checkout":
-				r.Argv[3] = foreign
+				r.Argv[4] = foreign
 			}
 			id, err := q.Submit(r)
 			if err != nil {

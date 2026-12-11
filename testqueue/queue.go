@@ -266,7 +266,7 @@ func writeJSON(path string, value any) error {
 func classify(argv []string) Class {
 	tool := filepath.Base(argv[0])
 	args := argv[1:]
-	if helper := testHelperIndex(argv); helper >= 0 {
+	if helper, err := testHelperIndex(argv); err == nil && helper >= 0 {
 		tool, args = "test-run.sh", argv[helper+1:]
 	}
 	switch tool {
