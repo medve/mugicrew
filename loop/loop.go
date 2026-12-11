@@ -728,6 +728,9 @@ func (l *Loop) tick() error {
 	}
 	gone := func(b bd.Bead) bool { return retired[b.ID] }
 	ready, open = slices.DeleteFunc(ready, gone), slices.DeleteFunc(open, gone)
+	if err := l.pollTests(open); err != nil {
+		slog.Error("test_queue.poll_failed", "error", err)
+	}
 	resume(ready)
 	resumeProfiles(l.Ctx, ready)
 	pauseContexts(ready, open, paused, inProgress)

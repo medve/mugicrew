@@ -63,6 +63,7 @@ import (
 	"jayulabs.org/mugicrew/sanji"
 	"jayulabs.org/mugicrew/selfexe"
 	"jayulabs.org/mugicrew/session"
+	"jayulabs.org/mugicrew/testqueue"
 	"jayulabs.org/mugicrew/tui"
 	"jayulabs.org/mugicrew/usopp"
 	"jayulabs.org/mugicrew/withdraw"
@@ -94,6 +95,14 @@ func main() {
 	}
 	if len(os.Args) == 4 && os.Args[1] == "bead-detail" { // hidden: the F10 bead pane's detail text
 		exit(beadDetail(os.Args[2], os.Args[3], os.Stdout, os.Stderr))
+	}
+	if len(os.Args) == 3 && os.Args[1] == testqueue.WorkerVerb {
+		slog.SetDefault(eventlog.Open(func(msg string) { fmt.Fprintln(os.Stderr, msg) }).Logger(testqueue.WorkerVerb))
+		if err := testqueue.RunWorker(os.Args[2]); err != nil {
+			slog.Error("test_queue.worker_failed", "error", err)
+			exit(1)
+		}
+		return
 	}
 	leadPathWithSelf()
 	args, err := workspaceArgs(os.Args[1:])
