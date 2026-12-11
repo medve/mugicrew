@@ -977,12 +977,16 @@ func (l *Loop) clearHolds(open []bd.Bead) {
 	})
 }
 
-// pruneChecked drops last-checked stamps of ids no longer in the tick's ready set.
+// pruneChecked expires absent ids only after every configured poll delay has
+// elapsed. Ready is a snapshot: a check can finish and stamp its time while its
+// bead is still absent from that snapshot as in_progress. Dropping that fresh
+// stamp would make the next tick poll it again and starve lower-priority work.
 func (l *Loop) pruneChecked(ready []bd.Bead) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	for id := range l.checked {
-		if !slices.ContainsFunc(ready, func(b bd.Bead) bool { return b.ID == id }) {
+	retention := max(l.JiraPoll, l.GitlabPoll, l.LandingPoll)
+	for id, checked := range l.checked {
+		if now().Sub(checked) >= retention && !slices.ContainsFunc(ready, func(b bd.Bead) bool { return b.ID == id }) {
 			delete(l.checked, id)
 		}
 	}
