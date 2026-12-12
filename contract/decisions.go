@@ -55,7 +55,9 @@ native stage result. Before repeating work, identify the changed input, failed
 check or missing evidence that requires it. A quiet parent log can hide active
 children. Check available progress evidence before treating a wait as a stall.
 
-For an actual stall, if the journal is enabled and permitted, record one short explanation per incident:
+For Build, Critique or Conflict results of "retry", "hold" or "behind-mainline", include the exact blocker, evidence and next action in the existing detail field. The journal automatically links the reported cause to that record.
+
+For other actual stalls, if the journal is enabled and permitted, record one short explanation per incident:
 
     mugicrew stalls note <bead> --role agent --text "<symptom, evidence, next action>"
 

@@ -13,7 +13,6 @@ import (
 	"jayulabs.org/mugicrew/testqueue"
 )
 
-const metricTTL = 14 * 24 * time.Hour
 const stampFormat = "2006-01-02T15:04:05.000000000Z"
 
 // Only pass counts off the scheduler. No database calls or file reads on its path.
@@ -73,13 +72,6 @@ func (m *resourceWindow) record(now time.Time, g *capacityGauge) error {
 	*m = resourceWindow{}
 	return nil
 }
-func expireMetrics(now time.Time) error {
-	if err := ensureLocal(); err != nil {
-		return err
-	}
-	_, err := stallSQL("DELETE FROM mugicrew_stalls WHERE source IN ('load','test') AND stamp < " + stallHex(now.UTC().Add(-metricTTL).Format(stampFormat)))
-	return err
-}
 
 // The queue already persists each request, start marker and result. Read only
 // that request, including for historical runs with no resource counters.
@@ -95,7 +87,7 @@ func completedRun(base string, e eventlog.Event, r stallRow) stallRow {
 	if json.Unmarshal([]byte(r.Detail), &fields) != nil {
 		return r
 	}
-	for _, k := range []string{"cpu_ms", "wall_ms", "maxrss_kb", "passed", "failed", "skipped", "slowest_seconds"} {
+	for _, k := range []string{"cpu_ms", "wall_ms", "maxrss_kb", "tests", "passed", "failed", "skipped", "slowest_seconds"} {
 		if n, ok := e.Raw[k].(json.Number); ok {
 			fields[k] = n
 		}

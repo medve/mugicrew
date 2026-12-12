@@ -2,6 +2,7 @@ package testqueue
 
 import (
 	"bufio"
+	"encoding/json"
 	"io"
 	"os"
 	"os/exec"
@@ -58,8 +59,17 @@ func (m runMetrics) attrs(argv []string, log string) []any {
 		if name, secs, ok := SlowestScript(log); ok {
 			attrs = append(attrs, "slowest_script", name, "slowest_seconds", secs)
 		}
-	} else if c, ok := ReadCounts(log); ok {
-		attrs = append(attrs, "passed", c.Passed, "failed", c.Failed, "skipped", c.Skipped)
+	} else if suite == "go" {
+		if counts, ok := readGoCounts(log); ok {
+			attrs = append(attrs, "passed", counts.Passed, "failed", counts.Failed, "skipped", counts.Skipped)
+		}
+	} else if summary, ok := readTestSummary(log); ok {
+		if summary.tapTotal > 0 {
+			attrs = append(attrs, "tests", summary.tapTotal)
+		} else {
+			counts := summary.counts
+			attrs = append(attrs, "passed", counts.Passed, "failed", counts.Failed, "skipped", counts.Skipped)
+		}
 	}
 	return attrs
 }
@@ -145,7 +155,7 @@ func SuiteLabel(argv []string) string {
 	return "other"
 }
 
-// Counts holds test counts from a single complete runner summary.
+// Counts holds test outcomes from a complete runner report.
 type Counts struct{ Passed, Failed, Skipped int }
 
 const maxLog = 4 << 20
@@ -191,29 +201,132 @@ func SlowestScript(path string) (name string, seconds int, ok bool) {
 
 var jestTotals = regexp.MustCompile(`^Tests:\s+(?:(\d{1,8}) failed, )?(?:(\d{1,8}) skipped, )?(?:(\d{1,8}) passed, )?(\d{1,8}) total$`)
 var vitestTotals = regexp.MustCompile(`^Tests\s+(?:(\d{1,8}) failed \| )?(\d{1,8}) passed(?: \| (\d{1,8}) skipped)? \((\d{1,8})\)$`)
+var tapTotals = regexp.MustCompile(`^Files=[1-9]\d{0,7}, Tests=(\d{1,8}), \d{1,8} wallclock secs(?: \([^()]{1,160}\))?$`)
+var nxTestTotals = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}(?::[a-z][a-z0-9-]{0,63})?:[ \t]+(Tests[: ].*)$`)
+var terminalColor = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
-// ReadCounts rejects partial, duplicate or inconsistent totals. A TAP plan
-// or successful exit alone cannot distinguish passed tests from skips.
-func ReadCounts(path string) (c Counts, ok bool) {
-	summaries := 0
+type testSummary struct {
+	counts   Counts
+	tapTotal int
+}
+
+// ReadCounts reads a complete summary that reports individual outcomes.
+func ReadCounts(path string) (Counts, bool) {
+	summary, ok := readTestSummary(path)
+	return summary.counts, ok && summary.tapTotal == 0
+}
+
+// readTestSummary accepts one complete summary. TAP's reported total can
+// include skips and TODOs, so only report the number of assertions.
+func readTestSummary(path string) (testSummary, bool) {
+	var summary testSummary
+	summaries, tapResults, pendingTAP := 0, 0, 0
+	valid, interrupted := false, false
 	complete := scanSummary(path, func(line string) {
-		if !strings.HasPrefix(line, "Tests:") && !strings.HasPrefix(line, "Tests ") {
+		if strings.ContainsRune(line, '\x1b') {
+			line = strings.TrimSpace(terminalColor.ReplaceAllString(line, ""))
+		}
+		if m := nxTestTotals.FindStringSubmatch(line); m != nil {
+			line = m[1]
+		}
+		tapTotal := pendingTAP
+		pendingTAP = 0
+		switch {
+		case line == "Test run interrupted!":
+			interrupted = true
+		case strings.HasPrefix(line, "Files="):
+			summaries++
+			if m := tapTotals.FindStringSubmatch(line); m != nil {
+				pendingTAP, _ = strconv.Atoi(m[1])
+			}
+		case line == "Result: PASS" || line == "Result: FAIL" || line == "Result: NOTESTS":
+			tapResults++
+			if tapTotal > 0 && line != "Result: NOTESTS" {
+				summary.tapTotal, valid = tapTotal, true
+			}
+		case strings.HasPrefix(line, "Tests:") || strings.HasPrefix(line, "Tests "):
+			summaries++
+			summary.counts, valid = parseSplitCounts(line)
+		}
+	})
+	if interrupted || (summary.tapTotal > 0 && tapResults != 1) || (summary.tapTotal == 0 && tapResults != 0) {
+		valid = false
+	}
+	return summary, complete && summaries == 1 && valid
+}
+
+func parseSplitCounts(line string) (Counts, bool) {
+	m := jestTotals.FindStringSubmatch(line)
+	if m == nil {
+		m = vitestTotals.FindStringSubmatch(line)
+		if m == nil {
+			return Counts{}, false
+		}
+		m[2], m[3] = m[3], m[2]
+	}
+	var counts Counts
+	counts.Failed, _ = strconv.Atoi(m[1])
+	counts.Skipped, _ = strconv.Atoi(m[2])
+	counts.Passed, _ = strconv.Atoi(m[3])
+	total, _ := strconv.Atoi(m[4])
+	return counts, total > 0 && total == counts.Passed+counts.Failed+counts.Skipped
+}
+
+type goTestEvent struct {
+	Action      string
+	Package     string
+	Test        string
+	FailedBuild string
+}
+
+// readGoCounts counts matched run and result events from go test -json.
+// Package terminal events prove the observed streams finished. They carry no
+// test counts, and a repeated package stream is ambiguous.
+func readGoCounts(path string) (Counts, bool) {
+	var counts Counts
+	packages := map[string]map[string]bool{}
+	openPackages := 0
+	valid := true
+	complete := scanSummary(path, func(line string) {
+		if !valid || !strings.HasPrefix(line, "{") {
 			return
 		}
-		summaries++
-		m := jestTotals.FindStringSubmatch(line)
-		if m == nil {
-			m = vitestTotals.FindStringSubmatch(line)
-			if m == nil {
+		var event goTestEvent
+		if json.Unmarshal([]byte(line), &event) != nil || event.Action == "build-fail" || event.FailedBuild != "" {
+			valid = false
+			return
+		}
+		tests, started := packages[event.Package]
+		switch event.Action {
+		case "start":
+			valid = !started && event.Package != "" && event.Test == ""
+			packages[event.Package] = map[string]bool{}
+			openPackages++
+		case "run":
+			valid = tests != nil && event.Test != "" && !tests[event.Test]
+			if valid {
+				tests[event.Test] = true
+			}
+		case "pass", "fail", "skip":
+			if event.Test == "" {
+				valid = tests != nil && len(tests) == 0
+				packages[event.Package] = nil
+				openPackages--
 				return
 			}
-			m[2], m[3] = m[3], m[2]
+			valid = tests[event.Test]
+			if valid {
+				delete(tests, event.Test)
+				switch event.Action {
+				case "pass":
+					counts.Passed++
+				case "fail":
+					counts.Failed++
+				case "skip":
+					counts.Skipped++
+				}
+			}
 		}
-		c.Failed, _ = strconv.Atoi(m[1])
-		c.Skipped, _ = strconv.Atoi(m[2])
-		c.Passed, _ = strconv.Atoi(m[3])
-		total, _ := strconv.Atoi(m[4])
-		ok = total > 0 && total == c.Passed+c.Failed+c.Skipped
 	})
-	return c, complete && summaries == 1 && ok
+	return counts, complete && valid && openPackages == 0 && counts.Passed+counts.Failed+counts.Skipped > 0
 }

@@ -89,3 +89,87 @@ func TestQueueReceipt(t *testing.T) {
 		t.Fatal(run)
 	}
 }
+
+func TestAgentStallExplanation(t *testing.T) {
+	e := eventlog.Event{Time: time.Unix(123, 0), Bead: "x-1", Msg: "agent.stall", Raw: map[string]any{"status": "retry", "cause": "local-check", "stall_note": "Check failed. Retry after repair.", "detail": "private", "result": "private"}}
+	r, ok := stallEvent(e)
+	if !ok || r.Source != "agent" || !strings.Contains(r.Detail, "bd comments x-1") || strings.Contains(r.Detail, "Check failed") {
+		t.Fatal(r)
+	}
+	e.Raw["stall_note"] = "invalid\nprivate"
+	r, ok = stallEvent(e)
+	if !ok || strings.Contains(r.Detail, "private") || !strings.Contains(r.Detail, "local-check") {
+		t.Fatal(r)
+	}
+	e.Raw["status"] = "verified"
+	if _, ok := stallEvent(e); ok {
+		t.Fatal("routine outcome captured")
+	}
+}
+
+func TestRetention(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	p, err := readRetention(path)
+	now := time.Now().UTC()
+	if err != nil || p.MB != 100 || p.cutoff(now) != now.Add(-90*24*time.Hour) {
+		t.Fatal(p, err)
+	}
+	for _, tc := range []struct {
+		cfg  string
+		want retention
+		bad  bool
+	}{
+		{"max_mb = 4", retention{90, 4}, false},
+		{"retention_days=25", retention{25, 100}, false},
+		{"max_mb=0", retention{}, true},
+		{"max_mb=-2", retention{}, true},
+		{"max_mbb=1", retention{}, true},
+		{"retention_days=111111111", retention{}, true},
+		{"retention_days='oops'", retention{}, true},
+	} {
+		if err := os.WriteFile(path, []byte("[stalls]\n"+tc.cfg+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := readRetention(path); (err != nil) != tc.bad || got != tc.want {
+			t.Fatal(tc.cfg, got, err)
+		}
+	}
+}
+func TestRetentionCut(t *testing.T) {
+	for _, size := range []string{"999999", "1000000", "1000001"} {
+		calls := 0
+		query := func(sql string) ([][]string, error) {
+			calls++
+			if calls == 1 {
+				return [][]string{{size}}, nil
+			}
+			if !strings.Contains(sql, "stamp DESC,id DESC") || !strings.Contains(sql, "used_bytes > 1000000") {
+				t.Fatal(sql)
+			}
+			return [][]string{{"2026-01-01", "id1"}}, nil
+		}
+		exec := func(sql string) (string, error) {
+			calls++
+			if !strings.Contains(sql, "stamp < "+stallHex("2026-01-01")) || !strings.Contains(sql, "id <= "+stallHex("id1")) {
+				t.Fatal(sql)
+			}
+			return "", nil
+		}
+		if err := trimHistory(retention{90, 1}, query, exec); err != nil {
+			t.Fatal(err)
+		}
+		if (size == "1000001" && calls != 3) || (size != "1000001" && calls != 1) {
+			t.Fatal(size, calls)
+		}
+	}
+}
+
+func TestOversizeImportRefused(t *testing.T) {
+	if checkImportSize([]stallRow{{Detail: "append"}}, retention{90, 1}, 999999) == nil {
+		t.Fatal("append evicted existing rows")
+	}
+	rows, err := legacyRows(strings.Repeat(strings.Repeat("x", 39999)+"\n", 25))
+	if err != nil || checkImportSize(rows, retention{90, 1}, 0) == nil || checkImportSize(rows, retention{90, 2}, 0) != nil {
+		t.Fatal(err)
+	}
+}

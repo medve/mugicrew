@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
 )
@@ -42,6 +43,24 @@ func stallEvent(e eventlog.Event) (stallRow, bool) {
 		return stallRow{}, false
 	}
 	switch e.Msg {
+	case "agent.stall":
+		status, _ := e.Raw["status"].(string)
+		switch status {
+		case "retry", "hold", "behind-mainline":
+		default:
+			return stallRow{}, false
+		}
+		r.Source, r.Category = "agent", status
+		// Only copy the validated outcome. The worker's explanation stays
+		// on the bead rather than being copied into this journal.
+		cause, _ := e.Raw["cause"].(string)
+		switch cause {
+		case "local-check", "migration-conflict", "test-environment", "technical-repair":
+			status += " (" + cause + ")"
+		}
+		r.Detail = status + ". Check the stage record and bd comments " + e.Bead + " --json."
+		r.ID = stallID(r.Stamp, e.Pid, e.Msg, e.Bead)
+		return r, true
 	case "handoff.unowned", "handoff.write_failed", "progression.stalled", "effort.paused", "hitl.failed", "session.failed", "effort.failed", "integrate.failed", "land.failed", "land.stalled", "land.pipeline_failed", "reconcile.failed", "claim.failed", "progression.awaiting_decision", "test_queue.completed":
 	default:
 		return stallRow{}, false
@@ -114,20 +133,30 @@ func saveStalls(rows []stallRow) error {
 		values = append(values, v)
 		size += len(v) + 1
 	}
-	return flush()
+	if err := flush(); err != nil {
+		return err
+	}
+	p, err := readRetention(cfglayer.LocalPath("."))
+	if err != nil {
+		slog.Warn("stalls.cleanup_skipped")
+		return nil
+	}
+	return trimHistory(p, readStalls, stallSQL)
 }
 func syncStalls(path string, state *eventlog.State) error {
 	events, skipped, next, _, err := eventlog.ReadFrom(path, *state)
 	if err != nil {
 		return err
 	}
+	p, configErr := readRetention(cfglayer.LocalPath("."))
+	cutoff := p.cutoff(time.Now())
 	var rows []stallRow
 	for _, e := range events {
+		if configErr == nil && e.Time.Before(cutoff) {
+			continue
+		}
 		if r, ok := stallEvent(e); ok {
 			if e.Msg == "test_queue.completed" {
-				if e.Time.Before(time.Now().Add(-metricTTL)) {
-					continue
-				}
 				r = completedRun(filepath.Dir(path), e, r)
 			}
 			rows = append(rows, r)
@@ -198,12 +227,13 @@ func legacyRows(data string) ([]stallRow, error) {
 		return nil, errors.New("expected a nonempty UTF-8 journal")
 	}
 	var rows []stallRow
+	start := time.Now().UTC()
 	for line := range strings.SplitAfterSeq(data, "\n") {
 		if line == "" {
 			continue
 		}
 		n := fmt.Sprintf("%012d", len(rows)+1)
-		rows = append(rows, stallRow{ID: stallID("legacy", n), Stamp: n, Source: "legacy", Category: "markdown", Detail: line})
+		rows = append(rows, stallRow{ID: stallID("legacy", n), Stamp: start.Add(time.Duration(len(rows))).Format(stampFormat), Source: "legacy", Category: "markdown", Detail: line})
 	}
 	return rows, nil
 }
@@ -227,8 +257,8 @@ func legacyText() (string, error) {
 		return "", err
 	}
 	var b strings.Builder
-	for i, r := range rows {
-		if len(r) != 2 || r[0] != fmt.Sprintf("%012d", i+1) {
+	for _, r := range rows {
+		if len(r) != 2 {
 			return "", errors.New("invalid journal line order")
 		}
 		data, err := hex.DecodeString(r[1])
@@ -248,12 +278,29 @@ func importStalls(path string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	p, err := readRetention(cfglayer.LocalPath("."))
+	if err != nil {
+		return err
+	}
 	old, err := legacyText()
 	if err != nil {
 		return err
 	}
 	if !strings.HasPrefix(string(data), old) || (len(old) < len(data) && old != "" && !strings.HasSuffix(old, "\n")) {
 		return errors.New("existing journal differs, refusing to overwrite")
+	}
+	lineCount := len(rows)
+	if old == string(data) {
+		rows = nil
+	} else {
+		rows = rows[strings.Count(old, "\n"):]
+	}
+	used, err := journalSize(readStalls)
+	if err != nil {
+		return err
+	}
+	if err := checkImportSize(rows, p, used); err != nil {
+		return err
 	}
 	if err := saveStalls(rows); err != nil {
 		return err
@@ -265,7 +312,7 @@ func importStalls(path string, w io.Writer) error {
 	if got != string(data) {
 		return errors.New("import verification failed")
 	}
-	fmt.Fprintf(w, "Verified %d lines, %d bytes, SHA256 %x\n", len(rows), len(data), sha256.Sum256(data))
+	fmt.Fprintf(w, "Verified %d lines, %d bytes, SHA256 %x\n", lineCount, len(data), sha256.Sum256(data))
 	return nil
 }
 
@@ -309,6 +356,9 @@ func runStalls(args []string, w io.Writer) error {
 	switch args[0] {
 	case "sync":
 		if len(args) == 1 {
+			if err := expireMetrics(time.Now()); err != nil {
+				return err
+			}
 			return syncStalls(path, &eventlog.State{})
 		}
 	case "import":

@@ -93,6 +93,9 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		}
 		return retryBuild(fresh, "invalid-verification-result", err.Error())
 	}
+	if report.Status == "hold" || report.Status == "retry" || report.Status == "behind-mainline" {
+		slog.Info("agent.stall", append(eventlog.BeadAttrs(fresh), "status", report.Status, "cause", report.Cause)...)
+	}
 	switch report.Status {
 	case "retry":
 		if bd.Paused(fresh) {

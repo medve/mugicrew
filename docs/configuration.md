@@ -362,9 +362,10 @@ same failure. The journal does not change workflow state or authorize recovery.
 Use `mugicrew stalls list --bead ID` to see events and explanations for one
 stage. The note role is a label supplied by the caller. Report only the
 symptom, safe evidence, remedy and next trigger. Never paste raw output,
-credentials or user data. A note supplements the native handoff. Imported
-Markdown keeps its original dates in the text and uses the original line
-number in the ordering field.
+credentials or user data. A note supplements the native handoff. The collector
+indexes validated Build, Critique and Conflict reports of retries, holds and
+missing mainline changes as agent records. It links to the worker's explanation
+on the bead without copying raw output. Other stages can still add a short note.
 
 `mugicrew stats --since 24h --by kind` includes TOKEN_REPORTS, the number of
 ended sessions reporting input tokens over all ended sessions. For Codex exec,
@@ -389,9 +390,30 @@ services. Missing test totals mean no single recognized complete summary.
 Historical elapsed times use existing timestamps. No retroactive CPU estimate.
 Direct shell and GitLab CI runs are outside the queue.
 
+For a single complete pg_prove summary, `tests` counts assertions including
+TODO and skipped cases. Recognized Jest, Vitest and direct Go JSON summaries
+report outcomes separately. Missing or ambiguous totals stay unknown.
+
 Run `mugicrew stalls status` to check record counts, detail bytes and latest
-timestamps. Daily cleanup expires test and load records after 14 days. Human
-notes, imported Markdown and stall events are independent of this expiry.
+timestamps. Override either default in the machine-local
+`<git-common-dir>/mugicrew/config.toml` with a positive integer.
+
+```toml
+[stalls]
+retention_days = 90
+max_mb = 100
+```
+
+These limits cover all journal rows, including agent and operator notes and
+imported Markdown. Daily cleanup and `mugicrew stalls sync` remove expired rows.
+After each batch the collector trims the oldest whole rows first until their
+combined field sizes fit the budget (1 MB = 1,000,000 bytes). Database indexes,
+Dolt history, test output files and the rotating event logs are separate.
+Cleanup never deletes issues, comments or stage decisions. Invalid settings
+suspend cleanup. Markdown dates stay in the text. Retention starts at import
+or, for older line-numbered imports, at upgrade. Keep the original file outside
+the journal. After cleanup, `stalls export` returns only retained Markdown.
+
 The table is opt-in. Remove the local `events.jsonl.stalls-enabled` marker
 next to the workspace event log to stop further collection without deleting
 history. Collector failures do not affect ticket results.
