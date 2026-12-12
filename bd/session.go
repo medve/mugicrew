@@ -7,6 +7,15 @@ import (
 	"jayulabs.org/mugicrew/contract"
 )
 
+// DecisionSourceIDs returns the stage's own record and its direct graph sources.
+// DiscoveredFrom identifies where evidence was found. Callers can name other
+// established intent sources, such as the effective Spec.
+func (b Bead) DecisionSourceIDs(intent ...string) []string {
+	ids := []string{b.ID, b.Parent, b.CausedBy}
+	ids = append(ids, b.DiscoveredFrom...)
+	return append(ids, intent...)
+}
+
 // RunSession is the shared tail of every bead-anchored AFK handler: it runs inv
 // through ctx's harness, then re-reads the Invocation's bead with show (the
 // caller's own reader, so its test seam keeps working; the pre-dispatch snapshot

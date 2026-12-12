@@ -21,11 +21,11 @@ func looseInis() []bd.Bead {
 func TestLaunchLooseSignalListsOpenInitiatives(t *testing.T) {
 	stubRequire(t, false, "", looseInis()...)
 	got := launchPrompt(t)
-	i := strings.Index(got, "## Loose Signal")
-	if i < 0 {
+	_, afterHeading, ok := strings.Cut(got, "## Loose Signal\n")
+	if !ok {
 		t.Fatalf("loose section missing:\n%s", got)
 	}
-	rest := got[i:]
+	rest, _, _ := strings.Cut(afterHeading, "\n## ")
 	for _, want := range []string{"- ws-a — A\n  Done when: A done.", "- ws-b — B\n  Done when: B done.",
 		"mugicrew initiative adopt ws-sig <initiativeID>", "mugicrew triage member ws-sig", "bd show <initiativeID>",
 		"REROUTE", "INITIATIVE", "explicit yes", "BEFORE any mugicrew reconcile"} {

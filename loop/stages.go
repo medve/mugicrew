@@ -6,8 +6,10 @@ import (
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/registry"
 	"jayulabs.org/mugicrew/session"
+	"jayulabs.org/mugicrew/testqueue"
 )
 
 // StageRow is one open stage in the status report (`mugicrew ps --stages`): what it
@@ -48,7 +50,29 @@ func Stages(limited bool) ([]StageRow, error) {
 	orphaned := Orphans(inProgress)
 	busy := CountInflight(inProgress, orphaned)
 	env := newProgressionEnv(ProgressionSetting("."), open, sessions, limited, busy)
-	return classifyStages(env, ready, open, orphaned, busy, NewLiveView(tickEfforts, open)), nil
+	rows := classifyStages(env, ready, open, orphaned, busy, NewLiveView(tickEfforts, open))
+	common, _ := git.CommonDirOf(".")
+	pending, err := pendingTests(testqueue.AtCommon(common))
+	if err != nil {
+		return nil, err
+	}
+	return withTestStages(rows, pending), nil
+}
+
+func withTestStages(rows []StageRow, pending map[string]testqueue.Status) []StageRow {
+	for i := range rows {
+		r := &rows[i]
+		if r.Status == StatusManualHold {
+			continue
+		}
+		switch pending[r.ID] {
+		case testqueue.Queued:
+			r.Stage = Stage{Status: StatusResourceWait, Cause: "local-test-queued"}
+		case testqueue.Running:
+			r.Stage = Stage{Status: StatusRunning, Cause: "local-test-running"}
+		}
+	}
+	return rows
 }
 
 // classifyStages is Stages' pure half. view may be nil: an AFK stage on the frontier

@@ -1,12 +1,12 @@
 package luffy
 
 import (
-	"jayulabs.org/mugicrew/cfglayer"
 	"strings"
 	"testing"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/bd/bdtest"
+	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/contract"
 )
 
@@ -42,18 +42,19 @@ func TestTriagePromptRequireInitiatives(t *testing.T) {
 
 	stubRequire(t, false, "")
 	off := launchPrompt(t)
-	if !strings.HasSuffix(off, triagePrompt("ws-sig", "", "", "", declaredContexts(), nil)) || strings.Contains(off, "Require Initiatives") {
-		t.Error("setting off must render today's prompt")
+	base := triagePrompt("ws-sig", "", "", "", declaredContexts(), nil)
+	if !strings.Contains(off, base) || strings.Contains(off, "Require Initiatives") {
+		t.Error("setting off must include the usual triage instructions")
 	}
 
 	stubRequire(t, true, "ws-ini", open)
-	if launchPrompt(t) != off {
-		t.Error("a parented Signal gets no section")
+	if strings.Contains(launchPrompt(t), "## Require Initiatives") {
+		t.Error("a parented Signal gets no Require Initiatives section")
 	}
 
 	stubRequire(t, true, "", open, closed, open2)
 	got := launchPrompt(t)
-	rest, ok := strings.CutPrefix(got, off)
+	_, rest, ok := strings.Cut(got, base)
 	if !ok {
 		t.Fatal("the section must be appended")
 	}
@@ -70,6 +71,39 @@ func TestTriagePromptRequireInitiatives(t *testing.T) {
 	}
 	if strings.Index(rest, "ws-a —") > strings.Index(rest, "ws-b —") {
 		t.Error("Initiatives sorted by ID")
+	}
+}
+
+func TestSignalLaunchReadsPredecessorHandoff(t *testing.T) {
+	f := stubRequire(t, false, "ws-ini",
+		bd.Bead{ID: "ws-ini", Kind: contract.KindInitiative},
+		bd.Bead{ID: "ws-prev", Kind: contract.KindBuild, Status: "closed"},
+		bd.Bead{ID: "ws-evidence", Kind: contract.KindResearch, Status: "closed"},
+		bd.Bead{ID: "ws-sibling", Kind: contract.KindSignal, Parent: "ws-ini"},
+		bd.Bead{ID: "ws-gate", Kind: contract.KindLatch},
+	)
+	f.Mutate("ws-sig", func(b *bd.Bead) {
+		b.CausedBy = "ws-prev"
+		b.DiscoveredFrom = []string{"ws-prev", "ws-evidence"}
+		b.BlockedBy = []string{"ws-gate"}
+	})
+	if err := f.AddComment("ws-prev", "Decision: retired test grant"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AddComment("ws-prev", "Decision: publish retained revision 401c3b05, then pin the image"); err != nil {
+		t.Fatal(err)
+	}
+
+	prompt := launchPrompt(t)
+	for _, id := range []string{"ws-sig", "ws-ini", "ws-prev", "ws-evidence"} {
+		if n := strings.Count(prompt, "`bd comments "+id+" --json`"); n != 1 {
+			t.Errorf("prompt points to %s %d times, want once", id, n)
+		}
+	}
+	for _, excluded := range []string{"bd comments ws-sibling", "bd comments ws-gate", "retired test grant", "401c3b05"} {
+		if strings.Contains(prompt, excluded) {
+			t.Errorf("prompt includes %q outside its decision pointers", excluded)
+		}
 	}
 }
 

@@ -156,6 +156,11 @@ func TestF1MenuCancel(t *testing.T) {
 
 // F10 then F6 in the menu act on the pressing client and its session.
 func TestF1MenuActs(t *testing.T) {
+	if _, lessErr := exec.LookPath("less"); lessErr != nil {
+		if _, moreErr := exec.LookPath("more"); moreErr != nil {
+			t.Skip("less or more required to test the pager lifecycle")
+		}
+	}
 	r := newF1Rig(t)
 	r.tm(r.in, "switch-client", "-c", r.tm(r.in, "list-clients", "-F", "#{client_tty}"), "-t", "=mc-b_1")
 	r.waitFor("term hopped to mc-b_1", func() bool { return r.clients() == "mc-b_1" })
@@ -185,6 +190,8 @@ func TestF1MenuActs(t *testing.T) {
 	if n := panes("mc-b_1"); n != 2 {
 		t.Errorf("second F10 left %d panes, want 2", n)
 	}
+	r.press("q")
+	r.waitFor("q closes the bead pane", func() bool { return panes("mc-b_1") == 1 })
 
 	r.openMenu()
 	r.press("F6")
@@ -197,6 +204,20 @@ func TestF1MenuActs(t *testing.T) {
 	r.openMenu()
 	r.press("F6")
 	r.waitFor("F6 detaches", func() bool { return r.clients() == "" })
+}
+
+func TestF1MenuNoPagerShowsActionableError(t *testing.T) {
+	r := newF1Rig(t)
+	// tmux still runs the real key binding on its private server, but the
+	// viewer session cannot resolve either pager.
+	r.tm(r.in, "set-environment", "-t", "=mc-a_1", "PATH", t.TempDir())
+	r.openMenu()
+	r.press("F10")
+	r.waitFor("the pager error", func() bool { return strings.Contains(r.screen(), "No pager found. Install less or more") })
+	r.press("Enter")
+	r.waitFor("Enter closes the error pane", func() bool {
+		return len(strings.Fields(r.tm(r.in, "list-panes", "-t", "=mc-a_1:", "-F", "#{pane_id}"))) == 1
+	})
 }
 
 // A click picks an entry with tmux mouse on or off. tmux picks on release, so the

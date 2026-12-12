@@ -78,6 +78,16 @@ func integrateVerified(b bd.Bead, wt, head string, noChange bool) error {
 // plan-limited Build. Dispatch admits it under the same claim and profile gate
 // as a fresh cut; the marker cannot make a foreign or manual checkout runnable.
 func ResumeLimitedBuildTree(b bd.Bead) (string, func(), error) {
+	return resumeBuildTree(b, func(wt string) bool { return hasLimitMarker(b, wt) })
+}
+
+// ResumeVerificationTree adopts the specific controller checkout saved with a
+// completed test request. The worktree registry still proves its ownership.
+func ResumeVerificationTree(b bd.Bead, saved string) (string, func(), error) {
+	return resumeBuildTree(b, func(wt string) bool { return wt == saved })
+}
+
+func resumeBuildTree(b bd.Bead, matches func(string) bool) (string, func(), error) {
 	cp, err := bd.Show(b.Parent)
 	if err != nil {
 		return "", nil, err
@@ -97,7 +107,7 @@ func ResumeLimitedBuildTree(b bd.Bead) (string, func(), error) {
 			wt = filepath.Dir(wt)
 		}
 	}
-	if !git.IsTempWorktree(wt) || filepath.Join(wt, childDir) != holder.Path || !hasLimitMarker(b, wt) {
+	if !git.IsTempWorktree(wt) || filepath.Join(wt, childDir) != holder.Path || !matches(wt) {
 		return "", nil, nil
 	}
 	owner, err := git.CommonDirOf(".")
@@ -117,6 +127,17 @@ func ResumeLimitedBuildTree(b bd.Bead) (string, func(), error) {
 			_ = os.Remove(filepath.Dir(wt))
 		}
 	}, nil
+}
+
+// VerificationRepo returns the repository of a committed verification request,
+// including the declared nested repository when the Workspace hosts it.
+func VerificationRepo(b bd.Bead, wt, head string) (string, error) {
+	r, _, err := buildRepo(b, wt)
+	if err != nil {
+		return "", err
+	}
+	_, err = r.VerifyEffortHead(b.ID, head)
+	return string(r), err
 }
 
 func limitMarkerPath(wt string) string {
@@ -342,6 +363,7 @@ var holdRecords = map[string][3]string{
 	"retry-exhausted":      {"one automatic native retry on the retained effort", "the same required verification still did not pass after the retry", "an operator or a changed input: fix the cause, then run-now or lift paused:not-built"},
 	"retry-unrecorded":     {"none: the retry budget could not be recorded", "Beads refused the retry marker write", "an operator: repair Beads, then run-now or lift paused:not-built"},
 	"needs-human":          {"none: the worker reported a boundary only a person can cross", "the human decision or access named in the first line", "that decision or access, then run-now or lift paused:not-built"},
+	"technical-repair":     {"the worker reported a separate verification prerequisite", "the technical prerequisite named in the first line", "confirm the repair receipt and resolve the dependency named in the first line, then resume the held verification"},
 	"integration":          {"publication of the attested tree to the Checkpoint", "the Checkpoint state named in the first line", "an operator: resolve that state, then run-now or lift paused:not-built"},
 	"worker-closed":        {"reopened the bead and kept the retained work", "the worker closed its own bead before Franky published a verified tree", "run-now once the work is verified, or lift paused:not-built"},
 	"conflict-unpublished": {"the integrate backstop's turn after the first deferral", "the resolver again returned with its rewrite off the Checkpoint", "an operator: find why mugicrew integrate does not publish this rewrite, then run-now or lift paused:not-built"},

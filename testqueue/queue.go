@@ -1,0 +1,322 @@
+// Package testqueue stores local verification requests and schedules their supervisors.
+package testqueue
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+)
+
+type Class string
+
+const (
+	Heavy Class = "heavy"
+	Light Class = "light"
+)
+
+type Status string
+
+const (
+	Queued  Status = "queued"
+	Running Status = "running"
+	Done    Status = "done"
+)
+
+type Limits struct{ Heavy, Light int }
+
+// Request is bound to the original stage and committed effort checkout. Root is
+// the controller worktree and Dir is its repository (possibly nested).
+// Attempt is incremented only for an intentional repeat of the same command.
+type Request struct {
+	Owner   string   `json:"owner"`
+	Head    string   `json:"head"`
+	Root    string   `json:"root"`
+	Dir     string   `json:"dir"`
+	Argv    []string `json:"argv"`
+	Attempt int      `json:"attempt"`
+	Runtime string   `json:"runtime,omitempty"`
+}
+
+func (r Request) validate() error {
+	if r.Owner == "" || !filepath.IsAbs(r.Dir) || !filepath.IsAbs(r.Root) || r.Attempt < 1 || len(r.Argv) == 0 || r.Argv[0] == "" {
+		return errors.New("invalid test request owner, checkout, attempt or command")
+	}
+	if strings.TrimSpace(r.Runtime) == "" {
+		return errors.New("test request needs an approved runtime")
+	}
+	if _, err := hex.DecodeString(r.Head); err != nil || len(r.Head) != 40 && len(r.Head) != 64 {
+		return errors.New("test request needs a full Git revision")
+	}
+	return nil
+}
+
+func (r Request) id() string {
+	data, _ := json.Marshal(r)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+type Result struct {
+	Exit  int    `json:"exit"` // -1 means the test could not complete
+	Log   string `json:"log"`
+	Error string `json:"error,omitempty"`
+}
+
+type Entry struct {
+	ID string `json:"id"`
+	Request
+	Class  Class   `json:"class"`
+	Status Status  `json:"-"`
+	Result *Result `json:"-"`
+}
+
+// AtCommon shares the queue among the controller's linked and nested worktrees.
+func AtCommon(common string) Queue {
+	if common == "" {
+		return Queue{}
+	}
+	return Queue{Dir: filepath.Join(common, "mugicrew", "test-queue")}
+}
+
+type Queue struct{ Dir string }
+
+func (q Queue) path(id, name string) string { return filepath.Join(q.Dir, id, name) }
+
+// Submit persists one request. Repeating the same request returns the existing
+// ID even across controller restarts. Pending entries stay in arrival order.
+func (q Queue) Submit(r Request) (string, error) {
+	id := r.id()
+	if err := r.validate(); err != nil {
+		return "", err
+	}
+	return id, q.locked(true, func() error {
+		entries, err := q.entries()
+		if err != nil {
+			return err
+		}
+		newerReceipt := false
+		for i := len(entries) - 1; i >= 0; i-- {
+			entry := entries[i]
+			if entry.Owner != r.Owner {
+				continue
+			}
+			if entry.ID == id {
+				if newerReceipt {
+					// Latest must return the requested receipt on resumption.
+					entries = append(slices.Delete(entries, i, i+1), entry)
+					return writeJSON(filepath.Join(q.Dir, "queue.json"), entries)
+				}
+				return nil
+			}
+			if entry.Status != Done {
+				return errors.New("stage already has a pending test request")
+			}
+			newerReceipt = true
+		}
+		if err := os.MkdirAll(q.path(id, ""), 0700); err != nil {
+			return err
+		}
+		entry := Entry{ID: id, Request: r, Class: classify(r.Argv)}
+		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
+			return err
+		}
+		return writeJSON(filepath.Join(q.Dir, "queue.json"), append(entries, entry))
+	})
+}
+
+func (q Queue) Entries() (entries []Entry, err error) {
+	err = q.locked(false, func() error {
+		entries, err = q.entries()
+		return err
+	})
+	return entries, err
+}
+
+func (q Queue) Latest(owner string) (Entry, error) {
+	entries, err := q.Entries()
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Owner == owner {
+			return entries[i], nil
+		}
+	}
+	return Entry{}, err
+}
+
+// Poll adopts existing supervisors before admitting pending requests. priority
+// returns false for owners that are no longer eligible to start a test.
+func (q Queue) Poll(limits Limits, priority func(Entry) (int, bool), executable string) error {
+	return q.locked(false, func() error {
+		entries, err := q.entries()
+		if err != nil {
+			return err
+		}
+		free := map[Class]int{Heavy: limits.Heavy, Light: limits.Light}
+		type candidate struct {
+			Entry
+			priority int
+		}
+		var candidates []candidate
+		for _, entry := range entries {
+			switch entry.Status {
+			case Running:
+				free[entry.Class]--
+			case Queued:
+				if p, ok := priority(entry); ok {
+					candidates = append(candidates, candidate{entry, p})
+				}
+			}
+		}
+		slices.SortStableFunc(candidates, func(a, b candidate) int { return cmp.Compare(a.priority, b.priority) })
+		for _, c := range candidates {
+			if free[c.Class] < 1 {
+				continue
+			}
+			if err := q.start(c.Entry, executable); err != nil {
+				return err
+			}
+			free[c.Class]--
+			slog.Info("test_queue.started", "bead", c.Owner, "request", c.ID, "class", c.Class, "head", c.Head)
+		}
+		return nil
+	})
+}
+
+func (q Queue) entries() ([]Entry, error) {
+	var entries []Entry
+	if err := readJSON(filepath.Join(q.Dir, "queue.json"), &entries); errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	for i := range entries {
+		if err := q.readStatus(&entries[i]); err != nil {
+			return nil, err
+		}
+	}
+	return entries, nil
+}
+
+func (q Queue) locked(create bool, fn func() error) error {
+	if q.Dir == "" {
+		if create {
+			return errors.New("test queue has no workspace directory")
+		}
+		return nil
+	}
+	if create {
+		if err := os.MkdirAll(q.Dir, 0700); err != nil {
+			return err
+		}
+	}
+	f, err := acquire(filepath.Join(q.Dir, "queue.lock"), syscall.LOCK_EX, create)
+	if !create && errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return fn()
+}
+
+func acquire(path string, flags int, create bool) (*os.File, error) {
+	mode := os.O_RDWR
+	if create {
+		mode |= os.O_CREATE
+	}
+	f, err := os.OpenFile(path, mode, 0600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		if err = syscall.Flock(int(f.Fd()), flags); !errors.Is(err, syscall.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
+func readJSON(path string, dst any) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, dst)
+}
+
+func writeJSON(path string, value any) error {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".write-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+func classify(argv []string) Class {
+	tool := filepath.Base(argv[0])
+	args := argv[1:]
+	if helper, err := testHelperIndex(argv); err == nil && helper >= 0 {
+		tool, args = "test-run.sh", argv[helper+1:]
+	}
+	switch tool {
+	case "go":
+		if len(args) > 0 && args[0] == "test" && slices.ContainsFunc(args, func(arg string) bool {
+			return arg == "-run" || strings.HasPrefix(arg, "-run=")
+		}) && !slices.ContainsFunc(args, func(arg string) bool { return strings.HasSuffix(arg, "...") }) {
+			return Light
+		}
+	case "make":
+		if len(args) == 1 && slices.Contains([]string{"check-lineage", "check-search", "check-adapters"}, args[0]) {
+			return Light
+		}
+	case "pnpm":
+		if len(args) > 0 && args[0] == "nx" {
+			return classify(args)
+		}
+	case "nx":
+		if len(args) > 2 && args[0] == "run" && strings.HasSuffix(args[1], ":test") && !serviceTest(args[1]) && slices.ContainsFunc(args[2:], unitSpec) {
+			return Light
+		}
+	case "test-run.sh":
+		if i := slices.Index(args, "--files"); i >= 0 && i+1 < len(args) && !slices.Contains(args, "--full") {
+			files := args[i+1:]
+			if end := slices.IndexFunc(files, func(arg string) bool { return strings.HasPrefix(arg, "--") }); end >= 0 {
+				files = files[:end]
+			}
+			if len(files) > 0 && !slices.ContainsFunc(files, func(path string) bool { return serviceTest(path) || !unitSpec(path) }) {
+				return Light
+			}
+		}
+	}
+	return Heavy
+}
+
+func unitSpec(arg string) bool {
+	return strings.Contains(arg, ".spec.") || strings.Contains(arg, ".test.")
+}
+
+func serviceTest(arg string) bool {
+	return strings.Contains(arg, "-api") || strings.Contains(arg, "-db") || strings.Contains(arg, "e2e")
+}

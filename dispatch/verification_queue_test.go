@@ -1,0 +1,175 @@
+package dispatch
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/bd/bdtest"
+	"jayulabs.org/mugicrew/codex"
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/testqueue"
+)
+
+func verifyTestSuiteRuntime(runtime string) error {
+	if runtime == "fixture-runtime" {
+		return nil
+	}
+	return codex.VerifyVerificationRuntime(runtime)
+}
+
+func TestNativeBuildKeepsDirectVerificationForUnsupportedHarness(t *testing.T) {
+	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true}
+	workspace, graph := planNativeBuild(t, cp)
+	var prompt string
+	worker := nativeBuildWorker{prompt: &prompt, run: func() (contract.Result, error) {
+		if strings.Contains(prompt, `"build_result":"queue-test"`) {
+			t.Fatal("a harness without the named runtime offered controller execution")
+		}
+		return buildAttestation(editBuild(t, "ordinary verification"), "passed"), nil
+	}}
+	ctx := WithTestQueue(nil, filepath.Join(workspace, ".git"))
+	if out, err := runNativeBuildIn(t, ctx, graph, worker, nil); err != nil || out.TestWait {
+		t.Fatalf("direct verification = %+v, %v", out, err)
+	}
+}
+
+func TestNativeBuildYieldsAndContinuesWithActualQueueResult(t *testing.T) {
+	testNativeBuildContinuesWithQueueReceipt(t, false)
+}
+
+func TestRunNowReceivesResultWithoutNewQueuePermission(t *testing.T) {
+	testNativeBuildContinuesWithQueueReceipt(t, true)
+}
+
+func testNativeBuildContinuesWithQueueReceipt(t *testing.T, runNow bool) {
+	t.Helper()
+	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true}
+	draft := bdtest.Draft(nativeBuildID, bd.Bead{ID: "ws-draft", Kind: contract.KindCritique, Parent: nativeCPID})
+	workspace, graph := planNativeBuild(t, cp, draft)
+	base := readHead(t, workspace, nativeCP)
+	testRelease := filepath.Join(t.TempDir(), "release")
+	t.Cleanup(func() { _ = os.WriteFile(testRelease, nil, 0600) })
+	common := filepath.Join(workspace, ".git")
+	ctx := WithTestQueue(nil, common)
+	q := testqueue.AtCommon(common)
+	var prompt, head, wt string
+	runtime := os.Getenv("MUGICREW_TEST_QUEUE_LIVE_RUNTIME")
+	if runtime == "" {
+		runtime = "fixture-runtime"
+	}
+	worker := nativeBuildWorker{prompt: &prompt, runtime: runtime, run: func() (contract.Result, error) {
+		if !strings.Contains(prompt, `"build_result":"queue-test"`) || strings.Contains(prompt, "wait for the slot") {
+			t.Fatal("worker did not get the native queue handoff")
+		}
+		data := []byte("test-api:\n\t@until test -e \"$(RELEASE)\"; do sleep 0.02; done\n\t@echo Corpus API fixture passed\n")
+		if err := os.WriteFile("Makefile", data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		head = editBuild(t, "migration fixture")
+		wt, _ = os.Getwd()
+		result, err := json.Marshal(map[string]any{
+			"build_result": "queue-test", "head": head, "attempt": 1,
+			"command": []string{"make", "test-api", "RELEASE=" + testRelease},
+		})
+		return contract.Result{Output: string(result)}, err
+	}}
+	out, err := runNativeBuildIn(t, ctx, graph, worker, nil)
+	if err != nil || !out.TestWait {
+		t.Fatalf("yield = %+v, %v", out, err)
+	}
+	if b := graph.Bead(nativeBuildID); b.Status != "open" || bd.Paused(b) || b.HasLabel(bd.VerificationRetryUsedLabel) {
+		t.Fatalf("yield used a claim or retry: %+v", b)
+	}
+	if got := graph.Bead(draft.ID); got.Status != "deferred" {
+		t.Fatalf("yield applied Draft cleanup or publication: %+v", got)
+	}
+	if got := readHead(t, workspace, nativeCP); got != base {
+		t.Fatalf("yield published unverified %s", got)
+	}
+	if e, err := q.Latest(nativeBuildID); err != nil || e.Status != testqueue.Queued || e.Root != wt || e.Head != head {
+		t.Fatalf("saved request = %+v, %v", e, err)
+	}
+	// Even a direct run-now attempt cannot touch the waiting checkout or
+	// start a second model turn.
+	worker.run = func() (contract.Result, error) { t.Fatal("waiting stage resumed early"); return contract.Result{}, nil }
+	if out, err := runNativeBuild(t, graph, worker, nil); err != nil || !out.TestWait {
+		t.Fatalf("waiting stage = %+v, %v", out, err)
+	}
+
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Poll(testqueue.Limits{Heavy: 1, Light: 2}, func(testqueue.Entry) (int, bool) { return 0, true }, executable); err != nil {
+		t.Fatal(err)
+	}
+	if e, err := q.Latest(nativeBuildID); err != nil || e.Status != testqueue.Running {
+		t.Fatalf("detached test not running: %+v, %v", e, err)
+	}
+	if err := bd.Pause(nativeBuildID, bd.PausedManual); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(testRelease, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var result *testqueue.Result
+	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		e, err := q.Latest(nativeBuildID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if e.Result != nil {
+			result = e.Result
+			break
+		}
+	}
+	if result == nil || result.Exit != 0 {
+		t.Fatalf("actual test result = %+v", result)
+	}
+	if b := graph.Bead(nativeBuildID); !bd.PausedBy(b, bd.PausedManual) || b.Status != "open" {
+		t.Fatalf("completed test changed manual hold: %+v", b)
+	}
+	if err := bd.Unpause(nativeBuildID, bd.PausedManual); err != nil {
+		t.Fatal(err)
+	}
+	worker.run = func() (contract.Result, error) {
+		cwd, _ := os.Getwd()
+		if cwd != wt || readHead(t, ".", "HEAD") != head || !strings.Contains(prompt, result.Log) || !strings.Contains(prompt, "Exit: 0") {
+			t.Fatalf("continuation did not receive saved checkout or actual result: %s", cwd)
+		}
+		if enabled := strings.Contains(prompt, `"build_result":"queue-test"`); enabled == runNow {
+			t.Fatalf("queue submission enabled = %v during direct run-now = %v", enabled, runNow)
+		}
+		return buildAttestation(head, "passed"), nil
+	}
+	if runNow {
+		// The resume receipt is read-only. Even a direct call cannot discover a
+		// queue from cwd and orphan a new test while there is no loop.
+		ctx = nil
+		saved, err := q.Latest(nativeBuildID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved.Attempt++
+		if err := submitVerification(graph.Bead(nativeBuildID), wt, testqueue.Queue{}, saved.Request); err == nil {
+			t.Fatal("run-now accepted a request without a servicing loop")
+		}
+	}
+	if out, err := runNativeBuildIn(t, ctx, graph, worker, nil); err != nil || out.TestWait {
+		t.Fatalf("verified continuation = %+v, %v", out, err)
+	}
+	if b := graph.Bead(nativeBuildID); b.Status != "closed" || b.CloseReason != bd.BuiltReason || b.HasLabel(bd.VerificationRetryUsedLabel) {
+		t.Fatalf("continued Build = %+v", b)
+	}
+	if got := graph.Bead(draft.ID); got.Status != "open" {
+		t.Fatalf("Draft did not reach ordinary publication: %+v", got)
+	}
+	if entries, err := q.Entries(); err != nil || len(entries) != 1 {
+		t.Fatalf("continuation submitted unexpected requests: %+v, %v", entries, err)
+	}
+}

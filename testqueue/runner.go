@@ -1,0 +1,248 @@
+package testqueue
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"syscall"
+
+	"jayulabs.org/mugicrew/git"
+)
+
+const WorkerVerb = "test-queue-worker"
+
+func (q Queue) readStatus(e *Entry) error {
+	resultPath := q.path(e.ID, "result.json")
+	var result Result
+	switch err := readJSON(resultPath, &result); {
+	case err == nil:
+		e.Status, e.Result = Done, &result
+		return nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	lock, err := acquire(q.path(e.ID, "run.lock"), syscall.LOCK_EX|syscall.LOCK_NB, false)
+	switch {
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		e.Status = Running
+		return nil
+	case errors.Is(err, fs.ErrNotExist):
+		e.Status = Queued
+		return nil
+	case err != nil:
+		return err
+	}
+	defer lock.Close()
+	// The supervisor may have finished between the first read and the probe.
+	switch err := readJSON(resultPath, &result); {
+	case err == nil:
+		e.Status, e.Result = Done, &result
+		return nil
+	case !errors.Is(err, fs.ErrNotExist):
+		return err
+	}
+	if _, err := os.Stat(q.path(e.ID, "started")); errors.Is(err, fs.ErrNotExist) {
+		e.Status = Queued
+	} else if err != nil {
+		return err
+	} else {
+		e.Status = Done
+		e.Result = &Result{Exit: -1, Log: q.path(e.ID, "output.log"), Error: "test supervisor stopped before recording an exit"}
+	}
+	return nil
+}
+
+func (q Queue) start(e Entry, executable string) error {
+	lock, err := acquire(q.path(e.ID, "run.lock"), syscall.LOCK_EX|syscall.LOCK_NB, true)
+	if err != nil {
+		return err
+	}
+	// Close this copy without unlocking: the child inherits the same open file
+	// description, and holds the lock until it has written the exit receipt.
+	defer lock.Close()
+	cmd := exec.Command(executable, WorkerVerb, q.path(e.ID, "request.json"))
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.ExtraFiles = []*os.File{lock}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("start test supervisor: %w", err)
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+// RunWorker executes a single saved request while holding the inherited lock.
+// The loop may exit or adopt a different binary while this process runs.
+func RunWorker(path string, verifyRuntime func(string) error) error {
+	lock := os.NewFile(3, "test-queue run lock")
+	defer lock.Close()
+	dir := filepath.Dir(path)
+	info, err := lock.Stat()
+	if err != nil {
+		return fmt.Errorf("missing test supervisor lock: %w", err)
+	}
+	registered, err := os.Stat(filepath.Join(dir, "run.lock"))
+	if err != nil || !os.SameFile(info, registered) {
+		return errors.New("test supervisor inherited the wrong run lock")
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return err
+	}
+	// The start marker goes down before anything executes. If the supervisor
+	// dies afterward, status reports an interrupted test instead of rerunning.
+	mark, err := os.OpenFile(filepath.Join(dir, "started"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if err != nil {
+		return err
+	}
+	if err := mark.Close(); err != nil {
+		return err
+	}
+	e, result := run(path, filepath.Join(dir, "output.log"), verifyRuntime)
+	if err := writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
+		return err
+	}
+	slog.Info("test_queue.completed", "bead", e.Owner, "request", filepath.Base(dir), "head", e.Head, "exit", result.Exit, "log", result.Log, "error", result.Error)
+	return nil
+}
+
+func run(path, log string, verifyRuntime func(string) error) (Entry, Result) {
+	var e Entry
+	result := Result{Exit: -1, Log: log}
+	out, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
+	if err != nil {
+		result.Error = err.Error()
+		return e, result
+	}
+	defer out.Close()
+	if err := readJSON(path, &e); err == nil {
+		result.Exit, err = runCommand(e, path, out, verifyRuntime)
+		if err == nil {
+			return e, result
+		}
+		result.Error = err.Error()
+	} else {
+		result.Error = err.Error()
+	}
+	fmt.Fprintln(out, result.Error)
+	return e, result
+}
+
+func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) error) (int, error) {
+	if err := e.Request.validate(); err != nil {
+		return -1, err
+	}
+	if filepath.Base(path) != "request.json" || e.ID != filepath.Base(filepath.Dir(path)) || e.ID != e.Request.id() {
+		return -1, errors.New("saved test request does not match its queue identity")
+	}
+	if verifyRuntime == nil {
+		return -1, errors.New("no verifier for the saved test runtime")
+	}
+	if err := verifyRuntime(e.Runtime); err != nil {
+		return -1, err
+	}
+	if _, err := git.Repo(e.Dir).VerifyEffortHead(e.Owner, e.Head); err != nil {
+		return -1, err
+	}
+	argv, err := foreground(e.Argv, e.Dir)
+	if err != nil {
+		return -1, err
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir, cmd.Stdout, cmd.Stderr = e.Dir, out, out
+	err = cmd.Run()
+	if head, headErr := git.Repo(e.Dir).Head("HEAD"); headErr != nil || head != e.Head {
+		return -1, errors.New("the effort revision changed while the test ran")
+	}
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+		return 0, nil
+	case errors.As(err, &exit) && exit.ExitCode() >= 0:
+		return exit.ExitCode(), nil
+	default:
+		return -1, err
+	}
+}
+
+// Project's helper uses a detached child for --full and --background. Its
+// worker mode preserves the same planning/concurrency and waits for the actual
+// suite, including its final `done: exit=` marker, under the supervisor.
+func foreground(argv []string, dir string) ([]string, error) {
+	helper, err := testHelperIndex(argv)
+	if err != nil {
+		return nil, err
+	}
+	if helper < 0 {
+		return argv, nil
+	}
+	checkout := helper + 1
+	if len(argv) <= checkout || argv[checkout] == "" {
+		return nil, errors.New("test-run.sh requires the retained checkout as its first argument")
+	}
+	path := argv[checkout]
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(dir, path)
+	}
+	requested, requestErr := os.Stat(path)
+	retained, retainedErr := os.Stat(dir)
+	if requestErr != nil || retainedErr != nil || !os.SameFile(requested, retained) {
+		return nil, errors.New("test-run.sh checkout does not match the retained checkout")
+	}
+	args := slices.Clone(argv)
+	args[checkout] = dir
+	if !slices.Contains(args, "--worker") && (slices.Contains(args, "--full") || slices.Contains(args, "--background")) {
+		args = append(args, "--worker")
+	}
+	return args, nil
+}
+
+func testHelperIndex(argv []string) (int, error) {
+	switch filepath.Base(argv[0]) {
+	case "test-run.sh":
+		return 0, nil
+	case "bash", "sh":
+		if i := shellScriptIndex(argv); i < len(argv) && filepath.Base(argv[i]) == "test-run.sh" {
+			return i, nil
+		}
+		if slices.ContainsFunc(argv[1:], func(arg string) bool { return strings.Contains(arg, "test-run.sh") }) {
+			return -1, errors.New("invoke test-run.sh as a script with the retained checkout as its first argument")
+		}
+	}
+	return -1, nil
+}
+
+// Bind direct Bash and sh invocations with the usual execution flags. Other
+// helper forms can suppress execution or leave the checkout unbound.
+func shellScriptIndex(argv []string) int {
+	for i := 1; i < len(argv); i++ {
+		switch arg := argv[i]; {
+		case arg == "--":
+			return i + 1
+		case arg == "--noprofile" || arg == "--norc":
+			continue
+		case strings.HasPrefix(arg, "-"):
+			flags := arg[1:]
+			if flags == "" {
+				return len(argv)
+			}
+			if strings.HasSuffix(flags, "o") {
+				if i+1 >= len(argv) || argv[i+1] != "pipefail" {
+					return len(argv)
+				}
+				flags = strings.TrimSuffix(flags, "o")
+				i++
+			}
+			if strings.Trim(flags, "eux") != "" {
+				return len(argv)
+			}
+		default:
+			return i
+		}
+	}
+	return len(argv)
+}

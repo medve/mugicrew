@@ -340,9 +340,9 @@ var beadExe = func() string {
 }
 
 // beadSplit opens the bead pane: the hidden bead-detail subcommand for the pressing
-// session's @bead, at the pane's own width, in less -R, from the target pane's path
+// session's @bead, at the pane's own width, in a pager, from the target pane's path
 // (the session's path when the pane is dead and expands it to "") so it sees the
-// same Workspace; q ends less and so the pane. Stderr rides the
+// same Workspace; q ends the pager and so the pane. Stderr rides the
 // pipe, so a failed render stays readable. split-window leaves the command
 // unexpanded, so the pane reads @bead and its width itself (tmux sets $TMUX and
 // $TMUX_PANE in it); the id reaches the subcommand as a quoted command-substitution
@@ -362,12 +362,16 @@ func beadSplitSide(exe string) string {
 
 // beadSplit also turns remain-on-exit off for the pane, in the same command list
 // as @beadpane so it is never alive without it. ADR 0037 §2 keeps failed agent
-// panes so a human can resume or drop them; that doesn't apply to a less viewer,
-// and on tmux 3.4 q can end less in a state recorded as failed, leaving a blank
-// dead pane. Render errors stay readable: stderr rides the pipe into less until q.
+// panes so a human can resume or drop them; that doesn't apply to a viewer.
+// On tmux 3.4 q can end less in a state recorded as failed, leaving a blank
+// dead pane. Render errors ride the pipe into the pager until q.
 func beadSplit(exe, split string) string {
-	sh := "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'"
-	sh += ` bead-detail "$(tmux display-message -p '#{@bead}')" "$(tmux display-message -p '#{pane_width}')" 2>&1 | LESSHISTFILE=- less -R`
+	detail := "'" + strings.ReplaceAll(exe, "'", `'\''`) + "'"
+	detail += ` bead-detail "$(tmux display-message -p '#{@bead}')" "$(tmux display-message -p '#{pane_width}')" 2>&1`
+	// util-linux more otherwise exits at EOF after displaying a short report.
+	sh := `if command -v less >/dev/null 2>&1; then ` + detail + ` | LESSHISTFILE=- less -R; ` +
+		`elif command -v more >/dev/null 2>&1; then ` + detail + ` | POSIXLY_CORRECT=1 MORE= more; ` +
+		`else printf '%s\n' 'No pager found. Install less or more and reopen the bead pane. Press Enter to close.'; IFS= read -r _ </dev/tty; fi`
 	sh = strings.NewReplacer(`\`, `\\`, `"`, `\"`, `$`, `\$`).Replace(sh)
 	return split + ` -c '#{?pane_current_path,#{pane_current_path},#{session_path}}' "` + sh + `" ; set-option -p @beadpane 1 ; set-option -p remain-on-exit off`
 }

@@ -292,6 +292,31 @@ pnpm/yarn global, npx, unknown and from-source builds always read off. The
 Release notice opt-outs (`MUGICREW_RELEASE_NOTICE=0`, `[release] notice = false`)
 turn it off too, and `MUGICREW_EFFORT` plays no part.
 
+## Local verification queue
+
+Build, Critique and Conflict workers in an operator-approved named Codex container
+can yield a local test to the native loop. The loop and test supervisor must run
+in that container. Other profiles continue to run verification in their worker
+turns. The queue is shared by worktrees of the same Workspace.
+
+```toml
+[test_queue]
+heavy = 1
+light = 2
+```
+
+Set either limit in the Workspace configuration or its machine-local override.
+The next test start uses the new limits, and active tests run to completion.
+Zero holds new starts for that class. Queued tests use effective stage priority
+with arrival order for ties. Bounded unit checks use light slots. Full suites,
+service-backed checks and unfamiliar commands use heavy slots.
+
+`mugicrew ps --stages` shows `local-test-queued` or `local-test-running`.
+The original stage continues with the exit, revision and log after the test
+finishes. Its named log and the saved request live under the Workspace's Git
+common directory in `mugicrew/test-queue`. A manual hold still controls whether
+the stage can continue.
+
 ## Poll intervals
 
 An open Latch is re-checked on the interval of the system it watches:

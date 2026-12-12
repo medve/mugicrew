@@ -22,22 +22,27 @@ func WithDecisionSources(prompt string, ids ...string) string {
 	}
 	return prompt + `
 
-## Carry forward decisions and permissions
+## Read the decisions and handoff before starting
 
-Before proposing a new decision, ask, pivot, or permission request, read the
-body and Notes and check the comments of each current task record below. Follow
-links to the original decision, grant, or source. For Chart work, also check the
+At the start of the stage or a fresh continuation, read the body, Notes, close
+reason and comments of the records below. Follow links to the original evidence
+and decisions. Recover the retained revision or artifact, its verified state,
+the next unfinished action, and who owns it. Check that any prerequisite has
+actually reached the required state before acting on it. Apply the stage's
+rules for which records can settle a decision. For Chart work, also check the
 relevant settled defog records. For Checkpoint work, apply the effective Spec,
 including its amendments.
 
 ` + sources.String() + `
 Use an earlier answer only after verifying who decided it, when, what it covered,
 and whether it still applies to this action, scope, actor, and environment. Keep
-any conditions and prerequisites, and check for later changes or revocation. A
-record can summarize or point to authority; a generic note, agent recommendation,
-or silence grants nothing. Cite the original decision in the handoff your role
-is allowed to write. Continue routine local verification or task-branch publication
-already authorized for this role and task without asking again. Existing workflow
+any conditions and prerequisites, and check for supersession or revocation.
+A provenance link locates evidence. Applying a decision still requires the
+original authority. A generic note, agent recommendation, or silence grants
+nothing. Record the original decision, retained revision or artifact, and next
+unfinished action in the handoff your role is allowed to write. Continue routine
+local verification or task-branch publication already authorized for this role
+and task without asking again. Existing workflow
 and repository boundaries, independent review, and explicit Approval or landing
 gates still apply. Never self-approve an MR on the basis of a publication grant.
 

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"jayulabs.org/mugicrew/bd"
@@ -40,6 +41,8 @@ type buildResult struct {
 	NoChange   *noChangeClaim `json:"no_change,omitempty"`
 	Cause      string         `json:"cause,omitempty"`
 	Detail     string         `json:"detail,omitempty"`
+	Command    []string       `json:"command,omitempty"`
+	Attempt    int            `json:"attempt,omitempty"`
 }
 
 var verifiedCommit = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
@@ -66,12 +69,23 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	if res.Exit != 0 || res.Signal != "" || res.Summary.IsError {
 		return errors.New("Build provider did not finish successfully")
 	}
+	report, err := parseBuildResult(line)
+	if err == nil && report.Status == "queue-test" {
+		enabled, receipt := localVerification(ctx)
+		switch {
+		case !enabled:
+			err = invalidResult("this dispatch has no local test queue")
+		case receipt != nil && receipt.Head == report.Head && slices.Equal(receipt.Argv, report.Command) && report.Attempt <= receipt.Attempt:
+			err = invalidResult("the test already ran on this revision; use its result or increment the attempt for an intentional repeat")
+		default:
+			return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: report.Command, Attempt: report.Attempt}}
+		}
+	}
 	if started.Kind == contract.KindConflict {
 		if deferred, err := deferUnpublishedConflict(fresh, line); deferred {
 			return err
 		}
 	}
-	report, err := parseBuildResult(line)
 	if err != nil {
 		if bd.Paused(fresh) {
 			return err
@@ -85,6 +99,9 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		}
 		return retryBuild(fresh, report.Cause, report.Detail)
 	case "hold":
+		if report.Cause == "technical-repair" {
+			return holdBuild(fresh, "technical-repair", report.Cause, report.Detail)
+		}
 		return holdBuild(fresh, "needs-human", "hold", report.Detail)
 	case "behind-mainline":
 		if started.Kind == contract.KindConflict {

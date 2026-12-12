@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 
 	"jayulabs.org/mugicrew/bd"
@@ -94,6 +95,58 @@ func TestHeldEffortKeepsSignalDraftsWhenPublishFails(t *testing.T) {
 	}
 	if !slices.Equal(discarded, []string{"t1"}) || !slices.Contains(names, "draft.failed") {
 		t.Errorf("discarded %v, events %v; want only t1 discarded and draft.failed recorded", discarded, names)
+	}
+}
+
+// CLW-2020 ended twice with a handoff to a Critique Draft that cleanup discarded.
+// The original Build's report must lead to the surviving repair and the retained
+// revision. An offshoot's land gate is distinct from the Build's continuation.
+func TestHeldVerificationLeavesRepairAndExactConsumer(t *testing.T) {
+	const discarded = "fixture-critique-draft"
+	workspace, f := planNativeBuild(t, nativeCheckpoint())
+	var repair, head, detail string
+	worker := nativeBuildWorker{run: func() (contract.Result, error) {
+		head = editBuild(t, "retained CLW-2020 checker")
+		f.Seed(bdtest.Draft(nativeBuildID, bd.Bead{ID: discarded, Kind: contract.KindCritique}))
+		var err error
+		repair, err = bd.NewOffshoot("Repair ops fixture lint", "Full Corpus validation exited 2 on ShellCheck and shfmt.",
+			nativeBuildID, nativeBuildID, nativeCPID, bd.Prerequisite, "", bd.AcceptedRace("0459", "3: signal offshoot placement"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		detail = "Retained checker " + head + ". Full Corpus validation exited 2 on ShellCheck and shfmt. " +
+			"Signal " + repair + " is pending publication. Its owner must land the ops fixture repair. " +
+			"Keep " + nativeBuildID + " held until the repair lands, then rerun full validation on the updated Checkpoint."
+		return contract.Result{Output: fmt.Sprintf(`{"build_result":"hold","cause":"technical-repair","detail":%q}`, detail)}, nil
+	}}
+	if _, err := runNativeBuild(t, f, worker, nil); err == nil {
+		t.Fatal("verification hold should leave the dispatch incomplete")
+	}
+	if got := readHead(t, workspace, nativeEffort); got != head {
+		t.Fatalf("retained checker = %s, want %s", got, head)
+	}
+	if got, err := bd.Show(repair); err != nil || !got.Open() || got.Draft() {
+		t.Fatalf("repair after cleanup = %+v, %v", got, err)
+	}
+	if matches, err := bd.SignalsFrom(nativeBuildID); err != nil || len(matches) != 1 || matches[0].ID != repair {
+		t.Fatalf("discovery for a subsequent effort returned %v, %v", matches, err)
+	}
+	if _, err := bd.Show(discarded); !bd.IsNotFound(err) {
+		t.Fatalf("obsolete Critique Draft appeared to survive: %v", err)
+	}
+	for target, want := range map[string]int{nativeBuildID: 0, nativeCPID: 1} {
+		blockers, err := bd.OpenBlockers(target)
+		if err != nil || len(blockers) != want || want == 1 && blockers[0].ID != repair {
+			t.Fatalf("blockers of %s = %v, %v", target, blockers, err)
+		}
+	}
+	if !bd.PausedBy(f.Bead(nativeBuildID), bd.PausedNotBuilt) {
+		t.Fatal("consumer lost its verification hold")
+	}
+	comments, err := f.Comments(nativeBuildID)
+	if err != nil || len(comments) != 1 || !strings.Contains(comments[0].Text, detail) ||
+		!strings.Contains(comments[0].Text, "Blocker: the technical prerequisite") {
+		t.Fatalf("consumer lost the final check and next action: %v, %v", comments, err)
 	}
 }
 
