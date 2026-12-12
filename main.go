@@ -223,6 +223,14 @@ func main() {
 		exit(runUpgrade(args[1:], os.Stdout, os.Stderr))
 	case args[0] == "ps":
 		err = runPs(args[1:], os.Stdout)
+	case args[0] == "withdraw-test":
+		if len(args) != 3 {
+			err = errors.New("usage: mugicrew withdraw-test <bead> <request-id>")
+		} else if common, e := git.CommonDirOf("."); e != nil {
+			err = e
+		} else {
+			err = testqueue.AtCommon(common).Withdraw(args[1], args[2])
+		}
 	case args[0] == "handoff":
 		err = bd.RunHandoff(args[1:], os.Stdout)
 	case args[0] == "stalls":
@@ -298,6 +306,7 @@ const usage = `usage: mugicrew [-C <dir>] [--watch | <verb> ...]
   mugicrew abort <bead-id>                                  abort a bead's running effort
   mugicrew recover [<bead-id> [--force] [--discard]]        list stranded beads, or repair one
   mugicrew ps [--stages] [--json]                           list active AFK efforts; --stages: every open stage by status
+  mugicrew withdraw-test <bead> <request-id>    return an unstarted check to its owner without a pass
   mugicrew handoff <bead> | --gaps    read stage evidence or find missing next owners
   mugicrew stalls enable    create the workspace stall journal and enable collection
   mugicrew stalls sync      catch up from the retained event log
@@ -392,7 +401,7 @@ func requireGraph(args []string) error {
 		args[0] == "signal" && len(args) >= 2 && (args[1] == "new" || args[1] == "triage" || args[1] == "offshoot") ||
 		args[0] == "errand" && len(args) >= 2 && (args[1] == "new" || args[1] == "relabel") ||
 		args[0] == "triage" && len(args) >= 2 && (args[1] == "locate" || args[1] == "member") ||
-		args[0] == "probe" || args[0] == "backup" || args[0] == "upgrade" || args[0] == "stalls" || args[0] == "handoff" ||
+		args[0] == "probe" || args[0] == "backup" || args[0] == "upgrade" || args[0] == "stalls" || args[0] == "handoff" || args[0] == "withdraw-test" ||
 		args[0] == "intake" && len(args) >= 2 && args[1] == "jira" ||
 		args[0] == "latch" && len(args) >= 2 && (args[1] == "jira" || args[1] == "mr") ||
 		args[0] == "surgery" && len(args) >= 2 && (args[1] == "new" || args[1] == "end") ||

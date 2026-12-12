@@ -97,6 +97,11 @@ check-search:
 	waitStatus(t, queue, "ws-first", Running)
 	waitStatus(t, queue, "ws-second", Queued)
 	waitStatus(t, queue, "ws-light", Done)
+	for _, owner := range []string{"ws-first", "ws-light"} {
+		if err := queue.Withdraw(owner, requests[owner].id()); err == nil {
+			t.Fatal("withdrew running or completed test", owner)
+		}
+	}
 
 	// A new observer/dispatcher can see the inherited run lock. Opening a
 	// second heavy slot admits the higher-priority newcomer ahead of ws-second.
@@ -365,5 +370,37 @@ func TestQueueAgesEligibleRequestsAcrossRestarts(t *testing.T) {
 		}
 		waitStatus(t, q, want, Done)
 		waitStatus(t, q, "paused", Queued)
+	}
+}
+
+func TestWithdrawQueued(t *testing.T) {
+	q := Queue{Dir: t.TempDir()}
+	req := Request{Owner: "ws-1", Runtime: "fixture-runtime", Root: q.Dir, Dir: q.Dir, Head: strings.Repeat("a", 40), Argv: []string{"bash", "scripts/validate.sh"}, Attempt: 1}
+	if q.Withdraw(req.Owner, req.id()) == nil {
+		t.Fatal("absent request")
+	}
+	id, err := q.Submit(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Withdraw("other", id) == nil || q.Withdraw(req.Owner, "stale") == nil {
+		t.Fatal("wrong request withdrawn")
+	}
+	if err := q.Withdraw(req.Owner, id); err != nil {
+		t.Fatal(err)
+	}
+	e, err := q.Latest(req.Owner)
+	if err != nil || e.Status != Done || e.Result.Exit != -1 || e.Result.Error == "" || e.Root != req.Root || e.Head != req.Head {
+		t.Fatal(e, err)
+	}
+	if _, err := os.Stat(e.Result.Log); err != nil {
+		t.Fatal(err)
+	}
+	if q.Withdraw(req.Owner, id) == nil {
+		t.Fatal("overwrote completed result")
+	}
+	req.Attempt++
+	if _, err := q.Submit(req); err != nil {
+		t.Fatal(err)
 	}
 }

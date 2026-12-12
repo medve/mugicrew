@@ -329,3 +329,41 @@ func unitSpec(arg string) bool {
 func serviceTest(arg string) bool {
 	return strings.Contains(arg, "-api") || strings.Contains(arg, "-db") || strings.Contains(arg, "e2e")
 }
+
+// Withdraw releases only a queued request to its own stage. Poll takes the
+// same lock before starting a supervisor. Keep the checkout and a negative
+// receipt so the next session cannot mistake withdrawal for a passed check.
+func (q Queue) Withdraw(owner, id string) error {
+	missing := errors.New("no matching queued test for this owner")
+	found := false
+	err := q.locked(false, func() error {
+		entries, err := q.entries()
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if e.Owner != owner || e.ID != id || e.Request.id() != id {
+				continue
+			}
+			if e.Status != Queued {
+				return fmt.Errorf("cannot withdraw a %s test", e.Status)
+			}
+			const reason = "Withdrawn before launch. No test ran. Read the owner's latest verification instructions before proceeding."
+			log := q.path(id, "withdrawn.log")
+			if err := os.WriteFile(log, []byte(reason+"\n"), 0600); err != nil {
+				return err
+			}
+			if err := writeJSON(q.path(id, "result.json"), Result{Exit: -1, Log: log, Error: reason}); err != nil {
+				return err
+			}
+			found = true
+			slog.Info("test_queue.withdrawn", "bead", owner, "request", id, "head", e.Head)
+			return nil
+		}
+		return missing
+	})
+	if err == nil && !found {
+		return missing
+	}
+	return err
+}
