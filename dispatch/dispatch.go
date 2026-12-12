@@ -312,6 +312,8 @@ func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer
 	e.inflight = inflight
 	if local, ok := ctx.(verificationContext); ok {
 		e.queue = local.queue
+		// Restore the original context so in-process stages retain optional interfaces such as Profiled.
+		ctx = local.Ctx
 	}
 	e.adopt(b)
 	defer effortTokens.Delete(id)
