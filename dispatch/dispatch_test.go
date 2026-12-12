@@ -839,6 +839,10 @@ func TestSessionEventsNameTheProfile(t *testing.T) {
 		profile string
 		run     func(contract.Ctx, bd.Bead) error
 	}{
+		{"dispatch with test queue, named", "sol-xhigh", func(ctx contract.Ctx, b bd.Bead) error {
+			_, err := Dispatch(WithTestQueue(ctx, t.TempDir()), sessionCrew{}, b, io.Discard, NewEffortID(), nil)
+			return err
+		}},
 		{"dispatch, named", "deepseek", func(ctx contract.Ctx, b bd.Bead) error {
 			_, err := Dispatch(ctx, sessionCrew{}, b, io.Discard, NewEffortID(), nil)
 			return err
