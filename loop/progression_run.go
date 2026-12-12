@@ -25,7 +25,8 @@ import (
 // vars so the policy's tests run without tmux.
 var (
 	readSessions = session.Sessions
-	startSession = session.Start
+	startSession = session.StartPolicy
+	tryCodexExit = session.CodexAutoExit
 	// sessionLocator is where a human finds a bead's session (progression.awaiting_decision, ps --stages).
 	sessionLocator = session.Locator
 	// stallAfter is how long a policy session may sit on an ended turn with no closing
@@ -106,6 +107,9 @@ func (l *Loop) policyPlan(ready, open []bd.Bead, busy int) (env ProgressionEnv, 
 	}
 	env = newProgressionEnv(pol, open, sessions, false, busy)
 	l.reviewLaunched(env)
+	if delay := AutoExitSetting(".").D; delay > 0 && !l.leaving() {
+		autoExitCodex(env, delay)
+	}
 	l.noticeTurns(env)
 	l.watch(env)
 	env.Limited = l.limitHeld() // after the turns: a session that ended on the limit holds it
@@ -123,6 +127,32 @@ func (l *Loop) policyPlan(ready, open []bd.Bead, busy int) (env ProgressionEnv, 
 	}
 	l.pruneWaits(seen)
 	return env, env.order(eligible), true
+}
+
+func autoExitCodex(env ProgressionEnv, delay time.Duration) {
+	quietSince := now().Add(-delay)
+	for id, s := range env.Sessions {
+		b, open := env.Open[id]
+		// Codex chooses its own thread id, so new sessions have no MugiCrew
+		// session id. The actual policy launch is also verified on the pane.
+		// Errands can close their own bead before printing the final banner.
+		// The pane marker and fresh bead read are still required in that case.
+		if (open && (!b.HasLabel(ProgressionLaunchedLabel) || bd.Paused(b))) || s.State != session.Alive || s.Session != "" ||
+			s.Resumed || s.Closing || s.Waiting != session.NotWaiting || s.Armed() || s.Activity.IsZero() || s.Activity.After(quietSince) {
+			continue
+		}
+		if tryCodexExit(id, s.Activity, func() bool {
+			current, err := bd.Show(id)
+			if err != nil || bd.Paused(current) || !current.HasLabel(ProgressionLaunchedLabel) {
+				return false
+			}
+			b = current
+			holder, err := bd.PausedAncestor(current, bd.Show)
+			return err == nil && holder == ""
+		}) {
+			slog.Info("progression.codex_auto_exit", eventlog.BeadAttrs(b)...)
+		}
+	}
 }
 
 // progress is the policy step on its own: it launches the ready eligible Signals and

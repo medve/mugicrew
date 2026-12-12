@@ -574,6 +574,15 @@ func serverSocket() (string, error) {
 // session's end — events and the clean-exit teardown — so Start's only teardown
 // is undoing a placement tmux never took. Attach with SwitchTo.
 func Start(b bd.Bead, ac contract.AgentCommand) error {
+	return start(b, ac, false)
+}
+
+// StartPolicy starts a detached session authorized by the progression policy.
+func StartPolicy(b bd.Bead, ac contract.AgentCommand) error {
+	return start(b, ac, true)
+}
+
+func start(b bd.Bead, ac contract.AgentCommand, policy bool) error {
 	sock, err := serverSocket()
 	if err != nil {
 		return err
@@ -616,7 +625,11 @@ func Start(b bd.Bead, ac contract.AgentCommand) error {
 	// new-session's (no pane took the placement); the tags are fixed options on the
 	// session it just made and don't fail. If they ever can, check for an untagged
 	// =sess before teardown — not kill-session, which would hit a duplicate's live pane.
-	if err := runTmux(sock, launchArgs(sess, cwd, paneArgs(exe, t, argv, env), t)); err != nil {
+	launch := launchArgs(sess, cwd, paneArgs(exe, t, argv, env), t)
+	if policy && len(args) > 0 && filepath.Base(args[0]) == "codex" {
+		launch = append(launch, ";", "set-option", "-p", "-t", exact(sess)+":", codexAutoExitOption, "1")
+	}
+	if err := runTmux(sock, launch); err != nil {
 		removeFiles(env, argv) // no pane took it
 		teardown()
 		return err
