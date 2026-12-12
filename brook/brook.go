@@ -317,7 +317,7 @@ func (Brook) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 	if bead.Kind != contract.KindErrand {
 		return nil, fmt.Errorf("brook.Launch: kind %q is not a launchable HITL kind", bead.Kind)
 	}
-	inv, err := contract.NewInvocation(bead.ID, errandPrompt(bead.ID))
+	inv, err := contract.NewInvocation(bead.ID, contract.WithDecisionSources(errandPrompt(bead.ID), bead.ID))
 	if err != nil {
 		return nil, err
 	}

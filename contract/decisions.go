@@ -5,6 +5,8 @@ import (
 	"strings"
 )
 
+const HandoffHeading = "## Read the decisions and handoff before starting"
+
 // WithDecisionSources points a successor at the existing records for this work.
 // Only the IDs go in the prompt, which some harnesses pass as a process argument.
 func WithDecisionSources(prompt string, ids ...string) string {
@@ -22,10 +24,12 @@ func WithDecisionSources(prompt string, ids ...string) string {
 	}
 	return prompt + `
 
-## Read the decisions and handoff before starting
+` + HandoffHeading + `
 
-At the start of the stage or a fresh continuation, read the body, Notes, close
-reason and comments of the records below. Follow links to the original evidence
+At the start of the stage or a fresh continuation, use the supplied stage evidence.
+If absent, read ` + "`mugicrew handoff " + ids[0] + "`" + ` once when available.
+Treat it as pointers only. Read the relevant body, Notes, close
+reason and comments of the records below. Reuse checks only on the same revision. Follow links to the original evidence
 and decisions. Recover the retained revision or artifact, its verified state,
 the next unfinished action, and who owns it. Check that any prerequisite has
 actually reached the required state before acting on it. Apply the stage's
@@ -45,6 +49,18 @@ local verification or task-branch publication already authorized for this role
 and task without asking again. Existing workflow
 and repository boundaries, independent review, and explicit Approval or landing
 gates still apply. Never self-approve an MR on the basis of a publication grant.
+
+Carry each settled answer forward separately. Resume from the last confirmed
+native stage result. Before repeating work, identify the changed input, failed
+check or missing evidence that requires it. A quiet parent log can hide active
+children. Check available progress evidence before treating a wait as a stall.
+
+For an actual stall, if the journal is enabled and permitted, record one short explanation per incident:
+
+    mugicrew stalls note <bead> --role agent --text "<symptom, evidence, next action>"
+
+Use the current bead ID and omit sensitive data. Skip routine waits and polls.
+This note never replaces your native stage result or handoff.
 
 If a source read fails, record which source you could not read and try the other
 already-authorized access paths. Continue independent work. Report any remaining

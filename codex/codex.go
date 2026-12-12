@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 )
@@ -119,6 +120,9 @@ func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result,
 	}
 	cmd := exec.Command(exe, append(args, "-")...)
 	cmd.Env = loader.env
+	if strings.Contains(inv.Prompt, contract.HandoffHeading) {
+		prompt += bd.StageEvidence(inv.BeadID)
+	}
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stderr := &tailBuffer{}
@@ -134,7 +138,7 @@ func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result,
 	if inv.OnStart != nil {
 		inv.OnStart(cmd.Process.Pid)
 	}
-	res, parseErr := parse(stdout)
+	res, parseErr := parse(stdout, options.model)
 	// Drain even if a malformed/oversized line stopped the decoder.
 	_, _ = io.Copy(io.Discard, stdout)
 	runErr := cmd.Wait()
@@ -375,7 +379,10 @@ func summaryText(s string) string {
 	return strings.ToValidUTF8(s, "")
 }
 
-func parse(r io.Reader) (contract.Result, error) {
+func parse(r io.Reader, model string) (contract.Result, error) {
+	if model == "" {
+		model = "codex-default" // exec --json does not report the resolved default
+	}
 	var res contract.Result
 	var complete bool
 	var terminalError string
@@ -390,6 +397,7 @@ func parse(r io.Reader) (contract.Result, error) {
 			Type     string
 			ThreadID string `json:"thread_id"`
 			Message  string
+			Usage    json.RawMessage
 			Error    struct{ Message string }
 			Item     struct{ Type, Text string }
 		}
@@ -405,6 +413,24 @@ func parse(r io.Reader) (contract.Result, error) {
 			}
 		case "turn.completed":
 			complete = true
+			// Optional telemetry must not turn a successful run into a failure.
+			var u struct {
+				Input  *int64 `json:"input_tokens"`
+				Cached *int64 `json:"cached_input_tokens"`
+				Output *int64 `json:"output_tokens"`
+			}
+			if json.Unmarshal(event.Usage, &u) != nil || u.Input == nil || u.Cached == nil || u.Output == nil ||
+				*u.Cached < 0 || *u.Input < *u.Cached || *u.Output < 0 {
+				continue
+			}
+			if res.Cost.Models == nil {
+				res.Cost.Models = make(map[string]contract.ModelCost)
+			}
+			m := res.Cost.Models[model]
+			m.In += *u.Input - *u.Cached
+			m.CacheRead += *u.Cached
+			m.Out += *u.Output
+			res.Cost.Models[model] = m
 		case "error":
 			terminalError = summaryText(event.Message)
 		case "turn.failed":
