@@ -36,8 +36,12 @@ Then, in order:
    seams it says to take from the Spec and this bead.
 2. **Check as you go.** Run the typecheck (or build) and the single test files
    you touch regularly, not only at the end.
-3. **Full suite.** Run the full test suite once at the end, and fix what it
-   breaks.
+3. **Full suite.** Identify the full test suite required for this slice by the
+   repository, Spec and bead. Run it on the final committed HEAD as described
+   below. When repository policy assigns repository-wide validation to CI alone,
+   run the focused suite for the affected components and cite that policy in
+   `full_suite` evidence. Leave CI pending until it runs. Never omit a required
+   local check. Reproduce failures with a focused test before a costly rerun.
 4. **Self-review.** Read crew doc code-review.md and run it over your change
    (fixed point: the branch HEAD before your work; {{if .SpecID}}Spec source: {{.SpecID}}{{else if .Surgeries}}intent source: the Surgeries above{{else}}no Spec source{{end}}), then
    fix what it finds in this slice. This self-pass is your churn-reducer, not

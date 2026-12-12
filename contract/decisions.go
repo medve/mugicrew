@@ -46,6 +46,18 @@ and task without asking again. Existing workflow
 and repository boundaries, independent review, and explicit Approval or landing
 gates still apply. Never self-approve an MR on the basis of a publication grant.
 
+Carry each settled answer forward separately. Resume from the last confirmed
+native stage result. Before repeating work, identify the changed input, failed
+check or missing evidence that requires it. A quiet parent log can hide active
+children. Check available progress evidence before treating a wait as a stall.
+
+For an actual stall, if the journal is enabled and permitted, record one short explanation per incident:
+
+    mugicrew stalls note <bead> --role agent --text "<symptom, evidence, next action>"
+
+Use the current bead ID and omit sensitive data. Skip routine waits and polls.
+This note never replaces your native stage result or handoff.
+
 If a source read fails, record which source you could not read and try the other
 already-authorized access paths. Continue independent work. Report any remaining
 access or evidence gap with the smallest action needed to unblock it. A failed
