@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"jayulabs.org/mugicrew/bd"
 )
 
 // errNoBuildResult is the answer when the final message holds no Build result object.
@@ -56,7 +58,7 @@ func buildResultLine(output, last string) string {
 var (
 	checkFields   = []string{"name", "status", "evidence"}
 	verdictFields = []string{"status", "evidence"}
-	topFields     = []string{"build_result", "head", "checks", "build_check", "full_suite", "self_review", "no_change", "cause", "detail"}
+	topFields     = []string{"build_result", "head", "checks", "build_check", "full_suite", "self_review", "no_change", "cause", "detail", "handoff"}
 )
 
 // schemaError names the first unknown or malformed field of the result object, with
@@ -64,7 +66,7 @@ var (
 func schemaError(raw map[string]json.RawMessage) error {
 	fields := topFields
 	if string(raw["build_result"]) == `"queue-test"` {
-		fields = []string{"build_result", "head", "command", "attempt"}
+		fields = []string{"build_result", "head", "command", "attempt", "handoff"}
 	}
 	if err := unknownField("the Build result", raw, fields); err != nil {
 		return err
@@ -152,7 +154,13 @@ func parseBuildResult(line string) (buildResult, error) {
 	}
 	dec := json.NewDecoder(strings.NewReader(line))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&report); err != nil {
+	// Keep advisory handoff fields out of the verification schema. A malformed
+	// handoff cannot send an otherwise valid Build through verification again.
+	encoded := struct {
+		*buildResult
+		Handoff json.RawMessage `json:"handoff"`
+	}{buildResult: &report}
+	if err := dec.Decode(&encoded); err != nil {
 		return report, invalidResult(err.Error())
 	}
 	switch report.Status {
@@ -196,6 +204,10 @@ func parseBuildResult(line string) (buildResult, error) {
 				return report, invalidResult(p)
 			}
 			seen[name] = true
+		}
+		var handoff *bd.Handoff
+		if json.Unmarshal(encoded.Handoff, &handoff) == nil {
+			report.Handoff = handoff
 		}
 	case "retry", "hold", "behind-mainline":
 		if !shortEvidence(report.Detail) {

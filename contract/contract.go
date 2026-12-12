@@ -365,10 +365,18 @@ func (m ModelCost) Sub(p ModelCost) ModelCost {
 }
 
 // Attrs are the cost's top-level event attrs: cost_usd, api_ms, models, and
-// cost_unpriced only when true. Unknown → none at all.
+// cost_unpriced only when true. A token-only report carries no price, API
+// duration or cache write estimate. Keep measured zero counts distinct from gaps.
 func (c Cost) Attrs() []any {
 	if !c.Known {
-		return nil
+		if len(c.Models) == 0 {
+			return nil
+		}
+		tokens := make(map[string]map[string]int64, len(c.Models))
+		for id, m := range c.Models {
+			tokens[id] = map[string]int64{"in": m.In, "out": m.Out, "cache_read": m.CacheRead}
+		}
+		return []any{"models", tokens}
 	}
 	a := []any{"cost_usd", c.USD, "api_ms", c.APIms}
 	if len(c.Models) > 0 {

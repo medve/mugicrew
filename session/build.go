@@ -273,6 +273,12 @@ func retainBuildTree(b bd.Bead, wt, path string, limited bool) error {
 	if limited {
 		if err := writeLimitMarker(b, wt); err == nil {
 			slog.Info("effort.retained", append(eventlog.BeadAttrs(b), "cause", "plan-limit", "tree", wt)...)
+			if b.Unclosed() {
+				handoff := buildRecoveryHandoff(b.ID, path, "Resume the retained checkout after the provider limit resets.")
+				if err := bd.RecordHandoff(b.ID, handoff); err != nil {
+					slog.Warn("handoff.write_failed", "bead", b.ID)
+				}
+			}
 			return nil
 		}
 	}
@@ -289,7 +295,18 @@ func retainBuildTree(b bd.Bead, wt, path string, limited bool) error {
 	if err == nil { // the bead is paused now or already was: a held effort (ADR 0473 §3)
 		held = &contract.HeldError{Err: held}
 	}
-	return errors.Join(held, err, bd.AddComment(b.ID, "Retained Build work: "+detail))
+	handoff := buildRecoveryHandoff(b.ID, path, "Run git status in the retained checkout and save or reconcile its work before resuming.")
+	return errors.Join(held, err, bd.AddComment(b.ID, "Retained Build work: "+detail+"\n"+bd.HandoffLine(handoff)))
+}
+
+func buildRecoveryHandoff(id, path, next string) bd.Handoff {
+	head, _ := git.Repo(path).Head("HEAD") // Leave the revision empty if Git cannot read it.
+	return bd.Handoff{
+		Checkout: path,
+		Head:     head,
+		Owner:    id,
+		Next:     next,
+	}
 }
 
 func validUnverifiedClose(b bd.Bead, wt string) bool {

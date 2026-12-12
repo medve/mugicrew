@@ -332,3 +332,38 @@ func TestQueueWorkerRejectsInvalidIdentityRuntimeAndHelperCheckout(t *testing.T)
 		})
 	}
 }
+
+func TestQueueAgesEligibleRequestsAcrossRestarts(t *testing.T) {
+	dir := t.TempDir()
+	q := AtCommon(dir)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fixture worker rejects this runtime before trying to run a command.
+	for _, owner := range []string{"paused", "waiting", "newer", "urgent"} {
+		r := Request{Owner: owner, Root: dir, Dir: dir, Head: strings.Repeat("a", 40), Runtime: "rejected", Attempt: 1, Argv: []string{"make", "check"}}
+		id, err := q.Submit(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		age := map[string]time.Duration{"paused": 10 * time.Hour, "waiting": 150 * time.Minute, "newer": 90 * time.Minute}[owner]
+		then := time.Now().Add(-age)
+		if err := os.Chtimes(q.path(id, "request.json"), then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []string{"waiting", "urgent", "newer"} {
+		err := AtCommon(dir).Poll(Limits{Heavy: 1}, func(e Entry) (int, bool) {
+			if e.Owner == "urgent" {
+				return 0, true
+			}
+			return 2, e.Owner != "paused"
+		}, exe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitStatus(t, q, want, Done)
+		waitStatus(t, q, "paused", Queued)
+	}
+}

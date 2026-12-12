@@ -65,10 +65,12 @@ const DefaultInterval = 15 * time.Second
 // shutdown reads (ADR 0050 §2), and its hold and failure counts only decide when
 // to write a pause to bd (ADR 0055 §4, ADR 0078); every tick still re-derives from bd.
 type Loop struct {
-	Ctx      contract.Ctx
-	Crew     map[string]contract.Crewmate
-	Interval time.Duration
-	Rev      string // the build this image runs (ADR 0060), reported in every State; rewritten under mu
+	// ObserveCapacity receives counts already computed by the scheduler.
+	ObserveCapacity func(agents, capacity, running, waiting int)
+	Ctx             contract.Ctx
+	Crew            map[string]contract.Crewmate
+	Interval        time.Duration
+	Rev             string // the build this image runs (ADR 0060), reported in every State; rewritten under mu
 	// Bin is this image's store binary, SourceDir the source repo's git common dir
 	// and CommonDir the Workspace's: a watched pinned loop (Rev set) follows the
 	// source's mainline through the first two and roots its builds under the third
@@ -763,7 +765,17 @@ func (l *Loop) tick() error {
 	inflight := CountInflight(inProgress, orphaned)
 	// A policy session that is working holds a slot of the same pool; one idle on a decision holds none (ADR 0471).
 	cc := newContextCap(capRunning(inProgress, orphaned), open)
-	picked := selectDispatchCapped(cands, Pool("."), inflight+l.policyWorking(open), held, cc)
+	active, capacity := inflight+l.policyWorking(open), Pool(".")
+	if l.ObserveCapacity != nil {
+		running := 0
+		for _, status := range tests {
+			if status == "running" {
+				running++
+			}
+		}
+		l.ObserveCapacity(active, capacity, running, len(tests)-running)
+	}
+	picked := selectDispatchCapped(cands, capacity, active, held, cc)
 	l.noteContextWaits(cc, cands)
 	// The AFK picks and, when the opt-in policy is on, its eligible Signals and Surveys share the
 	// pool in one order of effective priority, then age: a P0 Signal is not starved by a P2 build.

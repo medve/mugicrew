@@ -29,6 +29,9 @@ Start the dispatch loop and steer what it runs.
 - `mugicrew loop [--watch | start [--watch] | status [--json] | stop [--force]]`  
   Run or control the dispatch loop; `loop start` detaches it, `loop status` reports it and `loop stop` ends it. TUI: `o` starts the loop.
 
+- `mugicrew handoff <bead> | --gaps`
+  Read the latest handoffs and settled research and decision pointers for a stage. Use `--gaps` to find declared next actions with missing, unknown or withdrawn owners and open Initiatives with no remaining child. Compare those Initiatives against their Done when criteria. Neither mode changes a task.
+
 - `mugicrew ps [--json]`  
   List active AFK efforts. TUI: `S` opens the sessions list.
 
@@ -125,3 +128,15 @@ Hold work on Jira tickets and GitLab merge requests, and back the graph up.
 ## Run by agents
 
 Agents run these, not you: `signal offshoot`, `errand new`, `triage locate`, `triage member`, `pivot confirm`, `pivot escalate`, `pivot dismiss`, `pivot amend`, `pivot raise`, `reconcile`, `approval rework`, `integrate`, `sequence next`, `chart append`, `chart drop`, `land-lineage`.
+
+### Workspace stall journal
+
+- `mugicrew stalls enable` creates the local journal in a server-mode Beads workspace. The loop collects retained events once a minute without starting a model.
+- `mugicrew stalls sync` catches up on retained events immediately. Replaying an event does not create another copy.
+- `mugicrew stalls list [--bead ID] [--limit N]` prints recent records as JSON lines. For queue measurements use the tests command.
+- `mugicrew stalls note <bead> --role agent|orchestrator --text TEXT [--incident ID]` records a short explanation. Use a new incident ID for a separate recurrence if the same effort reports identical text. From a nested checkout, use `mugicrew -C <workspace> stalls note`.
+- `mugicrew stalls import <file>` imports an existing UTF-8 Markdown journal. Only an identical file or an append to the existing complete lines is accepted.
+- `mugicrew stalls export` writes the original imported text for byte comparison.
+- `mugicrew stalls tests [--bead ID] [--limit N]` lists completed native queue requests with stage, revision, queue delay, duration and available counts.
+- `mugicrew stalls load [--limit N]` shows peak resource use during active sampling windows.
+- `mugicrew stalls status` reports rows, payload bytes and the latest record per source.

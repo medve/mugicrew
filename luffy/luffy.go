@@ -88,7 +88,7 @@ func (Luffy) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 		if err != nil {
 			return nil, fmt.Errorf("luffy.Launch: %w", err)
 		}
-		prompt = cutPrompt(bead.ID, !bd.HasDoneWhen(ini.Description))
+		prompt = contract.WithDecisionSources(cutPrompt(bead.ID, !bd.HasDoneWhen(ini.Description)), ini.DecisionSourceIDs()...)
 	case contract.KindApproval:
 		a, err := bd.Show(bead.ID)
 		if err != nil {

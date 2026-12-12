@@ -243,8 +243,13 @@ func TestFrankyPromptsSkillFree(t *testing.T) {
 			}
 		}
 	}
-	for _, want := range []string{"full test suite", "typecheck"} {
-		if !strings.Contains(b, want) {
+	flat := strings.Join(strings.Fields(b), " ")
+	for _, want := range []string{
+		"full test suite required for this slice", "typecheck",
+		"repository-wide validation to CI alone", "cite that policy",
+		"Never omit a required local check", "focused test before a costly rerun",
+	} {
+		if !strings.Contains(flat, want) {
 			t.Errorf("build prompt lost implement step %q", want)
 		}
 	}

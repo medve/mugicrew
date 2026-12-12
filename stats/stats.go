@@ -83,11 +83,12 @@ func Sessions(evs []eventlog.Event, f Filter) []Session {
 
 // Row is one group's (or TOTAL's) sums over its session end events.
 type Row struct {
-	Key      string `json:"key"`
-	Sessions int    `json:"sessions"`
-	Failed   int    `json:"failed"`
-	WallMs   int64  `json:"wall_ms"` // Agent time
-	APIms    int64  `json:"api_ms"`
+	Key            string `json:"key"`
+	Sessions       int    `json:"sessions"`
+	TokensReported int    `json:"tokens_reported_sessions"`
+	Failed         int    `json:"failed"`
+	WallMs         int64  `json:"wall_ms"` // Agent time
+	APIms          int64  `json:"api_ms"`
 	Cost
 	// Known cost and API time of the Partial-cost sessions, left out of the
 	// average numerators though in the totals above (FR10).
@@ -189,6 +190,12 @@ func (r *Row) add(ev eventlog.Event, seen map[*Row]map[string]*sess) {
 		r.WallMs += int64(num(ev.Raw["tail_ms"]))
 	} else {
 		r.Sessions++
+		for _, model := range models(ev) {
+			if _, ok := model["in"].(json.Number); ok {
+				r.TokensReported++
+				break
+			}
+		}
 		if ev.Msg == "session.failed" || ev.Msg == "hitl.failed" {
 			r.Failed++
 		}
