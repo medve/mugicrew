@@ -29,6 +29,9 @@ Start the dispatch loop and steer what it runs.
 - `mugicrew loop [--watch | start [--watch] | status [--json] | stop [--force]]`  
   Run or control the dispatch loop; `loop start` detaches it, `loop status` reports it and `loop stop` ends it. TUI: `o` starts the loop.
 
+- `mugicrew handoff <bead> | --gaps`
+  Read the latest handoffs and settled research and decision pointers for a stage. Use `--gaps` to find declared next actions with missing, unknown or withdrawn owners and open Initiatives with no remaining child. Compare those Initiatives against their Done when criteria. Neither mode changes a task.
+
 - `mugicrew ps [--json]`  
   List active AFK efforts. TUI: `S` opens the sessions list.
 

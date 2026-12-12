@@ -42,7 +42,7 @@ func stallEvent(e eventlog.Event) (stallRow, bool) {
 		return stallRow{}, false
 	}
 	switch e.Msg {
-	case "progression.stalled", "effort.paused", "hitl.failed", "session.failed", "effort.failed", "integrate.failed", "land.failed", "land.stalled", "land.pipeline_failed", "reconcile.failed", "claim.failed", "progression.awaiting_decision", "test_queue.completed":
+	case "handoff.unowned", "handoff.write_failed", "progression.stalled", "effort.paused", "hitl.failed", "session.failed", "effort.failed", "integrate.failed", "land.failed", "land.stalled", "land.pipeline_failed", "reconcile.failed", "claim.failed", "progression.awaiting_decision", "test_queue.completed":
 	default:
 		return stallRow{}, false
 	}

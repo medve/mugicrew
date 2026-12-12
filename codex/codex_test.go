@@ -231,3 +231,38 @@ func TestRunReportsTheSessionPid(t *testing.T) {
 		t.Errorf("OnStart pids = %v, leads its own group = %v; want one pid that leads its group", pids, leader)
 	}
 }
+
+func TestStageEvidenceOnlyOnStdin(t *testing.T) {
+	dir := t.TempDir()
+	projecttest.WriteFile(t, filepath.Join(dir, "bd"), `#!/bin/sh
+printf '%s\n' 'id,status,reason,text' 'ws-old,closed,answered: fixture-decision,'
+`)
+	projecttest.WriteFile(t, filepath.Join(dir, "codex"), `#!/bin/sh
+case "$*" in *fixture-decision*) exit 9;; esac
+/bin/cat > "$INPUT"
+printf '%s\n' '{"type":"thread.started","thread_id":"native"}' '{"type":"item.completed","item":{"type":"agent_message","text":"result"}}' '{"type":"turn.completed"}'
+`)
+	for _, n := range []string{"codex", "bd"} {
+		if err := os.Chmod(filepath.Join(dir, n), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	file := filepath.Join(dir, "input")
+	t.Setenv("INPUT", file)
+	inv := contract.Invocation{Prompt: contract.WithDecisionSources("stage", "ws-new"), BeadID: "ws-new"}
+	for _, available := range []bool{true, false} {
+		if !available {
+			if err := os.Remove(filepath.Join(dir, "bd")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := (&Backend{}).Run(nil, inv); err != nil {
+			t.Fatal(err)
+		}
+		text, err := os.ReadFile(file)
+		if err != nil || strings.Contains(string(text), "fixture-decision") != available || !strings.Contains(string(text), "bd show ws-new") {
+			t.Fatalf("handoff %v: %v", available, err)
+		}
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 
+	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 )
@@ -119,6 +120,9 @@ func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result,
 	}
 	cmd := exec.Command(exe, append(args, "-")...)
 	cmd.Env = loader.env
+	if strings.Contains(inv.Prompt, contract.HandoffHeading) {
+		prompt += bd.StageEvidence(inv.BeadID)
+	}
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	stderr := &tailBuffer{}
