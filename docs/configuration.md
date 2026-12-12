@@ -308,7 +308,7 @@ light = 2
 Set either limit in the Workspace configuration or its machine-local override.
 The next test start uses the new limits, and active tests run to completion.
 Zero holds new starts for that class. Queued tests use effective stage priority
-with arrival order for ties. Bounded unit checks use light slots. Full suites,
+with arrival order for ties. Each full hour since submission improves priority by one level up to P0. Holds still prevent dispatch. Bounded unit checks use light slots. Full suites,
 service-backed checks and unfamiliar commands use heavy slots.
 
 `mugicrew ps --stages` shows `local-test-queued` or `local-test-running`.
@@ -344,3 +344,54 @@ The `[jira] site` they poll is written by `mugicrew init workspace --jira-site <
 `y` copies the selected bead's id with an OSC 52 escape sequence, so it needs
 no clipboard tool on the host. tmux forwards OSC 52 only when `set-clipboard`
 is `on` or `external`.
+
+## Stall history and token coverage
+
+Run `mugicrew stalls enable` once in the workspace. This requires server-mode
+Beads with `bd sql`. The loop copies selected operational fields into the
+`mugicrew_stalls` Dolt table. A Dolt ignore rule keeps this new table out of
+normal versioned backups. Treat it as local data. Only import a journal
+suitable for that workspace. Keep a copy of the original file.
+
+The collector reads the existing rotating event log incrementally. It retries
+a failed batch from the last successful position. Restarting replays the two
+retained files with stable keys. Events already rotated away cannot be recovered.
+A queue transition is not an incident count. Several events can describe the
+same failure. The journal does not change workflow state or authorize recovery.
+
+Use `mugicrew stalls list --bead ID` to see events and explanations for one
+stage. The note role is a label supplied by the caller. Report only the
+symptom, safe evidence, remedy and next trigger. Never paste raw output,
+credentials or user data. A note supplements the native handoff. Imported
+Markdown keeps its original dates in the text and uses the original line
+number in the ordering field.
+
+`mugicrew stats --since 24h --by kind` includes TOKEN_REPORTS, the number of
+ended sessions reporting input tokens over all ended sessions. For Codex exec,
+IN excludes CACHE_R and OUT includes any reasoning tokens reported in output.
+A missing report is not evidence of zero usage. Interactive sessions and old
+events may lack counters. Do not infer subscription usage or price from them.
+
+### Monitoring overhead
+
+The scheduler publishes four counts in memory. Its dispatch path never waits
+for journal SQL or reads a test log. A background collector samples at most
+once per minute during active work, storing a summary after 15 minutes.
+The summary shows peak occupied agent slots, the last configured capacity,
+peak running and pending tests, high resource readings and minimum available
+memory. Peaks need not coincide. Pending requests may include paused owners.
+A restart can lose the incomplete sampling window.
+
+Each completed queued run has one measurement. The suite label is derived
+from recognized command shapes. No raw commands or test output enter the
+journal. CPU and peak RSS reflect OS process accounting, excluding separate
+services. Missing test totals mean no single recognized complete summary.
+Historical elapsed times use existing timestamps. No retroactive CPU estimate.
+Direct shell and GitLab CI runs are outside the queue.
+
+Run `mugicrew stalls status` to check record counts, detail bytes and latest
+timestamps. Daily cleanup expires test and load records after 14 days. Human
+notes, imported Markdown and stall events are independent of this expiry.
+The table is opt-in. Remove the local `events.jsonl.stalls-enabled` marker
+next to the workspace event log to stop further collection without deleting
+history. Collector failures do not affect ticket results.
