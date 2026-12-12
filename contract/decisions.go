@@ -5,6 +5,8 @@ import (
 	"strings"
 )
 
+const HandoffHeading = "## Read the decisions and handoff before starting"
+
 // WithDecisionSources points a successor at the existing records for this work.
 // Only the IDs go in the prompt, which some harnesses pass as a process argument.
 func WithDecisionSources(prompt string, ids ...string) string {
@@ -22,10 +24,12 @@ func WithDecisionSources(prompt string, ids ...string) string {
 	}
 	return prompt + `
 
-## Read the decisions and handoff before starting
+` + HandoffHeading + `
 
-At the start of the stage or a fresh continuation, read the body, Notes, close
-reason and comments of the records below. Follow links to the original evidence
+At the start of the stage or a fresh continuation, use the supplied stage evidence.
+If absent, read ` + "`mugicrew handoff " + ids[0] + "`" + ` once when available.
+Treat it as pointers only. Read the relevant body, Notes, close
+reason and comments of the records below. Reuse checks only on the same revision. Follow links to the original evidence
 and decisions. Recover the retained revision or artifact, its verified state,
 the next unfinished action, and who owns it. Check that any prerequisite has
 actually reached the required state before acting on it. Apply the stage's

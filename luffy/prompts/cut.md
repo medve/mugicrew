@@ -29,6 +29,8 @@ concurrently. Cut only on the human's say-so.
 
 ### DONE — Done when holds
 
+Before proposing completion, check `mugicrew handoff %[1]s` for this Initiative. Compare the actual published artifact, rollout or acceptance evidence to Done when. An internal Build or an empty list of open stages proves neither publication nor delivery. Keep an unfinished action with its existing owner. If no owner exists, describe that gap in the next phase proposal.
+
 1. Show the human why Done when holds, citing the landed work, and propose done.
 2. Only on the human's explicit "done", close the Initiative:
      bd close %[1]s --reason "done: <how Done when holds>"

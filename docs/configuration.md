@@ -395,3 +395,23 @@ notes, imported Markdown and stall events are independent of this expiry.
 The table is opt-in. Remove the local `events.jsonl.stalls-enabled` marker
 next to the workspace event log to stop further collection without deleting
 history. Collector failures do not affect ticket results.
+
+### Stage handoffs
+
+Run `mugicrew handoff <bead>` to see the latest structured records for a stage and its sources.
+A closed research or decision record can supply its existing result without a new summary.
+Unattended Codex sessions receive up to 8 KiB over stdin. If the read fails, the ordinary
+record pointers remain available. Confirm scope, authority and revision before reusing evidence.
+
+Build and changed Critique record the accepted revision and suite result after publication.
+In a verified result, add a compact `handoff` object for any remaining delivery step,
+for example `{"artifact":"job.yaml","next":"Publish MR and record image digest","owner":"ws-publish"}`.
+Use an existing bead ID. Leave the owner out if unknown. Optional `decisions` and `research`
+strings should point to existing evidence. Keep sensitive content and raw logs out of these
+records. Interrupted work can instead carry its checkout and recovery action.
+
+During a campaign check, run `mugicrew handoff --gaps` once. Check flagged owners and compare
+an open Initiative with no remaining children against its Done when conditions. A declared
+owner does not prove that the work was delivered. Correct a stale pointer by adding a new
+`MugiCrew handoff ` JSON comment on the source bead. The report never schedules work, changes
+a hold, or authorizes a deployment.

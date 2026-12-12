@@ -1,14 +1,102 @@
 package franky
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
+
+	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
 )
 
 const verifiedHead = "0123456789abcdef0123456789abcdef01234567"
 
 func verifiedLine(extra string) string {
 	return `{"build_result":"verified","head":"` + verifiedHead + `","checks":[{"name":"c","status":"passed","evidence":"ok"}],"build_check":{"status":"passed","evidence":"ok"},"full_suite":{"status":"passed","evidence":"ok"},` + extra + `"self_review":{"status":"passed","evidence":"ok"}}`
+}
+
+func TestBuildHandoffRequiresAcceptedVerificationAndPublication(t *testing.T) {
+	withHandoff := verifiedLine(`"handoff":{"head":"invented revision","verification":"invented checks","next":"Review the query plan","owner":"ws-review"},`)
+	for _, tc := range []struct {
+		name         string
+		line         string
+		critique     bool
+		stale        bool
+		publishFails bool
+		commentFails bool
+		wantHandoff  bool
+		wantNext     bool
+	}{
+		{name: "accepted Build", line: withHandoff, wantHandoff: true, wantNext: true},
+		{name: "accepted Critique", line: withHandoff, critique: true, wantHandoff: true, wantNext: true},
+		{name: "legacy result", line: verifiedLine(""), wantHandoff: true},
+		{name: "malformed optional handoff", line: verifiedLine(`"handoff":{"next":["bad type"]},`), wantHandoff: true},
+		{name: "stale verification", line: withHandoff, stale: true},
+		{name: "failed close", line: withHandoff, publishFails: true},
+		{name: "comment write fails without blocking close", line: withHandoff, commentFails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := openBuild()
+			if tc.critique {
+				b.Kind = contract.KindCritique
+			}
+			f := cpGraph(t, false, b)
+			if tc.publishFails {
+				f.FailOn("Batch", b.ID, errors.New("publication unavailable"))
+			}
+			if tc.commentFails {
+				f.FailOn("AddComment", b.ID, errors.New("comment unavailable"))
+			}
+			prev := integrateVerifiedBuild
+			t.Cleanup(func() { integrateVerifiedBuild = prev })
+			integrateVerifiedBuild = func(_ bd.Bead, _ string, head string) error {
+				if head != verifiedHead {
+					t.Fatalf("integration head = %q, want %q", head, verifiedHead)
+				}
+				if tc.stale {
+					return git.ErrVerificationStale
+				}
+				return nil
+			}
+			wantOpen := tc.stale || tc.publishFails
+			err := completeBuild(nil, b, b, tc.line, contract.Result{})
+			if gotOpen := f.Bead(b.ID).Open(); gotOpen != wantOpen || (err != nil) != wantOpen {
+				t.Fatalf("completeBuild = %v, open = %v, want open = %v", err, gotOpen, wantOpen)
+			}
+			comments, err := f.Comments(b.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var receipts []bd.Handoff
+			for _, comment := range comments {
+				if raw, ok := strings.CutPrefix(comment.Text, bd.HandoffPrefix); ok {
+					var h bd.Handoff
+					if err := json.Unmarshal([]byte(raw), &h); err != nil {
+						t.Fatal(err)
+					}
+					receipts = append(receipts, h)
+				}
+			}
+			if !tc.wantHandoff {
+				if len(receipts) != 0 {
+					t.Fatalf("unexpected handoff: %+v", receipts)
+				}
+				return
+			}
+			if len(receipts) != 1 {
+				t.Fatalf("got %d handoffs, want one", len(receipts))
+			}
+			h := receipts[0]
+			if h.Head != verifiedHead || !strings.Contains(h.Verification, "Full suite passed") || !strings.Contains(h.Verification, "ok") {
+				t.Fatalf("receipt lacks accepted verification: %+v", h)
+			}
+			if tc.wantNext && (h.Next != "Review the query plan" || h.Owner != "ws-review") {
+				t.Fatalf("receipt lost the follow-up: %+v", h)
+			}
+		})
+	}
 }
 
 func TestParseBuildResultNoChange(t *testing.T) {
