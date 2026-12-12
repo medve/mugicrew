@@ -46,7 +46,7 @@ func TestSumScopeAndRetries(t *testing.T) {
 	if got := keys(rows); !reflect.DeepEqual(got, []string{"ws-ch.1", "ws-ch", "ws-ch.1.1"}) {
 		t.Fatalf("rows = %v, want ws-ch.1 (costliest), then ws-ch, ws-ch.1.1 by key", got)
 	}
-	want := Row{Key: "ws-ch.1", Sessions: 2, Failed: 1, WallMs: 120000, APIms: 60000,
+	want := Row{Key: "ws-ch.1", Sessions: 2, TokensReported: 2, Failed: 1, WallMs: 120000, APIms: 60000,
 		Cost: Cost{CostUSD: 3, In: 20, Out: 40, CacheRead: 2000, CacheWrite: 200}}
 	if rows[0] != want {
 		t.Errorf("ws-ch.1 row = %+v, want %+v", rows[0], want)
@@ -82,7 +82,7 @@ func TestSumBy(t *testing.T) {
 		endEv(d2, "session.failed", "mc-b", "", `"crewmate":"chopper","dur_ms":5,"models":{"opus":{"in":4}}`), // model entry without a cost
 		endEv(d2, "hitl.exited", "mc-a", "", `"dur_ms":1000,"cost_usd":0.5`),                                  // no crewmate, no models
 	}
-	wantTotal := Row{Key: "TOTAL", Sessions: 4, Failed: 1, WallMs: 62005, APIms: 30500,
+	wantTotal := Row{Key: "TOTAL", Sessions: 4, TokensReported: 3, Failed: 1, WallMs: 62005, APIms: 30500,
 		Cost: Cost{CostUSD: 5, CostPartial: 1, In: 25, Out: 40, CacheRead: 1005, CacheWrite: 100}}
 	for _, tc := range []struct {
 		by   string
@@ -123,7 +123,7 @@ func TestSumByProfile(t *testing.T) {
 	}
 	_, rows := Sum(evs, Filter{By: "profile"})
 	want := []Row{
-		{Key: "local-qwen", Sessions: 2, Failed: 1, WallMs: 60005, APIms: 30002,
+		{Key: "local-qwen", Sessions: 2, TokensReported: 1, Failed: 1, WallMs: 60005, APIms: 30002,
 			Cost: Cost{CostUSD: 1.5, CostPartial: 1, In: 10, Out: 20, CacheRead: 1000, CacheWrite: 100}},
 		{Key: "(built-in)", Sessions: 1, WallMs: 1000, Cost: Cost{CostUSD: 0.5}},
 	}
@@ -174,7 +174,7 @@ func TestSumKind(t *testing.T) {
 	}
 	_, rows := Sum(evs, Filter{By: "kind"})
 	want := []Row{
-		{Key: "build", Sessions: 2, Failed: 1, WallMs: 60005, APIms: 30000,
+		{Key: "build", Sessions: 2, TokensReported: 1, Failed: 1, WallMs: 60005, APIms: 30000,
 			Cost: Cost{CostUSD: 2, In: 10, Out: 20, CacheRead: 1000, CacheWrite: 100}},
 		{Key: "review", Sessions: 1, WallMs: 7, Cost: Cost{CostUSD: 1}},
 		{Key: "(unknown)", Sessions: 1, WallMs: 1000, Cost: Cost{CostUSD: 0.25}},

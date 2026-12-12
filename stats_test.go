@@ -133,7 +133,7 @@ func TestStatsTablePartialAndSort(t *testing.T) {
 	if len(lines) != 5 {
 		t.Fatalf("table = %q", out.String())
 	}
-	if f := strings.Fields(lines[0]); strings.Join(f, " ") != "BEAD SESSIONS FAILED WALL API COST AVG_COST AVG_API FAIL% IN OUT CACHE_R CACHE_W" {
+	if f := strings.Fields(lines[0]); strings.Join(f, " ") != "BEAD SESSIONS FAILED WALL API COST AVG_COST AVG_API FAIL% IN OUT CACHE_R CACHE_W TOKEN_REPORTS" {
 		t.Errorf("header = %q", lines[0])
 	}
 	dear, cheap, total := strings.Fields(lines[1]), strings.Fields(lines[2]), strings.Fields(lines[3])
@@ -150,7 +150,7 @@ func TestStatsTablePartialAndSort(t *testing.T) {
 		t.Errorf("footnote = %q", lines[4])
 	}
 	// FR9: JSON rows keep their raw-number shape, no derived fields.
-	raw := []string{"api_ms", "cache_read", "cache_write", "cost_partial_sessions", "cost_usd", "failed", "in", "key", "out", "sessions", "wall_ms"}
+	raw := []string{"api_ms", "cache_read", "cache_write", "cost_partial_sessions", "cost_usd", "failed", "in", "key", "out", "sessions", "tokens_reported_sessions", "wall_ms"}
 	for _, r := range append(runStatsJSON(t).Rows, runStatsJSON(t).Total) {
 		if got := slices.Sorted(maps.Keys(r)); !reflect.DeepEqual(got, raw) {
 			t.Errorf("JSON row fields = %v, want %v", got, raw)

@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,13 +18,48 @@ func TestParse(t *testing.T) {
 {"type":"item.completed","item":{"type":"command_execution","text":"ignored"}}
 {"type":"item.completed","item":{"type":"agent_message","text":"final"}}
 {"type":"turn.completed"}
-`))
+`), "model-x")
 	if err != nil || result.Output != "final" || result.ProviderSessionID != "real-id" || result.Cost.Known {
 		t.Fatalf("%+v: %v", result, err)
 	}
 	for _, input := range []string{"", `{"type":"turn.failed","error":{"message":"rate limited"}}`, `not JSON`} {
-		if _, err := parse(strings.NewReader(input)); err == nil {
+		if _, err := parse(strings.NewReader(input), "model-x"); err == nil {
 			t.Fatalf("accepted incomplete turn %q", input)
+		}
+	}
+}
+
+func TestTurnUsage(t *testing.T) {
+	const first = `{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":9}}` + "\n"
+	const second = `{"type":"turn.completed","usage":{"input_tokens":12,"cached_input_tokens":0,"output_tokens":2}}`
+	const failed = `{"type":"turn.failed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":3}}`
+	for _, tc := range []struct {
+		input string
+		fail  bool
+		want  string
+	}{
+		{first + second, false, `{"model-x":{"cache_read":60,"in":52,"out":11}}`},
+		{first + failed, true, `{"model-x":{"cache_read":60,"in":40,"out":9}}`},
+		{second, false, `{"model-x":{"cache_read":0,"in":12,"out":2}}`},
+		{failed, true, ""},
+		{`{"type":"turn.completed"}`, false, ""},
+		{`{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}`, false, ""},
+		{`{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":2,"output_tokens":1}}`, false, ""},
+		{`{"type":"turn.completed","usage":"invalid"}`, false, ""},
+	} {
+		res, err := parse(strings.NewReader(tc.input), "model-x")
+		if (err != nil) != tc.fail || res.Cost.Known {
+			t.Fatalf("%s: cost %+v, err %v", tc.input, res.Cost, err)
+		}
+		attrs := res.Cost.Attrs()
+		if tc.want == "" && len(attrs) == 0 {
+			continue
+		}
+		if len(attrs) != 2 || attrs[0] != "models" {
+			t.Fatalf("%s: unexpected attrs %v", tc.input, attrs)
+		}
+		if got, err := json.Marshal(attrs[1]); err != nil || string(got) != tc.want {
+			t.Fatalf("%s: models %s, want %s, err %v", tc.input, got, tc.want, err)
 		}
 	}
 }
