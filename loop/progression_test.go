@@ -135,7 +135,7 @@ func sig(id string, prio int, age time.Duration, extra ...func(*bd.Bead)) bd.Bea
 
 var progBase = []bd.Bead{
 	{ID: "ini", Kind: contract.KindInitiative, Status: "open", Container: true, Priority: 2},
-	{ID: "ch", Kind: contract.KindChart, Status: "open", Container: true, Priority: 0, Parent: "ini"},
+	{ID: "ch", Kind: contract.KindChart, Status: "open", Container: true, Priority: 0, Parent: "ini", Description: "## Decisions-so-far"},
 }
 
 func with(base []bd.Bead, more ...bd.Bead) []bd.Bead { return append(slices.Clone(base), more...) }

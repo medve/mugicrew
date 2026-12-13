@@ -907,7 +907,8 @@ func blockingLoop(t *testing.T) (l *Loop, b bd.Bead, started chan string, releas
 	})
 	git.RepoRoot = func() (string, error) { return cwd, nil }
 	b = bd.Bead{ID: "mc-r", Title: "Research: r", Kind: contract.KindResearch, Status: "open", Parent: "mc-c"}
-	p = polls{bdtest.New(t, bd.Bead{ID: "mc-c", Kind: contract.KindChart, Status: "open"}, b)} // the ancestor walk shows b's parent
+	chart := bd.Bead{ID: "mc-c", Kind: contract.KindChart, Status: "open", Description: "## Decisions-so-far"}
+	p = polls{bdtest.New(t, chart, b)}
 	claimBead = func(c bd.Bead) (*liveness.Hold, error) {
 		p.Mutate(c.ID, func(x *bd.Bead) { *x = bdtest.Claimed(*x) })
 		return nil, nil
