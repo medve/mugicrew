@@ -126,7 +126,7 @@ func (q Queue) Submit(r Request) (string, error) {
 		if err := os.MkdirAll(q.path(id, ""), 0700); err != nil {
 			return err
 		}
-		entry := Entry{ID: id, Request: r, Class: classify(r.Argv)}
+		entry := Entry{ID: id, Request: r, Class: classify(r)}
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
 		}
@@ -281,53 +281,6 @@ func writeJSON(path string, value any) error {
 		return err
 	}
 	return os.Rename(f.Name(), path)
-}
-
-func classify(argv []string) Class {
-	tool := filepath.Base(argv[0])
-	args := argv[1:]
-	if helper, err := testHelperIndex(argv); err == nil && helper >= 0 {
-		tool, args = "test-run.sh", argv[helper+1:]
-	}
-	switch tool {
-	case "go":
-		if len(args) > 0 && args[0] == "test" && slices.ContainsFunc(args, func(arg string) bool {
-			return arg == "-run" || strings.HasPrefix(arg, "-run=")
-		}) && !slices.ContainsFunc(args, func(arg string) bool { return strings.HasSuffix(arg, "...") }) {
-			return Light
-		}
-	case "make":
-		if len(args) == 1 && slices.Contains([]string{"check-lineage", "check-search", "check-adapters"}, args[0]) {
-			return Light
-		}
-	case "pnpm":
-		if len(args) > 0 && args[0] == "nx" {
-			return classify(args)
-		}
-	case "nx":
-		if len(args) > 2 && args[0] == "run" && strings.HasSuffix(args[1], ":test") && !serviceTest(args[1]) && slices.ContainsFunc(args[2:], unitSpec) {
-			return Light
-		}
-	case "test-run.sh":
-		if i := slices.Index(args, "--files"); i >= 0 && i+1 < len(args) && !slices.Contains(args, "--full") {
-			files := args[i+1:]
-			if end := slices.IndexFunc(files, func(arg string) bool { return strings.HasPrefix(arg, "--") }); end >= 0 {
-				files = files[:end]
-			}
-			if len(files) > 0 && !slices.ContainsFunc(files, func(path string) bool { return serviceTest(path) || !unitSpec(path) }) {
-				return Light
-			}
-		}
-	}
-	return Heavy
-}
-
-func unitSpec(arg string) bool {
-	return strings.Contains(arg, ".spec.") || strings.Contains(arg, ".test.")
-}
-
-func serviceTest(arg string) bool {
-	return strings.Contains(arg, "-api") || strings.Contains(arg, "-db") || strings.Contains(arg, "e2e")
 }
 
 // Withdraw releases only a queued request to its own stage. Poll takes the

@@ -41,6 +41,7 @@ func TestQueueRunsIndependentClassesAndAdoptsActiveSupervisor(t *testing.T) {
 	projecttest.Git(t, root, "init", "-b", "main", "--template=")
 	projecttest.Git(t, root, "config", "user.name", "Fixture")
 	projecttest.Git(t, root, "config", "user.email", "fixture@example.invalid")
+	projecttest.Git(t, root, "remote", "add", "origin", "git@gitlab.com:caselaw-group/caselaw-corpus.git")
 	projecttest.WriteFile(t, filepath.Join(root, ".gitignore"), "release\n")
 	projecttest.WriteFile(t, filepath.Join(root, "Makefile"), `test-api:
 	@echo "running $$PWD"
@@ -184,29 +185,7 @@ func TestRepeatedRequestResumesWithItsOwnReceipt(t *testing.T) {
 	}
 }
 
-func TestCommandClassificationAndForegroundHelper(t *testing.T) {
-	for _, tc := range []struct {
-		argv []string
-		want Class
-	}{
-		{[]string{"make", "test-api"}, Heavy},
-		{[]string{"make", "test-db"}, Heavy},
-		{[]string{"make", "check-search"}, Light},
-		{[]string{"go", "test", "./loop", "-run", "TestPool"}, Light},
-		{[]string{"go", "test", "./loop", "-run=TestPool"}, Light},
-		{[]string{"go", "test", "./..."}, Heavy},
-		{[]string{"pnpm", "nx", "run", "caselaw-web-app:test", "--include=widget.spec.ts"}, Light},
-		{[]string{"pnpm", "nx", "run", "caselaw-web-app:test"}, Heavy},
-		{[]string{"pnpm", "nx", "run", "caselaw-api:test", "--", "server.spec.ts"}, Heavy},
-		{[]string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts"}, Light},
-		{[]string{"bash", "-euo", "pipefail", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts"}, Light},
-		{[]string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts", "--full"}, Heavy},
-		{[]string{"custom-test-runner"}, Heavy},
-	} {
-		if got := classify(tc.argv); got != tc.want {
-			t.Errorf("%q classified as %s, want %s", tc.argv, got, tc.want)
-		}
-	}
+func TestForegroundHelper(t *testing.T) {
 	argv := []string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "a.ts", "--full"}
 	if got, err := foreground(argv, t.TempDir()); err != nil || got[len(got)-1] != "--worker" {
 		t.Errorf("suite remains detached: %q", got)

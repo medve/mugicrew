@@ -308,8 +308,13 @@ light = 2
 Set either limit in the Workspace configuration or its machine-local override.
 The next test start uses the new limits, and active tests run to completion.
 Zero holds new starts for that class. Queued tests use effective stage priority
-with arrival order for ties. Each full hour since submission improves priority by one level up to P0. Holds still prevent dispatch. Bounded unit checks use light slots. Full suites,
-service-backed checks and unfamiliar commands use heavy slots.
+with arrival order for ties. Each full hour since submission improves priority
+by one level up to P0. Holds still prevent dispatch. The queue assigns light
+slots to focused Go checks and recognized commands in the owning CaseLaw
+Project or Corpus repository. It checks the full argument list and any explicit
+environment assignments. Full suites, service-backed checks, shell command
+strings and unfamiliar commands use heavy slots. Run focused checks directly
+while editing.
 
 `mugicrew ps --stages` shows `local-test-queued` or `local-test-running`.
 The original stage continues with the exit, revision and log after the test
