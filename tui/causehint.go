@@ -90,8 +90,12 @@ func causeHint(b bd.Bead, v loop.Verdict) string {
 		return id + ": " + bd.BehindMainlineRemedy(b.Parent) + " — " + cmp.Or(h.Title, h.ID) + " (" + h.ID + ") landed after the cut"
 	case loop.CausePaced:
 		return id + " was checked within its poll interval — the loop retries it when due"
+	case loop.CauseResearchIndex:
+		return id + " needs a ## " + contract.ResearchIndexSection + " heading on Chart " + holderIDs(v.Holders)
 	case loop.CauseSurgeryHold:
 		return id + ": held by open Surgery " + v.Holders[0].Bead.ID + " — ending the Surgery releases it"
+	case loop.CauseCheckpointLanded:
+		return id + " awaits carry-over after Checkpoint " + holderIDs(v.Holders) + " landed"
 	case loop.CauseUndrained:
 		if held := heldHolders(v.Holders); b.Kind == contract.KindChart {
 			if len(held) > 0 {

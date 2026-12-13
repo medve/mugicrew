@@ -42,7 +42,9 @@ const (
 	CauseBlocked          Cause = "blocked"
 	CauseBehindMainline   Cause = "behind-mainline"
 	CausePaced            Cause = "paced"
+	CauseResearchIndex    Cause = "missing-research-index"
 	CauseSurgeryHold      Cause = "surgery-hold"
+	CauseCheckpointLanded Cause = "checkpoint-landed"
 	CauseUndrained        Cause = "undrained"
 	CauseLandingOpen      Cause = "landing-open"
 	CauseForeignLanding   Cause = "foreign-landing"
@@ -57,7 +59,7 @@ const (
 // Causes is every Cause, in precedence order where one applies.
 var Causes = []Cause{
 	CauseNotCandidate, CausePaused, CauseInheritedPause, CauseContainerFrozen, CauseBlocked, CauseBehindMainline, CausePaced,
-	CauseSurgeryHold, CauseUndrained, CauseLandingOpen, CauseForeignLanding,
+	CauseResearchIndex, CauseSurgeryHold, CauseCheckpointLanded, CauseUndrained, CauseLandingOpen, CauseForeignLanding,
 	CauseDefectOpen, CausePivotOpen, CauseAwaitingApproval, CauseNoMembers, CauseLandHeld, CauseReviewDue,
 }
 
@@ -398,6 +400,15 @@ func isContainer(b bd.Bead) bool {
 }
 
 func leafArm(b bd.Bead, view View) (Verdict, error) {
+	if b.Kind == contract.KindResearch && b.Parent != "" {
+		chart, err := view.Bead(b.Parent)
+		if err != nil {
+			return Verdict{}, err
+		}
+		if chart.Kind == contract.KindChart && !contract.HasResearchIndex(chart.Description) {
+			return Verdict{Cause: CauseResearchIndex, Holders: []Holder{{Bead: chart}}}, nil
+		}
+	}
 	if b.Kind == contract.KindCritique && b.Parent != "" {
 		kids, err := view.Children(b.Parent)
 		if err != nil {
@@ -405,6 +416,25 @@ func leafArm(b bd.Bead, view View) (Verdict, error) {
 		}
 		if open := openOfKind(kids, contract.KindSurgery); len(open) > 0 {
 			return Verdict{Cause: CauseSurgeryHold, Holders: holders(open)}, nil
+		}
+		// A Landing can merge before the graph closes the Checkpoint. Share the
+		// Checkpoint verdict's mainline read. Before any Landing exists there is
+		// no extra Git probe on the normal Critique path.
+		if slices.ContainsFunc(kids, func(k bd.Bead) bool { return k.Kind == contract.KindLanding }) {
+			cp, err := view.Bead(b.Parent)
+			if err != nil {
+				return Verdict{}, err
+			}
+			if cp.Kind != contract.KindCheckpoint {
+				return runnable(ActionRun), nil
+			}
+			land, err := view.Landed(cp)
+			if err != nil {
+				return Verdict{}, err
+			}
+			if land.Landed {
+				return Verdict{Cause: CauseCheckpointLanded, Holders: []Holder{{Bead: cp}}}, nil
+			}
 		}
 	}
 	return runnable(ActionRun), nil
