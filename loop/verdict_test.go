@@ -394,13 +394,13 @@ func TestJudgeHolderBranches(t *testing.T) {
 	}
 }
 
-func TestCausesIsClosedAt17(t *testing.T) {
+func TestCausesIsClosedAt19(t *testing.T) {
 	seen := map[Cause]bool{}
 	for _, c := range Causes {
 		seen[c] = true
 	}
-	if len(Causes) != 17 || len(seen) != 17 {
-		t.Errorf("Causes has %d entries, %d distinct, want 17", len(Causes), len(seen))
+	if len(Causes) != 19 || len(seen) != 19 {
+		t.Errorf("Causes has %d entries, %d distinct, want 19", len(Causes), len(seen))
 	}
 	if i := slices.Index(Causes, CauseBlocked); Causes[i+1] != CauseBehindMainline || Causes[i+2] != CausePaced {
 		t.Errorf("behind-mainline must sit right after blocked, ahead of paced: %v", Causes)
