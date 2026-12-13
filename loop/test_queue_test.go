@@ -3,11 +3,16 @@ package loop
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/internal/projecttest"
+	"jayulabs.org/mugicrew/selfexe"
 	"jayulabs.org/mugicrew/testqueue"
 )
 
@@ -31,6 +36,92 @@ func TestTestQueueReadsIndependentLimitsOnEachPoll(t *testing.T) {
 	}
 }
 
+func TestTestQueueWithdrawsLandedCritiqueWithoutTouchingRunningCheck(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	common := filepath.Join(root, "common")
+	q := testqueue.AtCommon(common)
+	l := Loop{CommonDir: common}
+	t.Cleanup(selfexe.Stub(filepath.Join(root, "no-test-supervisor")))
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open"}
+	pending := child(cp, "ws-pending", contract.KindCritique, "open")
+	running := child(cp, "ws-running", contract.KindCritique, "open")
+	landing := child(cp, "ws-land", contract.KindLanding, "open")
+	open := []bd.Bead{cp, pending, running, landing}
+	stubLoopReads(t, open...)
+	landed, probes := false, 0
+	landedBase = func(trailer string) (string, error) {
+		probes++
+		if trailer != "Checkpoint: ws-cp" {
+			t.Fatalf("unexpected land probe for %q", trailer)
+		}
+		if landed {
+			return "merged-sha", nil
+		}
+		return "", git.ErrNotLanded
+	}
+	submit := func(owner string) (requestID, checkout string) {
+		t.Helper()
+		checkout = filepath.Join(root, owner)
+		projecttest.WriteFile(t, filepath.Join(checkout, "retained"), "unpublished work")
+		id, err := q.Submit(testqueue.Request{
+			Owner: owner, Head: strings.Repeat("a", 40), Root: checkout, Dir: checkout,
+			Argv: []string{"make", "test-api"}, Attempt: 1, Runtime: "fixture-runtime",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id, checkout
+	}
+	runningID, runningCheckout := submit(running.ID)
+	lock, err := os.OpenFile(filepath.Join(q.Dir, runningID, "run.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = lock.Close() })
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
+	}
+	_, pendingCheckout := submit(pending.ID)
+	states, err := l.pollTests(open, nil)
+	if err != nil || states[pending.ID] != testqueue.Queued || states[running.ID] != testqueue.Running {
+		t.Fatalf("before landing: %v, %v", states, err)
+	}
+
+	landed = true
+	pausedParent := slices.Clone(open)
+	pausedParent[0].Labels = []string{"paused:manual"}
+	for _, graph := range [][]bd.Bead{pausedParent, open[1:]} {
+		states, err = l.pollTests(graph, nil)
+		if err != nil || states[pending.ID] != testqueue.Queued || states[running.ID] != testqueue.Running || probes != 1 {
+			t.Fatalf("paused or missing parent changed the queue: %v, %v (%d land probes)", states, err, probes)
+		}
+	}
+	const retired = "ws-just-carried"
+	_, retiredCheckout := submit(retired)
+	states, err = l.pollTests(open, map[string]bool{retired: true})
+	if err != nil || len(states) != 1 || states[running.ID] != testqueue.Running || probes != 2 {
+		t.Fatalf("after landing: %v, %v (%d land probes)", states, err, probes)
+	}
+	active, err := q.Latest(running.ID)
+	if err != nil || active.Result != nil || active.Status != testqueue.Running {
+		t.Fatalf("running receipt changed: %+v, %v", active, err)
+	}
+	for _, owner := range []string{pending.ID, retired} {
+		entry, err := q.Latest(owner)
+		if err != nil || entry.Status != testqueue.Done || entry.Result == nil || entry.Result.Exit != -1 ||
+			!strings.Contains(entry.Result.Error, "No test ran") {
+			t.Fatalf("obsolete %s request lacks a negative receipt: %+v, %v", owner, entry, err)
+		}
+	}
+	for _, path := range []string{pendingCheckout, runningCheckout, retiredCheckout} {
+		got, err := os.ReadFile(filepath.Join(path, "retained"))
+		if err != nil || string(got) != "unpublished work" {
+			t.Fatalf("retained checkout changed: %q, %v", got, err)
+		}
+	}
+}
+
 func TestTestQueueDefersManualHoldAndShowsStages(t *testing.T) {
 	root := t.TempDir()
 	t.Chdir(root)
@@ -42,7 +133,7 @@ func TestTestQueueDefersManualHoldAndShowsStages(t *testing.T) {
 		t.Fatal(err)
 	}
 	l := Loop{CommonDir: common}
-	pending, err := l.pollTests([]bd.Bead{bead})
+	pending, err := l.pollTests([]bd.Bead{bead}, nil)
 	if err != nil || pending[bead.ID] != testqueue.Queued {
 		t.Fatalf("manual hold admitted test: %v, %v", pending, err)
 	}

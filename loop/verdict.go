@@ -417,27 +417,32 @@ func leafArm(b bd.Bead, view View) (Verdict, error) {
 		if open := openOfKind(kids, contract.KindSurgery); len(open) > 0 {
 			return Verdict{Cause: CauseSurgeryHold, Holders: holders(open)}, nil
 		}
-		// A Landing can merge before the graph closes the Checkpoint. Share the
-		// Checkpoint verdict's mainline read. Before any Landing exists there is
-		// no extra Git probe on the normal Critique path.
-		if slices.ContainsFunc(kids, func(k bd.Bead) bool { return k.Kind == contract.KindLanding }) {
-			cp, err := view.Bead(b.Parent)
-			if err != nil {
-				return Verdict{}, err
-			}
-			if cp.Kind != contract.KindCheckpoint {
-				return runnable(ActionRun), nil
-			}
-			land, err := view.Landed(cp)
-			if err != nil {
-				return Verdict{}, err
-			}
-			if land.Landed {
-				return Verdict{Cause: CauseCheckpointLanded, Holders: []Holder{{Bead: cp}}}, nil
-			}
+		cp, err := landedCritiqueCheckpoint(b, kids, view)
+		if err != nil {
+			return Verdict{}, err
+		}
+		if cp.ID != "" {
+			return Verdict{Cause: CauseCheckpointLanded, Holders: []Holder{{Bead: cp}}}, nil
 		}
 	}
 	return runnable(ActionRun), nil
+}
+
+// A Landing can merge before the graph closes the Checkpoint. Use the canonical
+// mainline proof, memoized by view, and skip the probe before any Landing exists.
+func landedCritiqueCheckpoint(b bd.Bead, kids []bd.Bead, view View) (bd.Bead, error) {
+	if !slices.ContainsFunc(kids, func(k bd.Bead) bool { return k.Kind == contract.KindLanding }) {
+		return bd.Bead{}, nil
+	}
+	cp, err := view.Bead(b.Parent)
+	if err != nil || cp.Kind != contract.KindCheckpoint {
+		return bd.Bead{}, err
+	}
+	land, err := view.Landed(cp)
+	if err != nil || !land.Landed {
+		return bd.Bead{}, err
+	}
+	return cp, nil
 }
 
 func openOfKind(kids []bd.Bead, kinds ...contract.Kind) []bd.Bead {

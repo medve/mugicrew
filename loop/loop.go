@@ -730,7 +730,7 @@ func (l *Loop) tick() error {
 	}
 	gone := func(b bd.Bead) bool { return retired[b.ID] }
 	ready, open = slices.DeleteFunc(ready, gone), slices.DeleteFunc(open, gone)
-	tests, err := l.pollTests(open)
+	tests, err := l.pollTests(open, retired)
 	if err != nil {
 		slog.Error("test_queue.poll_failed", "error", err)
 	}
