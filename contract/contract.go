@@ -265,6 +265,9 @@ type Invocation struct {
 	// which group to stop on a signal (ADR 0470). A backend that cannot start the process
 	// never calls it. Called once, before the backend waits on the process.
 	OnStart func(pid int)
+	// BeforeStartRetry confirms that the launch still owns an unpaused bead
+	// after a retryable error that prevented the provider process from starting.
+	BeforeStartRetry func() error
 }
 
 // preamble is the Crewmate preamble (CREWMATE.md): static text, no fmt verbs,

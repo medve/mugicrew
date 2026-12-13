@@ -118,19 +118,27 @@ func (b *Backend) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result,
 	if err != nil {
 		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
 	}
-	cmd := exec.Command(exe, append(args, "-")...)
-	cmd.Env = loader.env
 	if strings.Contains(inv.Prompt, contract.HandoffHeading) {
 		prompt += bd.StageEvidence(inv.BeadID)
 	}
-	cmd.Stdin = strings.NewReader(prompt)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	var cmd *exec.Cmd
+	var stdout io.ReadCloser
 	stderr := &tailBuffer{}
-	cmd.Stderr = stderr
-	stdout, err := cmd.StdoutPipe()
-	if err == nil {
-		err = cmd.Start()
-	}
+	err = RetryStart(func() error {
+		// Start closes its pipes on failure. Rebuild the command and its
+		// stdin for each attempt so only the started child consumes the prompt.
+		cmd = exec.Command(exe, append(args, "-")...)
+		cmd.Env = loader.env
+		cmd.Stdin = strings.NewReader(prompt)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.Stderr = stderr
+		pipe, err := cmd.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		stdout = pipe
+		return cmd.Start()
+	}, inv.BeforeStartRetry)
 	if err != nil {
 		exit, signal := eventlog.Exit(err)
 		return contract.Result{SessionID: inv.SessionID, Exit: exit, Signal: signal}, fmt.Errorf("start codex exec: %w", err)

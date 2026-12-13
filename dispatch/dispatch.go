@@ -976,6 +976,16 @@ func (h sessionHarness) Run(ctx contract.Ctx, inv contract.Invocation) (contract
 	if err := liveSessions.refuse(); err != nil { // a signalled hand-run starts nothing more (fence.go)
 		return contract.Result{SessionID: inv.SessionID, Exit: -1}, err
 	}
+	inv.BeforeStartRetry = func() error {
+		if err := session.CheckStartRetry(inv.BeadID, h.token); err != nil {
+			return err
+		}
+		if err := liveSessions.refuse(); err != nil {
+			return err
+		}
+		slog.Info("session.start_retry", append(h.attrs, "session", inv.SessionID)...)
+		return nil
+	}
 	var pgid int
 	prev := inv.OnStart
 	inv.OnStart = func(pid int) { // the backend's session leads its own group (ADR 0050)
