@@ -50,8 +50,8 @@ Resolve a content conflict in these steps:
    one matching the {{if .SpecID}}effective Spec{{else if .Surgeries}}Surgeries' intent{{else}}bead's intent{{end}} and note the trade-off in the commit
    message. Do not invent new behaviour. Always resolve this rebase:
    never `git rebase --abort`.
-4. **Run the checks.** Discover the Workspace's automated checks (typically
-   typecheck, then tests, then format), run them, and fix what the rebase broke.
+4. **Check the resolution.** Use the focused checks under Verification scope
+   below when the resolved code can run, and fix what the rebase broke.
 5. **Finish.** Stage everything and `git rebase --continue`, repeating through
    to the last commit and a clean tree.
 {{- if .SpecID}}
@@ -93,13 +93,14 @@ bead (`bd comments add {{.BeadID}} "<why>"`), leave it open and return the
 have: your commits stay on the effort branch, Franky leaves the Conflict open
 and its backstop re-runs integrate, retries or pauses it.
 
+{{template "verification-scope" .}}
+
 ## Report verification
 
 Franky closes a Conflict resolved only on a verified result. Run the required
-checks (the build or typecheck, the tests, the full suite) and a self-review on
-your clean committed tree before `mugicrew integrate`, and do not integrate
-while one fails: return the `retry` or `hold` result below with your work
-committed. After a successful integrate, the HEAD it left is the published one.
+checks and a self-review on your clean committed tree before `mugicrew integrate`.
+If a required check fails, commit your work and return `retry` or `hold` below.
+After a successful integrate, the HEAD it left is the published one.
 If integrate replayed siblings onto your branch and moved HEAD, check that new
 HEAD again. End your final message with one JSON object, as plain text with no code
 fence and nothing after it, naming that final HEAD. Its fields are exactly the ones

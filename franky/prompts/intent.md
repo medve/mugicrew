@@ -29,6 +29,34 @@ doc signal-filing.md and file it in its offshoot form, discovered-from {{.}};
 the description holds what is needed and why.
 {{- end}}
 
+{{define "verification-scope" -}}
+## Verification scope
+
+Use the owning repository's documented runners and the Spec and bead's required
+checks. Start with affected cases and reproduce the failing check first during
+repair. Verify the fix with that check, then run the required local coverage once
+on the final committed HEAD. Reuse evidence only for the same HEAD and equivalent
+checks. Record what ran and its outcome. Leave CI-only checks pending and cite
+the repository policy in the `full_suite` evidence. Unexpected failures,
+skipped or empty runs leave required checks pending.
+
+- CaseLaw Project: follow `docs/agents/where-to-look.md` and its `test-run.sh`
+  guidance. Use `--files` for focused specs and pgTAP (including migration
+  guards), `--base <ref>` for regression proof and `--full` separately for
+  affected modules that require it. Leave the full pgTAP suite to CI. If the
+  helper skips a Go test file, use its owning Nx target. Lint changed projects
+  only and follow repository policy for CI build checks.
+- CaseLaw Platform: use its documented focused checks and leave fleet
+  `scripts/validate.sh` to CI.
+- CaseLaw Ingest and Corpus: select checks from `.caselaw/native-service.json`
+  and the owning repository's targets.
+
+Under local resource pressure, opt into `TEST_RUN_BASE_SERIAL=1` for paired
+`test-run.sh --base` runs. For supported Nx commands, `--parallel=1` limits Nx
+tasks only. Use Node's `--test-concurrency` only with a repository-approved direct
+`node --test` command.
+{{- end}}
+
 {{define "verification-repair" -}}
 ## Hand off failed verification
 

@@ -34,14 +34,9 @@ Then, in order:
 
 1. **Test-first.** Read crew doc tdd.md and work its red → green loop at the
    seams it says to take from the Spec and this bead.
-2. **Check as you go.** Run the typecheck (or build) and the single test files
-   you touch regularly, not only at the end.
-3. **Full suite.** Identify the full test suite required for this slice by the
-   repository, Spec and bead. Run it on the final committed HEAD as described
-   below. When repository policy assigns repository-wide validation to CI alone,
-   run the focused suite for the affected components and cite that policy in
-   `full_suite` evidence. Leave CI pending until it runs. Never omit a required
-   local check. Reproduce failures with a focused test before a costly rerun.
+2. **Check as you go.** Run the focused checks under Verification scope below
+   while editing.
+3. **Verify the committed tree.** Use the same scope for final verification.
 4. **Self-review.** Read crew doc code-review.md and run it over your change
    (fixed point: the branch HEAD before your work; {{if .SpecID}}Spec source: {{.SpecID}}{{else if .Surgeries}}intent source: the Surgeries above{{else}}no Spec source{{end}}), then
    fix what it finds in this slice. This self-pass is your churn-reducer, not
@@ -53,6 +48,8 @@ says, not by scanning.
 
 Implement ONLY this bead's slice. It is one vertical unit; the sibling Builds are
 other beads Franky runs separately.
+
+{{template "verification-scope" .}}
 
 ## A Critique that needs no change
 
@@ -142,9 +139,8 @@ cannot resolve in place and report the hold so the controller preserves it.
   (`git log <mainline>..HEAD`) that carries that sibling's `Build:` trailer; a
   commit already on mainline or a hand commit does not count. Franky checks it, records the claim as a `No change:` comment and publishes no
   commit. It refuses the claim unless your clean HEAD has exactly the
-  Checkpoint tip's tree. Every required check, the full suite and the
-  self-review must still have passed on that HEAD; independent review still
-  runs at the Checkpoint.
+  Checkpoint tip's tree. Every required check and the self-review must still
+  have passed on that HEAD. Independent review still runs at the Checkpoint.
 {{- end}}
 - For an authorized recoverable local verification failure, return
   `{"build_result":"retry","cause":"test-environment","detail":"<failed or missing check, observed cause, authorized next action>"}`.
