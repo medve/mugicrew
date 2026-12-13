@@ -278,14 +278,16 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"reproduce the failing check first", "required local coverage once", "same HEAD and equivalent checks",
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
-				"fleet `scripts/validate.sh` to CI", "`.caselaw/native-service.json`", "owning Nx target",
+				"fleet `scripts/validate.sh` to CI", "`.caselaw/native-service.json`",
+				"On CLW worktrees, do not run Nx test targets by hand or pass `--skip-nx-cache`",
+				"when authorized for this worktree", "Otherwise record the verification gap",
 				"`TEST_RUN_BASE_SERIAL=1`", "`--parallel=1` limits Nx tasks", "`--test-concurrency` only",
 			} {
 				if !strings.Contains(flat, want) {
 					t.Errorf("prompt misses verification guidance %q", want)
 				}
 			}
-			for _, legacy := range []string{"Run the typecheck (or build)", "the tests, the full suite"} {
+			for _, legacy := range []string{"Run the typecheck (or build)", "the tests, the full suite", "use its owning Nx target"} {
 				if strings.Contains(flat, legacy) {
 					t.Errorf("prompt retains blanket check guidance %q", legacy)
 				}

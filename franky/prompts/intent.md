@@ -43,9 +43,12 @@ skipped or empty runs leave required checks pending.
 - CaseLaw Project: follow `docs/agents/where-to-look.md` and its `test-run.sh`
   guidance. Use `--files` for focused specs and pgTAP (including migration
   guards), `--base <ref>` for regression proof and `--full` separately for
-  affected modules that require it. Leave the full pgTAP suite to CI. If the
-  helper skips a Go test file, use its owning Nx target. Lint changed projects
-  only and follow repository policy for CI build checks.
+  affected modules that require it. Leave the full pgTAP suite to CI. On CLW
+  worktrees, do not run Nx test targets by hand or pass `--skip-nx-cache`.
+  If the helper cannot run a required check, use another documented runner only
+  when authorized for this worktree under the existing guard rules. Otherwise
+  record the verification gap. Lint only changed projects and follow repository
+  policy for CI build checks.
 - CaseLaw Platform: use its documented focused checks and leave fleet
   `scripts/validate.sh` to CI.
 - CaseLaw Ingest and Corpus: select checks from `.caselaw/native-service.json`
