@@ -21,10 +21,6 @@ func classify(r Request) Class {
 		if len(args) == 1 && slices.Contains([]string{"check-lineage", "check-search", "check-adapters", "check-pacer-hardening-tests"}, args[0]) && caseLawRepo(r.Dir, "caselaw-corpus") {
 			return Light
 		}
-	case "go":
-		if r.Argv[0] == tool && focusedGo(args) {
-			return Light
-		}
 	case "pnpm", "nx", "./node_modules/.bin/nx":
 		if tool == "pnpm" && len(args) > 0 && args[0] == "nx" {
 			args = args[1:]
@@ -123,43 +119,7 @@ func nxOutputFlags(flags []string, serial bool) bool {
 	return true
 }
 
-var (
-	goTestName = regexp.MustCompile(`^\^?Test[A-Z0-9_][A-Za-z0-9_]*(/[A-Za-z0-9_-]+)*\$?$`)
-	specFile   = regexp.MustCompile(`^[a-zA-Z0-9_./-]+\.(spec|test)\.[cm]?[jt]sx?$`)
-)
-
-func focusedGo(args []string) bool {
-	if len(args) < 2 || args[0] != "test" {
-		return false
-	}
-	args = args[1:]
-	if pkg, ok := strings.CutPrefix(args[0], "./"); ok {
-		if !filepath.IsLocal(pkg) || filepath.Clean(pkg) != pkg || strings.Contains(pkg, "...") || serviceScope(pkg) {
-			return false
-		}
-		args = args[1:]
-	} else if args[0] == "." {
-		args = args[1:]
-	}
-	name := ""
-	for len(args) > 0 {
-		arg := args[0]
-		args = args[1:]
-		switch {
-		case arg == "-v", arg == "-count=1":
-		case name == "" && arg == "-run" && len(args) > 0:
-			name, args = args[0], args[1:]
-		case name == "" && strings.HasPrefix(arg, "-run="):
-			name = strings.TrimPrefix(arg, "-run=")
-		default:
-			return false
-		}
-		if strings.HasPrefix(arg, "-run") && name == "" {
-			return false
-		}
-	}
-	return goTestName.MatchString(name) && !serviceScope(name)
-}
+var specFile = regexp.MustCompile(`^[a-zA-Z0-9_./-]+\.(spec|test)\.[cm]?[jt]sx?$`)
 
 func serviceScope(name string) bool {
 	name = strings.ToLower(name)
