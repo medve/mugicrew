@@ -151,7 +151,7 @@ func TestLeafState(t *testing.T) {
 func defogFixture() ([]bd.Bead, map[string]session.Info) {
 	beads := []bd.Bead{
 		dbead("ini", contract.KindInitiative, "open", "", 1),
-		dbead("c", contract.KindChart, "open", "ini", 1),
+		dbead("c", contract.KindChart, "open", "ini", 1, func(b *bd.Bead) { b.Description = "## Decisions-so-far" }),
 		dbead("turn", contract.KindGrilling, "open", "c", 1),
 		dbead("ready", contract.KindGrilling, "open", "c", 1),
 		dbead("blk", contract.KindGrilling, "open", "c", 1, blockedBy("afk")),

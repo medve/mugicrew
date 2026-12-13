@@ -51,6 +51,8 @@ func parityGraph() graphData {
 		cpOf("cp-undrained"), {ID: "m7", Kind: contract.KindBuild, Parent: "cp-undrained", Status: "open"}, mem("m8", "cp-undrained"), appr("a7", "cp-undrained", "abc", "closed"),
 		cpOf("cp-landing"), mem("m9", "cp-landing"), {ID: "lnd", Kind: contract.KindLanding, Parent: "cp-landing", Status: "open"},
 		cpOf("cp-landed"), mem("m10", "cp-landed"),
+		{ID: "landing-landed", Kind: contract.KindLanding, Parent: "cp-landed", Status: "open"},
+		{ID: "crit-landed", Kind: contract.KindCritique, Parent: "cp-landed", Status: "open"},
 		cpOf("cp-surgery"), mem("m11", "cp-surgery"), {ID: "crit2", Kind: contract.KindCritique, Parent: "cp-surgery", Status: "closed"},
 		{ID: "crit3", Kind: contract.KindCritique, Parent: "cp-surgery", Status: "open"}, {ID: "surg", Kind: contract.KindSurgery, Parent: "cp-surgery", Status: "open"},
 		manual, {ID: "under-manual", Kind: contract.KindBuild, Parent: "cp-manual", Status: "open"},
@@ -170,6 +172,15 @@ func TestSnapshotAdapterGivesTheLiveAdapterVerdict(t *testing.T) {
 	for _, c := range loop.Causes {
 		if c != loop.CauseForeignLanding && c != loop.CausePaced && !seenCause[c] {
 			t.Errorf("the fixture never reaches cause %s", c)
+		}
+	}
+	for id, cause := range map[string]loop.Cause{
+		"k2":          loop.CauseResearchIndex,
+		"crit-landed": loop.CauseCheckpointLanded,
+	} {
+		b := g.beadByID(id)
+		if got := g.eligibility(b); got.Cause != cause || got.Runnable {
+			t.Errorf("%s = %+v, want refusal %s", id, got, cause)
 		}
 	}
 	for _, a := range []loop.Action{loop.ActionRun, loop.ActionSpec, loop.ActionLand, loop.ActionRetry, loop.ActionRetryHold} {

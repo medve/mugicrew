@@ -56,7 +56,7 @@ func windowFixture(now time.Time) []bd.Bead {
 		if i%2 == 0 {
 			parent = "ini"
 		}
-		add(c, contract.KindChart, "open", parent, isContainer)
+		add(c, contract.KindChart, "open", parent, isContainer, func(b *bd.Bead) { b.Description = "## Decisions-so-far" })
 		for k, kind := range []contract.Kind{contract.KindSignal, contract.KindSurvey, contract.KindGrilling, contract.KindResearch} {
 			add(fmt.Sprintf("%sd%d", c, k), kind, "open", c, labeled("afk"))
 			add(fmt.Sprintf("%sx%d", c, k), kind, "closed", c, closed)
