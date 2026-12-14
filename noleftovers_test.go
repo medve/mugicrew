@@ -21,6 +21,7 @@ var oldFormExemptions = map[string][]string{
 	"doctor.go":               {"kind:task", "## Tasks", "task: <id>"},                  // relabel row/command, old-form Spec row
 	"bd/legacytask.go":        {"kind:task"},                                            // the detector and relabeller
 	"zoro/prompts/slicing.md": {"## Tasks"},                                             // the slicing prompt's refusal of the old form
+	"zoro/adopted_errands.go": {`line == "## Tasks"`},                                    // the adoption gate's refusal of the old form
 	"tui/loop.go":             {"kind:task"},                                            // dispatch's start refusal predicate
 }
 
