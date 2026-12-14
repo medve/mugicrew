@@ -201,3 +201,16 @@ func approvedOldUnder() bd.Bead {
 	a.Parent = "ws-cp"
 	return a
 }
+
+func TestProtectedRevisionRequiresReview(t *testing.T) {
+	_, g := carryGraph(t, approvedOld())
+	calls := stubVerify(t, accepted, nil)
+	cp := g.Bead("ws-cp")
+	cp.Labels = append(cp.Labels, bd.ProofRequired)
+	if err := reconcileCheckpoint(cp); err != nil {
+		t.Fatal(err)
+	}
+	if len(*calls) != 0 || len(childrenOf(t, contract.KindReview)) != 1 {
+		t.Fatal("carried across a changed revision")
+	}
+}

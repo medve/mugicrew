@@ -211,3 +211,5 @@ Franky closes a Build or changed Critique only after verified integration{{if .S
 or closes it `pivoted:` if you raised a pivot{{end}}. Jinbe spawns the Review once
 the Checkpoint drains. The unchanged Critique verdicts above are the only
 closes you make yourself.
+
+Map acceptance IDs to the existing checks and leave the compact ID-to-evidence mapping on the Build for Review. For visible changes actually exercise the UI, compare the affected states with Figma and link screenshots. A single walkthrough may cover many IDs. Never infer a working consumer from provider tests. On the final Build inspect predecessor handoffs for deferred commands and run all applicable local coverage once on the combined revision, including earlier slices. Keep mandatory per-change checks. Only an explicit intermediate authorization below permits full_suite.status deferred.

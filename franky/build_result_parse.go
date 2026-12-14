@@ -124,7 +124,7 @@ func checkProblem(name string, c *buildCheck, passedOnly bool) string {
 	switch {
 	case c == nil:
 		return fmt.Sprintf("%q is missing", name)
-	case c.Status != "passed" && (passedOnly || c.Status != "not-applicable"):
+	case !(name == "full_suite" && c.Status == "deferred") && c.Status != "passed" && (passedOnly || c.Status != "not-applicable"):
 		want := `"passed" or "not-applicable"`
 		if passedOnly {
 			want = `"passed"`

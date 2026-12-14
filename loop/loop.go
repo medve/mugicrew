@@ -65,6 +65,7 @@ const DefaultInterval = 15 * time.Second
 // shutdown reads (ADR 0050 §2), and its hold and failure counts only decide when
 // to write a pause to bd (ADR 0055 §4, ADR 0078); every tick still re-derives from bd.
 type Loop struct {
+	sprint sprintPoll
 	// ObserveCapacity receives counts already computed by the scheduler.
 	ObserveCapacity func(agents, capacity, running, waiting int)
 	Ctx             contract.Ctx
@@ -742,6 +743,12 @@ func (l *Loop) tick() error {
 	if err != nil {
 		return err
 	}
+	orphaned := Orphans(inProgress)
+	inflight := CountInflight(inProgress, orphaned)
+	l.sweep(open, inflight)
+	if len(l.sprint.order) > 0 {
+		l.sprint.reorder(cands, func(b bd.Bead) int { return 0 })
+	}
 	cands = byEffectivePriority(cands, open)
 	cands = slices.DeleteFunc(cands, func(b bd.Bead) bool {
 		return tests[b.ID] != ""
@@ -761,8 +768,9 @@ func (l *Loop) tick() error {
 		})
 	}
 	// "." is the Workspace root: Run chdirs there (chdirRepoRoot) before any tick.
-	orphaned := Orphans(inProgress)
-	inflight := CountInflight(inProgress, orphaned)
+	if l.sprint.advice != nil {
+		inflight++
+	}
 	// A policy session that is working holds a slot of the same pool; one idle on a decision holds none (ADR 0471).
 	cc := newContextCap(capRunning(inProgress, orphaned), open)
 	active, capacity := inflight+l.policyWorking(open), Pool(".")

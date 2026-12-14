@@ -126,7 +126,9 @@ func (l *Loop) policyPlan(ready, open []bd.Bead, busy int) (env ProgressionEnv, 
 		}
 	}
 	l.pruneWaits(seen)
-	return env, env.order(eligible), true
+	eligible = env.order(eligible)
+	l.sprint.reorder(eligible, env.priorityOf)
+	return env, eligible, true
 }
 
 func (l *Loop) autoExitCodex(env ProgressionEnv, delay time.Duration) {

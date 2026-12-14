@@ -1068,6 +1068,9 @@ func reconcileChart(ctx contract.Ctx, chart bd.Bead) error {
 		// the effort so its tail deletes the Draft and the loop re-dispatches (ADR 0059 §6).
 		return fmt.Errorf("speccing session left Spec %s on its placeholder body", specID)
 	}
+	if ids, err := bd.AcceptanceIDs(spec.Description); err != nil || len(ids) == 0 {
+		return fmt.Errorf("new Spec %s needs a valid Acceptance IDs line", specID)
+	}
 	if chart.Open() {
 		if err := carryOrdering(chart, specID); err != nil {
 			return err
