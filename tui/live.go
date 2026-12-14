@@ -937,9 +937,12 @@ func (m Model) fold(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		m.spinning = true
 		return m, spinTick(), true
 	case tickMsg:
+		now := time.Now()
+		if m.tmuxPollingPaused(now) {
+			return m, tick(), true
+		}
 		swap := m.checkSwap()
 		// Keep the tick and upgrade check alive, but spare idle dashboards repeated bd reads.
-		now := time.Now()
 		idle := !m.lastInput.IsZero() && now.Sub(m.lastInput) >= time.Minute
 		if m.loading || (idle && now.Sub(m.lastPoll) < slowInterval && m.loaded && !m.slowWant && !m.loopBusy) {
 			return m, tea.Batch(m.loadLogs(), tick(), swap), true
@@ -1006,6 +1009,9 @@ func (m Model) fold(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 			m.flashFinished()
 		}
 	case usageTickMsg:
+		if m.tmuxPollingPaused(time.Now()) {
+			return m, usageTick(), true
+		}
 		return m, m.pollUsage(), true
 	case usageMsg:
 		m.foldUsage(msg)

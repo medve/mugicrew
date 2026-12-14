@@ -340,6 +340,7 @@ type Model struct {
 	loopStarting   bool             // o's start is unconfirmed: the header reads loop starting…
 	loopRestarting bool             // a `loop restart` has not returned: the menu's options are dimmed and inert
 	watched        bool             // opened with --watch: o starts a watched loop
+	tmuxOwner      tmuxOwner        // identity inherited from this dashboard's pane
 
 	launched     map[string]time.Time // bead id → when its launch succeeded; cleared by a loadedMsg that began after that and shows it alive, or one launchHoldMax on
 	waitSince    map[string]time.Time // bead id → first snapshot its session read waiting; dropped when it stops (Sessions modal order)
@@ -394,6 +395,7 @@ func New(ctx contract.Ctx, crew map[string]contract.Crewmate) Model {
 		w:         80,
 		h:         24,
 		wheelAcc:  &wheelAcc{},
+		tmuxOwner: parseTmuxOwner(os.Getenv("TMUX"), os.Getenv("TMUX_PANE")),
 	}
 }
 
@@ -409,10 +411,17 @@ func (m *Model) rearmSpin() tea.Cmd {
 }
 
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.loadSlow(), m.loadLogs(), tick(), spinTick(), m.pollUsage(), m.checkRelease(), tmuxMouse(m.mouseOn))
+	return tea.Batch(m.loadSlow(), m.loadLogs(), tick(), spinTick(), m.pollUsage(), m.checkRelease(), tmuxMouse(m.mouseOn), m.tmuxOwner.watch())
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if checked, ok := msg.(tmuxOwnerChecked); ok {
+		m.tmuxOwner = checked.owner
+		if m.tmuxOwner.lost && m.tmuxIdleSafe() {
+			return m, tea.Quit
+		}
+		return m, m.tmuxOwner.watch()
+	}
 	switch msg.(type) {
 	case tea.KeyMsg, tea.MouseMsg, tea.ResumeMsg, tea.WindowSizeMsg:
 		m.lastInput = time.Now()
