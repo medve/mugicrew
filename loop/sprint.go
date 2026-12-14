@@ -27,8 +27,8 @@ type SprintBoard struct {
 	Stages  map[string]Observation
 }
 type Observation struct {
-	Ticket, Cause, Next, Episode, Assessment string
-	Since                                    time.Time
+	Ticket, Kind, Cause, Next, Episode, Assessment string
+	Since                                          time.Time
 }
 type sprintPoll struct {
 	board   SprintBoard
@@ -117,17 +117,23 @@ func rankTickets(ts []jira.SprintTicket) map[string]int {
 	}
 	return ranks
 }
+
+// TicketOf only trusts explicit Jira references. A child may mention a dependency in its title.
 func TicketOf(b bd.Bead, byID map[string]bd.Bead) string {
+	ticket := ""
 	for range len(byID) + 1 {
-		if k := strings.TrimPrefix(b.ExternalRef, "jira-"); k != "" && jira.Key(k) == k {
-			return k
+		if k, ok := strings.CutPrefix(b.ExternalRef, "jira-"); ok {
+			if k == "" || jira.Key(k) != k {
+				return ""
+			}
+			ticket = k
 		}
-		if k := jira.Key(b.Title); k != "" {
-			return k
+		if b.Parent == "" {
+			return ticket
 		}
 		var ok bool
 		if b, ok = byID[b.Parent]; !ok {
-			break
+			return ""
 		}
 	}
 	return ""
@@ -240,7 +246,7 @@ func (l *Loop) sweep(open []bd.Bead, free int) {
 	for id, ob := range b.Stages {
 		s.order[id] = ranks[ob.Ticket]
 	}
-	for _, t := range b.Tickets {
+	for i, t := range b.Tickets {
 		if t.Status == "In Testing" && slices.ContainsFunc(s.board.Tickets, func(old jira.SprintTicket) bool { return old.Key == t.Key && old.Status != "In Testing" }) {
 			var start time.Time
 			for _, x := range byID {
@@ -254,18 +260,22 @@ func (l *Loop) sweep(open []bd.Bead, free int) {
 			}
 			slog.Info("sprint.testing", attrs...)
 		}
-		if t.Return != "" && !slices.ContainsFunc(s.board.Tickets, func(prev jira.SprintTicket) bool { return prev.Key == t.Key && prev.Return == t.Return }) {
-			action := "check-history"
+		if t.Return != "" {
 			for _, old := range s.board.Tickets {
-				if qaChanged(old, t) && !l.leaving() && !b.MRError {
-					var err error
-					action, err = qaRoute(t, open)
-					if err != nil {
-						action = "check-owner"
+				if t.Key == old.Key {
+					if pendingQA(&t, old, b.At) {
+						slog.Info("sprint.qa_return", "bead", t.Key, "cause", "qa-transition", "status", "observed", "ticket", t.Key)
 					}
+					break
 				}
 			}
-			slog.Info("sprint.qa_return", "bead", t.Key, "cause", "qa-transition", "status", action, "ticket", t.Key)
+			if t.QAAction == "pending" && newFeedback(t) && !l.leaving() && !b.MRError {
+				action, err := qaRoute(t, open)
+				if err == nil && (action == "verification-signal" || action == "owner-notified") {
+					t.QAAction = action
+				}
+			}
+			b.Tickets[i] = t
 		}
 	}
 	s.board = b
@@ -278,7 +288,7 @@ func (l *Loop) sweep(open []bd.Bead, free int) {
 	}
 }
 func observe(r StageRow, x bd.Bead, ticket string, old Observation, at time.Time) Observation {
-	ob := Observation{Ticket: ticket, Cause: r.Cause, Since: at, Episode: fmt.Sprintf("%s/%d", r.Cause, x.Updated.UnixNano()), Next: "wait for owner"}
+	ob := Observation{Ticket: ticket, Kind: r.Kind, Cause: r.Cause, Since: at, Episode: fmt.Sprintf("%s/%d", r.Cause, x.Updated.UnixNano()), Next: "wait for owner"}
 	if old.Cause == ob.Cause {
 		ob.Since = old.Since
 	}

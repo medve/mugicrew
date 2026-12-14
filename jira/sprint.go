@@ -18,6 +18,8 @@ type SprintTicket struct {
 	BlocksOn              []string
 	MRs                   []string
 	Return                string
+	QAAction              string
+	Baseline              []string
 	Feedback              []string
 	Progress              int
 }
@@ -25,7 +27,6 @@ type sprintItem struct {
 	Key    string
 	Fields struct {
 		Status, Priority, IssueType struct{ Name string }
-		StatusCategoryChangeDate    string
 		IssueLinks                  []struct {
 			Type        struct{ Name string }
 			InwardIssue struct {
@@ -110,7 +111,7 @@ func ReadSprint(ctx context.Context, project string, prior []SprintTicket, last 
 			t.BlocksOn, t.Return, t.Feedback = old.BlocksOn, old.Return, old.Feedback
 		} else {
 			var detail sprintItem
-			if err := readJSON(ctx, &detail, "acli", "jira", "workitem", "view", r.Key, "--fields", "*all", "--json"); err != nil {
+			if err := readJSON(ctx, &detail, "acli", "jira", "workitem", "view", r.Key, "--fields", "status,issuelinks,comment", "--json"); err != nil {
 				return nil, err
 			}
 			if detail.Key != r.Key || detail.Fields.Status.Name != t.Status {
@@ -124,7 +125,7 @@ func ReadSprint(ctx context.Context, project string, prior []SprintTicket, last 
 			}
 			if t.Status == "In Testing" || (returned[t.Key] && t.Status == "In Progress") {
 				if t.Status == "In Progress" {
-					t.Return = detail.Fields.StatusCategoryChangeDate
+					t.Return = "history"
 				}
 				for _, c := range detail.Fields.Comment.Comments {
 					if c.ID != "" && c.Author.AccountID != "" {

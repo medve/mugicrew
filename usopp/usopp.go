@@ -258,6 +258,11 @@ func approveWithProof(ctx contract.Ctx, bead bd.Bead, pin string, ids []string, 
 			if err := bd.CheckCombinedTree(cp, contexts.RepoOf(cp), pin); err != nil {
 				return err
 			}
+			if !cp.HasLabel(bd.ProofRequired) {
+				if err := bd.AddLabel(cp.ID, bd.ProofRequired); err != nil {
+					return err
+				}
+			}
 			next.Description += "\n" + bd.ReceiptPrefix + line
 		}
 		if approvalID, _, err = bd.SpawnChildIfAbsent(bead.Parent, next); err != nil {

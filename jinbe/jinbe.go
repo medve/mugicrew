@@ -2554,6 +2554,9 @@ func spawnReviewIfDue(cp bd.Bead) error {
 // failure is an error with nothing spawned: the check keeps no memo, and the next tick
 // retries.
 func carryRenumber(cp bd.Bead, repo git.Repo, base string, head func(string) (string, error)) (carried bool, note string, err error) {
+	if bd.Protected(cp) {
+		return false, "Fresh proof required on this revision.", nil
+	}
 	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindApproval)
 	if err != nil {
 		return false, "", err
@@ -2615,6 +2618,9 @@ func healCarried(cp bd.Bead) error {
 	atHead := contexts.AtHead(cp, approvedAtHead)
 	for _, k := range kids {
 		if k.Open() && bd.IsCarriedApproval(k.Description) && atHead(k.Description, checkpointBranch(cp.ID)) {
+			if bd.Protected(cp) {
+				return bd.Close(k.ID, "obsolete: fresh acceptance proof required")
+			}
 			if err := bd.Close(k.ID, bd.ApprovedReason); err != nil {
 				return err
 			}
@@ -2650,6 +2656,23 @@ func checkpointApproval(cp bd.Bead) (*bd.Bead, error) {
 	atHead := contexts.AtHead(cp, approvedAtHead)
 	for _, a := range approvals {
 		if a.ApprovedClosed() && atHead(a.Description, checkpointBranch(cp.ID)) {
+			if bd.Protected(cp) {
+				spec, _, err := bd.SpecOf(cp.ID)
+				if err != nil {
+					return nil, err
+				}
+				ids, err := bd.SpecAcceptance(spec)
+				if err != nil {
+					return nil, err
+				}
+				pin, _ := git.ParseCommit(a.Description)
+				if err := bd.CheckCombinedTree(cp, contexts.RepoOf(cp), pin); err != nil {
+					return nil, err
+				}
+				if err := bd.CheckPacketProof(a.Description, pin, ids, cp.HasLabel(bd.DeferredSuite)); err != nil {
+					return nil, err
+				}
+			}
 			return &a, nil
 		}
 	}

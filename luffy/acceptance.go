@@ -17,7 +17,7 @@ func checkAcceptance(cp, a bd.Bead, spec string) error {
 	if err != nil {
 		return err
 	}
-	if len(ids) == 0 && !cp.HasLabel(bd.DeferredSuite) && !strings.Contains(a.Description, bd.ReceiptPrefix) {
+	if len(ids) == 0 && !bd.Protected(cp) && !strings.Contains(a.Description, bd.ReceiptPrefix) {
 		return nil
 	}
 	pin, ok := git.ParseCommit(a.Description)
@@ -28,10 +28,5 @@ func checkAcceptance(cp, a bd.Bead, spec string) error {
 	if err := bd.CheckCombinedTree(cp, contexts.RepoOf(cp), pin); err != nil {
 		return err
 	}
-	for _, l := range strings.Split(a.Description, "\n") {
-		if raw, ok := strings.CutPrefix(l, bd.ReceiptPrefix); ok {
-			return bd.CheckProof(raw, pin, ids, cp.HasLabel(bd.DeferredSuite))
-		}
-	}
-	return fmt.Errorf("missing acceptance proof on %s", a.ID)
+	return bd.CheckPacketProof(a.Description, pin, ids, cp.HasLabel(bd.DeferredSuite))
 }

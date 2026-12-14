@@ -10,6 +10,9 @@ import (
 )
 
 const DeferredSuite = "suite:deferred"
+const ProofRequired = "acceptance:required"
+
+func Protected(cp Bead) bool { return cp.HasLabel(DeferredSuite) || cp.HasLabel(ProofRequired) }
 
 var criterionID = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._-]{0,39}$`)
 
@@ -103,4 +106,13 @@ func CheckCombinedTree(cp Bead, repo git.Repo, pin string) error {
 		}
 	}
 	return fmt.Errorf("combined local suite missing for %s at %s", cp.ID, pin)
+}
+
+func CheckPacketProof(body, pin string, ids []string, deferred bool) error {
+	for _, l := range strings.Split(body, "\n") {
+		if raw, ok := strings.CutPrefix(l, ReceiptPrefix); ok {
+			return CheckProof(raw, pin, ids, deferred)
+		}
+	}
+	return fmt.Errorf("missing acceptance proof at %s", pin)
 }

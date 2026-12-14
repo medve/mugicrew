@@ -7,13 +7,11 @@ import (
 	"jayulabs.org/mugicrew/jira"
 	"slices"
 	"strings"
+	"time"
 )
 
 // A status history match alone is a hint. Only a newly observed transition
 // with new attributed comment metadata may file a verification Signal.
-func qaChanged(old, t jira.SprintTicket) bool {
-	return old.Key == t.Key && old.Status == "In Testing" && t.Status == "In Progress" && t.Return != "" && len(t.Feedback) > 0 && !slices.Equal(t.Feedback, old.Feedback)
-}
 func qaRoute(t jira.SprintTicket, open []bd.Bead) (string, error) {
 	var owner string
 	for _, b := range open {
@@ -43,9 +41,24 @@ func qaRoute(t jira.SprintTicket, open []bd.Bead) (string, error) {
 		}
 		for _, k := range kids {
 			if k.Title == title {
+				action = "verification-signal"
 				return nil
 			}
 			if k.Unclosed() && !k.Event {
+				if bd.Paused(k) {
+					return nil
+				}
+				comments, err := bd.Comments(owner)
+				if err != nil {
+					return err
+				}
+				note := title + ". Verify the latest Jira feedback and deployment before a new QA handoff. Require changed evidence and passing reproduction."
+				if !slices.ContainsFunc(comments, func(c bd.Comment) bool { return c.Text == note }) {
+					if err := bd.AddComment(owner, note); err != nil {
+						return err
+					}
+				}
+				action = "owner-notified"
 				return nil
 			}
 		}
@@ -60,4 +73,32 @@ func qaRoute(t jira.SprintTicket, open []bd.Bead) (string, error) {
 		return err
 	})
 	return action, err
+}
+
+// Status category timestamps can be identical across two visits. Use the
+// observed transition time, persisted until the ticket leaves In Progress.
+func pendingQA(t *jira.SprintTicket, old jira.SprintTicket, at time.Time) bool {
+	if t.Status != "In Progress" || old.Key != t.Key || t.Return == "" {
+		return false
+	}
+	switch old.Status {
+	case "In Testing":
+		t.Return = at.UTC().Format(time.RFC3339Nano)
+		t.Baseline = old.Feedback
+		t.QAAction = "pending"
+		return true
+	case "In Progress":
+		if old.Return != "" {
+			t.Return, t.Baseline, t.QAAction = old.Return, old.Baseline, old.QAAction
+		}
+	}
+	return false
+}
+func newFeedback(t jira.SprintTicket) bool {
+	for _, f := range t.Feedback {
+		if !slices.Contains(t.Baseline, f) {
+			return true
+		}
+	}
+	return false
 }

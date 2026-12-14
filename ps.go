@@ -183,7 +183,7 @@ func printBoard(w io.Writer, asJSON bool) error {
 			next = "depends on " + strings.Join(t.BlocksOn, ",")
 		}
 		if t.Return != "" {
-			next += " verify QA return " + t.Return
+			next += " verify QA return " + t.Return + " " + t.QAAction
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t\t\t\t%s\n", t.Key, t.Priority, t.Status, next)
 		for _, id := range ids {
@@ -191,7 +191,7 @@ func printBoard(w io.Writer, asJSON bool) error {
 			if ob.Ticket != t.Key {
 				continue
 			}
-			fmt.Fprintf(tw, "\t\t\t%s\t%s\t%s\t%s\t%s\n", id, ob.Cause, time.Since(ob.Since).Round(time.Minute), ob.Next, ob.Assessment)
+			fmt.Fprintf(tw, "\t\t\t%s\t%s\t%s\t%s\t%s\n", id+" "+ob.Kind, ob.Cause, time.Since(ob.Since).Round(time.Minute), ob.Next, ob.Assessment)
 		}
 		for _, m := range t.MRs {
 			fmt.Fprintf(tw, "\t\t\t%s\n", m)

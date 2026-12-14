@@ -57,11 +57,24 @@ func TestSweepNoRepeat(t *testing.T) {
 func TestQATransition(t *testing.T) {
 	old := jira.SprintTicket{Key: "EX-1", Status: "In Testing", Feedback: []string{"21@first"}}
 	cur := jira.SprintTicket{Key: "EX-1", Status: "In Progress", Return: "2026-12-12", Feedback: []string{"21@first"}}
-	if qaChanged(old, cur) {
+	now := time.Now()
+	if !pendingQA(&cur, old, now) || newFeedback(cur) {
 		t.Fatal("unchanged feedback")
 	}
-	cur.Feedback = []string{"21@edited"}
-	if !qaChanged(old, cur) || qaChanged(cur, cur) || qaChanged(jira.SprintTicket{}, cur) {
-		t.Fatal("transition detection")
+	after := cur
+	after.Feedback = []string{"21@edited"}
+	after.Return = "history"
+	if pendingQA(&after, cur, now.Add(time.Hour)) || !newFeedback(after) || after.Return != cur.Return || after.QAAction != "pending" {
+		t.Fatal("late feedback ignored")
+	}
+	if !pendingQA(&after, old, now.Add(time.Hour)) || after.Return == cur.Return {
+		t.Fatal("return collision")
+	}
+}
+
+func TestSprintUsesAuthoritativeParent(t *testing.T) {
+	x := bd.Bead{ID: "x", Title: "EX-1 follow-up", Parent: "p"}
+	if TicketOf(x, map[string]bd.Bead{"p": {ID: "p", ExternalRef: "jira-EX-2"}}) != "EX-2" || TicketOf(x, nil) != "" {
+		t.Fatal("title overrode lineage")
 	}
 }
