@@ -177,6 +177,8 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = e.Dir, out, out
+	cleanup := armFixtures(e, filepath.Dir(path), localDocker)
+	defer cleanup()
 	err = metrics.run(cmd)
 	if head, headErr := git.Repo(e.Dir).Head("HEAD"); headErr != nil || head != e.Head {
 		return -1, errors.New("the effort revision changed while the test ran")

@@ -146,9 +146,12 @@ func (q Queue) submit(r Request, rejection Rejection) (string, error) {
 			return err
 		}
 		class, reason := classify(r)
-		entry := Entry{ID: id, Request: r, Class: class, ClassifierVersion: 3, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
+		entry := Entry{ID: id, Request: r, Class: class, ClassifierVersion: 4, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
+		}
+		if _, err := testHelperIndex(r.Argv); err != nil && rejection.Cause == "" {
+			rejection = Rejection{Cause: "unsupported_helper", Message: err.Error()}
 		}
 		if rejection.Cause != "" {
 			if err := q.reject(entry, rejection); err != nil {

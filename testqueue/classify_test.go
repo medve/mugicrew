@@ -365,3 +365,33 @@ env GOTOOLCHAIN=local CGO_ENABLED=0 go test -mod=vendor -timeout=60s -count=1 -v
 		}
 	}
 }
+
+func TestManagePlansScope(t *testing.T) {
+	dir := t.TempDir()
+	projecttest.Git(t, dir, "init", "-b", "main", "--template=")
+	projecttest.Git(t, dir, "remote", "add", "origin", "git@gitlab.com:caselaw-group/caselaw-manage.git")
+	base := "pnpm --filter @caselaw-manage/web test src/app/plans "
+	cmd := strings.Fields(base + "--maxWorkers=2 --testTimeout=30000 --reporter=dot")
+	if class, _ := classify(Request{Dir: dir, Argv: cmd}); class != Light || commandSignature(cmd) == "other" {
+		t.Fatal("missing focused Plans scope")
+	}
+	if class, _ := classify(Request{Dir: t.TempDir(), Argv: cmd}); class != Heavy {
+		t.Fatal("unverified checkout")
+	}
+	for _, extra := range []string{"", "--maxWorkers=8", "--maxWorkers=1 --watch", "--maxWorkers=1 src/app", "--maxWorkers=1 --maxWorkers=2"} {
+		if class, _ := classify(Request{Dir: dir, Argv: strings.Fields(base + extra)}); class != Heavy {
+			t.Error(extra)
+		}
+	}
+}
+func TestRejectUnsupportedHelperBeforeAdmission(t *testing.T) {
+	q := Queue{Dir: t.TempDir()}
+	r := Request{Dir: q.Dir, Root: q.Dir, Owner: "a", Attempt: 1, Runtime: "local", Head: strings.Repeat("1", 40), Argv: strings.Fields("env UNKNOWN=x tools/dev-helpers/test-run.sh . --files a.ts")}
+	if _, err := q.Submit(r); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := q.Entries()
+	if err != nil || len(entries) != 1 || entries[0].Status != Done || entries[0].Result.Exit != -1 {
+		t.Fatal(entries, err)
+	}
+}

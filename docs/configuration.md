@@ -331,6 +331,10 @@ verified owning checkout. It keeps the original arguments for execution.
 - Unverified checkouts, opaque scripts and unknown execution modes stay heavy.
   Use direct commands and separate short checks from full suites.
 
+The Manage web Plans Vitest directory with one or two workers uses a light
+slot (classifier v4). Full web tests and unrecognized flags remain heavy.
+Unsupported test-run.sh wrappers return a rejection receipt before queuing.
+
 Shared fixture checks wait for one another and for heavy commands with
 unknown isolation. They may overlap a known direct Corpus Make suite using
 its own Compose namespace. Each supervisor's run lock retains the isolation
@@ -461,6 +465,20 @@ IN excludes CACHE_R and OUT includes any reasoning tokens reported in output.
 A missing report is not evidence of zero usage. Interactive sessions and old
 events may lack counters. Do not infer subscription usage or price from them.
 
+### Local test cleanup
+
+Use the repository cleanup trap first. The queue also checks private Corpus
+Compose projects derived from the checkout path and Platform pgTAP projects
+explicitly named after the stage. It records empty projects before launch,
+including a check for stopped containers. After success or failure, it stops
+only matching running IDs on the local Docker socket. Corpus cleanup takes
+the same lock as its runner. The queue never deletes a volume or container.
+
+After a crash, the daily background maintenance pass with the stalls journal
+enabled retries marked projects only after the owner closed, its checkout
+disappeared and the run lock is free. A retained checkout, pre-existing
+project, unknown override or untracked direct launch needs its own cleanup.
+
 ### Monitoring overhead
 
 The TUI normally refreshes its Beads snapshot every three seconds (ADR 0197).
@@ -468,6 +486,10 @@ After one minute without input, a loaded dashboard polls the graph every 30
 seconds. Logs and upgrade checks still run every three seconds. Input restores
 the normal cadence. F5 requests an immediate refresh. A pending loop action or
 requested slow read bypasses the idle delay. Controller dispatch is unchanged.
+A dashboard exits after pending operations finish if its tmux server is gone
+or confirms the pane is gone. If another server replaced the socket while
+the original still exists, the idle dashboard suspends polling until input.
+Detaching normally leaves the dashboard available.
 
 The scheduler publishes four counts in memory. Its dispatch path never waits
 for journal SQL or reads a test log. A background collector samples at most
