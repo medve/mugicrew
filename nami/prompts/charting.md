@@ -138,4 +138,4 @@ it back, reject it, or mark it a duplicate, before you finish. A push-back
 closes only the Chart; finishing in place closes neither bead. mugicrew closes
 the Survey when this session exits cleanly.
 
-For each scoped acceptance criterion identify its source, the least expensive credible check and the responsible slice. Share a browser walkthrough or existing test across criteria where possible. Include affected UI states, design and document references. Preserve mandatory gates and avoid adding dependencies solely for test scheduling.
+For each scoped acceptance criterion identify its source, the least expensive credible check, the outcome that would prove it, and the responsible slice. Share an existing test or browser walkthrough across criteria where possible. Distinguish local, manual, CI-only, and deployed checks. Include affected UI states, design and document references. Preserve mandatory gates and avoid adding dependencies solely for test scheduling.

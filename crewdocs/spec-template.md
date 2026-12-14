@@ -48,6 +48,15 @@ The testing decisions that were settled. Include:
 - Which modules will be tested
 - Prior art for the tests (similar types of tests already in the codebase)
 
+Declare the in-scope criterion IDs on a plain line such as `Acceptance IDs: AC1 AC2`.
+For a criterion with a planned check, include one plain line such as
+`Verify AC1 | project-files | the checked files satisfy the repository rules`.
+Choose one named method (`project-files`, `project-regression`, `corpus-connect`,
+`corpus-db`, `manual`, `ci`, or `deployed`) and write the expected observed
+outcome in prose. Keep shell commands out of Verify lines. Record the owner of
+each criterion in the slice decisions and keep manual, CI-only, and deployed
+checks pending until observed.
+
 ## Out of Scope
 
 The things ruled beyond this Spec, each with the gist plus why it is out.

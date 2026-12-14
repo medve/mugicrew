@@ -151,6 +151,20 @@ func TestPromptRenders(t *testing.T) {
 	}
 }
 
+func TestReviewPromptShowsVerificationPlan(t *testing.T) {
+	args := reviewArgs{SpecID: "ws-spec"}
+	if p := reviewPrompt(args); strings.Contains(p, "these planned checks") {
+		t.Fatal("legacy Spec shows verification plan instructions")
+	}
+	args.Checks = []bd.PlannedCheck{{ID: "AC3", Method: "ci", Evidence: "the integration job passes"}}
+	p := reviewPrompt(args)
+	for _, want := range []string{`AC3 | ci | "the integration job passes"`, "as pending with their owner and next step"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("review prompt missing %q", want)
+		}
+	}
+}
+
 // Spec FR 12: external work found mid-run is an offshoot Signal by the
 // Review, never an Errand.
 func TestReviewPromptFilesExternalWorkAsSignal(t *testing.T) {
