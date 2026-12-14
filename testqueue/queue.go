@@ -75,9 +75,11 @@ type Result struct {
 type Entry struct {
 	ID string `json:"id"`
 	Request
-	Class  Class   `json:"class"`
-	Status Status  `json:"-"`
-	Result *Result `json:"-"`
+	Class                Class   `json:"class"`
+	ClassificationReason string  `json:"classification_reason,omitempty"`
+	CommandSignature     string  `json:"command_signature,omitempty"`
+	Status               Status  `json:"-"`
+	Result               *Result `json:"-"`
 }
 
 // AtCommon shares the queue among the controller's linked and nested worktrees.
@@ -126,7 +128,8 @@ func (q Queue) Submit(r Request) (string, error) {
 		if err := os.MkdirAll(q.path(id, ""), 0700); err != nil {
 			return err
 		}
-		entry := Entry{ID: id, Request: r, Class: classify(r)}
+		class, reason := classify(r)
+		entry := Entry{ID: id, Request: r, Class: class, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
 		}

@@ -327,6 +327,28 @@ finishes. Its named log and the saved request live under the Workspace's Git
 common directory in `mugicrew/test-queue`. A manual hold still controls whether
 the stage can continue.
 
+### Inspect test classification
+
+Run `mugicrew stalls tests --limit 100` to inspect completed checks when
+the stall journal is enabled. Group by `event`, `detail.command_signature` and
+`detail.classification_reason`. Compare `detail.wait_ms` and `detail.wall_ms`
+separately and check the exit status before treating a short run as cheap.
+
+The queue records the decision at submission. The signature groups equivalent
+command shapes using known targets and flags. It omits environment values,
+paths and shell bodies. Unknown arguments collapse to `<other>`.
+The original request ID still identifies the precise invocation.
+
+| Reason | Decision |
+| --- | --- |
+| `project_nx`, `project_helper`, `corpus_make` | A focused rule matched in the expected repository. |
+| `repository_unverified` | The command matched but the checkout could not be confirmed. |
+| `unsupported_env` | The environment wrapper fell outside the accepted forms. |
+| `nx_not_focused`, `make_not_focused` | The targets or arguments did not match a focused rule. |
+| `default` | The queue used the heavy fallback. |
+
+Earlier requests keep their original class and may lack both fields.
+
 ## Poll intervals
 
 An open Latch is re-checked on the interval of the system it watches:

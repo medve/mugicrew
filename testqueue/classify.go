@@ -10,32 +10,41 @@ import (
 	"jayulabs.org/mugicrew/git"
 )
 
-func classify(r Request) Class {
+func classify(r Request) (Class, string) {
 	argv := classificationArgv(r.Argv)
-	if len(argv) == 0 {
-		return Heavy
+	if len(argv) == 0 || (r.Argv[0] == "env" && strings.HasPrefix(argv[0], "-")) {
+		return Heavy, "unsupported_env"
 	}
 	tool, args := argv[0], argv[1:]
 	switch tool {
 	case "make":
-		if len(args) == 1 && slices.Contains([]string{"check-lineage", "check-search", "check-adapters", "check-pacer-hardening-tests"}, args[0]) && caseLawRepo(r.Dir, "caselaw-corpus") {
-			return Light
+		if len(args) != 1 || !slices.Contains([]string{"check-lineage", "check-search", "check-adapters", "check-pacer-hardening-tests"}, args[0]) {
+			return Heavy, "make_not_focused"
+		}
+		if caseLawRepo(r.Dir, "caselaw-corpus") {
+			return Light, "corpus_make"
 		}
 	case "pnpm", "nx", "./node_modules/.bin/nx":
 		if tool == "pnpm" && len(args) > 0 && args[0] == "nx" {
 			args = args[1:]
 		} else if tool == "pnpm" {
-			return Heavy
+			return Heavy, "default"
 		}
-		if focusedNx(args) && caseLawRepo(r.Dir, "caselaw-project") {
-			return Light
+		if !focusedNx(args) {
+			return Heavy, "nx_not_focused"
+		}
+		if caseLawRepo(r.Dir, "caselaw-project") {
+			return Light, "project_nx"
 		}
 	default:
-		if r.Argv[0] != "env" && focusedProjectHelper(argv, r.Dir) && caseLawRepo(r.Dir, "caselaw-project") {
-			return Light
+		if r.Argv[0] == "env" || !focusedProjectHelper(argv, r.Dir) {
+			return Heavy, "default"
+		}
+		if caseLawRepo(r.Dir, "caselaw-project") {
+			return Light, "project_helper"
 		}
 	}
-	return Heavy
+	return Heavy, "repository_unverified"
 }
 
 func caseLawRepo(dir, name string) bool {
@@ -152,4 +161,83 @@ func focusedProjectHelper(argv []string, dir string) bool {
 		return webSpec(path)
 	}
 	return strings.HasPrefix(file, "tools/alert-hygiene/src/") && filepath.Clean(file) == file && specFile.MatchString(file) && !serviceScope(file)
+}
+
+// commandSignature describes scope without storing free-form arguments in
+// diagnostics. Use a fixed vocabulary even for paths, flags and env values.
+func commandSignature(argv []string) string {
+	var parts []string
+	add := func(s string) {
+		if !slices.Contains(parts, s) {
+			parts = append(parts, s)
+		}
+	}
+	if len(argv) > 0 && argv[0] == "env" {
+		argv = argv[1:]
+		for len(argv) > 0 {
+			if argv[0] == "-u" && len(argv) > 1 {
+				argv = argv[2:]
+				continue
+			}
+			key, _, ok := strings.Cut(argv[0], "=")
+			if !ok {
+				break
+			}
+			switch key {
+			case "PGTAP_FILES", "PGTAP_TEST_PATHS":
+				add("pgtap-filter")
+			case "TEST_RUN_BASE_SERIAL":
+				add("base-serial-option")
+			}
+			argv = argv[1:]
+		}
+	}
+	if len(argv) == 0 {
+		return "other"
+	}
+	tool := filepath.Base(argv[0])
+	args := argv[1:]
+	if tool == "pnpm" && len(args) > 0 && args[0] == "nx" {
+		tool, args = "nx", args[1:]
+	}
+	if tool == "bash" || tool == "sh" {
+		if i := shellScriptIndex(argv); i < len(argv) && filepath.Base(argv[i]) == "test-run.sh" {
+			tool, args = "test-run.sh", argv[i+1:]
+		} else {
+			return SuiteLabel(argv)
+		}
+	}
+	switch tool {
+	case "go", "make", "test-run.sh", "nx":
+		add(tool)
+	default:
+		return "other"
+	}
+	for _, arg := range args {
+		switch arg {
+		case "test", "check", "build-sql", "build-corpus", "build-go", "test-db", "test-api", "test-corpus-go",
+			"check-lineage", "check-search", "check-adapters", "check-pacer-hardening-tests",
+			"run", "run-many", "affected", "compile", "lint", "test-race",
+			"billing-quota-gate", "alert-hygiene", "billing-provisioner", "clusters",
+			"billing-quota-gate:test", "alert-hygiene:test", "caselaw-web-app:test",
+			"--parallel=1", "--skip-nx-cache", "--base", "--files", "--full", "--background", "-run", "-race":
+			add(arg)
+		case "compile,lint,test", "compile,lint,test,test-race":
+			for _, target := range strings.Split(arg, ",") {
+				add(target)
+			}
+		case "-t", "-p", "--projects", "--", "--outputStyle=stream":
+			continue
+		default:
+			switch {
+			case specFile.MatchString(arg):
+				add("<spec>")
+			case strings.HasPrefix(arg, "PGTAP_FILES="), strings.HasPrefix(arg, "PGTAP_TEST_PATHS="):
+				add("pgtap-filter")
+			default:
+				add("<other>")
+			}
+		}
+	}
+	return strings.Join(parts, " ")
 }

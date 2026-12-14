@@ -89,7 +89,7 @@ func TestCommandClassification(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			argv := slices.Clone(tc.argv)
-			if got := classify(Request{Dir: tc.dir, Argv: tc.argv}); got != tc.want {
+			if got, _ := classify(Request{Dir: tc.dir, Argv: tc.argv}); got != tc.want {
 				t.Errorf("%q classified as %s, want %s", tc.argv, got, tc.want)
 			}
 			if !slices.Equal(argv, tc.argv) {
@@ -114,7 +114,34 @@ func TestLightVerificationRequestPersistsOriginalCommand(t *testing.T) {
 	if err := readJSON(q.path(id, "request.json"), &saved); err != nil {
 		t.Fatal(err)
 	}
+	if saved.ClassificationReason != "project_nx" || saved.CommandSignature != "nx test billing-quota-gate --skip-nx-cache" {
+		t.Fatalf("missing classification evidence: %+v", saved)
+	}
 	if saved.Class != Light || !slices.Equal(saved.Argv, r.Argv) || saved.Request.id() != r.id() {
 		t.Fatalf("saved request differs from original: %+v", saved)
+	}
+}
+
+func TestClassificationEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		argv              []string
+		signature, reason string
+	}{
+		{[]string{"env", "SECRET=private", "make", "test-db"}, "make test-db", "unsupported_env"},
+		{[]string{"env", "-u", "private", "PGTAP_TEST_PATHS=/tmp/private.sql", "make", "test-db"}, "pgtap-filter make test-db", "unsupported_env"},
+		{[]string{"make", "PGTAP_FILES=/private", "test-db"}, "make pgtap-filter test-db", "make_not_focused"},
+		{[]string{"make", "check", "build-go", "build-sql"}, "make check build-go build-sql", "make_not_focused"},
+		{[]string{"make", "check-search"}, "make check-search", "repository_unverified"},
+		{[]string{"pnpm", "nx", "run", "private:private", "--auth=private"}, "nx run <other>", "nx_not_focused"},
+		{[]string{"nx", "run-many", "-t", "compile,lint,test,test-race", "-p", "billing-quota-gate", "--parallel=1"}, "nx run-many compile lint test test-race billing-quota-gate --parallel=1", "repository_unverified"},
+		{[]string{"bash", "-ec", "echo private"}, "shell", "default"},
+		{[]string{"bash", "/tmp/private/test-run.sh", "/tmp/private", "--files", "private.spec.ts"}, "test-run.sh <other> --files <spec>", "default"},
+		{[]string{"/tmp/private", "private"}, "other", "default"},
+	} {
+		r := Request{Dir: t.TempDir(), Argv: tc.argv}
+		class, reason := classify(r)
+		if sig := commandSignature(tc.argv); class != Heavy || sig != tc.signature || reason != tc.reason {
+			t.Errorf("got %q %s %s, want %q heavy %s", sig, class, reason, tc.signature, tc.reason)
+		}
 	}
 }

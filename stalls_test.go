@@ -88,6 +88,19 @@ func TestQueueReceipt(t *testing.T) {
 	if run.Category != "scripts/validate.sh" || run.Source != "test" || strings.Contains(run.Detail, "private") || !strings.Contains(run.Detail, "1200") || !strings.Contains(run.Detail, "wait_ms") {
 		t.Fatal(run)
 	}
+	if strings.Contains(run.Detail, "classification_reason") || strings.Contains(run.Detail, "command_signature") {
+		t.Fatal("inferred a historical decision")
+	}
+	req.ClassificationReason = "default"
+	req.CommandSignature = "scripts/validate.sh"
+	data, _ = json.Marshal(req)
+	if err := os.WriteFile(filepath.Join(dir, "request.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(completedRun(root, e, r).Detail), &fields); err != nil || fields["classification_reason"] != "default" || fields["command_signature"] != "scripts/validate.sh" || fields["class"] != "heavy" {
+		t.Fatal(fields, err)
+	}
 }
 
 func TestAgentStallExplanation(t *testing.T) {

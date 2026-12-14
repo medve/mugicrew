@@ -97,6 +97,10 @@ func completedRun(base string, e eventlog.Event, r stallRow) stallRow {
 	if data, err := os.ReadFile(file); err == nil && json.Unmarshal(data, &q) == nil && q.Owner == e.Bead && q.ID == request {
 		r.Category = testqueue.SuiteLabel(q.Argv)
 		fields["class"] = q.Class
+		if q.ClassificationReason != "" {
+			fields["classification_reason"] = q.ClassificationReason
+			fields["command_signature"] = q.CommandSignature
+		}
 		fields["attempt"] = q.Attempt
 		started, err := os.Stat(filepath.Join(dir, "started"))
 		if err == nil {
