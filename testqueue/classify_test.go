@@ -43,6 +43,11 @@ func TestCommandClassification(t *testing.T) {
 		{"corpus make rule", corpus, []string{"make", "check-pacer-hardening-tests"}, Light},
 		{"corpus make rule with runtime PATH", corpus, append(slices.Clone(pathEnv), "make", "check-pacer-hardening-tests"), Light},
 		{"existing corpus make rule", corpus, []string{"make", "check-search"}, Light},
+		{"corpus documentation checks", corpus, []string{"make", "check-uksc-coverage", "check-opinion-text-links", "check-courtlistener-contract", "check-pacer-hardening-tests"}, Light},
+		{"corpus documentation and database", corpus, []string{"make", "check-opinion-text-links", "test-db"}, Heavy},
+		{"corpus documentation and broad check", corpus, []string{"make", "check-opinion-text-links", "check"}, Heavy},
+		{"corpus documentation check in wrong repository", project, []string{"make", "check-opinion-text-links"}, Heavy},
+		{"corpus documentation with make override", corpus, []string{"make", "-f", "local.mk", "check-opinion-text-links"}, Heavy},
 		{"make wrong repository", project, []string{"make", "check-pacer-hardening-tests"}, Heavy},
 		{"multiple make targets", corpus, []string{"make", "check-pacer-hardening-tests", "test-api"}, Heavy},
 		{"make override", corpus, []string{"make", "check-pacer-hardening-tests", "GOFLAGS=-tags=integration"}, Heavy},
@@ -67,7 +72,27 @@ func TestCommandClassification(t *testing.T) {
 		{"duplicate environment override", project, append(slices.Clone(pathEnv), path, "pnpm", "nx", "test", "billing-quota-gate"), Heavy},
 		{"unknown environment value", project, []string{"env", "NX_DAEMON=true", "pnpm", "nx", "test", "billing-quota-gate"}, Heavy},
 		{"opaque environment wrapper", project, []string{"env", "-S", "pnpm nx test billing-quota-gate"}, Heavy},
-		{"shell command string", project, []string{"bash", "-c", "pnpm nx test billing-quota-gate"}, Heavy},
+		{"literal shell command", project, []string{"bash", "-c", "pnpm nx test billing-quota-gate"}, Light},
+		{"shell checkout and serial checks", corpus, []string{"bash", "-ec", "cd '" + corpus + "' && make check-search;\nmake check-lineage"}, Light},
+		{"env and shell wrappers", project, []string{"/usr/bin/env", "--", "NX_DAEMON=false", "bash", "-euo", "pipefail", "-c", `pnpm_config_verify_deps_before_run="false" pnpm nx test billing-quota-gate`}, Light},
+		{"shell and env wrappers", project, []string{"bash", "-c", "env NX_DAEMON=false pnpm nx test billing-quota-gate && nx run alert-hygiene:test"}, Light},
+		{"shell mixed with database", corpus, []string{"bash", "-ec", "make check-search && make test-db"}, Heavy},
+		{"shell mixed with Compose", corpus, []string{"bash", "-ec", "make check-search && docker compose run tests"}, Heavy},
+		{"shell mixed with unknown command", project, []string{"bash", "-ec", "pnpm nx test alert-hygiene && custom-runner"}, Heavy},
+		{"shell with unsafe environment", project, []string{"bash", "-c", "GOFLAGS=-tags=integration pnpm nx test billing-quota-gate"}, Heavy},
+		{"shell with an unknown assignment-like executable", project, []string{"bash", "-c", "./custom=script pnpm nx test billing-quota-gate"}, Heavy},
+		{"shell with assignment-like executable quoted", project, []string{"bash", "-c", `"NX_DAEMON=false" pnpm nx test billing-quota-gate`}, Heavy},
+		{"shell with concatenated words", corpus, []string{"bash", "-c", `make "check-search""check-lineage"`}, Heavy},
+		{"shell with substitution", corpus, []string{"bash", "-c", `make check-search $(docker compose run tests)`}, Heavy},
+		{"shell with expansion", corpus, []string{"bash", "-c", `make "$TARGET"`}, Heavy},
+		{"shell with piping", corpus, []string{"bash", "-c", "make check-search | tee output"}, Heavy},
+		{"shell with background command", corpus, []string{"bash", "-c", "make check-search & make check-lineage"}, Heavy},
+		{"shell with incomplete list", corpus, []string{"bash", "-c", "make check-search &&\n"}, Heavy},
+		{"shell with redirection", corpus, []string{"bash", "-c", "make check-search >output"}, Heavy},
+		{"shell with positional argument", corpus, []string{"bash", "-c", "make check-search", "ignored"}, Heavy},
+		{"login shell", corpus, []string{"bash", "-lc", "make check-search"}, Heavy},
+		{"shell changes checkout", corpus, []string{"bash", "-c", "cd /tmp && make check-search"}, Heavy},
+		{"shell wrapper around helper", project, []string{"bash", "-c", "bash tools/dev-helpers/test-run.sh . --files apps/caselaw-web-app/src/button.spec.ts"}, Heavy},
 		{"parallel targets", project, []string{"pnpm", "nx", "run-many", "-t", "compile,lint,test", "-p", "billing-quota-gate", "--parallel=2"}, Heavy},
 		{"missing serial setting", project, []string{"pnpm", "nx", "run-many", "-t", "compile,lint,test", "-p", "billing-quota-gate"}, Heavy},
 		{"multiple projects", project, []string{"pnpm", "nx", "run-many", "-t", "compile,lint,test", "-p", "billing-quota-gate,alert-hygiene", "--parallel=1"}, Heavy},
@@ -104,7 +129,7 @@ func TestLightVerificationRequestPersistsOriginalCommand(t *testing.T) {
 	projecttest.Git(t, dir, "init", "-b", "main", "--template=")
 	projecttest.Git(t, dir, "remote", "add", "origin", "git@gitlab.com:caselaw-group/caselaw-project.git")
 	r := Request{Owner: "stage", Root: dir, Dir: dir, Head: strings.Repeat("a", 40), Runtime: "fixture-runtime", Attempt: 1,
-		Argv: []string{"env", "NX_DAEMON=false", "./node_modules/.bin/nx", "test", "billing-quota-gate", "--skip-nx-cache"}}
+		Argv: []string{"env", "NX_DAEMON=false", "bash", "-ec", "./node_modules/.bin/nx test billing-quota-gate --skip-nx-cache"}}
 	q := Queue{Dir: t.TempDir()}
 	id, err := q.Submit(r)
 	if err != nil {
@@ -114,7 +139,7 @@ func TestLightVerificationRequestPersistsOriginalCommand(t *testing.T) {
 	if err := readJSON(q.path(id, "request.json"), &saved); err != nil {
 		t.Fatal(err)
 	}
-	if saved.ClassificationReason != "project_nx" || saved.CommandSignature != "nx test billing-quota-gate --skip-nx-cache" {
+	if saved.ClassificationReason != "focused_shell" || saved.CommandSignature != "nx test billing-quota-gate --skip-nx-cache" {
 		t.Fatalf("missing classification evidence: %+v", saved)
 	}
 	if saved.Class != Light || !slices.Equal(saved.Argv, r.Argv) || saved.Request.id() != r.id() {
@@ -134,7 +159,14 @@ func TestClassificationEvidence(t *testing.T) {
 		{[]string{"make", "check-search"}, "make check-search", "repository_unverified"},
 		{[]string{"pnpm", "nx", "run", "private:private", "--auth=private"}, "nx run <other>", "nx_not_focused"},
 		{[]string{"nx", "run-many", "-t", "compile,lint,test,test-race", "-p", "billing-quota-gate", "--parallel=1"}, "nx run-many compile lint test test-race billing-quota-gate --parallel=1", "repository_unverified"},
-		{[]string{"bash", "-ec", "echo private"}, "shell", "default"},
+		{[]string{"bash", "-ec", "echo private"}, "shell", "shell_not_focused"},
+		{[]string{"bash", "-ec", "cd /tmp/private && make check-opinion-text-links && make PGTAP_FILES=/tmp/private.sql test-db"}, "make check-opinion-text-links + make pgtap-filter test-db", "shell_not_focused"},
+		{[]string{"env", "SECRET=private", "bash", "-ec", "make test-api && docker compose run private"}, "make test-api + docker compose", "unsupported_env"},
+		{[]string{"bash", "-ec", "env PGTAP_FILES=/tmp/private.sql make test-db; private-tool private"}, "pgtap-filter make test-db + <other>", "shell_not_focused"},
+		{[]string{"bash", "-c", "cd \"$private\"\ngo test -race ./private -run \"$private\"\nPGTAP_FILES=private make test-db >private"}, "shell: go test -race <other> -run + pgtap-filter make test-db", "default"},
+		{[]string{"bash", "-lc", "make check-search"}, "shell: make check-search", "default"},
+		{[]string{"bash", "-ec", "pg_prove \"$private\""}, "shell: pgtap", "default"},
+		{[]string{"bash", "-ec", "echo \"private; make test-db\""}, "shell", "default"},
 		{[]string{"bash", "/tmp/private/test-run.sh", "/tmp/private", "--files", "private.spec.ts"}, "test-run.sh <other> --files <spec>", "default"},
 		{[]string{"/tmp/private", "private"}, "other", "default"},
 	} {
