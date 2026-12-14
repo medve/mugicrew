@@ -72,6 +72,11 @@ type Result struct {
 	Error string `json:"error,omitempty"`
 }
 
+type Rejection struct {
+	Cause   string
+	Message string
+}
+
 type Entry struct {
 	ID string `json:"id"`
 	Request
@@ -97,6 +102,16 @@ func (q Queue) path(id, name string) string { return filepath.Join(q.Dir, id, na
 // Submit persists one request. Repeating the same request returns the existing
 // ID even across controller restarts. Pending entries stay in arrival order.
 func (q Queue) Submit(r Request) (string, error) {
+	return q.submit(r, Rejection{})
+}
+
+// SubmitRejected records a known prerequisite failure for the original stage
+// without putting the test in line for a slot.
+func (q Queue) SubmitRejected(r Request, rejection Rejection) (string, error) {
+	return q.submit(r, rejection)
+}
+
+func (q Queue) submit(r Request, rejection Rejection) (string, error) {
 	id := r.id()
 	if err := r.validate(); err != nil {
 		return "", err
@@ -133,6 +148,11 @@ func (q Queue) Submit(r Request) (string, error) {
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
 		}
+		if rejection.Cause != "" {
+			if err := q.reject(entry, rejection); err != nil {
+				return err
+			}
+		}
 		return writeJSON(filepath.Join(q.Dir, "queue.json"), append(entries, entry))
 	})
 }
@@ -158,6 +178,12 @@ func (q Queue) Latest(owner string) (Entry, error) {
 // Poll adopts existing supervisors before admitting pending requests. priority
 // returns false for owners that are no longer eligible to start a test.
 func (q Queue) Poll(limits Limits, priority func(Entry) (int, bool), executable string) error {
+	return q.PollWithAdmission(limits, priority, executable, nil)
+}
+
+// PollWithAdmission checks each eligible request when there is a slot. A
+// rejection completes the request and leaves the slot available.
+func (q Queue) PollWithAdmission(limits Limits, priority func(Entry) (int, bool), executable string, admit func(Entry) Rejection) error {
 	return q.locked(false, func() error {
 		entries, err := q.entries()
 		if err != nil {
@@ -192,6 +218,14 @@ func (q Queue) Poll(limits Limits, priority func(Entry) (int, bool), executable 
 			if free[c.Class] < 1 {
 				continue
 			}
+			if admit != nil {
+				if rejection := admit(c.Entry); rejection.Cause != "" {
+					if err := q.reject(c.Entry, rejection); err != nil {
+						return err
+					}
+					continue
+				}
+			}
 			if err := q.start(c.Entry, executable); err != nil {
 				return err
 			}
@@ -200,6 +234,19 @@ func (q Queue) Poll(limits Limits, priority func(Entry) (int, bool), executable 
 		}
 		return nil
 	})
+}
+
+func (q Queue) reject(e Entry, rejection Rejection) error {
+	reason := "No test ran. " + rejection.Message
+	log := q.path(e.ID, "rejected.log")
+	if err := os.WriteFile(log, []byte(reason+"\n"), 0600); err != nil {
+		return err
+	}
+	if err := writeJSON(q.path(e.ID, "result.json"), Result{Exit: -1, Log: log, Error: reason}); err != nil {
+		return err
+	}
+	slog.Info("test_queue.rejected", "bead", e.Owner, "request", e.ID, "class", e.Class, "head", e.Head, "cause", rejection.Cause, "error", reason)
+	return nil
 }
 
 func (q Queue) entries() ([]Entry, error) {

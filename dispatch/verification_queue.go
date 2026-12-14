@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/codex"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
@@ -86,6 +87,10 @@ func submitVerification(b bd.Bead, wt string, q testqueue.Queue, r testqueue.Req
 	}
 	if dir != r.Dir {
 		return errors.New("test request names a different repository")
+	}
+	if rejected := testqueue.ToolPreflight(r, codex.VerifyVerificationRuntime); rejected.Cause != "" {
+		_, err := q.SubmitRejected(r, rejected)
+		return err
 	}
 	id, err := q.Submit(r)
 	if err != nil {
