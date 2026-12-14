@@ -50,6 +50,53 @@ func TestRetryStart(t *testing.T) {
 	}
 }
 
+func TestRetryInteractiveStartRequiresNewBootstrapFailure(t *testing.T) {
+	const diagnostic = "Error: account/read failed: account/read failed: workspace routing discovery timed out (code -32603)\n"
+	const priorDiagnostic = "Error: account/read failed during TUI bootstrap: account/read failed: workspace routing discovery timed out (code -32603)\n"
+	exit := exec.Command("sh", "-c", "exit 1").Run()
+	otherExit := exec.Command("sh", "-c", "exit 2").Run()
+	originalWait := waitBeforeStartRetry
+	t.Cleanup(func() { waitBeforeStartRetry = originalWait })
+	for _, tc := range []struct {
+		name, before, output         string
+		unavailable, changed, failed bool
+		exit                         error
+		calls, guards                int
+	}{
+		{name: "current release", output: diagnostic, exit: exit, calls: 2, guards: 1},
+		{name: "previous release", output: priorDiagnostic, exit: exit, calls: 2, guards: 1},
+		{name: "exhaustion", output: diagnostic, exit: exit, failed: true, calls: 3, guards: 2},
+		{name: "stale diagnostic", before: diagnostic, exit: exit, calls: 1},
+		{name: "other exit status", output: diagnostic, exit: otherExit, calls: 1},
+		{name: "missing pane", output: diagnostic, exit: exit, unavailable: true, calls: 1},
+		{name: "pane changed during wait", output: diagnostic, exit: exit, changed: true, calls: 1},
+		{name: "unrelated account error", output: "Error: account/read failed: authorization was declined (code -32603)", exit: exit, calls: 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pane, calls, guards := tc.before, 0, 0
+			waitBeforeStartRetry = func(time.Duration) {
+				if tc.changed {
+					pane += "opened by human\n"
+				}
+			}
+			result := RetryInteractiveStart(func() error {
+				calls++
+				if calls == 1 || tc.failed {
+					pane += tc.output
+					return tc.exit
+				}
+				return nil
+			}, func() error {
+				guards++
+				return nil
+			}, func() (string, bool) { return pane, !tc.unavailable })
+			if calls != tc.calls || guards != tc.guards || (result == nil) != (tc.calls == 2) {
+				t.Fatalf("calls=%d guards=%d err=%v, want %d and %d", calls, guards, result, tc.calls, tc.guards)
+			}
+		})
+	}
+}
+
 func TestRunRetriesBusyExecutableBeforeSendingPrompt(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("uses Linux ETXTBSY for a script kept open for writing")

@@ -35,34 +35,81 @@ func CodexAutoExit(bead string, activity time.Time, permit func() bool) bool {
 }
 
 func codexAutoExit(sock, target string, activity int64, permit func() bool) bool {
-	// Compare the last output with the tick's aged value. Require the original
-	// pane, a detached session and its ordinary view, with no other close in
-	// flight. A resume retains pane-local options but sets @resumed.
+	idle, ok := readCodexExitPane(sock, target, 1)
+	if !ok || idle.activity != strconv.FormatInt(activity, 10) || !codex.IdleCompletion(idle.screen) ||
+		!idle.send(sock, 1, permit, fmt.Sprintf("set-option -p -t %s %s 2 ; send-keys -l -t %s '/exit '", idle.id, codexAutoExitOption, idle.id)) {
+		return false
+	}
+	// The trailing space leaves Codex's slash picker closed. Let the
+	// composer render the bare command before sending a separate Enter,
+	// which Codex can otherwise consume as part of a paste burst.
+	for range 5 {
+		time.Sleep(100 * time.Millisecond)
+		draft, ok := readCodexExitPane(sock, idle.id, 2)
+		if !ok || draft.pid != idle.pid {
+			return false
+		}
+		if !codex.ExitDraft(idle.screen, draft.screen) {
+			if draft == idle {
+				continue
+			}
+			return false
+		}
+		enter := "send-keys -t " + draft.id + " Enter"
+		if !draft.send(sock, 2, permit, enter) {
+			return false
+		}
+		// Give the first Enter time to take effect. Retry only the key, once,
+		// if the exact draft is still shown in the same detached pane.
+		time.Sleep(500 * time.Millisecond)
+		draft.send(sock, 2, permit, enter)
+		return true
+	}
+	return false
+}
+
+type codexExitPane struct {
+	id, pid, x, y, activity, screen string
+}
+
+func codexExitGuard(marker int) string {
+	// A resume retains pane-local options but sets @resumed. Require the
+	// original detached, single-pane session with no other close in flight.
 	const detached = `#{session_attached}/#{pane_dead}/#{pane_in_mode}/#{window_panes}`
 	const sessionState = `#{@closing}/#{@resumed}/#{@waiting}/#{@autofinish}`
-	guard := fmt.Sprintf(`#{&&:#{==:#{%s},1},#{&&:#{==:#{window_activity},%d},#{==:%s/%s,0/0/0/1////}}}`,
-		codexAutoExitOption, activity, detached, sessionState)
-	meta := guard + ` #{pane_id} #{cursor_x} #{cursor_y}`
+	return fmt.Sprintf(`#{&&:#{==:#{%s},%d},#{==:%s/%s,0/0/0/1////}}`, codexAutoExitOption, marker, detached, sessionState)
+}
+
+func readCodexExitPane(sock, target string, marker int) (codexExitPane, bool) {
+	meta := codexExitGuard(marker) + ` #{pane_id} #{pane_pid} #{cursor_x} #{cursor_y} #{window_activity}`
 	out, err := codexPaneOutput(sock, "display-message", "-p", "-t", target, meta,
 		";", "capture-pane", "-e", "-J", "-p", "-t", target)
 	if err != nil {
-		return false
+		return codexExitPane{}, false
 	}
 	header, screen, _ := strings.Cut(string(out), "\n")
 	parts := strings.Fields(header)
-	if len(parts) != 4 || parts[0] != "1" || !codex.IdleCompletion(screen) || !permit() {
+	if len(parts) != 6 || parts[0] != "1" || !strings.HasPrefix(parts[1], "%") || !decimal(parts[1][1:]) {
+		return codexExitPane{}, false
+	}
+	for _, value := range parts[2:] {
+		if !decimal(value) {
+			return codexExitPane{}, false
+		}
+	}
+	return codexExitPane{parts[1], parts[2], parts[3], parts[4], parts[5], screen}, true
+}
+
+func (p codexExitPane) send(sock string, marker int, permit func() bool, keys string) bool {
+	if !permit() {
 		return false
 	}
-	pane, x, y := parts[1], parts[2], parts[3]
-	if !strings.HasPrefix(pane, "%") || !decimal(pane[1:]) || !decimal(x) || !decimal(y) {
+	if current, ok := readCodexExitPane(sock, p.id, marker); !ok || current != p {
 		return false
 	}
-	// Recheck the pane state and cursor in tmux's command queue. Clearing the
-	// marker makes this a single attempt even if Codex remains open. Normal
-	// /exit settlement owns Draft publication and runs only on success.
-	guard = fmt.Sprintf(`#{&&:%s,#{==:#{cursor_x}/#{cursor_y},%s/%s}}`, guard, x, y)
-	action := fmt.Sprintf("set-option -p -u -t %s %s ; send-keys -t %s /exit Enter ; display-message -p codex-auto-exit", pane, codexAutoExitOption, pane)
-	out, err = codexPaneOutput(sock, "if-shell", "-F", "-t", pane, guard, action)
+	const paneState = `#{pane_pid}/#{cursor_x}/#{cursor_y}/#{window_activity}`
+	guard := fmt.Sprintf(`#{&&:%s,#{==:%s,%s/%s/%s/%s}}`, codexExitGuard(marker), paneState, p.pid, p.x, p.y, p.activity)
+	out, err := codexPaneOutput(sock, "if-shell", "-F", "-t", p.id, guard, keys+" ; display-message -p codex-auto-exit")
 	return err == nil && strings.TrimSpace(string(out)) == "codex-auto-exit"
 }
 
