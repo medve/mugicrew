@@ -20,7 +20,7 @@ func helperPrefix(a []string) int {
 	if len(a) < 3 || !slices.Contains([]string{"env", "/usr/bin/env", "/bin/env"}, a[0]) {
 		return 0
 	}
-	if a[1] == "TEST_RUN_BASE_SERIAL=1" {
+	if a[1] == "TEST_RUN_BASE_SERIAL=1" || a[1] == "NO_COLOR=1" || a[1] == "FORCE_COLOR=0" {
 		return 2
 	}
 	if len(a) > 4 && a[1] == "-u" && a[2] == "HOST_PROJECT_PATH" {
@@ -120,7 +120,7 @@ func gateTest(a []string, dir string) string {
 func directCorpusDB(a []string) bool {
 	prefix := []string{"env", "-u", "HOST_PROJECT_PATH", "-C", "apps/caselaw-corpus-api-db-e2e",
 		"bash", "../../scripts/local/e2e-compose-test.sh", "--up", "api-db"}
-	if os.Getenv("COMPOSE_FILE") != "" || len(a) < len(prefix)+2 || !slices.Equal(a[:len(prefix)], prefix) {
+	if len(a) < len(prefix)+2 || !slices.Equal(a[:len(prefix)], prefix) {
 		return false
 	}
 	for rest := a[len(prefix):]; len(rest) > 0; rest = rest[2:] {
@@ -137,6 +137,9 @@ func directCorpusDB(a []string) bool {
 }
 
 func isolatedCorpus(r Request) bool {
+	if os.Getenv("COMPOSE_FILE") != "" {
+		return false
+	}
 	if directCorpusDB(r.Argv) {
 		return caseLawRepo(r.Dir, "caselaw-corpus")
 	}
@@ -213,6 +216,9 @@ func gateOverlap(argv []string) bool {
 func parallelGateTargets(a []string) bool {
 	if len(a) > 0 && a[0] == "pnpm" {
 		a = a[1:]
+		if len(a) > 0 && a[0] == "exec" {
+			a = a[1:]
+		}
 	}
 	if len(a) < 2 || filepath.Base(a[0]) != "nx" || !slices.Contains(a[1:], "run-many") || slices.Contains(a, "--parallel=1") {
 		return false

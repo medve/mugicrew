@@ -146,7 +146,7 @@ func (q Queue) submit(r Request, rejection Rejection) (string, error) {
 			return err
 		}
 		class, reason := classify(r)
-		entry := Entry{ID: id, Request: r, Class: class, ClassifierVersion: 4, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
+		entry := Entry{ID: id, Request: r, Class: class, ClassifierVersion: 5, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
 		}

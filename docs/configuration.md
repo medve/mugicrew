@@ -322,7 +322,8 @@ verified owning checkout. It keeps the original arguments for execution.
   project. A shared Gate integration DSN requires separate requests or
   `--parallel=1` for test and test-race. Output flags and the standard
   devcontainer PATH do not change the scope. Multi-project runs stay heavy
-  except serial lint of up to two known database projects.
+  except serial lint of up to two known database projects or two named
+  Manage frontend projects. Both `pnpm nx` and `pnpm exec nx` are recognized.
 - The Platform source check, up to three selected Project Bats files,
   supported spec files, up to six platform pgTAP files and the Billing Gate
   module runner are light. The same fixture guard covers the documented
@@ -332,7 +333,8 @@ verified owning checkout. It keeps the original arguments for execution.
   Use direct commands and separate short checks from full suites.
 
 The Manage web Plans Vitest directory with one or two workers uses a light
-slot (classifier v4). Full web tests and unrecognized flags remain heavy.
+slot. Classifier v5 also accepts a single supported Project spec with a
+comparison base. Full web tests and unrecognized flags remain heavy.
 Unsupported test-run.sh wrappers return a rejection receipt before queuing.
 
 Shared fixture checks wait for one another and for heavy commands with

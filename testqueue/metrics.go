@@ -100,8 +100,10 @@ func SuiteLabel(argv []string) string {
 		return "other"
 	}
 	tool, args := filepath.Base(argv[0]), argv[1:]
-	if tool == "pnpm" && len(args) > 0 && args[0] == "nx" {
-		tool, args = "nx", args[1:]
+	if tool == "pnpm" {
+		if nx, ok := pnpmNx(args); ok {
+			tool, args = "nx", nx
+		}
 	}
 	switch tool {
 	case "bash", "sh":
