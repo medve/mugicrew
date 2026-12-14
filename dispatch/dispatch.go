@@ -897,7 +897,7 @@ func Unrunnable(ctx contract.Ctx, b bd.Bead) (profile string, reason error) {
 	if !ok {
 		return "", nil
 	}
-	_, profile, reason = p.ForKind(b.Kind)
+	_, profile, reason = resolveEffortProfile(p, b)
 	return profile, reason
 }
 
@@ -930,7 +930,7 @@ func Admit(ctx contract.Ctx, b bd.Bead, pause func(id, cause string) error) (ref
 // error through Admit's pause path if that window ever bites.
 func assemble(ctx contract.Ctx, b bd.Bead, attrs []any, token string) (contract.Ctx, error) {
 	if p, ok := ctx.(Profiled); ok {
-		pctx, name, err := p.ForKind(b.Kind)
+		pctx, name, err := resolveEffortProfile(p, b)
 		if err != nil {
 			return ctx, fmt.Errorf("agent profile: %w", err)
 		}

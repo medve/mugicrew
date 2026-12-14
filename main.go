@@ -317,6 +317,7 @@ const usage = `usage: mugicrew [-C <dir>] [--watch | <verb> ...]
   mugicrew stalls export    reproduce the imported Markdown
   mugicrew stalls list [--bead ID] [--limit N]    show recent journal records as JSON lines
   mugicrew stalls note <bead> --role agent|orchestrator --text TEXT [--incident ID]
+  mugicrew stats --checkpoints --json [--since <dur|date>]  report Checkpoint review outcomes and resource use
   mugicrew stats [<bead>] [--spine] [--since <dur|date>] [--by crewmate|model|profile|kind|day] [--kind <kind>] [--json]  show session cost and agent time
   mugicrew transcript [--no-follow] [--session <prefix> | --last] [--no-pager] <bead>  read every session a bead ran
   mugicrew init [--prefix <p>]                              bootstrap this clone's server-mode bd store (never commits)

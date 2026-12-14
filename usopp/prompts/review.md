@@ -89,6 +89,14 @@ A **confirmed blocking finding** is a correctness, safety, spec-conformance, or
 standards defect that must be fixed before this slice can be approved — not a
 matter of taste.
 
+For a blocking defect, append `,finding:blocking` to the labels below.
+Check `bd children {{.CheckpointID}} --json` for earlier closed blocking Critiques.
+If a previous accepted or fixed finding recurs, verify the same cause against
+the earlier fix and the current pin. Append `,repeat-of:<prior-critique-id>`
+and explain the evidence in the description. A different bug in the same file,
+a test rerun, a tool failure or an unavailable environment does not qualify.
+Never add either label to the aggregate nits.
+
 - File **one Critique per confirmed blocking finding**:
 
       bd create --type task --labels kind:critique,drafted-by:{{.ReviewID}} -s deferred --no-inherit-labels --parent {{.CheckpointID}} \
