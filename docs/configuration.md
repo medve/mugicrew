@@ -358,7 +358,11 @@ array with `"env", "TEST_RUN_BASE_SERIAL=1"` to run head and base in sequence.
 The queue binds the helper to the retained checkout and waits for the helper's
 actual exit, including for `--full` or `--background` checks.
 
-`mugicrew ps --stages` shows `local-test-queued` or `local-test-running`.
+`mugicrew ps --stages` shows `local-test-queued` or `local-test-running`
+with the test class and a command summary. Queued rows show whether the class
+is disabled, its slots are full, a running test holds a conflicting fixture,
+or the request is awaiting admission. The holders column lists the running
+stage IDs that occupy the class slots or hold conflicting fixtures.
 The original stage continues with the exit, revision and log after the test
 finishes. Its named log and the saved request live under the Workspace's Git
 common directory in `mugicrew/test-queue`. A manual hold still controls whether

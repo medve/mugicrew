@@ -21,6 +21,7 @@ type StageRow struct {
 	Priority int    `json:"priority"` // effective (ADR 0410)
 	Mode     string `json:"mode"`     // afk | hitl
 	Stage
+	LocalTest *testqueue.Activity `json:"local_test,omitempty"`
 }
 
 // Stages is the read-only status report: every open leaf stage classified into the
@@ -52,22 +53,27 @@ func Stages(limited bool) ([]StageRow, error) {
 	env := newProgressionEnv(ProgressionSetting("."), open, sessions, limited, busy)
 	rows := classifyStages(env, ready, open, orphaned, busy, NewLiveView(tickEfforts, open))
 	common, _ := git.CommonDirOf(".")
-	pending, err := pendingTests(testqueue.AtCommon(common))
+	pending, err := testqueue.AtCommon(common).Activities(testLimits("."))
 	if err != nil {
 		return nil, err
 	}
 	return withTestStages(rows, pending), nil
 }
 
-func withTestStages(rows []StageRow, pending map[string]testqueue.Status) []StageRow {
+func withTestStages(rows []StageRow, pending map[string]testqueue.Activity) []StageRow {
 	for i := range rows {
 		r := &rows[i]
 		if r.Status == StatusManualHold {
 			continue
 		}
-		switch pending[r.ID] {
+		test, ok := pending[r.ID]
+		if !ok {
+			continue
+		}
+		r.LocalTest = &test
+		switch test.Status {
 		case testqueue.Queued:
-			r.Stage = Stage{Status: StatusResourceWait, Cause: "local-test-queued"}
+			r.Stage = Stage{Status: StatusResourceWait, Cause: "local-test-queued", Holders: test.Holders}
 		case testqueue.Running:
 			r.Stage = Stage{Status: StatusRunning, Cause: "local-test-running"}
 		}
