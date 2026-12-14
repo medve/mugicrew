@@ -27,6 +27,17 @@ type LocalVerification interface {
 	VerificationQueue() (enabled bool, receipt *LocalTestReceipt)
 }
 
+// LocalTestHistoryEntry is a diagnostic pointer to an earlier queue result.
+// It carries no command arguments or runner output.
+type LocalTestHistoryEntry struct {
+	ID, Owner, Head, Signature, Log string
+	Attempt, Exit                   int
+}
+
+type LocalVerificationHistory interface {
+	VerificationHistory() []LocalTestHistoryEntry
+}
+
 // LocalVerificationRuntime is an optional harness capability for an explicitly
 // delegated local runtime. A controller must not lift a harness sandbox for a test.
 type LocalVerificationRuntime interface {

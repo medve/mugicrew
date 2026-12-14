@@ -46,6 +46,53 @@ func TestRunNowReceivesResultWithoutNewQueuePermission(t *testing.T) {
 	testNativeBuildContinuesWithQueueReceipt(t, true)
 }
 
+func TestNativeBuildReceivesBoundedHistoricalQueueReceipts(t *testing.T) {
+	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true}
+	workspace, graph := planNativeBuild(t, cp,
+		bd.Bead{ID: "ws-prior-critique", Kind: contract.KindCritique, Parent: cp.ID, Status: "closed"},
+		bd.Bead{ID: "ws-future-build", Kind: contract.KindBuild, Parent: cp.ID, Status: "open"},
+		bd.Bead{ID: "ws-other-build", Kind: contract.KindBuild, Parent: "ws-other-checkpoint", Status: "closed"},
+	)
+	q := testqueue.AtCommon(filepath.Join(workspace, ".git"))
+	oldHead := strings.Repeat("a", 40)
+	record := func(owner string, attempt int) string {
+		t.Helper()
+		id, err := q.SubmitRejected(testqueue.Request{
+			Owner: owner, Head: oldHead, Root: workspace, Dir: workspace, Attempt: attempt,
+			Runtime: "fixture-runtime", Argv: []string{"env", "SECRET=history-argument", "make", "test-api"},
+		}, testqueue.Rejection{Cause: "fixture", Message: "private runner output"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	stale := record(nativeBuildID, 1)
+	record(nativeBuildID, 2)
+	record(nativeBuildID, 3)
+	latest := record(nativeBuildID, 4)
+	sibling := record("ws-prior-critique", 1)
+	future := record("ws-future-build", 1)
+	foreign := record("ws-other-build", 1)
+
+	var prompt string
+	worker := nativeBuildWorker{prompt: &prompt, run: func() (contract.Result, error) {
+		for _, want := range []string{"Earlier local test receipts", oldHead, latest, sibling, "make test-api", "exit -1", "rejected.log", "exact command, scope, base, runtime and current revision"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("history prompt omitted %q", want)
+			}
+		}
+		for _, absent := range []string{stale, future, foreign, "history-argument", "private runner output", "original stage is continuing"} {
+			if strings.Contains(prompt, absent) {
+				t.Errorf("history prompt included %q", absent)
+			}
+		}
+		return buildAttestation(editBuild(t, "ordinary verification"), "passed"), nil
+	}}
+	if out, err := runNativeBuildIn(t, nil, graph, worker, nil); err != nil || out.TestWait {
+		t.Fatalf("direct verification = %+v, %v", out, err)
+	}
+}
+
 func testNativeBuildContinuesWithQueueReceipt(t *testing.T, runNow bool) {
 	t.Helper()
 	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true}
@@ -141,6 +188,9 @@ func testNativeBuildContinuesWithQueueReceipt(t *testing.T, runNow bool) {
 		cwd, _ := os.Getwd()
 		if cwd != wt || readHead(t, ".", "HEAD") != head || !strings.Contains(prompt, result.Log) || !strings.Contains(prompt, "Exit: 0") {
 			t.Fatalf("continuation did not receive saved checkout or actual result: %s", cwd)
+		}
+		if strings.Count(prompt, result.Log) != 1 {
+			t.Fatal("the resumed test receipt was repeated in history")
 		}
 		if enabled := strings.Contains(prompt, `"build_result":"queue-test"`); enabled == runNow {
 			t.Fatalf("queue submission enabled = %v during direct run-now = %v", enabled, runNow)

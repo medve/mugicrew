@@ -17,7 +17,11 @@ func localVerification(ctx contract.Ctx) (bool, *contract.LocalTestReceipt) {
 
 func withLocalVerification(ctx contract.Ctx, prompt string) string {
 	enabled, receipt := localVerification(ctx)
-	if !enabled && receipt == nil {
+	var history []contract.LocalTestHistoryEntry
+	if source, ok := ctx.(contract.LocalVerificationHistory); ok {
+		history = source.VerificationHistory()
+	}
+	if !enabled && receipt == nil && len(history) == 0 {
 		return prompt
 	}
 	var out strings.Builder
@@ -45,6 +49,12 @@ The dispatcher keeps the checkout and returns after the actual test exits. End t
 			fmt.Fprintf(&out, "Runner error: %s\n", receipt.Error)
 		}
 		out.WriteString("Check the saved HEAD and read this log first. Apply Verification scope to the outcome and continue with the next unfinished check or report the failure and its reproduction. Include the command, result and log in your verification evidence. A resolved Conflict should continue from the saved rewrite before integrating.\n")
+	}
+	if len(history) != 0 {
+		out.WriteString("\n## Earlier local test receipts\n\nUse these receipts to locate earlier results and diagnose repeat failures. Each revision is the historical checkout. A matching signature or revision alone does not establish verification. Apply Verification scope and verify the exact command, scope, base, runtime and current revision before claiming a check passed.\n")
+		for _, entry := range history {
+			fmt.Fprintf(&out, "\n- Stage %q, request %s, signature %q, revision %s, attempt %d, exit %d, log %q", entry.Owner, entry.ID, entry.Signature, entry.Head, entry.Attempt, entry.Exit, entry.Log)
+		}
 	}
 	return out.String()
 }

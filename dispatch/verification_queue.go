@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"slices"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/codex"
@@ -31,23 +32,82 @@ func verificationInput(b bd.Bead, q testqueue.Queue) (in intent, wt string, tear
 		common, _ := git.CommonDirOf(".")
 		q = testqueue.AtCommon(common)
 	}
-	e, err := q.Latest(b.ID)
-	if err != nil || e.ID == "" {
+	entries, err := q.Entries()
+	if err != nil {
 		return in, "", nil, err
 	}
-	if e.Status != testqueue.Done {
+	var e testqueue.Entry
+	for _, entry := range slices.Backward(entries) {
+		if entry.Owner == b.ID {
+			e = entry
+			break
+		}
+	}
+	if e.ID != "" && e.Status != testqueue.Done {
 		in.Test = &e.Request
 		return in, "", nil, nil
 	}
-	wt, teardown, err = session.ResumeVerificationTree(b, e.Root)
-	if err != nil {
-		return in, wt, teardown, err
+	if e.ID != "" {
+		wt, teardown, err = session.ResumeVerificationTree(b, e.Root)
+		if err != nil {
+			return in, wt, teardown, err
+		}
 	}
-	in.TestReceipt = &contract.LocalTestReceipt{
-		ID: e.ID, Head: e.Head, Argv: e.Argv, Attempt: e.Attempt,
-		Exit: e.Result.Exit, Log: e.Result.Log, Error: e.Result.Error,
+	var resumed string
+	matches := !session.BuildKind(b.Kind)
+	if wt != "" && !matches {
+		dir, verifyErr := session.VerificationRepo(b, wt, e.Head)
+		matches = verifyErr == nil && dir == e.Dir
+	}
+	if e.ID != "" && matches {
+		resumed = e.ID
+		in.TestReceipt = &contract.LocalTestReceipt{
+			ID: e.ID, Head: e.Head, Argv: e.Argv, Attempt: e.Attempt,
+			Exit: e.Result.Exit, Log: e.Result.Log, Error: e.Result.Error,
+		}
+	}
+	if session.BuildKind(b.Kind) && len(entries) != 0 {
+		in.TestHistory = verificationHistory(b, q, entries, resumed)
 	}
 	return in, wt, teardown, nil
+}
+
+func verificationHistory(b bd.Bead, q testqueue.Queue, entries []testqueue.Entry, resumed string) []contract.LocalTestHistoryEntry {
+	var prior, siblings []contract.LocalTestHistoryEntry
+	owners := make(map[string]bool)
+	if b.Parent != "" && slices.ContainsFunc(entries, func(e testqueue.Entry) bool {
+		return e.Owner != b.ID && e.Status == testqueue.Done
+	}) {
+		children, err := bd.ListChildren(b.Parent)
+		if err != nil {
+			slog.Debug("test_queue.history_unavailable", "bead", b.ID, "error", err)
+		}
+		for _, child := range children {
+			if child.ID != b.ID && child.Parent == b.Parent && session.BuildKind(child.Kind) && !child.Draft() &&
+				(child.Status == "closed" || slices.Contains(b.BlockedBy, child.ID) || slices.Contains(b.DiscoveredFrom, child.ID)) {
+				owners[child.ID] = true
+			}
+		}
+	}
+	const perGroup = 3
+	for _, entry := range slices.Backward(entries) {
+		if len(prior) == perGroup && len(siblings) == perGroup {
+			break
+		}
+		if entry.ID == resumed {
+			continue
+		}
+		if entry.Owner == b.ID && len(prior) < perGroup {
+			if receipt, ok := q.HistoryEntry(entry); ok {
+				prior = append(prior, receipt)
+			}
+		} else if owners[entry.Owner] && len(siblings) < perGroup {
+			if receipt, ok := q.HistoryEntry(entry); ok {
+				siblings = append(siblings, receipt)
+			}
+		}
+	}
+	return append(prior, siblings...)
 }
 
 func verificationRuntime(h contract.Harness) string {
