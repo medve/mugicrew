@@ -54,8 +54,16 @@ skipped or empty runs leave required checks pending.
   `scripts/validate.sh` to CI.
 - CaseLaw Ingest and Corpus: select checks from `.caselaw/native-service.json`
   and the owning repository's targets.
-  Submit independent Corpus Make targets directly, keeping short checks separate
-  from test-db. A CI unit mapping alone does not require every local suite.
+  Use the repository planner for affected units and reverse dependencies.
+  Submit independent Make targets directly. A CI unit mapping alone does not
+  require every local suite. For a Corpus PACER Go change, start with
+  `bash scripts/test-corpus-go.sh connect` and the affected
+  pacerprep or pacerexec integration service. Keep focused tests separate from
+  `make test-db`. Check the actual CI executor and local contract before a full
+  replay. Name the required gate or remaining uncertainty in the handoff. Run
+  mandatory full coverage once on the final revision and reuse valid receipts.
+- Manage: use affected Nx targets with the repository cache for local work.
+  Check both consumers and changed libraries. Keep the mandated CI flags in CI.
 
 Under local resource pressure, opt into `TEST_RUN_BASE_SERIAL=1` for paired
 `test-run.sh --base` runs. For supported Nx commands, `--parallel=1` limits Nx

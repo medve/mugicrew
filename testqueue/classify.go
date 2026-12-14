@@ -11,6 +11,12 @@ import (
 )
 
 func classify(r Request) (Class, string) {
+	if managePlans(r.Argv) {
+		if caseLawRepo(r.Dir, "caselaw-manage") {
+			return Light, "manage_vitest_plans"
+		}
+		return Heavy, "repository_unverified"
+	}
 	if slices.Equal(r.Argv, []string{"bash", "apps/connect-corpus-image/connect/cmd/pacerfilingtie/test-postgres.sh"}) || slices.Equal(r.Argv, []string{"env", "SMOKE_JOBS=1", "bash", "clusters/database/base/corpus-search-smoke/test/smoke-scenarios.sh"}) {
 		if caseLawRepo(r.Dir, "caselaw-corpus") {
 			return Light, "corpus_fixture"
@@ -353,6 +359,9 @@ func focusedProjectHelper(argv []string, dir string) bool {
 // commandSignature describes scope without storing free-form arguments in
 // diagnostics. Use a fixed vocabulary even for paths, flags and env values.
 func commandSignature(argv []string) string {
+	if managePlans(argv) {
+		return "pnpm manage-web vitest plans"
+	}
 	if gateLauncher(argv) {
 		if strings.Contains(argv[2], " -race ") {
 			return "go billing-quota-gate integration -race"
@@ -512,4 +521,26 @@ func focusedDBLint(a []string) bool {
 		}
 	}
 	return serial && projects > 0 && projects <= 2
+}
+
+// The Manage web package maps test to vitest run. Accept only the observed
+// local Plans slice, with an explicit worker bound and no extra targets.
+func managePlans(a []string) bool {
+	if len(a) < 6 || !slices.Equal(a[:5], []string{"pnpm", "--filter", "@caselaw-manage/web", "test", "src/app/plans"}) {
+		return false
+	}
+	bounded := false
+	for _, arg := range a[5:] {
+		switch arg {
+		case "--maxWorkers=1", "--maxWorkers=2":
+			if bounded {
+				return false
+			}
+			bounded = true
+		case "--testTimeout=30000", "--reporter=dot":
+		default:
+			return false
+		}
+	}
+	return bounded
 }
