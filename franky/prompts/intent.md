@@ -58,8 +58,10 @@ skipped or empty runs leave required checks pending.
   Submit independent Make targets directly. A CI unit mapping alone does not
   require every local suite. For a Corpus PACER Go change, start with
   `bash scripts/test-corpus-go.sh connect` and the affected
-  pacerprep or pacerexec integration service. Keep focused tests separate from
-  `make test-db`. Check the actual CI executor and local contract before a full
+  pacerprep or pacerexec integration service. The module script already runs
+  vet, tests and build. Reuse these results for the same revision and options.
+  Keep focused tests separate from `make test-db`.
+  Check the actual CI executor and local contract before a full
   replay. Name the required gate or remaining uncertainty in the handoff. Run
   mandatory full coverage once on the final revision and reuse valid receipts.
 - Manage: use affected Nx targets with the repository cache for local work.
