@@ -199,3 +199,10 @@ file, integrates it via the stock Git route, and indexes the approved result
 on the parent Chart before closing the Research bead. The Codex process does
 not get write access to the Chart ref or workspace landing locks. This handoff
 does not change the existing Claude research workflow.
+
+## Reasoning effort
+
+Set `MUGICREW_CODEX_EFFORT` in a Codex profile's `env` table to `low`, `medium`,
+`high` or `xhigh`. The adapter passes the value as `model_reasoning_effort` to
+exec, interactive sessions, resumes and instruction probes. Omit the setting
+to inherit the CLI default. The profile name alone does not set effort.

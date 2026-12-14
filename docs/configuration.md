@@ -501,3 +501,19 @@ an open Initiative with no remaining children against its Done when conditions. 
 owner does not prove that the work was delivered. Correct a stale pointer by adding a new
 `MugiCrew handoff ` JSON comment on the source bead. The report never schedules work, changes
 a hold, or authorizes a deployment.
+
+## Escalating a recurring defect
+
+Enable this in the machine-local configuration.
+
+```toml
+[escalation]
+repeat_blocking = true
+```
+
+A Review marks a blocking Critique with `finding:blocking`. When the reviewer
+confirms the same defect after a fix, it also records `repeat-of:<critique-id>`.
+The new Critique uses the Review profile only when two different closed Reviews
+on the same Checkpoint name the respective findings and the earlier blocking
+Critique was accepted or fixed before the later Review. It retains its original
+handler and verification requirements. Operational retries do not qualify.

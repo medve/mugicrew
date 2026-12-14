@@ -254,6 +254,14 @@ func (b *Backend) socketProfile(options launchOptions) (launchOptions, error) {
 }
 
 func (b *Backend) containerOrSocketProfile(options launchOptions, verify func(string) error) (launchOptions, error) {
+	if effort := b.Env["MUGICREW_CODEX_EFFORT"]; effort != "" {
+		switch effort {
+		case "low", "medium", "high", "xhigh":
+			options.overrides = append(options.overrides, "model_reasoning_effort="+strconv.Quote(effort))
+		default:
+			return launchOptions{}, fmt.Errorf("Codex: invalid MUGICREW_CODEX_EFFORT")
+		}
+	}
 	if value := b.Env[containerRuntimeEnv]; value != "" {
 		if b.Env["MUGICREW_CODEX_APPROVE_FOR_ME"] == "1" {
 			return launchOptions{}, fmt.Errorf("Codex: container runtime and automatic approval cannot be combined")
