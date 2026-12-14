@@ -28,6 +28,7 @@ render() {
 render '\033[2mAsk Codex to do anything\033[0m'
 command=$(dd bs=1 count=6 2>/dev/null)
 printf '%s\n' "$command" >> "$1"
+if [ "$2" = "unchanged" ]; then render "/ex"; sleep 0.2; fi
 render "$command"
 while IFS= read -r line; do
   printf 'Enter %s\n' "$line" >> "$1"

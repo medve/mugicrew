@@ -50,10 +50,8 @@ func codexAutoExit(sock, target string, activity int64, permit func() bool) bool
 			return false
 		}
 		if !codex.ExitDraft(idle.screen, draft.screen) {
-			if draft == idle {
-				continue
-			}
-			return false
+			// A partial redraw can change window_activity before the command is visible.
+			continue
 		}
 		enter := "send-keys -t " + draft.id + " Enter"
 		if !draft.send(sock, 2, permit, enter) {
