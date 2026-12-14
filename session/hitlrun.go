@@ -320,12 +320,13 @@ func HitlRun(args []string, meter func(sessionID string) func() contract.Metered
 	}
 	sessAttrs := slices.Clip(attrs) // the bead and session attrs, for the backstop's events
 	fire, done := make(chan struct{}, 1), make(chan struct{})
-	if sock, _, _ := strings.Cut(tmuxEnv, ","); sock != "" && pane != "" {
+	sock, _, _ := strings.Cut(tmuxEnv, ",")
+	if sock != "" && pane != "" {
 		go autoExitClock(sock, pane, bead, fire, done) // with no TUI open too (FR13)
 	}
 	run := func() error { return runAgent(argv, fire) }
 	if isCodex && startEvent == "hitl.launched" && claimToken != "" {
-		err = codex.RetryStart(run, func() error {
+		err = codex.RetryInteractiveStart(run, func() error {
 			if err := CheckStartRetry(bead, claimToken); err != nil {
 				return err
 			}
@@ -338,17 +339,23 @@ func HitlRun(args []string, meter func(sessionID string) func() contract.Metered
 			}
 			slog.Info("hitl.start_retry", sessAttrs...)
 			return nil
+		}, func() (string, bool) {
+			if sess != "" {
+				return "", false
+			}
+			return codexStartupPane(sock, pane)
 		})
 	} else {
 		err = run()
 	}
+	agentEnded := time.Now()
 	close(done)
 	metered := readCost()
-	if sock, _, _ := strings.Cut(tmuxEnv, ","); isCodex && err == nil && startEvent == "hitl.launched" && sess == "" && sock != "" && pane != "" {
+	if isCodex && err == nil && startEvent == "hitl.launched" && sess == "" && sock != "" && pane != "" {
 		// After Wait the provider has flushed its footer. Capture just this
 		// pane once, before the wrapper emits anything. Resumes are cumulative.
 		if out, captureErr := codexPaneOutput(sock, "capture-pane", "-J", "-p", "-t", pane, "-S", "-4"); captureErr == nil {
-			metered = codex.ExitUsage(string(out))
+			metered = codex.InteractiveUsage(string(out), began, agentEnded)
 		}
 	}
 	cost, follow := Handoff(sessAttrs, metered, SpawnFollower) // resolves the log before the teardown

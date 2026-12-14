@@ -312,8 +312,17 @@ with arrival order for ties. Each full hour since submission improves priority
 by one level up to P0. Holds still prevent dispatch. The queue assigns light
 slots to recognized commands in the owning CaseLaw Project or Corpus
 repository. It checks the full argument list and any explicit environment
-assignments. Full suites, service-backed checks, shell command strings and
-unfamiliar commands, including direct `go test` submissions, use heavy slots.
+assignments. Broad suites, service provisioning, opaque shell scripts and
+unfamiliar commands use heavy slots. A literal serial shell list or a group of
+Corpus Make targets qualifies only when every check matches a light rule.
+Direct Go integration tests stay heavy because separate requests can mutate
+the same database fixture.
+
+Known Corpus adapter checks and uncached Nx migration lint can return a
+missing dependency receipt before waiting. Cacheable Nx runs stay eligible.
+Before a heavy launch, a changed checkout or incompatible Checkpoint can
+return a stale revision receipt to the owning stage. No check passes on a
+rejection. Re-submit after repairing the prerequisite or updating the revision.
 Run focused checks directly while editing.
 
 For a constrained CaseLaw `test-run.sh --base` check, prefix the queued argument
@@ -342,6 +351,8 @@ The original request ID still identifies the precise invocation.
 | Reason | Decision |
 | --- | --- |
 | `project_nx`, `project_helper`, `corpus_make` | A focused rule matched in the expected repository. |
+| `focused_shell` | Every check in a recognized serial list qualified. |
+| `shell_not_focused` | At least one shell step did not qualify. |
 | `repository_unverified` | The command matched but the checkout could not be confirmed. |
 | `unsupported_env` | The environment wrapper fell outside the accepted forms. |
 | `nx_not_focused`, `make_not_focused` | The targets or arguments did not match a focused rule. |
@@ -399,6 +410,17 @@ indexes validated Build, Critique and Conflict reports of retries, holds and
 missing mainline changes as agent records. It links to the worker's explanation
 on the bead without copying raw output. Other stages can still add a short note.
 
+Use `mugicrew stalls incidents --limit 200` to group recent engine events by
+stage and effort. The limit counts input rows, including successful effort
+ends, so the oldest group can be incomplete. Events without an effort ID stay
+separate. Known errors receive short cause codes. The next successful effort
+end on the same stage measures time to a clean dispatch exit, including any
+work or waiting in between. It does not establish resolution or QA success.
+A missing end means no matching outcome was observed in the selected history.
+The collector keeps only the first clean end following an observed engine
+event on a stage. Rotation can remove the original failure from replay.
+Older dispatch events lack the test-wait flag and may include queue handoffs.
+
 `mugicrew stats --since 24h --by kind` includes TOKEN_REPORTS, the number of
 ended sessions reporting input tokens over all ended sessions. For Codex exec,
 IN excludes CACHE_R and OUT includes any reasoning tokens reported in output.
@@ -413,6 +435,9 @@ once per minute during active work, storing a summary after 15 minutes.
 The summary shows peak occupied agent slots, the last configured capacity,
 peak running and pending tests, high resource readings and minimum available
 memory. Peaks need not coincide. Pending requests may include paused owners.
+For active host CPU samples, `host_cpu_samples` counts valid readings,
+`host_cpu_mean_pct` is their arithmetic mean and `host_cpu_over_90_pct` is the
+percentage above 90%. Missing readings contribute to neither measure.
 A restart can lose the incomplete sampling window.
 
 Each completed queued run has one measurement. The suite label is derived
@@ -425,6 +450,9 @@ Direct shell and GitLab CI runs are outside the queue.
 For a single complete pg_prove summary, `tests` counts assertions including
 TODO and skipped cases. Recognized Jest, Vitest and direct Go JSON summaries
 report outcomes separately. Missing or ambiguous totals stay unknown.
+For multiple complete TAP reports, `tap_reports` and `tap_assertions` count
+reported work across runs. Repeated assertions may occur. No unique test
+count or pass verdict is inferred from this sum.
 
 Run `mugicrew stalls status` to check record counts, detail bytes and latest
 timestamps. Override either default in the machine-local
@@ -441,6 +469,10 @@ imported Markdown. Daily cleanup and `mugicrew stalls sync` remove expired rows.
 After each batch the collector trims the oldest whole rows first until their
 combined field sizes fit the budget (1 MB = 1,000,000 bytes). Database indexes,
 Dolt history, test output files and the rotating event logs are separate.
+With the journal enabled, daily cleanup and sync also expire `output.log`
+under the local test queue only for closed stages with a valid result. Both
+files must be older than `retention_days`. Request and result receipts remain.
+The size budget applies only to journal rows.
 Cleanup never deletes issues, comments or stage decisions. Invalid settings
 suspend cleanup. Markdown dates stay in the text. Retention starts at import
 or, for older line-numbered imports, at upgrade. Keep the original file outside

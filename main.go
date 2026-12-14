@@ -316,6 +316,7 @@ const usage = `usage: mugicrew [-C <dir>] [--watch | <verb> ...]
   mugicrew stalls import <file>    import an existing Markdown journal
   mugicrew stalls export    reproduce the imported Markdown
   mugicrew stalls list [--bead ID] [--limit N]    show recent journal records as JSON lines
+  mugicrew stalls incidents [--bead ID] [--limit N]  group engine failures by effort and show the next successful effort end
   mugicrew stalls note <bead> --role agent|orchestrator --text TEXT [--incident ID]
   mugicrew stats [<bead>] [--spine] [--since <dur|date>] [--by crewmate|model|profile|kind|day] [--kind <kind>] [--json]  show session cost and agent time
   mugicrew transcript [--no-follow] [--session <prefix> | --last] [--no-pager] <bead>  read every session a bead ran

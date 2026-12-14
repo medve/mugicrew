@@ -22,11 +22,13 @@ type capacity struct{ Agents, Slots, Running, Waiting int }
 func (g *capacityGauge) observe(a, s, r, w int) { g.latest.Store(&capacity{a, s, r, w}) }
 
 type resourceWindow struct {
-	sampler loadsample.Sampler
-	start   time.Time
-	samples int
-	peak    capacity
-	high    map[string]float64
+	sampler            loadsample.Sampler
+	start              time.Time
+	samples            int
+	cpuSamples, cpuHot int
+	cpuSum             float64
+	peak               capacity
+	high               map[string]float64
 }
 
 func (m *resourceWindow) record(now time.Time, g *capacityGauge) error {
@@ -50,6 +52,9 @@ func (m *resourceWindow) record(now time.Time, g *capacityGauge) error {
 			}
 			if k == "cgroup_cpu_usage_usec" {
 				continue
+			}
+			if k == "host_cpu_busy_pct" {
+				m.observeCPU(n)
 			}
 			prev, ok := m.high[k]
 			if !ok || (k == "host_mem_available_mb" && n < prev) || (k != "host_mem_available_mb" && n > prev) {
@@ -87,7 +92,7 @@ func completedRun(base string, e eventlog.Event, r stallRow) stallRow {
 	if json.Unmarshal([]byte(r.Detail), &fields) != nil {
 		return r
 	}
-	for _, k := range []string{"cpu_ms", "wall_ms", "maxrss_kb", "tests", "passed", "failed", "skipped", "slowest_seconds"} {
+	for _, k := range []string{"cpu_ms", "wall_ms", "maxrss_kb", "tap_reports", "tap_assertions", "tests", "passed", "failed", "skipped", "slowest_seconds"} {
 		if n, ok := e.Raw[k].(json.Number); ok {
 			fields[k] = n
 		}
@@ -121,4 +126,17 @@ func completedRun(base string, e eventlog.Event, r stallRow) stallRow {
 	data, _ := json.Marshal(fields)
 	r.Detail = string(data)
 	return r
+}
+
+// The first sample after startup has no preceding counter. Exclude missing
+// readings from both denominators, even when other resources were sampled.
+func (m *resourceWindow) observeCPU(n float64) {
+	m.cpuSamples++
+	m.cpuSum += n
+	if n > 90 {
+		m.cpuHot++
+	}
+	m.high["host_cpu_samples"] = float64(m.cpuSamples)
+	m.high["host_cpu_mean_pct"] = m.cpuSum / float64(m.cpuSamples)
+	m.high["host_cpu_over_90_pct"] = 100 * float64(m.cpuHot) / float64(m.cpuSamples)
 }

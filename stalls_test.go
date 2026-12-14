@@ -77,10 +77,11 @@ func TestQueueReceipt(t *testing.T) {
 	}
 	req := testqueue.Entry{ID: id, Class: testqueue.Heavy, Request: testqueue.Request{Owner: "x-1", Argv: []string{"bash", "scripts/validate.sh", "private"}}}
 	data, _ := json.Marshal(req)
-	for file, b := range map[string][]byte{"request.json": data, "started": nil} {
-		if err := os.WriteFile(filepath.Join(dir, file), b, 0600); err != nil {
-			t.Fatal(err)
-		}
+	if err := os.WriteFile(filepath.Join(dir, "request.json"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "started"), nil, 0600); err != nil {
+		t.Fatal(err)
 	}
 	e := eventlog.Event{Bead: "x-1", Time: time.Now(), Msg: "test_queue.completed", Raw: map[string]any{"request": id, "wall_ms": json.Number("1200"), "exit": json.Number("0")}}
 	r, _ := stallEvent(e)

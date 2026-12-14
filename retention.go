@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strconv"
 	"time"
 
@@ -86,7 +87,7 @@ func trimHistory(p retention, query func(string) ([][]string, error), exec func(
 	return err
 }
 
-func expireMetrics(now time.Time) error {
+func expireMetrics(now time.Time, base string) error {
 	p, err := readRetention(cfglayer.LocalPath("."))
 	if err != nil {
 		return err
@@ -104,5 +105,8 @@ func expireMetrics(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	return trimHistory(p, readStalls, stallSQL)
+	if err := trimHistory(p, readStalls, stallSQL); err != nil {
+		return err
+	}
+	return expireOutputs(filepath.Join(base, "test-queue"), p.cutoff(now), readStalls)
 }

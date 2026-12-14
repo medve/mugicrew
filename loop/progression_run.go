@@ -108,7 +108,7 @@ func (l *Loop) policyPlan(ready, open []bd.Bead, busy int) (env ProgressionEnv, 
 	env = newProgressionEnv(pol, open, sessions, false, busy)
 	l.reviewLaunched(env)
 	if delay := AutoExitSetting(".").D; delay > 0 && !l.leaving() {
-		autoExitCodex(env, delay)
+		l.autoExitCodex(env, delay)
 	}
 	l.noticeTurns(env)
 	l.watch(env)
@@ -129,7 +129,7 @@ func (l *Loop) policyPlan(ready, open []bd.Bead, busy int) (env ProgressionEnv, 
 	return env, env.order(eligible), true
 }
 
-func autoExitCodex(env ProgressionEnv, delay time.Duration) {
+func (l *Loop) autoExitCodex(env ProgressionEnv, delay time.Duration) {
 	quietSince := now().Add(-delay)
 	for id, s := range env.Sessions {
 		b, open := env.Open[id]
@@ -142,6 +142,9 @@ func autoExitCodex(env ProgressionEnv, delay time.Duration) {
 			continue
 		}
 		if tryCodexExit(id, s.Activity, func() bool {
+			if l.leaving() {
+				return false
+			}
 			current, err := bd.Show(id)
 			if err != nil || bd.Paused(current) || !current.HasLabel(ProgressionLaunchedLabel) {
 				return false

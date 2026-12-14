@@ -2,6 +2,7 @@ package codex
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"jayulabs.org/mugicrew/contract"
@@ -14,19 +15,28 @@ var (
 	idleShortcuts  = regexp.MustCompile(`^← for agents · \? for shortcuts(?: +⚠ [0-9]+ warnings? · f2 to view)?$`)
 )
 
+type terminalRow struct{ plain, styled string }
+
+func visibleRows(pane string) []terminalRow {
+	var rows []terminalRow
+	for _, styled := range strings.Split(pane, "\n") {
+		if plain := strings.TrimSpace(terminalStyle.ReplaceAllString(styled, "")); plain != "" {
+			rows = append(rows, terminalRow{plain: plain, styled: styled})
+		}
+	}
+	return rows
+}
+
 // IdleCompletion recognizes the native Codex TUI's completed-turn footer and
 // dim, empty composer immediately after MugiCrew's four closing lines. The
 // input is the visible pane with SGR styles, without its scrollback history.
 func IdleCompletion(pane string) bool {
-	type row struct{ plain, styled string }
-	var rows []row
-	for _, styled := range strings.Split(pane, "\n") {
-		if plain := strings.TrimSpace(terminalStyle.ReplaceAllString(styled, "")); plain != "" {
-			rows = append(rows, row{plain: plain, styled: styled})
-		}
-	}
+	return idleComposer(visibleRows(pane)) >= 0
+}
+
+func idleComposer(rows []terminalRow) int {
 	if len(rows) < 8 || !idleShortcuts.MatchString(rows[len(rows)-1].plain) {
-		return false
+		return -1
 	}
 	// The status row below the composer can wrap at a narrow width. It starts
 	// with the model and separates it from the workspace with a middle dot.
@@ -37,10 +47,34 @@ func IdleCompletion(pane string) bool {
 			continue
 		}
 		const bar = "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
-		return rows[prompt-5].plain == "• "+bar &&
+		if rows[prompt-5].plain == "• "+bar &&
 			rows[prompt-4].plain == "✅ "+contract.ClosingPhrase+" You may close this chat." &&
 			rows[prompt-3].plain == "/exit or hit Ctrl+C twice to close." &&
-			rows[prompt-2].plain == bar && workedFooter.MatchString(rows[prompt-1].plain)
+			rows[prompt-2].plain == bar && workedFooter.MatchString(rows[prompt-1].plain) {
+			return prompt
+		}
+	}
+	return -1
+}
+
+// ExitDraft confirms the submitted text would be the native slash command on
+// the same finished turn. The composer can scroll the top of the pane.
+func ExitDraft(idle, current string) bool {
+	before, after := visibleRows(idle), visibleRows(current)
+	prompt := idleComposer(before)
+	if prompt < 0 {
+		return false
+	}
+	sameText := func(a, b terminalRow) bool { return a.plain == b.plain }
+	for index, row := range after {
+		if row.plain != "› /exit" || index < 5 || index > prompt ||
+			!slices.EqualFunc(before[prompt-index:prompt], after[:index], sameText) {
+			continue
+		}
+		rest := after[index+1:]
+		if slices.EqualFunc(rest, before[prompt+1:], sameText) {
+			return true
+		}
 	}
 	return false
 }
