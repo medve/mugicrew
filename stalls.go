@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -148,19 +149,30 @@ func saveStalls(rows []stallRow) error {
 	}
 	return trimHistory(p, readStalls, stallSQL)
 }
-func syncStalls(path string, state *eventlog.State) error {
-	events, skipped, next, _, err := eventlog.ReadFrom(path, *state)
+
+type stallCursor struct {
+	offset  eventlog.State
+	pending map[string]bool
+}
+
+func syncStalls(path string, state *stallCursor) error {
+	events, skipped, next, full, err := eventlog.ReadFrom(path, state.offset)
 	if err != nil {
 		return err
 	}
 	p, configErr := readRetention(cfglayer.LocalPath("."))
 	cutoff := p.cutoff(time.Now())
 	var rows []stallRow
+	pending := maps.Clone(state.pending)
+	if full || pending == nil {
+		pending = map[string]bool{}
+	}
 	for _, e := range events {
 		if configErr == nil && e.Time.Before(cutoff) {
 			continue
 		}
-		if recordsOutcome(e) {
+		if pending[e.Bead] && recordsOutcome(e) {
+			delete(pending, e.Bead)
 			stamp := e.Time.UTC().Format(stampFormat)
 			rows = append(rows, stallRow{ID: stallID(stamp, e.Pid, e.Msg, e.Bead), Stamp: stamp, Bead: e.Bead, Source: "outcome", Category: e.Msg, Detail: "{}"})
 		}
@@ -168,13 +180,16 @@ func syncStalls(path string, state *eventlog.State) error {
 			if e.Msg == "test_queue.completed" {
 				r = completedRun(filepath.Dir(path), e, r)
 			}
+			if r.Source == "engine" {
+				pending[e.Bead] = true
+			}
 			rows = append(rows, r)
 		}
 	}
 	if err := saveStalls(rows); err != nil {
 		return err
 	}
-	*state = next
+	*state = stallCursor{offset: next, pending: pending}
 	if skipped > 0 {
 		slog.Warn("stalls.skipped", "lines", skipped)
 	}
@@ -198,7 +213,7 @@ func stallGraph(marker string, enable bool) (string, error) {
 
 func collectStalls(common string, stop <-chan struct{}, gauge *capacityGauge) {
 	path := filepath.Join(common, "mugicrew", "events.jsonl")
-	var state eventlog.State
+	var state stallCursor
 	var meter resourceWindow
 	var lastClean time.Time
 	tick := time.NewTicker(time.Minute)
@@ -352,7 +367,7 @@ func runStalls(args []string, w io.Writer) error {
 		if _, err = stallSQL(journalSchema); err != nil {
 			return err
 		}
-		if err = syncStalls(path, &eventlog.State{}); err != nil {
+		if err = syncStalls(path, &stallCursor{}); err != nil {
 			return err
 		}
 		if err := os.MkdirAll(filepath.Dir(marker), 0700); err != nil {
@@ -368,7 +383,7 @@ func runStalls(args []string, w io.Writer) error {
 			if err := expireMetrics(time.Now(), filepath.Dir(path)); err != nil {
 				return err
 			}
-			return syncStalls(path, &eventlog.State{})
+			return syncStalls(path, &stallCursor{})
 		}
 	case "import":
 		if len(args) == 2 {

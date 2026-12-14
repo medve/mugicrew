@@ -417,6 +417,9 @@ separate. Known errors receive short cause codes. The next successful effort
 end on the same stage measures time to a clean dispatch exit, including any
 work or waiting in between. It does not establish resolution or QA success.
 A missing end means no matching outcome was observed in the selected history.
+The collector keeps only the first clean end following an observed engine
+event on a stage. Rotation can remove the original failure from replay.
+Older dispatch events lack the test-wait flag and may include queue handoffs.
 
 `mugicrew stats --since 24h --by kind` includes TOKEN_REPORTS, the number of
 ended sessions reporting input tokens over all ended sessions. For Codex exec,
