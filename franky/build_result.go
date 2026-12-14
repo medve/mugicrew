@@ -114,6 +114,9 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		return session.HoldBuildBehindMainline(fresh, report.Detail)
 	}
 	if started.Kind == contract.KindConflict {
+		if report.FullSuite.Status == "deferred" {
+			return retryBuild(fresh, "invalid-verification-result", "a conflict cannot defer coverage")
+		}
 		return completeConflict(fresh, report)
 	}
 
@@ -158,11 +161,28 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 			return holdBuild(fresh, "integration", "invalid-no-change-evidence", err.Error())
 		}
 	}
+	if report.FullSuite.Status == "deferred" {
+		spec, _, err := bd.SpecOf(parent.ID)
+		if err != nil {
+			return err
+		}
+		if coverageOwner(fresh, spec) == "" || report.NoChange != nil {
+			return retryBuild(fresh, "invalid-verification-result", "no ordered successor for deferred coverage")
+		}
+		if err := bd.AddLabel(parent.ID, bd.DeferredSuite); err != nil {
+			return err
+		}
+	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
 		if (errors.Is(err, git.ErrVerificationStale) || errors.Is(err, git.ErrContended)) && !bd.Paused(fresh) {
 			return retryBuild(fresh, "checkpoint-moved", err.Error())
 		}
 		return holdBuild(fresh, "integration", "verified-integration", fmt.Sprintf("verified integration failed: %v", err))
+	}
+	if parent.HasLabel(bd.DeferredSuite) && report.FullSuite.Status == "passed" {
+		if err := recordSuite(fresh, wt, report.Head); err != nil {
+			return err
+		}
 	}
 	for _, cause := range []string{bd.PausedNotBuilt, bd.PausedIntegrateConflict} {
 		if bd.PausedBy(fresh, cause) {
@@ -234,6 +254,17 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 	if fresh.HasLabel(bd.VerificationIncompleteLabel) {
 		if err := bd.RemoveLabel(fresh.ID, bd.VerificationIncompleteLabel); err != nil {
 			return err
+		}
+	}
+	if report.FullSuite.Status == "passed" {
+		parent, err := bd.Show(fresh.Parent)
+		if err != nil {
+			return err
+		}
+		if parent.HasLabel(bd.DeferredSuite) {
+			if err := recordSuite(fresh, wt, report.Head); err != nil {
+				return err
+			}
 		}
 	}
 	return finish(fresh)
@@ -323,4 +354,12 @@ func deferUnpublishedConflict(fresh bd.Bead, line string) (bool, error) {
 		return true, fmt.Errorf("Conflict %s is not published and the marker could not be written: %w", fresh.ID, err)
 	}
 	return true, fmt.Errorf("Conflict %s: its rewrite is not on the Checkpoint; the integrate backstop settles the refusal or publication, and it closes only on a verified result", fresh.ID)
+}
+
+func recordSuite(b bd.Bead, wt, head string) error {
+	tree, err := git.Repo(wt).Head(head + "^{tree}")
+	if err != nil {
+		return err
+	}
+	return bd.AddLabel(b.ID, bd.SuiteTree+tree)
 }

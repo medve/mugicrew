@@ -66,3 +66,5 @@ If the evidence you are speccing from (an escalate's) names held Errands, read e
 open one into the `## Errands` section as an adopted entry: `### <its title>`, a
 `errand: <id>` line and its ordering lines, with no Steps body. Do not copy a held
 Errand's steps into a new entry; slicing files nothing for an adopted entry.
+
+In the Spec body include one plain line beginning exactly "Acceptance IDs:" followed by the space-separated IDs of all in-scope criteria (for example AC1 AC2). Assign stable IDs for unnumbered requirements. Map each ID to its source and cheapest adequate verification, including applicable Figma states and docs. Keep deployment-only and CI-only checks explicit and pending until observed.

@@ -171,3 +171,5 @@ happened.
 3. On their yes, re-read it with `bd show %[1]s`. If it is already closed, say
    so, name its close reason, and do not close it again.
 4. Otherwise: `bd close %[1]s --reason completed`.
+
+For a QA handoff, read the latest Jira transitions and all relevant feedback since the previous handoff, including edits and author roles. Verify the reported symptom and every returned AC against the deployed provider and consumer versions. Require a changed fix revision or changed test evidence with an explicit reason and a passing reproduction. If nothing changed or ownership is unclear, leave the handoff open. Never infer QA acceptance from a comment, a merge or a green test. Preserve all existing transition and communication permissions.

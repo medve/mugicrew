@@ -306,6 +306,9 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		_, replace = git.ParseTip(bead.Description)
 	}
 	prompt := implementPrompt(promptArgs{BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, Replace: base != "" && replace, SpecID: specID, Surgeries: surgeries})
+	if next := coverageOwner(bead, specID); next != "" {
+		prompt += "\nIntermediate Build only. Run focused tests and every mandatory per-change check. For full local coverage that can safely wait, return full_suite with status deferred and evidence naming the outstanding commands and successor " + next + ". Never defer required per-change checks. The final Build must cover the entire Checkpoint."
+	}
 	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)
 	prompt = withLocalVerification(ctx, prompt)
 	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))

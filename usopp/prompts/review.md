@@ -182,3 +182,5 @@ pinned at {{.Pin}};
 {{- end}} otherwise the filed critiques route to Franky for rework and a
 fresh review follows. Either way Usopp closes this Review bead — closing,
 approving, or rejecting it yourself corrupts that handoff.
+
+Independently compare the effective requirements, docs and all applicable Figma states to the implementation and actual browser captures, including error/empty states. Inspect existing evidence before requesting another test. Confirm each AC against observable results. Check both provider and consumer. A missing required local check or an unproven UI state is a blocking finding. Separate pending CI and deployed checks from local validation. Do not generate new full runs just to fill the matrix.

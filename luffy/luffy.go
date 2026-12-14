@@ -98,6 +98,9 @@ func (Luffy) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 		if err != nil {
 			return nil, fmt.Errorf("luffy.Launch: %w", err)
 		}
+		if err := checkAcceptance(parent, a, specID); err != nil {
+			return nil, err
+		}
 		strategy, err := git.LandStrategyName()
 		if err != nil {
 			slog.Warn("luffy.launch_strategy_read_failed", "bead", bead.ID, "err", err) // reads as local, as StampModeSnapshots does
@@ -109,6 +112,9 @@ func (Luffy) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 			return nil, fmt.Errorf("luffy.Launch: respin packet: %w", err)
 		}
 		prompt = contract.WithDecisionSources(prompt, a.DecisionSourceIDs(specID)...)
+		if strings.Contains(a.Description, bd.ReceiptPrefix) {
+			prompt += "\nKeep the Acceptance proof: line verbatim in the packet. Independently inspect its linked evidence. Use existing results. Keep CI and deployment-only checks pending until separately confirmed."
+		}
 		prompt = contexts.FocusUnder(prompt, bead.ID, bd.Show)
 	default:
 		return nil, fmt.Errorf("luffy.Launch: kind %q is not a launchable HITL kind", bead.Kind)
@@ -384,6 +390,15 @@ func OpenFallbackMR(approvalID string) error {
 	if err != nil {
 		return err
 	}
+	if container.Kind == contract.KindCheckpoint {
+		spec, _, err := bd.SpecOf(container.ID)
+		if err != nil {
+			return err
+		}
+		if err := checkAcceptance(container, a, spec); err != nil {
+			return err
+		}
+	}
 	if err := ApprovalMR.Open(container, a, true); err != nil {
 		return fmt.Errorf("luffy.OpenFallbackMR: approval %s: open MR: %w", approvalID, err)
 	}
@@ -424,6 +439,9 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 	if err != nil {
 		return fmt.Errorf("luffy.Run: %w", err)
 	}
+	if err := checkAcceptance(parent, a, specID); err != nil {
+		return err
+	}
 	strategy, err := git.LandStrategyName()
 	if err != nil {
 		return fmt.Errorf("luffy.Run: approval %s: %w", bead.ID, err)
@@ -440,6 +458,9 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 		return fmt.Errorf("luffy: respin packet: %w", err)
 	}
 	prompt = contract.WithDecisionSources(prompt, a.DecisionSourceIDs(specID)...)
+	if strings.Contains(a.Description, bd.ReceiptPrefix) {
+		prompt += "\nKeep the Acceptance proof: line verbatim in the packet. Independently inspect its linked evidence. Use existing results. Keep CI and deployment-only checks pending until separately confirmed."
+	}
 	inv, err := contract.NewInvocation(bead.ID, contexts.Focus(prompt, parent))
 	if err != nil {
 		return err
@@ -450,6 +471,9 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 	}
 	if !strings.HasPrefix(outcome, approvedOutcome) {
 		return fmt.Errorf("luffy.Run: approval %s: final line %q is not an %s outcome", bead.ID, outcome, approvedOutcome)
+	}
+	if err := checkAcceptance(parent, a, specID); err != nil {
+		return err
 	}
 	if err := checkPacket(a.Description, pin, patchID, line); err != nil {
 		return fmt.Errorf("luffy.Run: approval %s: %w", bead.ID, err)

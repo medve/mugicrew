@@ -138,6 +138,13 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 		return err
 	}
 	prompt := contract.WithDecisionSources(reviewPrompt(args), bead.DecisionSourceIDs(specID)...)
+	ids, err := bd.SpecAcceptance(specID)
+	if err != nil {
+		return err
+	}
+	if len(ids) > 0 {
+		prompt += "\nFor a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{\"AC1\":\"<reference and observed outcome>\"}}. Include exactly these IDs: " + strings.Join(ids, " ") + ". Use not-applicable followed by the repository reason only when no suite applies and none was deferred. Check the combined tree against the verified tree, commands, scope and environment. File a blocking Critique for any missing local coverage or missing criterion. Never run a full suite during Review."
+	}
 	if focus != "" {
 		prompt += "\n\n" + focus
 	}
@@ -145,7 +152,7 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 	if err != nil {
 		return err
 	}
-	fresh, _, _, open, err := bd.RunSession(ctx, inv, bd.Show)
+	fresh, line, _, open, err := bd.RunSession(ctx, inv, bd.Show)
 	if err != nil {
 		return err
 	}
@@ -161,7 +168,7 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 	if raised, err := bd.RaiseIfPivoted(ctx, fresh, specID); err != nil || raised {
 		return err
 	}
-	return approveIfClean(ctx, fresh, pin)
+	return approveWithProof(ctx, fresh, pin, ids, line)
 }
 
 // pinOf is the Checkpoint branch's live tip: read in the child repo for a repo
@@ -223,6 +230,9 @@ func focusReview(a *reviewArgs) (string, error) {
 // obsoleteStaleApprovals') are serialized by the Review's claim plus graph
 // ordering: no Build or critique is open while a Review runs (ADR 0070).
 func approveIfClean(ctx contract.Ctx, bead bd.Bead, pin string) error {
+	return approveWithProof(ctx, bead, pin, nil, "")
+}
+func approveWithProof(ctx contract.Ctx, bead bd.Bead, pin string, ids []string, line string) error {
 	critiques, err := bd.OpenChildrenOfKindBeads(bead.Parent, contract.KindCritique)
 	if err != nil {
 		return err
@@ -240,7 +250,17 @@ func approveIfClean(ctx contract.Ctx, bead bd.Bead, pin string) error {
 		if err := obsoleteStaleApprovals(bead.Parent, pin); err != nil {
 			return err
 		}
-		if approvalID, _, err = bd.SpawnChildIfAbsent(bead.Parent, approvalSuccessor(cp.Title, pin, bead.ID)); err != nil {
+		next := approvalSuccessor(cp.Title, pin, bead.ID)
+		if len(ids) > 0 || cp.HasLabel(bd.DeferredSuite) {
+			if err := bd.CheckProof(line, pin, ids, cp.HasLabel(bd.DeferredSuite)); err != nil {
+				return err
+			}
+			if err := bd.CheckCombinedTree(cp, contexts.RepoOf(cp), pin); err != nil {
+				return err
+			}
+			next.Description += "\n" + bd.ReceiptPrefix + line
+		}
+		if approvalID, _, err = bd.SpawnChildIfAbsent(bead.Parent, next); err != nil {
 			return err
 		}
 	}

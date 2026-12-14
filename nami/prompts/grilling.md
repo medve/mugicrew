@@ -69,3 +69,5 @@ If it fails with *already exists* or *1213*, re-run the same create: nothing was
    Only after it exits 0 close with:
 
 %[4]s
+
+Check the independent sprint assessment in the bead comments before asking. Verify its sources and scope. Resolve supported facts yourself. Keep unanswered parts visible and preserve original numbering. A recommendation cannot supply authority or replace senior research review.

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -33,17 +35,19 @@ type psRow struct {
 	Liveness  string `json:"liveness"`   // alive | dead
 }
 
-const psUsage = "usage: mugicrew ps [--stages] [--json]"
+const psUsage = "usage: mugicrew ps [--stages|--board] [--json]"
 
 // runPs is `mugicrew ps [--json]`: a one-shot snapshot of every active AFK effort
 // and whether anything is running for it (ADR 0032 §1). Observe-only — it never
 // writes to bd, and a dead effort is rendered, not an error (ADR 0031).
 func runPs(argv []string, w io.Writer) error {
-	var asJSON, stages bool
+	var asJSON, stages, board bool
 	for _, a := range argv {
 		switch a {
 		case "--json":
 			asJSON = true
+		case "--board":
+			board = true
 		case "--stages":
 			stages = true
 		default:
@@ -51,6 +55,12 @@ func runPs(argv []string, w io.Writer) error {
 		}
 	}
 	inheritGraph()
+	if board {
+		if stages {
+			return errors.New(psUsage)
+		}
+		return printBoard(w, asJSON)
+	}
 	if stages {
 		return runPsStages(w, asJSON)
 	}
@@ -147,6 +157,45 @@ func runPsStages(w io.Writer, asJSON bool) error {
 	fmt.Fprintln(tw, "ID\tKIND\tP\tMODE\tSTATUS\tCAUSE\tHOLDERS\tLOCATOR\tTITLE")
 	for _, r := range rows {
 		fmt.Fprintf(tw, "%s\t%s\tP%d\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Kind, r.Priority, r.Mode, r.Status, r.Cause, strings.Join(r.Holders, ","), r.Locator, r.Title)
+	}
+	return tw.Flush()
+}
+
+func printBoard(w io.Writer, asJSON bool) error {
+	common, err := git.CommonDirOf(".")
+	if err != nil {
+		return err
+	}
+	b, err := loop.ReadBoard(common)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return json.NewEncoder(w).Encode(b)
+	}
+	fmt.Fprintf(w, "Sprint %s · %s · age %s · Jira error %q · MR read failed %t\n", b.Project, b.At.UTC().Format(time.RFC3339), time.Since(b.At).Round(time.Minute), b.Error, b.MRError)
+	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(tw, "TICKET\tPRIORITY\tJIRA\tSTAGE\tCAUSE\tAGE\tNEXT\tASSESSMENT")
+	ids := slices.Sorted(maps.Keys(b.Stages))
+	for _, t := range b.Tickets {
+		next := ""
+		if len(t.BlocksOn) > 0 {
+			next = "depends on " + strings.Join(t.BlocksOn, ",")
+		}
+		if t.Return != "" {
+			next += " verify QA return " + t.Return
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t\t\t\t%s\n", t.Key, t.Priority, t.Status, next)
+		for _, id := range ids {
+			ob := b.Stages[id]
+			if ob.Ticket != t.Key {
+				continue
+			}
+			fmt.Fprintf(tw, "\t\t\t%s\t%s\t%s\t%s\t%s\n", id, ob.Cause, time.Since(ob.Since).Round(time.Minute), ob.Next, ob.Assessment)
+		}
+		for _, m := range t.MRs {
+			fmt.Fprintf(tw, "\t\t\t%s\n", m)
+		}
 	}
 	return tw.Flush()
 }
