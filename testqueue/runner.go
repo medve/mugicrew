@@ -177,6 +177,7 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = e.Dir, out, out
+	preserveBaselineArchiveModes(cmd, argv)
 	cleanup := armFixtures(e, filepath.Dir(path), localDocker)
 	defer cleanup()
 	err = metrics.run(cmd)
@@ -191,6 +192,23 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 		return exit.ExitCode(), nil
 	default:
 		return -1, err
+	}
+}
+
+// Project extracts its tracked baseline into a private temporary directory.
+// Preserve the archive modes so Docker COPY leaves bootstrap SQL readable by
+// the image's non-root Postgres user even under a restrictive worker umask.
+func preserveBaselineArchiveModes(cmd *exec.Cmd, argv []string) {
+	if _, configured := os.LookupEnv("TAR_OPTIONS"); configured {
+		return
+	}
+	a := argv[helperPrefix(argv):]
+	n := len(a)
+	if n < 6 || a[n-2] != "--base" || a[n-1] == "" || strings.HasPrefix(a[n-1], "-") {
+		return
+	}
+	if platformFiles(a[:n-2], cmd.Dir) && caseLawRepo(cmd.Dir, "caselaw-project") {
+		cmd.Env = append(cmd.Environ(), "TAR_OPTIONS=--same-permissions")
 	}
 }
 
