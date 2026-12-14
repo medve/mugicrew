@@ -56,6 +56,9 @@ func TestPlannedCommand(t *testing.T) {
 	check("project-files", "HEAD", nil)
 	check("corpus-connect", head(), nil)
 	check("make test", head(), nil)
+	run("mv", "README.md", "renamed.md")
+	projecttest.Commit(t, dir)
+	check("project-files", head(), []string{"tools/dev-helpers/test-run.sh", ".", "--files", "renamed.md", "src/feature.spec.ts", "src/feature.ts"})
 	add(" file.ts", "fixture\n")
 	check("project-files", head(), nil)
 

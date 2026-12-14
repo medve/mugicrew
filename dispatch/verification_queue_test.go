@@ -263,6 +263,9 @@ func TestPlannedCheckUsesQueueAndReturnsFocusedFailure(t *testing.T) {
 			if !strings.Contains(prompt, "test-run: pass=1 fail=1") || !strings.Contains(prompt, "Exit: 1") {
 				t.Fatalf("missing failure receipt: %s", prompt)
 			}
+			projecttest.WriteFile(t, "bad.spec.ts", "repaired")
+			projecttest.Commit(t, ".")
+			head = readHead(t, ".", "HEAD")
 			return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"check":"@failed","attempt":1}`, head)}, nil
 		}
 		out, err := runNativeBuildIn(t, ctx, graph, worker, nil)
@@ -273,7 +276,7 @@ func TestPlannedCheckUsesQueueAndReturnsFocusedFailure(t *testing.T) {
 		if step == 0 {
 			want = append(want, "good.spec.ts")
 		}
-		if e, err := q.Latest(nativeBuildID); err != nil || !slices.Equal(e.Argv, want) {
+		if e, err := q.Latest(nativeBuildID); err != nil || e.Head != head || !slices.Equal(e.Argv, want) {
 			t.Fatalf("expected %v, got %v: %v", want, e.Argv, err)
 		}
 		if err := q.Poll(testqueue.Limits{Heavy: 1, Light: 1}, func(testqueue.Entry) (int, bool) { return 0, true }, exe); err != nil {

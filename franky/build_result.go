@@ -78,7 +78,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 			if receipt == nil || len(receipt.FailedCommand) == 0 {
 				err = invalidResult("no focused retry available for this receipt")
 			} else {
-				report.Command = receipt.FailedCommand
+				report.Command, err = focusedRetry(fresh.ID, report.Head, receipt)
 			}
 		} else if enabled && report.Check != "" {
 			report.Command, err = resolvePlannedCheck(fresh, report)

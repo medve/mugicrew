@@ -140,7 +140,7 @@ func plannedCommand(repo git.Repo, method, head string) ([]string, error) {
 	}
 	switch method {
 	case "project-files", "project-regression":
-		args := append([]string{"tools/dev-helpers/test-run.sh", ".", "--files"}, paths...)
+		args := append([]string{"tools/dev-helpers/test-run.sh", ".", "--files"}, live...)
 		if method == "project-regression" {
 			args = append(args, "--base", base)
 		}
