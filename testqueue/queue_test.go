@@ -406,3 +406,69 @@ func TestWithdrawQueued(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestQueueOverlapsCorpusWithOnePlatformFixture(t *testing.T) {
+	t.Setenv("E2E_COMPOSE_PROJECT_NAME", "")
+	t.Setenv("CASELAW_API_DB_E2E_IMAGE_PREFIX", "")
+	q := Queue{Dir: t.TempDir()}
+	dirs := map[string]string{}
+	for _, owner := range []string{"corpus", "sql1", "sql2"} {
+		dir := t.TempDir()
+		dirs[owner] = dir
+		projecttest.Git(t, dir, "init", "-b", "effort/"+owner, "--template=")
+		projecttest.Git(t, dir, "config", "user.name", "Fixture")
+		projecttest.Git(t, dir, "config", "user.email", "fixture@example.invalid")
+		projecttest.WriteFile(t, filepath.Join(dir, ".gitignore"), "release\n")
+		repo := "caselaw-project"
+		argv := strings.Fields("tools/dev-helpers/test-run.sh . --files apps/caselaw-platform-api-db-e2e/src/guard.sql")
+		wait := "while [ ! -e release ]; do sleep 0.02; done\n"
+		if owner == "corpus" {
+			repo = "caselaw-corpus"
+			argv = []string{"make", "test-db"}
+			projecttest.WriteFile(t, filepath.Join(dir, "Makefile"), "test-db:\n\t@"+wait)
+		} else {
+			script := filepath.Join(dir, argv[0])
+			projecttest.WriteFile(t, script, "#!/bin/sh\n"+wait)
+			if err := os.Chmod(script, 0755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/"+repo+".git")
+		projecttest.Commit(t, dir)
+		head, err := exec.Command("git", "-C", dir, "rev-parse", "HEAD").Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "release"), nil, 0600) })
+		if _, err = q.Submit(Request{Owner: owner, Dir: dir, Root: dir, Head: strings.TrimSpace(string(head)), Argv: argv, Runtime: "fixture-runtime", Attempt: 1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	poll := func() {
+		if err := q.Poll(Limits{Heavy: 1, Light: 2}, func(Entry) (int, bool) { return 0, true }, exe); err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll()
+	poll()
+	t.Setenv("E2E_COMPOSE_PROJECT_NAME", "new-poller")
+	if waitStatus(t, q, "corpus", Running).fixture != independent {
+		t.Fatal("lost original isolation decision")
+	}
+	waitStatus(t, q, "sql1", Running)
+	waitStatus(t, q, "sql2", Queued)
+	t.Setenv("E2E_COMPOSE_PROJECT_NAME", "")
+	for _, id := range []string{"sql1", "sql2", "corpus"} {
+		if err := os.WriteFile(filepath.Join(dirs[id], "release"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if result := waitStatus(t, q, id, Done).Result; result.Exit != 0 {
+			t.Fatal(result)
+		}
+		poll()
+	}
+}

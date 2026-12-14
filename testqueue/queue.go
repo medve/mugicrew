@@ -80,8 +80,10 @@ type Rejection struct {
 type Entry struct {
 	ID string `json:"id"`
 	Request
-	Class                Class   `json:"class"`
-	ClassificationReason string  `json:"classification_reason,omitempty"`
+	Class                Class  `json:"class"`
+	ClassificationReason string `json:"classification_reason,omitempty"`
+	fixture              byte
+	ClassifierVersion    int     `json:"classifier_version,omitempty"`
 	CommandSignature     string  `json:"command_signature,omitempty"`
 	Status               Status  `json:"-"`
 	Result               *Result `json:"-"`
@@ -144,7 +146,7 @@ func (q Queue) submit(r Request, rejection Rejection) (string, error) {
 			return err
 		}
 		class, reason := classify(r)
-		entry := Entry{ID: id, Request: r, Class: class, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
+		entry := Entry{ID: id, Request: r, Class: class, ClassifierVersion: 3, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
 		}
@@ -195,11 +197,13 @@ func (q Queue) PollWithAdmission(limits Limits, priority func(Entry) (int, bool)
 			priority int
 		}
 		var candidates []candidate
+		var active []Entry
 		now := time.Now()
 		for _, entry := range entries {
 			switch entry.Status {
 			case Running:
 				free[entry.Class]--
+				active = append(active, entry)
 			case Queued:
 				if p, ok := priority(entry); ok {
 					// The immutable request file dates from submission, even
@@ -218,6 +222,10 @@ func (q Queue) PollWithAdmission(limits Limits, priority func(Entry) (int, bool)
 			if free[c.Class] < 1 {
 				continue
 			}
+			c.fixture = fixtureClaim(c.Entry)
+			if slices.ContainsFunc(active, func(other Entry) bool { return fixtureConflict(c.fixture, other.fixture) }) {
+				continue
+			}
 			if admit != nil {
 				if rejection := admit(c.Entry); rejection.Cause != "" {
 					if err := q.reject(c.Entry, rejection); err != nil {
@@ -230,6 +238,7 @@ func (q Queue) PollWithAdmission(limits Limits, priority func(Entry) (int, bool)
 				return err
 			}
 			free[c.Class]--
+			active = append(active, c.Entry)
 			slog.Info("test_queue.started", "bead", c.Owner, "request", c.ID, "class", c.Class, "head", c.Head)
 		}
 		return nil
