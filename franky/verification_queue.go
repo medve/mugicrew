@@ -35,7 +35,7 @@ Use the repository runner and its cleanup trap for local fixtures. For an extra 
 
 Run short, affected checks directly as you edit. Use the repository defaults for parallel head and base runs. Keep independent checks separate so a short check can finish while a broad suite runs. Prefer direct argv over opaque shell bundles. Use the queue for shared database fixtures even with a narrow filter.
 
-Submit long checks from Verification scope for the clean committed effort HEAD. Use the repository command's argv array with its filters and runner options. The dispatcher runs from the effort repository. For test-run.sh, pass the worktree and chosen files as usual. Only under resource pressure, to opt into a serial base/head pair, start the array with ["env","TEST_RUN_BASE_SERIAL=1", ...]. Submit one command per turn. Finish the turn with this JSON object and nothing after it:
+Submit long checks from Verification scope (including diagnostic reruns and browser stacks) for the clean committed effort HEAD. Use the repository command's argv array with its filters and runner options. The dispatcher runs from the effort repository. For test-run.sh, pass the worktree and chosen files as usual. Only under resource pressure, to opt into a serial base/head pair, start the array with ["env","TEST_RUN_BASE_SERIAL=1", ...]. Do not start these in a background shell or poll their logs. Submit one command per turn. Finish the turn with this JSON object and nothing after it:
 
     {"build_result":"queue-test","head":"<full git rev-parse HEAD>","command":["make","test-api"],"attempt":1}
 
@@ -45,6 +45,9 @@ The dispatcher keeps the checkout and returns after the actual test exits. End t
 	if receipt != nil {
 		command, _ := json.Marshal(receipt.Argv)
 		fmt.Fprintf(&out, "\nThe original stage is continuing after local test %s.\nCommand: %s\nRevision: %s\nAttempt: %d\nExit: %d\nLog: %s\n", receipt.ID, command, receipt.Head, receipt.Attempt, receipt.Exit, receipt.Log)
+		if enabled && len(receipt.FailedCommand) > 0 {
+			out.WriteString("\nFor focused diagnosis after the repair, use queue-test with \"check\":\"@failed\" and attempt 1 on the repaired HEAD. This runs only failing files with the same base. Keep required final coverage pending.\n")
+		}
 		if receipt.Summary != "" {
 			fmt.Fprintln(&out, receipt.Summary)
 		}

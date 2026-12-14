@@ -368,3 +368,53 @@ func HelperSummary(path string) string {
 }
 
 var helperResult = regexp.MustCompile(`^test-run: pass=[0-9]+ fail=[0-9]+ error=[0-9]+ skip=[0-9]+( base-red=[0-9]+ base-green=[0-9]+ base-unproven=[0-9]+ base-existing=[0-9]+)?$`)
+
+// FailedFiles narrows a Project helper request only when every failing test
+// names an original file. Never construct executable arguments from log text.
+func FailedFiles(argv []string, log string) []string {
+	i := helperPrefix(argv)
+	if len(argv) < i+5 || argv[i] != "tools/dev-helpers/test-run.sh" || argv[i+2] != "--files" {
+		return nil
+	}
+	end := len(argv)
+	if argv[end-2] == "--base" {
+		end -= 2
+	}
+	files := argv[i+3 : end]
+	for _, p := range files {
+		if strings.HasPrefix(p, "-") {
+			return nil
+		}
+	}
+	failed := map[string]bool{}
+	count := -1
+	ok := scanSummary(log, func(line string) {
+		if strings.HasPrefix(line, "fail  ") {
+			if f := strings.Fields(line); len(f) >= 3 {
+				failed[f[1]] = true
+			}
+		}
+		if helperResult.MatchString(line) {
+			fields := strings.Fields(line)
+			if count != -1 || fields[3] != "error=0" || fields[4] != "skip=0" {
+				count = 0
+				return
+			}
+			count, _ = strconv.Atoi(strings.TrimPrefix(fields[2], "fail="))
+		}
+	})
+	if !ok || count <= 0 || count != len(failed) || count >= len(files) {
+		return nil
+	}
+	result := append([]string{}, argv[:i+3]...)
+	for _, file := range files {
+		if failed[file] {
+			result = append(result, file)
+			delete(failed, file)
+		}
+	}
+	if len(failed) > 0 {
+		return nil
+	}
+	return append(result, argv[end:]...)
+}

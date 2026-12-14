@@ -82,3 +82,21 @@ func TestRegressionSummary(t *testing.T) {
 		}
 	}
 }
+
+func TestFailedFilesKeepBaseAndRejectUnmappedFailures(t *testing.T) {
+	log := t.TempDir() + "/log"
+	const helper = "tools/dev-helpers/test-run.sh . --files "
+	const summary = "test-run: pass=1 fail=1 error=0 skip=0"
+	args := strings.Fields(helper + "a.sql b.sql --base origin/master")
+	for _, bad := range []string{"foreign.sql", "--full", "b.sql"} {
+		projecttest.WriteFile(t, log, "fail  "+bad+"  12s  /tmp/fixture\n"+summary)
+		got := FailedFiles(args, log)
+		if bad == "b.sql" {
+			if !slices.Equal(got, strings.Fields(helper+"b.sql --base origin/master")) {
+				t.Fatal(got)
+			}
+		} else if got != nil {
+			t.Fatal(got)
+		}
+	}
+}

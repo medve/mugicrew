@@ -66,7 +66,7 @@ var (
 func schemaError(raw map[string]json.RawMessage) error {
 	fields := topFields
 	if string(raw["build_result"]) == `"queue-test"` {
-		fields = []string{"build_result", "head", "command", "attempt", "handoff"}
+		fields = []string{"build_result", "head", "command", "check", "attempt", "handoff"}
 	}
 	if err := unknownField("the Build result", raw, fields); err != nil {
 		return err
@@ -165,8 +165,8 @@ func parseBuildResult(line string) (buildResult, error) {
 	}
 	switch report.Status {
 	case "queue-test":
-		if !verifiedCommit.MatchString(report.Head) || len(report.Command) == 0 || report.Command[0] == "" || report.Attempt < 1 {
-			return report, invalidResult(`a queue-test result needs the full "head", a nonempty "command" argv array and a positive "attempt"`)
+		if !verifiedCommit.MatchString(report.Head) || report.Attempt < 1 || (report.Check == "") == (len(report.Command) == 0) || (len(report.Command) > 0 && report.Command[0] == "") {
+			return report, invalidResult(`a queue-test result needs the full "head", either a planned "check" ID or a nonempty "command" argv array, and a positive "attempt"`)
 		}
 	case "verified":
 		if !verifiedCommit.MatchString(report.Head) {

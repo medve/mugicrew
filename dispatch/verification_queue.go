@@ -67,6 +67,9 @@ func verificationInput(b bd.Bead, q testqueue.Queue) (in intent, wt string, tear
 		}
 		if testqueue.SuiteLabel(e.Argv) == "test-run.sh" {
 			in.TestReceipt.Summary = testqueue.HelperSummary(e.Result.Log)
+			if e.Result.Exit == 1 {
+				in.TestReceipt.FailedCommand = testqueue.FailedFiles(e.Argv, e.Result.Log)
+			}
 		}
 	}
 	if session.BuildKind(b.Kind) && len(entries) != 0 {

@@ -13,14 +13,15 @@ type LocalTestYield struct{ LocalTest }
 func (*LocalTestYield) Error() string { return "waiting for local verification" }
 
 type LocalTestReceipt struct {
-	Summary string
-	ID      string
-	Head    string
-	Argv    []string
-	Attempt int
-	Exit    int
-	Log     string
-	Error   string
+	Summary       string
+	FailedCommand []string
+	ID            string
+	Head          string
+	Argv          []string
+	Attempt       int
+	Exit          int
+	Log           string
+	Error         string
 }
 
 // LocalVerification is provided by a dispatcher capable of yielding the stage.
