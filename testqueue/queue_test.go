@@ -244,6 +244,7 @@ func TestPreserveProjectBaselineArchiveModes(t *testing.T) {
 		{"baseline", baseline, project, true},
 		{"with Compose name", append([]string{"env", "-u", "HOST_PROJECT_PATH", "E2E_COMPOSE_PROJECT_NAME=amw-stage-pgtap"}, baseline...), project, true},
 		{"billing migration and platform test", []string{helper, ".", "--files", migration, pgtap, "--base", "HEAD"}, project, true},
+		{"TypeScript and platform test", []string{helper, ".", "--files", "apps/caselaw-web-app/src/app.spec.ts", pgtap, "--base", "HEAD"}, project, true},
 		{"checkout-relative path and large file group", []string{"./" + helper, ".", "--files",
 			pgtap, pgtap, pgtap, pgtap, pgtap, pgtap, pgtap, "--base", "HEAD"}, project, true},
 		{"head only", baseline[:4], project, false},

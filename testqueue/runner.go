@@ -213,6 +213,10 @@ func preserveBaselineArchiveModes(cmd *exec.Cmd, argv []string) {
 	}
 	hasPlatformSQL := false
 	for _, file := range a[3 : n-2] {
+		// Project combines TypeScript and pgTAP in the same baseline archive.
+		if filepath.IsLocal(file) && !strings.HasPrefix(file, "-") && strings.HasSuffix(file, ".ts") {
+			continue
+		}
 		dir, name := filepath.Split(strings.TrimPrefix(file, "./"))
 		if !sqlFile.MatchString(name) {
 			return
