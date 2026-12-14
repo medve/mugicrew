@@ -86,6 +86,13 @@ Fix what a crash, a pause or a conflict left behind.
 
 See what the crew spent and what it said.
 
+- `mugicrew stats --checkpoints --json [--since <dur|date>]`
+  Group retained usage by Checkpoint and profile for the Checkpoint and its direct children.
+  The window limits sessions, scheduled retries, failed efforts and failed queue runs.
+  These counts can overlap. Review outcomes and Approval rework cover the full graph
+  history for each included Checkpoint. Use the reported log bounds, skipped lines,
+  token coverage and partial cost counts when comparing cohorts.
+
 - `mugicrew stats [<bead>] [--spine] [--since <dur|date>] [--by crewmate|model|profile|kind|day] [--kind <kind>] [--json]`  
   Show session cost and agent time. TUI: `#` opens the Stats tab.
 

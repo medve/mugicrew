@@ -18,7 +18,7 @@ import (
 // at a temp file.
 var statsLog = eventlog.Resolve
 
-const statsUsage = "usage: mugicrew stats [<bead>] [--spine] [--since <dur|date>] [--by crewmate|model|profile|kind|day] [--kind <kind>] [--mode afk|hitl] [--json]"
+const statsUsage = "usage: mugicrew stats --checkpoints --json [--since <dur|date>] OR mugicrew stats [<bead>] [--spine] [--since <dur|date>] [--by crewmate|model|profile|kind|day] [--kind <kind>] [--mode afk|hitl] [--json]"
 
 // exitCode is an error main exits with code (default 1): 2 is --spine without a
 // bead or a bead that is not on a spine; other usage errors exit 1.
@@ -40,9 +40,11 @@ func (e exitCode) Unwrap() error { return e.error }
 func runStats(argv []string, w io.Writer) error {
 	var bead, by, kind, mode string
 	var since time.Time
-	asJSON, spine := false, false
+	asJSON, spine, checkpoints := false, false, false
 	for i := 0; i < len(argv); i++ {
 		switch a := argv[i]; {
+		case a == "--checkpoints":
+			checkpoints = true
 		case a == "--json":
 			asJSON = true
 		case a == "--spine":
@@ -83,9 +85,20 @@ func runStats(argv []string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	evs, _, err := eventlog.Read(path)
+	evs, skipped, err := eventlog.Read(path)
 	if err != nil {
 		return err
+	}
+
+	if checkpoints {
+		if !asJSON || bead != "" || by != "" || mode != "" || kind != "" {
+			return errors.New(statsUsage)
+		}
+		beads, err := bd.ListAll()
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(w).Encode(checkpointReport(beads, evs, since, skipped))
 	}
 
 	var scope map[string]string
