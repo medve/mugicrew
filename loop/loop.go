@@ -743,7 +743,9 @@ func (l *Loop) tick() error {
 	if err != nil {
 		return err
 	}
-	l.sweep(open, Pool(".")-len(inProgress))
+	orphaned := Orphans(inProgress)
+	inflight := CountInflight(inProgress, orphaned)
+	l.sweep(open, inflight)
 	if len(l.sprint.order) > 0 {
 		l.sprint.reorder(cands, func(b bd.Bead) int { return 0 })
 	}
@@ -766,8 +768,6 @@ func (l *Loop) tick() error {
 		})
 	}
 	// "." is the Workspace root: Run chdirs there (chdirRepoRoot) before any tick.
-	orphaned := Orphans(inProgress)
-	inflight := CountInflight(inProgress, orphaned)
 	if l.sprint.advice != nil {
 		inflight++
 	}

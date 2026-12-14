@@ -109,3 +109,12 @@ func TestQAReturnWaitsForUnrelatedChild(t *testing.T) {
 		t.Fatal(children, err)
 	}
 }
+
+func TestNearestInitiativeOwnsStage(t *testing.T) {
+	outer := bd.Bead{ID: "parent", Kind: contract.KindInitiative, ExternalRef: "jira-EX-3"}
+	inner := bd.Bead{ID: "child", Kind: contract.KindInitiative, Parent: outer.ID, ExternalRef: "jira-EX-1"}
+	stage := bd.Bead{ID: "build", Parent: inner.ID, Title: "EX-2 dependency"}
+	if got := TicketOf(stage, map[string]bd.Bead{outer.ID: outer, inner.ID: inner}); got != "EX-1" {
+		t.Fatal(got)
+	}
+}

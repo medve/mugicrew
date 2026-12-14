@@ -15,6 +15,7 @@ import (
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/cfglayer"
+	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/jira"
 )
 
@@ -126,6 +127,9 @@ func TicketOf(b bd.Bead, byID map[string]bd.Bead) string {
 			if k == "" || jira.Key(k) != k {
 				return ""
 			}
+			if b.Kind == contract.KindInitiative {
+				return k
+			}
 			ticket = k
 		}
 		if b.Parent == "" {
@@ -163,7 +167,7 @@ func pollJira(prev SprintBoard) SprintBoard {
 	b.MRError = jira.ReadMRs(ctx, ts) != nil
 	return b
 }
-func (l *Loop) sweep(open []bd.Bead, free int) {
+func (l *Loop) sweep(open []bd.Bead, inflight int) {
 	s := &l.sprint
 	if s.board.Project == "" {
 		var c struct{ Sprint struct{ Project string } }
@@ -283,7 +287,8 @@ func (l *Loop) sweep(open []bd.Bead, free int) {
 		slog.Warn("sprint.save_failed")
 		return
 	}
-	if free > l.policyWorking(open) && !l.leaving() && !l.limitHeld() && s.advice == nil {
+	sessions, err := readSessions()
+	if err == nil && !l.leaving() && !l.limitHeld() && s.advice == nil && newProgressionEnv(ProgressionSetting("."), open, sessions, false, inflight).Free > 0 {
 		l.startAdvice(rows, byID, ranks)
 	}
 }
