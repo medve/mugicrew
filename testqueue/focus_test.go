@@ -1,0 +1,62 @@
+package testqueue
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"jayulabs.org/mugicrew/internal/projecttest"
+)
+
+func TestFocusedForms(t *testing.T) {
+	repo := func(name string) string {
+		dir := t.TempDir()
+		projecttest.Git(t, dir, "init", "-b", "main", "--template=")
+		projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/"+name+".git")
+		return dir
+	}
+	p, m, c := repo("caselaw-project"), repo("caselaw-manage"), repo("caselaw-corpus")
+	check := func(dir string, want Class, argv []string) {
+		t.Helper()
+		saved := slices.Clone(argv)
+		got, why := classify(Request{Dir: dir, Argv: argv})
+		if got != want || !slices.Equal(saved, argv) {
+			t.Errorf("%q: got %s (%s), want %s", saved, got, why, want)
+		}
+	}
+	const spec = "tools/dev-helpers/test-run.sh . --files apps/caselaw-web-app/src/projects/case-details/case-details.spec.ts"
+	const plans = "pnpm --filter @caselaw-manage/web test src/app/plans --maxWorkers=2"
+	const lint = "pnpm exec nx run-many -t lint --projects=manage-web,manage-plan-card --parallel=1 --output-style=static"
+	for _, s := range []string{spec + " --base checkpoint/amw-di6.28", spec + " --base origin/master", spec + " --base " + strings.Repeat("a", 40), "env NO_COLOR=1 " + spec, "pnpm exec nx lint widget", "pnpm nx run-many -t lint --projects=widget", "env PYTHONPATH=/tmp/amw-example/packages pnpm nx run caselaw-billing-db:lint"} {
+		check(p, Light, strings.Fields(s))
+	}
+	for _, s := range []string{spec + " --base --full", spec + " --base ../x", spec + " --base HEAD --full", spec + " --base HEAD --background", "pnpm exec nx affected -t lint", "pnpm nx run-many -t lint --projects=widget,api", "env PYTHONPATH=/tmp/amw-example pnpm nx run app:test"} {
+		check(p, Heavy, strings.Fields(s))
+	}
+	for _, cmd := range []string{"run widget:lint", "test alert-hygiene"} {
+		a, b := strings.Fields("pnpm nx "+cmd), strings.Fields("pnpm exec nx "+cmd)
+		if commandSignature(a) != commandSignature(b) || SuiteLabel(a) != SuiteLabel(b) || SuiteLabel(b) == "other" {
+			t.Errorf("inconsistent Nx labels for %s", cmd)
+		}
+	}
+	check(m, Light, strings.Fields("env SYNCKIT_TIMEOUT=60000 "+lint))
+	check(m, Light, strings.Fields("env NO_COLOR=1 "+plans))
+	check(m, Light, []string{"bash", "-c", plans})
+	check(m, Heavy, strings.Fields(lint+" --all"))
+	check(m, Heavy, strings.Fields(strings.Replace(lint, "manage-web", "manage-web-e2e", 1)))
+	check(m, Heavy, strings.Fields(strings.Replace(lint, "--parallel=1", "--parallel=5", 1)))
+	check(c, Light, strings.Fields("env -u HOST_PROJECT_PATH make check-lineage"))
+	check(c, Heavy, strings.Fields("env -u OTHER make check-lineage"))
+	check(c, Heavy, strings.Fields("make test-db"))
+	if _, err := foreground(strings.Fields("env NO_COLOR=1 "+spec), p); err != nil {
+		t.Error(err)
+	}
+	t.Setenv("COMPOSE_FILE", "override.yml")
+	if isolatedCorpus(Request{Dir: c, Argv: strings.Fields("make test-db")}) {
+		t.Error("inherited Compose override considered isolated")
+	}
+	t.Setenv("BILLING_QUOTA_GATE_INTEGRATION_DSN", "fixture")
+	if !gateOverlap(strings.Fields("pnpm exec nx run-many -t test,test-race --projects=billing-quota-gate")) {
+		t.Error("missed parallel Gate tests")
+	}
+}

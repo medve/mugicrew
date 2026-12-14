@@ -11,12 +11,6 @@ import (
 )
 
 func classify(r Request) (Class, string) {
-	if managePlans(r.Argv) {
-		if caseLawRepo(r.Dir, "caselaw-manage") {
-			return Light, "manage_vitest_plans"
-		}
-		return Heavy, "repository_unverified"
-	}
 	if slices.Equal(r.Argv, []string{"bash", "apps/connect-corpus-image/connect/cmd/pacerfilingtie/test-postgres.sh"}) || slices.Equal(r.Argv, []string{"env", "SMOKE_JOBS=1", "bash", "clusters/database/base/corpus-search-smoke/test/smoke-scenarios.sh"}) {
 		if caseLawRepo(r.Dir, "caselaw-corpus") {
 			return Light, "corpus_fixture"
@@ -117,6 +111,12 @@ func focusedCorpusTarget(target string) bool {
 }
 
 func classifyDirect(dir string, argv []string) (Class, string) {
+	if managePlans(argv) {
+		if caseLawRepo(dir, "caselaw-manage") {
+			return Light, "manage_vitest_plans"
+		}
+		return Heavy, "repository_unverified"
+	}
 	tool, args := argv[0], argv[1:]
 	switch tool {
 	case "bash", "./scripts/check-service-sources.sh", "scripts/check-service-sources.sh":
@@ -140,10 +140,16 @@ func classifyDirect(dir string, argv []string) (Class, string) {
 			return Light, "corpus_make"
 		}
 	case "pnpm", "nx", "./node_modules/.bin/nx":
-		if tool == "pnpm" && len(args) > 0 && args[0] == "nx" {
-			args = args[1:]
-		} else if tool == "pnpm" {
-			return Heavy, "default"
+		if tool == "pnpm" {
+			var ok bool
+			args, ok = pnpmNx(args)
+			if !ok {
+				return Heavy, "default"
+			}
+		}
+		args = nxSelectors(args)
+		if manageLint(args) && caseLawRepo(dir, "caselaw-manage") {
+			return Light, "manage_lint"
 		}
 		if !focusedNx(args) {
 			return Heavy, "nx_not_focused"
@@ -190,10 +196,12 @@ func commandEnv(argv []string, shell bool) (command, labels []string, safe bool)
 				if len(argv) < 2 {
 					return nil, labels, false
 				}
-				argv, safe = argv[2:], false
+				safe = safe && argv[1] == "HOST_PROJECT_PATH"
+				argv = argv[2:]
 				continue
 			case strings.HasPrefix(arg, "--unset="):
-				argv, safe = argv[1:], false
+				safe = safe && arg == "--unset=HOST_PROJECT_PATH"
+				argv = argv[1:]
 				continue
 			case strings.HasPrefix(arg, "-"):
 				return nil, labels, false
@@ -208,7 +216,7 @@ func commandEnv(argv []string, shell bool) (command, labels []string, safe bool)
 		}
 		seen[key] = true
 		switch {
-		case arg == "CI=true", arg == "NO_COLOR=1", arg == "FORCE_COLOR=0", arg == "NX_TASKS_RUNNER_DYNAMIC_OUTPUT=false", arg == "NX_DAEMON=false", arg == "pnpm_config_verify_deps_before_run=false":
+		case arg == "SYNCKIT_TIMEOUT=60000", arg == "CI=true", arg == "NO_COLOR=1", arg == "FORCE_COLOR=0", arg == "NX_TASKS_RUNNER_DYNAMIC_OUTPUT=false", arg == "NX_DAEMON=false", arg == "pnpm_config_verify_deps_before_run=false":
 		case key == "PATH" && runtimePath(value):
 		case key == "PGTAP_FILES" || key == "PGTAP_TEST_PATHS":
 			labels = append(labels, "pgtap-filter")
@@ -235,8 +243,60 @@ func runtimePath(value string) bool {
 	})
 }
 
-// Normalize only presentation and cache options. Scope flags, forwarded
-// arguments and project selectors must still be understood in full.
+func pnpmNx(args []string) ([]string, bool) {
+	if len(args) > 0 && args[0] == "exec" {
+		args = args[1:]
+	}
+	if len(args) == 0 || args[0] != "nx" {
+		return nil, false
+	}
+	return args[1:], true
+}
+
+// Normalize selector spelling without changing the command sent to the worker.
+func nxSelectors(args []string) []string {
+	if len(args) == 0 || args[0] != "run-many" {
+		return args
+	}
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		key, v, set := strings.Cut(a, "=")
+		if set && (key == "--projects" || key == "--targets") {
+			out = append(out, key, v)
+		} else {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// Manage lint runs at most two named frontend projects, one at a time.
+func manageLint(args []string) bool {
+	if len(args) < 6 || args[0] != "run-many" || (args[1] != "-t" && args[1] != "--targets") || args[2] != "lint" || (args[3] != "-p" && args[3] != "--projects") {
+		return false
+	}
+	names := strings.Split(args[4], ",")
+	if len(names) > 2 {
+		return false
+	}
+	for _, n := range names {
+		if !strings.HasPrefix(n, "manage-") || !projectName.MatchString(n) || serviceScope(n) {
+			return false
+		}
+	}
+	serial := false
+	for _, f := range args[5:] {
+		switch f {
+		case "--parallel=1":
+			serial = true
+		case "--output-style=static", "--outputStyle=static", "--output-style=stream", "--outputStyle=stream":
+		default:
+			return false
+		}
+	}
+	return serial
+}
+
 func focusedNx(args []string) bool {
 	var positional []string
 	parallel := ""
@@ -333,9 +393,17 @@ func webSpec(path string) bool {
 		filepath.Clean(path) == path && specFile.MatchString(path) && !serviceScope(path)
 }
 
+var comparisonBase = regexp.MustCompile("^(origin|checkpoint|chart|effort)/[a-zA-Z0-9_][a-zA-Z0-9_./-]*$")
+
 func focusedProjectHelper(argv []string, dir string) bool {
 	const script = "tools/dev-helpers/test-run.sh"
 	i, err := testHelperIndex(argv)
+	if err == nil && i >= 0 && len(argv) == i+6 && argv[i+4] == "--base" {
+		ref := argv[i+5]
+		if baseSHA.MatchString(ref) || (comparisonBase.MatchString(ref) && filepath.Clean(ref) == ref && !strings.Contains(ref, "..")) {
+			argv = argv[:i+4]
+		}
+	}
 	if err != nil || i < 0 || len(argv) != i+4 {
 		return false
 	}
@@ -359,9 +427,6 @@ func focusedProjectHelper(argv []string, dir string) bool {
 // commandSignature describes scope without storing free-form arguments in
 // diagnostics. Use a fixed vocabulary even for paths, flags and env values.
 func commandSignature(argv []string) string {
-	if managePlans(argv) {
-		return "pnpm manage-web vitest plans"
-	}
 	if gateLauncher(argv) {
 		if strings.Contains(argv[2], " -race ") {
 			return "go billing-quota-gate integration -race"
@@ -401,6 +466,9 @@ func commandSignature(argv []string) string {
 }
 
 func directCommandSignature(argv, labels []string) string {
+	if managePlans(argv) {
+		return "pnpm manage-web vitest plans"
+	}
 	var parts []string
 	add := func(s string) {
 		if !slices.Contains(parts, s) {
@@ -412,8 +480,10 @@ func directCommandSignature(argv, labels []string) string {
 	}
 	tool := filepath.Base(argv[0])
 	args := argv[1:]
-	if tool == "pnpm" && len(args) > 0 && args[0] == "nx" {
-		tool, args = "nx", args[1:]
+	if tool == "pnpm" {
+		if nx, ok := pnpmNx(args); ok {
+			tool, args = "nx", nx
+		}
 	}
 	if tool == "bash" || tool == "sh" {
 		if i := shellScriptIndex(argv); i < len(argv) && filepath.Base(argv[i]) == "test-run.sh" {
@@ -500,6 +570,9 @@ func focusedDBLint(a []string) bool {
 			return false
 		}
 		a = a[2:]
+		if len(a) == 4 && slices.Equal(a[:3], []string{"pnpm", "nx", "run"}) {
+			return a[3] == "caselaw-billing-db:lint" || a[3] == "caselaw-platform-api-db:lint" || a[3] == "caselaw-platform-api-db-e2e:lint"
+		}
 	}
 	if len(a) < 8 || !slices.Equal(a[:6], []string{"pnpm", "nx", "run-many", "-t", "lint", "-p"}) {
 		return false
