@@ -312,8 +312,17 @@ with arrival order for ties. Each full hour since submission improves priority
 by one level up to P0. Holds still prevent dispatch. The queue assigns light
 slots to recognized commands in the owning CaseLaw Project or Corpus
 repository. It checks the full argument list and any explicit environment
-assignments. Full suites, service-backed checks, shell command strings and
-unfamiliar commands, including direct `go test` submissions, use heavy slots.
+assignments. Broad suites, service provisioning, opaque shell scripts and
+unfamiliar commands use heavy slots. A literal serial shell list or a group of
+Corpus Make targets qualifies only when every check matches a light rule.
+The direct vendored Billing Quota Gate test can use a light slot with a
+pre-existing loopback fixture. The race variant stays heavy in this form.
+
+Known Corpus adapter checks and uncached Nx migration lint can return a
+missing dependency receipt before waiting. Cacheable Nx runs stay eligible.
+Before a heavy launch, a changed checkout or incompatible Checkpoint can
+return a stale revision receipt to the owning stage. No check passes on a
+rejection. Re-submit after repairing the prerequisite or updating the revision.
 Run focused checks directly while editing.
 
 For a constrained CaseLaw `test-run.sh --base` check, prefix the queued argument
@@ -342,6 +351,8 @@ The original request ID still identifies the precise invocation.
 | Reason | Decision |
 | --- | --- |
 | `project_nx`, `project_helper`, `corpus_make` | A focused rule matched in the expected repository. |
+| `gate_fixture`, `focused_shell` | A direct local Gate check or a recognized serial list qualified. |
+| `shell_not_focused` | At least one shell step did not qualify. |
 | `repository_unverified` | The command matched but the checkout could not be confirmed. |
 | `unsupported_env` | The environment wrapper fell outside the accepted forms. |
 | `nx_not_focused`, `make_not_focused` | The targets or arguments did not match a focused rule. |

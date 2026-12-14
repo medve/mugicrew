@@ -11,6 +11,12 @@ import (
 )
 
 func classify(r Request) (Class, string) {
+	if gateFixtureTest(r.Argv, r.Dir) {
+		if caseLawRepo(r.Dir, "caselaw-project") {
+			return Light, "gate_fixture"
+		}
+		return Heavy, "repository_unverified"
+	}
 	argv, _, safe := commandEnv(r.Argv, false)
 	if !safe || len(argv) == 0 {
 		return Heavy, "unsupported_env"
@@ -248,6 +254,9 @@ func focusedProjectHelper(argv []string, dir string) bool {
 // commandSignature describes scope without storing free-form arguments in
 // diagnostics. Use a fixed vocabulary even for paths, flags and env values.
 func commandSignature(argv []string) string {
+	if gateFixtureTest(argv, "") {
+		return "go billing-quota-gate test local-fixture"
+	}
 	argv, labels, _ := commandEnv(argv, false)
 	if commands := literalShellCommands(argv); len(commands) > 0 {
 		var parts []string
@@ -349,4 +358,20 @@ func directCommandSignature(argv, labels []string) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// Only the measured, non-race Gate target on an existing loopback fixture.
+// Provisioning, migration and shell wrappers stay on the heavy path.
+var gateLoopback = regexp.MustCompile(`^BILLING_QUOTA_GATE_INTEGRATION_DSN=postgres(?:ql)?://(?:[^/@?#[:space:]]+@)?127\.0\.0\.1:[1-9][0-9]{0,4}/[a-zA-Z0-9_-]+(?:\?sslmode=disable)?$`)
+
+func gateFixtureTest(args []string, dir string) bool {
+	if len(args) != 13 || !slices.Equal(args[:3], []string{"env", "GOTOOLCHAIN=local", "CGO_ENABLED=0"}) ||
+		!gateLoopback.MatchString(args[3]) || args[4] != "go" || args[5] != "-C" {
+		return false
+	}
+	const app = "apps/billing-quota-gate"
+	if args[6] != app && (dir == "" && !strings.HasSuffix(args[6], "/"+app) || dir != "" && args[6] != filepath.Join(dir, app)) {
+		return false
+	}
+	return slices.Equal(args[7:], []string{"test", "-mod=vendor", "-timeout=60s", "-count=1", "-v", "./..."})
 }

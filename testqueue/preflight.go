@@ -125,6 +125,10 @@ func corpusAdapterCheck(dir, target string) bool {
 }
 
 func nxLintProjects(argv []string) []string {
+	// A cache hit needs no SQLFluff executable.
+	if !slices.Contains(argv, "--skip-nx-cache") {
+		return nil
+	}
 	if len(argv) < 4 || argv[0] != "pnpm" || argv[1] != "nx" {
 		return nil
 	}

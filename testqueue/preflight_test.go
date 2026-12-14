@@ -50,7 +50,8 @@ exec sqlfluff lint "${targets[@]}"
 		{corpus, []string{"make", "--dry-run", "check"}, ""},
 		{corpus, []string{"make", "check-search"}, ""},
 		{corpus, []string{"bash", "-ec", "make check"}, ""},
-		{project, []string{"pnpm", "nx", "run-many", "-t", "lint", "-p", "caselaw-billing-db", "caselaw-platform-api-db-e2e", "--parallel=1"}, "sqlfluff"},
+		{project, []string{"pnpm", "nx", "run-many", "-t", "lint", "-p", "caselaw-billing-db", "caselaw-platform-api-db-e2e", "--parallel=1"}, ""},
+		{project, []string{"pnpm", "nx", "run-many", "-t", "lint", "-p", "caselaw-billing-db", "caselaw-platform-api-db-e2e", "--parallel=1", "--skip-nx-cache"}, "sqlfluff"},
 		{project, []string{"pnpm", "nx", "run", "caselaw-billing-db:lint", "--help"}, ""},
 		{project, []string{"pnpm", "nx", "run", "caselaw-billing-db:test"}, ""},
 	} {
@@ -71,7 +72,7 @@ exec sqlfluff lint "${targets[@]}"
 	if err := os.Remove(filepath.Join(db, "src", "R__mutable.sql")); err != nil {
 		t.Fatal(err)
 	}
-	r.Root, r.Dir, r.Argv = project, project, []string{"pnpm", "nx", "run", "caselaw-billing-db:lint"}
+	r.Root, r.Dir, r.Argv = project, project, []string{"pnpm", "nx", "run", "caselaw-billing-db:lint", "--skip-nx-cache"}
 	if got := ToolPreflight(r, verify); got.Cause != "" {
 		t.Fatalf("rejected lint without a known applicable migration: %+v", got)
 	}
