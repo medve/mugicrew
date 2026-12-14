@@ -294,10 +294,13 @@ turn it off too, and `MUGICREW_EFFORT` plays no part.
 
 ## Local verification queue
 
-Build, Critique and Conflict workers in an operator-approved named Codex container
+Build, Critique and Conflict workers in an operator-approved named container
 can yield a local test to the native loop. The loop and test supervisor must run
 in that container. Other profiles continue to run verification in their worker
 turns. The queue is shared by worktrees of the same Workspace.
+Claude profiles opt in through `MUGICREW_TEST_CONTAINER_RUNTIME` in the profile env.
+Codex profiles use `MUGICREW_CODEX_CONTAINER_RUNTIME`. Both name the approved
+container and require the same runtime identity check.
 
 ```toml
 [test_queue]
