@@ -2,8 +2,11 @@ package dispatch
 
 import (
 	"encoding/json"
+	"fmt"
+	"jayulabs.org/mugicrew/internal/projecttest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +47,53 @@ func TestNativeBuildYieldsAndContinuesWithActualQueueResult(t *testing.T) {
 
 func TestRunNowReceivesResultWithoutNewQueuePermission(t *testing.T) {
 	testNativeBuildContinuesWithQueueReceipt(t, true)
+}
+
+func TestNativeBuildReceivesBoundedHistoricalQueueReceipts(t *testing.T) {
+	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true}
+	workspace, graph := planNativeBuild(t, cp,
+		bd.Bead{ID: "ws-prior-critique", Kind: contract.KindCritique, Parent: cp.ID, Status: "closed"},
+		bd.Bead{ID: "ws-future-build", Kind: contract.KindBuild, Parent: cp.ID, Status: "open"},
+		bd.Bead{ID: "ws-other-build", Kind: contract.KindBuild, Parent: "ws-other-checkpoint", Status: "closed"},
+	)
+	q := testqueue.AtCommon(filepath.Join(workspace, ".git"))
+	oldHead := strings.Repeat("a", 40)
+	record := func(owner string, attempt int) string {
+		t.Helper()
+		id, err := q.SubmitRejected(testqueue.Request{
+			Owner: owner, Head: oldHead, Root: workspace, Dir: workspace, Attempt: attempt,
+			Runtime: "fixture-runtime", Argv: []string{"env", "SECRET=history-argument", "make", "test-api"},
+		}, testqueue.Rejection{Cause: "fixture", Message: "private runner output"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	stale := record(nativeBuildID, 1)
+	record(nativeBuildID, 2)
+	record(nativeBuildID, 3)
+	latest := record(nativeBuildID, 4)
+	sibling := record("ws-prior-critique", 1)
+	future := record("ws-future-build", 1)
+	foreign := record("ws-other-build", 1)
+
+	var prompt string
+	worker := nativeBuildWorker{prompt: &prompt, run: func() (contract.Result, error) {
+		for _, want := range []string{"Earlier local test receipts", oldHead, latest, sibling, "make test-api", "exit -1", "rejected.log", "exact command, scope, base, runtime and current revision"} {
+			if !strings.Contains(prompt, want) {
+				t.Errorf("history prompt omitted %q", want)
+			}
+		}
+		for _, absent := range []string{stale, future, foreign, "history-argument", "private runner output", "original stage is continuing"} {
+			if strings.Contains(prompt, absent) {
+				t.Errorf("history prompt included %q", absent)
+			}
+		}
+		return buildAttestation(editBuild(t, "ordinary verification"), "passed"), nil
+	}}
+	if out, err := runNativeBuildIn(t, nil, graph, worker, nil); err != nil || out.TestWait {
+		t.Fatalf("direct verification = %+v, %v", out, err)
+	}
 }
 
 func testNativeBuildContinuesWithQueueReceipt(t *testing.T, runNow bool) {
@@ -142,6 +192,9 @@ func testNativeBuildContinuesWithQueueReceipt(t *testing.T, runNow bool) {
 		if cwd != wt || readHead(t, ".", "HEAD") != head || !strings.Contains(prompt, result.Log) || !strings.Contains(prompt, "Exit: 0") {
 			t.Fatalf("continuation did not receive saved checkout or actual result: %s", cwd)
 		}
+		if strings.Count(prompt, result.Log) != 1 {
+			t.Fatal("the resumed test receipt was repeated in history")
+		}
 		if enabled := strings.Contains(prompt, `"build_result":"queue-test"`); enabled == runNow {
 			t.Fatalf("queue submission enabled = %v during direct run-now = %v", enabled, runNow)
 		}
@@ -171,5 +224,78 @@ func testNativeBuildContinuesWithQueueReceipt(t *testing.T, runNow bool) {
 	}
 	if entries, err := q.Entries(); err != nil || len(entries) != 1 {
 		t.Fatalf("continuation submitted unexpected requests: %+v, %v", entries, err)
+	}
+}
+
+func TestPlannedCheckUsesQueueAndReturnsFocusedFailure(t *testing.T) {
+	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Acceptance IDs: AC1 AC2\nVerify AC1 | project-files | rejection on invalid input\nVerify AC2 | deployed | pending rollout"}
+	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: spec.ID}
+	dir, graph := planNativeBuild(t, cp, spec)
+	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
+	const helper = "tools/dev-helpers/test-run.sh"
+	projecttest.WriteFile(t, helper, "#!/bin/sh\nif [ $# -gt 3 ]; then echo 'fail  bad.spec.ts  1s  /tmp/fixture'; echo 'test-run: pass=1 fail=1 error=0 skip=0'; exit 1; fi\necho 'test-run: pass=1 fail=0 error=0 skip=0'\n")
+	if err := os.Chmod(helper, 0755); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.Commit(t, dir)
+	projecttest.Git(t, dir, "branch", "-f", nativeCP, "HEAD")
+	common := filepath.Join(dir, ".git")
+	ctx := WithTestQueue(nil, common)
+	q := testqueue.AtCommon(common)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prompt, head string
+	worker := nativeBuildWorker{prompt: &prompt, runtime: "fixture-runtime"}
+	for step := 0; step < 2; step++ {
+		worker.run = func() (contract.Result, error) {
+			if !strings.Contains(prompt, "AC1 project-files") {
+				t.Fatalf("missing plan: %s", prompt)
+			}
+			if step == 0 {
+				projecttest.WriteFile(t, "good.spec.ts", "fixture")
+				projecttest.WriteFile(t, "bad.spec.ts", "fixture")
+				projecttest.Commit(t, ".")
+				head = readHead(t, ".", "HEAD")
+				return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"check":"AC1","attempt":1}`, head)}, nil
+			}
+			if !strings.Contains(prompt, "test-run: pass=1 fail=1") || !strings.Contains(prompt, "Exit: 1") {
+				t.Fatalf("missing failure receipt: %s", prompt)
+			}
+			projecttest.WriteFile(t, "bad.spec.ts", "repaired")
+			projecttest.Commit(t, ".")
+			head = readHead(t, ".", "HEAD")
+			return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"check":"@failed","attempt":1}`, head)}, nil
+		}
+		out, err := runNativeBuildIn(t, ctx, graph, worker, nil)
+		if err != nil || !out.TestWait {
+			t.Fatalf("step %d: %+v %v", step, out, err)
+		}
+		want := []string{helper, ".", "--files", "bad.spec.ts"}
+		if step == 0 {
+			want = append(want, "good.spec.ts")
+		}
+		if e, err := q.Latest(nativeBuildID); err != nil || e.Head != head || !slices.Equal(e.Argv, want) {
+			t.Fatalf("expected %v, got %v: %v", want, e.Argv, err)
+		}
+		if err := q.Poll(testqueue.Limits{Heavy: 1, Light: 1}, func(testqueue.Entry) (int, bool) { return 0, true }, exe); err != nil {
+			t.Fatal(err)
+		}
+		for end := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+			e, err := q.Latest(nativeBuildID)
+			if err != nil || time.Now().After(end) {
+				t.Fatalf("queue failed: %v", err)
+			}
+			if e.Result != nil {
+				if e.Result.Exit != 1-step {
+					t.Fatalf("step %d result %+v", step, e.Result)
+				}
+				break
+			}
+		}
+	}
+	if graph.Bead(nativeBuildID).Status != "open" {
+		t.Fatal("focused check published as final verification")
 	}
 }

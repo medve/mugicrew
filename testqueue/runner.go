@@ -177,6 +177,7 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = e.Dir, out, out
+	preserveBaselineArchiveModes(cmd, argv)
 	cleanup := armFixtures(e, filepath.Dir(path), localDocker)
 	defer cleanup()
 	err = metrics.run(cmd)
@@ -191,6 +192,45 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 		return exit.ExitCode(), nil
 	default:
 		return -1, err
+	}
+}
+
+// Project extracts its tracked baseline into a private temporary directory.
+// Preserve the archive modes so Docker COPY leaves bootstrap SQL readable by
+// the image's non-root Postgres user even under a restrictive worker umask.
+func preserveBaselineArchiveModes(cmd *exec.Cmd, argv []string) {
+	if _, configured := os.LookupEnv("TAR_OPTIONS"); configured {
+		return
+	}
+	a := argv[helperPrefix(argv):]
+	n := len(a)
+	const script = "tools/dev-helpers/test-run.sh"
+	if n < 6 || a[2] != "--files" || a[n-2] != "--base" || a[n-1] == "" || strings.HasPrefix(a[n-1], "-") {
+		return
+	}
+	if helper := filepath.Clean(a[0]); helper != script && helper != filepath.Join(cmd.Dir, script) {
+		return
+	}
+	hasPlatformSQL := false
+	for _, file := range a[3 : n-2] {
+		// Project combines TypeScript and pgTAP in the same baseline archive.
+		if filepath.IsLocal(file) && !strings.HasPrefix(file, "-") && strings.HasSuffix(file, ".ts") {
+			continue
+		}
+		dir, name := filepath.Split(strings.TrimPrefix(file, "./"))
+		if !sqlFile.MatchString(name) {
+			return
+		}
+		switch dir {
+		case "apps/caselaw-platform-api-db-e2e/src/", "apps/caselaw-platform-api-db/src/":
+			hasPlatformSQL = true
+		case "apps/caselaw-billing-db/src/":
+		default:
+			return
+		}
+	}
+	if hasPlatformSQL && caseLawRepo(cmd.Dir, "caselaw-project") {
+		cmd.Env = append(cmd.Environ(), "TAR_OPTIONS=--same-permissions")
 	}
 }
 

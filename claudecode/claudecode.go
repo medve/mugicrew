@@ -35,6 +35,10 @@ type Backend struct {
 
 var _ contract.Harness = (*Backend)(nil)
 
+// VerificationRuntime opts a Claude profile into the same named-container
+// queue as other adapters. The supervisor verifies identity before execution.
+func (b *Backend) VerificationRuntime() string { return b.Env["MUGICREW_TEST_CONTAINER_RUNTIME"] }
+
 // New constructs the backend. The loop constructs it and places it in
 // ctx (spec §5.2: "constructed in main, placed in ctx" — construction and
 // placement are one step, and ctx is assembled there); swapping harness = a new

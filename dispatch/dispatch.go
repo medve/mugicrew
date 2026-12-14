@@ -76,11 +76,12 @@ type intent struct {
 	// channel to the parent for it, as Limit is (ADR 0473 §3).
 	Held    bool
 	Handoff *bd.Handoff `json:",omitempty"`
-	// TestEnabled and TestReceipt are initial input from the dispatcher. A
+	// TestEnabled, TestReceipt and TestHistory are initial input from the dispatcher. A
 	// child that yields verification returns Test alone, before publishing.
-	TestEnabled bool                       `json:",omitempty"`
-	TestReceipt *contract.LocalTestReceipt `json:",omitempty"`
-	Test        *testqueue.Request         `json:",omitempty"`
+	TestEnabled bool                             `json:",omitempty"`
+	TestReceipt *contract.LocalTestReceipt       `json:",omitempty"`
+	TestHistory []contract.LocalTestHistoryEntry `json:",omitempty"`
+	Test        *testqueue.Request               `json:",omitempty"`
 }
 
 func (in intent) empty() bool { return in.Close == nil && len(in.Edges) == 0 }
@@ -103,6 +104,10 @@ func (c publishCtx) EdgeOnPublish(e contract.Edge) { c.in.Edges = append(c.in.Ed
 
 func (c publishCtx) VerificationQueue() (bool, *contract.LocalTestReceipt) {
 	return c.in.TestEnabled, c.in.TestReceipt
+}
+
+func (c publishCtx) VerificationHistory() []contract.LocalTestHistoryEntry {
+	return c.in.TestHistory
 }
 
 // Cut is how an effort's worktree cut went: what the loop's consecutive-hold count
@@ -574,7 +579,7 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 	e.child = true
 	path := intentPath(e.id)
 	defer os.Remove(path)
-	if initial.TestEnabled || initial.TestReceipt != nil {
+	if initial.TestEnabled || initial.TestReceipt != nil || len(initial.TestHistory) != 0 {
 		err = writeIntent(path, initial)
 	}
 	if err == nil {

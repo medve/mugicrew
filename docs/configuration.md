@@ -294,10 +294,13 @@ turn it off too, and `MUGICREW_EFFORT` plays no part.
 
 ## Local verification queue
 
-Build, Critique and Conflict workers in an operator-approved named Codex container
+Build, Critique and Conflict workers in an operator-approved named container
 can yield a local test to the native loop. The loop and test supervisor must run
 in that container. Other profiles continue to run verification in their worker
 turns. The queue is shared by worktrees of the same Workspace.
+Claude profiles opt in through `MUGICREW_TEST_CONTAINER_RUNTIME` in the profile env.
+Codex profiles use `MUGICREW_CODEX_CONTAINER_RUNTIME`. Both name the approved
+container and require the same runtime identity check.
 
 ```toml
 [test_queue]
@@ -325,7 +328,8 @@ verified owning checkout. It keeps the original arguments for execution.
   except serial lint of up to two known database projects or two named
   Manage frontend projects. Both `pnpm nx` and `pnpm exec nx` are recognized.
 - The Platform source check, up to three selected Project Bats files,
-  supported spec files, up to six platform pgTAP files and the Billing Gate
+  supported spec files, up to six platform pgTAP files plus the standard RLS and
+  tenant isolation guard pair, and the Billing Gate
   module runner are light. The same fixture guard covers the documented
   filtered schema target and the validated loopback Gate launcher.
   Docker-based Platform checks stay heavy.
@@ -357,7 +361,11 @@ array with `"env", "TEST_RUN_BASE_SERIAL=1"` to run head and base in sequence.
 The queue binds the helper to the retained checkout and waits for the helper's
 actual exit, including for `--full` or `--background` checks.
 
-`mugicrew ps --stages` shows `local-test-queued` or `local-test-running`.
+`mugicrew ps --stages` shows `local-test-queued` or `local-test-running`
+with the test class and a command summary. Queued rows show whether the class
+is disabled, its slots are full, a running test holds a conflicting fixture,
+or the request is awaiting admission. The holders column lists the running
+stage IDs that occupy the class slots or hold conflicting fixtures.
 The original stage continues with the exit, revision and log after the test
 finishes. Its named log and the saved request live under the Workspace's Git
 common directory in `mugicrew/test-queue`. A manual hold still controls whether

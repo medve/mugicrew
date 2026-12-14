@@ -306,8 +306,22 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		_, replace = git.ParseTip(bead.Description)
 	}
 	prompt := implementPrompt(promptArgs{BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, Replace: base != "" && replace, SpecID: specID, Surgeries: surgeries})
-	if next := coverageOwner(bead, specID); next != "" {
-		prompt += "\nIntermediate Build only. Run focused tests and every mandatory per-change check. For full local coverage that can safely wait, return full_suite with status deferred and evidence naming the outstanding commands and successor " + next + ". Never defer required per-change checks. The final Build must cover the entire Checkpoint."
+	ids, plan, _ := bd.SpecAcceptancePlan(specID)
+	if enabled, _ := localVerification(ctx); enabled {
+		if len(plan) > 0 {
+			prompt += planPrompt(plan)
+		} else {
+			prompt += verificationSelection(bead.ID)
+			prompt += "\nFor a committed Project diff or a Corpus connect-only Go diff, use queue-test with \"check\":\"@affected\" instead of command. It runs test-run.sh --files or test-corpus-go.sh connect. Keep regression proof, affected service checks and final gates separate. Submit an explicit focused command for other scopes.\n"
+		}
+	}
+	if bead.Kind == contract.KindCritique {
+		prompt += "\nRepair the reported failure first. Check the last failing step and earlier receipts before queuing. A Critique alone does not require repeating every suite. Verify the affected scope and all outstanding mandatory gates on the final revision.\n"
+	}
+	if len(ids) > 0 {
+		if next := coverageSuccessor(bead); next != "" {
+			prompt += "\nIntermediate Build only. Run focused tests and every mandatory per-change check. For full local coverage that can safely wait, return full_suite with status deferred and evidence naming the outstanding commands and successor " + next + ". Never defer required per-change checks. The final Build must cover the entire Checkpoint."
+		}
 	}
 	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)
 	prompt = withLocalVerification(ctx, prompt)

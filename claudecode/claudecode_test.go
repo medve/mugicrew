@@ -731,3 +731,15 @@ func TestRunReportsTheSessionPid(t *testing.T) {
 		t.Errorf("a process that never started: err %v, OnStart pids %v; want an error and none", err, pids)
 	}
 }
+
+func TestVerificationRuntimeRequiresProfileOptIn(t *testing.T) {
+	t.Setenv("MUGICREW_TEST_CONTAINER_RUNTIME", "unexpected-host-env")
+	var profile contract.LocalVerificationRuntime = New("fixture")
+	if profile.VerificationRuntime() != "" {
+		t.Fatal("unconfigured Claude profile delegated execution")
+	}
+	profile = &Backend{Env: map[string]string{"MUGICREW_TEST_CONTAINER_RUNTIME": "caselaw-workspace"}}
+	if got := profile.VerificationRuntime(); got != "caselaw-workspace" {
+		t.Fatalf("runtime = %q", got)
+	}
+}

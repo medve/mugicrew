@@ -13,18 +13,31 @@ type LocalTestYield struct{ LocalTest }
 func (*LocalTestYield) Error() string { return "waiting for local verification" }
 
 type LocalTestReceipt struct {
-	ID      string
-	Head    string
-	Argv    []string
-	Attempt int
-	Exit    int
-	Log     string
-	Error   string
+	Summary       string
+	FailedCommand []string
+	ID            string
+	Head          string
+	Argv          []string
+	Attempt       int
+	Exit          int
+	Log           string
+	Error         string
 }
 
 // LocalVerification is provided by a dispatcher capable of yielding the stage.
 type LocalVerification interface {
 	VerificationQueue() (enabled bool, receipt *LocalTestReceipt)
+}
+
+// LocalTestHistoryEntry is a diagnostic pointer to an earlier queue result.
+// It carries no command arguments or runner output.
+type LocalTestHistoryEntry struct {
+	ID, Owner, Head, Signature, Log string
+	Attempt, Exit                   int
+}
+
+type LocalVerificationHistory interface {
+	VerificationHistory() []LocalTestHistoryEntry
 }
 
 // LocalVerificationRuntime is an optional harness capability for an explicitly

@@ -16,6 +16,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"jayulabs.org/mugicrew/contract"
 )
 
 type Class string
@@ -146,7 +148,7 @@ func (q Queue) submit(r Request, rejection Rejection) (string, error) {
 			return err
 		}
 		class, reason := classify(r)
-		entry := Entry{ID: id, Request: r, Class: class, ClassifierVersion: 5, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
+		entry := Entry{ID: id, Request: r, Class: class, ClassifierVersion: 6, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
 		}
@@ -178,6 +180,30 @@ func (q Queue) Latest(owner string) (Entry, error) {
 		}
 	}
 	return Entry{}, err
+}
+
+// HistoryEntry projects only the safe fields of a completed queue record.
+func (q Queue) HistoryEntry(e Entry) (contract.LocalTestHistoryEntry, bool) {
+	if e.Status != Done || e.Result == nil || e.Request.validate() != nil || e.ID != e.Request.id() {
+		return contract.LocalTestHistoryEntry{}, false
+	}
+	log := e.Result.Log
+	switch filepath.Base(log) {
+	case "output.log", "rejected.log", "withdrawn.log":
+		if log != q.path(e.ID, filepath.Base(log)) {
+			return contract.LocalTestHistoryEntry{}, false
+		}
+	default:
+		return contract.LocalTestHistoryEntry{}, false
+	}
+	signature := commandSignature(e.Argv)
+	if len(signature) > 160 {
+		signature = "multiple commands"
+	}
+	return contract.LocalTestHistoryEntry{
+		ID: e.ID, Owner: e.Owner, Head: e.Head, Signature: signature,
+		Log: log, Attempt: e.Attempt, Exit: e.Result.Exit,
+	}, true
 }
 
 // Poll adopts existing supervisors before admitting pending requests. priority

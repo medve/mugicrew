@@ -91,6 +91,7 @@ type reviewArgs struct {
 	Context      string    // the Checkpoint's declared context, empty when unfocused
 	Subtree      string    // that context's path
 	OutOfScope   []string  // changed paths outside Subtree, minus the exempt set; empty renders nothing
+	Checks       []bd.PlannedCheck
 }
 
 // Draft is the review's shared Draft block.
@@ -128,20 +129,20 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 	if err != nil {
 		return err
 	}
+	ids, checks, err := bd.SpecAcceptancePlan(specID)
+	if err != nil {
+		return err
+	}
 	surgeries, err := bd.SurgeriesOf(bead.Parent)
 	if err != nil {
 		return err
 	}
-	args := reviewArgs{ReviewID: bead.ID, CheckpointID: bead.Parent, SpecID: specID, Surgeries: surgeries, Branch: branch, Pin: pin}
+	args := reviewArgs{ReviewID: bead.ID, CheckpointID: bead.Parent, SpecID: specID, Surgeries: surgeries, Branch: branch, Pin: pin, Checks: checks}
 	focus, err := focusReview(&args)
 	if err != nil {
 		return err
 	}
 	prompt := contract.WithDecisionSources(reviewPrompt(args), bead.DecisionSourceIDs(specID)...)
-	ids, err := bd.SpecAcceptance(specID)
-	if err != nil {
-		return err
-	}
 	if len(ids) > 0 {
 		prompt += "\nFor a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{\"AC1\":\"<reference and observed outcome>\"}}. Include exactly these IDs: " + strings.Join(ids, " ") + ". Use not-applicable followed by the repository reason only when no suite applies and none was deferred. Check the combined tree against the verified tree, commands, scope and environment. File a blocking Critique for any missing local coverage or missing criterion. Never run a full suite during Review."
 	}

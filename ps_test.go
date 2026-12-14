@@ -15,6 +15,7 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/loop"
 	"jayulabs.org/mugicrew/registry"
+	"jayulabs.org/mugicrew/testqueue"
 )
 
 // stubPs seeds a bdtest graph with beads and points the shared orphan reading at a
@@ -185,6 +186,7 @@ func TestPsStagesJSONAndTable(t *testing.T) {
 		return []loop.StageRow{
 			{ID: "s1", Kind: "signal", Title: "ready one", Priority: 0, Mode: "hitl", Stage: loop.Stage{Status: loop.StatusReadyNotDispatched, Cause: "human-launch-only:policy-off"}},
 			{ID: "s2", Kind: "signal", Title: "waits", Priority: 1, Mode: "hitl", Stage: loop.Stage{Status: loop.StatusAwaitingHumanDecision, Cause: "blocked-by-human-decision", Holders: []string{"pv"}, Locator: "tmux -S /s attach-session -t =s2"}},
+			{ID: "b1", Kind: "build", Title: "checks", Stage: loop.Stage{Status: loop.StatusResourceWait, Cause: "local-test-queued", Holders: []string{"b2"}}, LocalTest: &testqueue.Activity{Class: testqueue.Heavy, Command: "make test-api", Wait: "fixture-conflict"}},
 		}, nil
 	}
 	stubPs(t, nil, nil)
@@ -193,7 +195,7 @@ func TestPsStagesJSONAndTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	var rows []map[string]any
-	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 2 {
+	if err := json.Unmarshal(out.Bytes(), &rows); err != nil || len(rows) != 3 {
 		t.Fatalf("ps --stages --json = %v, %v", rows, err)
 	}
 	if rows[0]["status"] != "ready-not-dispatched" || rows[1]["status"] != "awaiting-human-decision" || rows[1]["cause"] != "blocked-by-human-decision" || rows[1]["locator"] != "tmux -S /s attach-session -t =s2" {
@@ -202,11 +204,15 @@ func TestPsStagesJSONAndTable(t *testing.T) {
 	if !sawLimited {
 		t.Error("the loop's usage-limit hold was not passed to the report")
 	}
+	test, ok := rows[2]["local_test"].(map[string]any)
+	if !ok || test["class"] != "heavy" || test["wait"] != "fixture-conflict" || test["command"] != "make test-api" || rows[0]["local_test"] != nil {
+		t.Errorf("local test rows = %v", rows)
+	}
 	out.Reset()
 	if err := runPs([]string{"--stages"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"STATUS", "CAUSE", "ready-not-dispatched", "awaiting-human-decision", "pv", "waits", "LOCATOR", "attach-session -t =s2"} {
+	for _, want := range []string{"STATUS", "CAUSE", "ready-not-dispatched", "awaiting-human-decision", "pv", "waits", "LOCATOR", "attach-session -t =s2", "TEST WAIT", "fixture-conflict", "b2", "make test-api"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("table missing %q:\n%s", want, out.String())
 		}

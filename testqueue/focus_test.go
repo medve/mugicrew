@@ -60,3 +60,43 @@ func TestFocusedForms(t *testing.T) {
 		t.Error("missed parallel Gate tests")
 	}
 }
+
+func TestPlatformGuardsShareFocusedSchemaJob(t *testing.T) {
+	const src = "apps/caselaw-platform-api-db-e2e/src/"
+	a := []string{"tools/dev-helpers/test-run.sh", ".", "--files"}
+	for _, n := range []string{"a", "b", "c", "d", "e", "f", "18_rls_behavioral", "93_tenant_isolation_sweep"} {
+		a = append(a, src+n+".sql")
+	}
+	if !platformFiles(a, ".") || platformFiles(append(a, src+"g.sql"), ".") || platformFiles(a[:10], ".") {
+		t.Fatal("expected six files plus the standard pair only")
+	}
+}
+
+func TestRegressionSummary(t *testing.T) {
+	path := t.TempDir() + "/result"
+	const line = "test-run: pass=3 fail=0 error=0 skip=0 base-red=0 base-green=0 base-unproven=3 base-existing=0"
+	for log, want := range map[string]string{"other\n" + line: line, line + " extra": "", line + "\n" + line: ""} {
+		projecttest.WriteFile(t, path, log)
+		if got := HelperSummary(path); got != want {
+			t.Fatalf("got %q want %q", got, want)
+		}
+	}
+}
+
+func TestFailedFilesKeepBaseAndRejectUnmappedFailures(t *testing.T) {
+	log := t.TempDir() + "/log"
+	const helper = "tools/dev-helpers/test-run.sh . --files "
+	const summary = "test-run: pass=1 fail=1 error=0 skip=0"
+	args := strings.Fields(helper + "a.sql b.sql --base origin/master")
+	for _, bad := range []string{"foreign.sql", "--full", "b.sql"} {
+		projecttest.WriteFile(t, log, "fail  "+bad+"  12s  /tmp/fixture\n"+summary)
+		got := FailedFiles(args, log)
+		if bad == "b.sql" {
+			if !slices.Equal(got, strings.Fields(helper+"b.sql --base origin/master")) {
+				t.Fatal(got)
+			}
+		} else if got != nil {
+			t.Fatal(got)
+		}
+	}
+}

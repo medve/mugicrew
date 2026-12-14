@@ -137,13 +137,19 @@ func TestTestQueueDefersManualHoldAndShowsStages(t *testing.T) {
 	if err != nil || pending[bead.ID] != testqueue.Queued {
 		t.Fatalf("manual hold admitted test: %v, %v", pending, err)
 	}
-	pending["ws-queued"], pending["ws-running"] = testqueue.Queued, testqueue.Running
+	activity := map[string]testqueue.Activity{
+		bead.ID:      {Status: testqueue.Queued},
+		"ws-queued":  {Status: testqueue.Queued, Wait: "fixture-conflict", Holders: []string{"ws-running"}},
+		"ws-running": {Status: testqueue.Running, Command: "make test-api"},
+	}
 	rows := withTestStages([]StageRow{
 		{ID: bead.ID, Stage: Stage{Status: StatusManualHold}},
 		{ID: "ws-queued"},
 		{ID: "ws-running"},
-	}, pending)
-	if rows[0].Status != StatusManualHold || rows[1].Cause != "local-test-queued" || rows[2].Cause != "local-test-running" {
+	}, activity)
+	if rows[0].Status != StatusManualHold || rows[0].LocalTest != nil ||
+		rows[1].Cause != "local-test-queued" || !slices.Equal(rows[1].Holders, []string{"ws-running"}) ||
+		rows[2].Cause != "local-test-running" || rows[2].LocalTest.Command != "make test-api" {
 		t.Fatalf("status rows = %+v", rows)
 	}
 }

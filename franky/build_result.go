@@ -42,6 +42,7 @@ type buildResult struct {
 	Handoff    *bd.Handoff    `json:"handoff,omitempty"`
 	Cause      string         `json:"cause,omitempty"`
 	Detail     string         `json:"detail,omitempty"`
+	Check      string         `json:"check,omitempty"`
 	Command    []string       `json:"command,omitempty"`
 	Attempt    int            `json:"attempt,omitempty"`
 }
@@ -73,7 +74,17 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	report, err := parseBuildResult(line)
 	if err == nil && report.Status == "queue-test" {
 		enabled, receipt := localVerification(ctx)
+		if enabled && report.Check == "@failed" {
+			if receipt == nil || len(receipt.FailedCommand) == 0 {
+				err = invalidResult("no focused retry available for this receipt")
+			} else {
+				report.Command, err = focusedRetry(fresh.ID, report.Head, receipt)
+			}
+		} else if enabled && report.Check != "" {
+			report.Command, err = resolvePlannedCheck(fresh, report)
+		}
 		switch {
+		case err != nil: // A missing plan never widens to an unfiltered suite.
 		case !enabled:
 			err = invalidResult("this dispatch has no local test queue")
 		case receipt != nil && receipt.Head == report.Head && slices.Equal(receipt.Argv, report.Command) && report.Attempt <= receipt.Attempt:

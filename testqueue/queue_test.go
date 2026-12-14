@@ -222,6 +222,64 @@ func TestForegroundHelper(t *testing.T) {
 	}
 }
 
+func TestPreserveProjectBaselineArchiveModes(t *testing.T) {
+	project := t.TempDir()
+	projecttest.Git(t, project, "init", "--template=")
+	projecttest.Git(t, project, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
+	t.Setenv("TAR_OPTIONS", "")
+	if err := os.Unsetenv("TAR_OPTIONS"); err != nil {
+		t.Fatal(err)
+	}
+
+	const helper = "tools/dev-helpers/test-run.sh"
+	const pgtap = "apps/caselaw-platform-api-db-e2e/src/03_tables.sql"
+	const migration = "apps/caselaw-billing-db/src/V163__pacer_per_page_markup.sql"
+	baseline := []string{helper, ".", "--files", pgtap, "--base", "origin/master"}
+	for _, tt := range []struct {
+		name string
+		argv []string
+		dir  string
+		want bool
+	}{
+		{"baseline", baseline, project, true},
+		{"with Compose name", append([]string{"env", "-u", "HOST_PROJECT_PATH", "E2E_COMPOSE_PROJECT_NAME=amw-stage-pgtap"}, baseline...), project, true},
+		{"billing migration and platform test", []string{helper, ".", "--files", migration, pgtap, "--base", "HEAD"}, project, true},
+		{"TypeScript and platform test", []string{helper, ".", "--files", "apps/caselaw-web-app/src/app.spec.ts", pgtap, "--base", "HEAD"}, project, true},
+		{"checkout-relative path and large file group", []string{"./" + helper, ".", "--files",
+			pgtap, pgtap, pgtap, pgtap, pgtap, pgtap, pgtap, "--base", "HEAD"}, project, true},
+		{"head only", baseline[:4], project, false},
+		{"another repository", baseline, t.TempDir(), false},
+		{"another suite", []string{helper, ".", "--files", "apps/caselaw-web-app/src/app.spec.ts", "--base", "origin/master"}, project, false},
+		{"mixed test runners", []string{helper, ".", "--files", pgtap, "tools/serve_test.py", "--base", "HEAD"}, project, false},
+		{"billing-only migration", []string{helper, ".", "--files", migration, "--base", "HEAD"}, project, false},
+		{"full run", append(slices.Clone(baseline), "--full"), project, false},
+		{"through shell", append([]string{"bash"}, baseline...), project, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			argv, err := foreground(tt.argv, tt.dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Dir = tt.dir
+			preserveBaselineArchiveModes(cmd, argv)
+			if got := slices.Contains(cmd.Environ(), "TAR_OPTIONS=--same-permissions"); got != tt.want {
+				t.Fatalf("child archive mode flag = %v, want %v", got, tt.want)
+			}
+		})
+	}
+
+	for _, inherited := range []string{"", "--no-same-permissions"} {
+		t.Setenv("TAR_OPTIONS", inherited)
+		cmd := exec.Command(helper)
+		cmd.Dir = project
+		preserveBaselineArchiveModes(cmd, baseline)
+		if cmd.Env != nil || !slices.Contains(cmd.Environ(), "TAR_OPTIONS="+inherited) {
+			t.Fatal("the worker overrode caller tar options")
+		}
+	}
+}
+
 func TestQueueWaitsForProjectHelperExit(t *testing.T) {
 	path := t.TempDir()
 	projecttest.Git(t, path, "init", "-b", "effort/ws-helper", "--template=")

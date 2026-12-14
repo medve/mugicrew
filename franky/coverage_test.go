@@ -24,3 +24,9 @@ func TestOnlyOrderedBuildCanDefer(t *testing.T) {
 		t.Fatal("defer contract")
 	}
 }
+
+func TestNoRepeatOfUnchangedFailedPlan(t *testing.T) {
+	if _, err := focusedRetry("job", "same", &contract.LocalTestReceipt{Head: "same"}); err == nil {
+		t.Fatal("offered stale failing receipt")
+	}
+}

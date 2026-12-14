@@ -54,6 +54,74 @@ func SpecAcceptance(id string) ([]string, error) {
 	return AcceptanceIDs(b.Description)
 }
 
+type PlannedCheck struct {
+	ID, Method, Evidence string
+}
+
+// VerificationPlan reads optional verification rows for declared acceptance IDs.
+// Invalid rows are ignored. Identical duplicates collapse and conflicting rows
+// for an ID leave that ID on the existing verification workflow.
+func VerificationPlan(body string) []PlannedCheck {
+	ids, err := AcceptanceIDs(body)
+	if err != nil || len(ids) == 0 {
+		return nil
+	}
+	return verificationPlan(body, ids)
+}
+
+func verificationPlan(body string, ids []string) []PlannedCheck {
+	checks := make(map[string]PlannedCheck, len(ids))
+	for _, id := range ids {
+		checks[id] = PlannedCheck{}
+	}
+	for _, line := range strings.Split(body, "\n") {
+		raw, ok := strings.CutPrefix(strings.TrimSpace(line), "Verify ")
+		if !ok {
+			continue
+		}
+		parts := strings.SplitN(raw, "|", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		check := PlannedCheck{strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])}
+		prior, declared := checks[check.ID]
+		if !declared || check.Evidence == "" {
+			continue
+		}
+		switch check.Method {
+		case "project-files", "project-regression", "corpus-connect", "corpus-db", "manual", "ci", "deployed":
+			if prior == (PlannedCheck{}) || prior == check {
+				checks[check.ID] = check
+			} else {
+				checks[check.ID] = PlannedCheck{ID: check.ID}
+			}
+		}
+	}
+	var plan []PlannedCheck
+	for _, id := range ids {
+		if check := checks[id]; check.Method != "" {
+			plan = append(plan, check)
+		}
+	}
+	return plan
+}
+
+// SpecAcceptancePlan reads the IDs and optional check plan from the same Spec.
+func SpecAcceptancePlan(id string) ([]string, []PlannedCheck, error) {
+	if id == "" {
+		return nil, nil, nil
+	}
+	b, err := Show(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	ids, err := AcceptanceIDs(b.Description)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ids, verificationPlan(b.Description, ids), nil
+}
+
 const ReceiptPrefix = "Acceptance proof: "
 
 type AcceptanceProof struct {

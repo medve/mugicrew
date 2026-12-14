@@ -154,9 +154,14 @@ func runPsStages(w io.Writer, asJSON bool) error {
 		return enc.Encode(rows)
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tKIND\tP\tMODE\tSTATUS\tCAUSE\tHOLDERS\tLOCATOR\tTITLE")
+	fmt.Fprintln(tw, "ID\tKIND\tP\tMODE\tSTATUS\tCAUSE\tHOLDERS\tLOCATOR\tTEST CLASS\tTEST WAIT\tTEST COMMAND\tTITLE")
 	for _, r := range rows {
-		fmt.Fprintf(tw, "%s\t%s\tP%d\t%s\t%s\t%s\t%s\t%s\t%s\n", r.ID, r.Kind, r.Priority, r.Mode, r.Status, r.Cause, strings.Join(r.Holders, ","), r.Locator, r.Title)
+		var class, wait, command string
+		if test := r.LocalTest; test != nil {
+			class, wait, command = string(test.Class), test.Wait, test.Command
+		}
+		fmt.Fprintf(tw, "%s\t%s\tP%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			r.ID, r.Kind, r.Priority, r.Mode, r.Status, r.Cause, strings.Join(r.Holders, ","), r.Locator, class, wait, command, r.Title)
 	}
 	return tw.Flush()
 }
