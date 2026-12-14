@@ -122,7 +122,18 @@ func launchRemnant(ctx contract.Ctx, bead contract.Bead) (contract.LaunchCommand
 var slicingTmpl string
 
 func slicingPrompt(specID string) string {
-	return fmt.Sprintf(slicingTmpl, specID, contract.DraftInstruction(specID))
+	return fmt.Sprintf(slicingTmpl, specID, contract.DraftInstruction(specID), adoptionOnlyMarker)
+}
+
+func sliceSpec(ctx contract.Ctx, spec bd.Bead) (bool, error) {
+	inv, err := contract.NewInvocation(spec.ID, contexts.Focus(slicingPrompt(spec.ID), spec))
+	if err != nil {
+		return false, err
+	}
+	result, err := ctx.Harness().Run(ctx, inv)
+	output := strings.TrimSpace(result.Output)
+	last := output[strings.LastIndexByte(output, '\n')+1:]
+	return err == nil && result.Exit == 0 && strings.TrimSpace(last) == adoptionOnlyMarker, err
 }
 
 // Reconcile drives a bead to its conformant next state (spec §8.2) — the single
@@ -300,6 +311,27 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 		if !spec.Open() {
 			return nil
 		}
+		if strings.HasPrefix(cp.CloseReason, adoptedErrandsClosePrefix) {
+			if cp.Unclosed() || cp.CloseReason != adoptedErrandsCloseReason(spec) {
+				return fmt.Errorf("reconcileSpec: spec %s changed after adoption-only Checkpoint close; leaving it open", spec.ID)
+			}
+			builds, err := bd.BuildChildren(checkpointID)
+			if err != nil {
+				return err
+			}
+			errands, err := bd.ErrandChildren(spec.ID)
+			if err != nil {
+				return err
+			}
+			complete, err := adoptedErrandsComplete(spec, cp)
+			if err != nil {
+				return err
+			}
+			if builds != 0 || errands != 0 || !complete {
+				return fmt.Errorf("reconcileSpec: cannot verify adoption-only slice for spec %s; leaving it open", spec.ID)
+			}
+			return bd.CloseOnPublish(ctx, spec.ID, bd.SlicedReason+" "+checkpointID, nil)
+		}
 		// A failed publish (effort.fail / Chopper recover) may have deleted the
 		// Draft Errands: re-count, and re-slice when none remain (FR19). The fork's
 		// after: land edges target the closed Checkpoint and release at once.
@@ -308,11 +340,7 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 			return err
 		}
 		if errands == 0 {
-			inv, err := contract.NewInvocation(spec.ID, contexts.Focus(slicingPrompt(spec.ID), spec))
-			if err != nil {
-				return err
-			}
-			if _, err := ctx.Harness().Run(ctx, inv); err != nil {
+			if _, err := sliceSpec(ctx, spec); err != nil {
 				return err
 			}
 			if errands, err = bd.ErrandChildren(spec.ID); err != nil {
@@ -355,23 +383,41 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 		if err != nil {
 			return err
 		}
+		adoptedOnly := false
 		if builds+errands == 0 {
-			inv, err := contract.NewInvocation(spec.ID, contexts.Focus(slicingPrompt(spec.ID), spec))
+			reportedAdoption, err := sliceSpec(ctx, spec)
 			if err != nil {
 				return err
 			}
-			if _, err := ctx.Harness().Run(ctx, inv); err != nil {
-				return err
-			}
-			// Re-read: gate the close on an artifact existing, not on the fork
-			// returning nil (FR22, ADR 0015).
+			// Re-read the artifacts after the fork (FR22, ADR 0015). Adoption is
+			// visible through ordering edges instead of newly created beads.
 			if builds, err = bd.BuildChildren(checkpointID); err != nil {
 				return err
 			}
 			if errands, err = bd.ErrandChildren(spec.ID); err != nil {
 				return err
 			}
-			if builds+errands == 0 {
+			if builds+errands == 0 && reportedAdoption {
+				current, err := bd.Show(spec.ID)
+				if err != nil {
+					return err
+				}
+				if !current.Open() || current.Description != spec.Description {
+					return fmt.Errorf("reconcileSpec: spec %s changed during adoption-only slicing", spec.ID)
+				}
+				cp, err := bd.Show(checkpointID)
+				if err != nil {
+					return err
+				}
+				adoptedOnly, err = adoptedErrandsComplete(current, cp)
+				if err != nil {
+					return err
+				}
+				if !adoptedOnly {
+					return fmt.Errorf("reconcileSpec: cannot verify adoption-only slice for spec %s; leaving it open", spec.ID)
+				}
+			}
+			if builds+errands == 0 && !adoptedOnly {
 				// Fail loud, leave the Spec open: the loop's failing tally pauses it.
 				return fmt.Errorf("reconcileSpec: slicing laid neither a Build nor an Errand for spec %s; leaving it open", spec.ID)
 			}
@@ -398,7 +444,7 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 			}
 			return bd.CloseOnPublish(ctx, spec.ID, bd.SlicedReason+" "+checkpointID, nil)
 		}
-		if errands > 0 {
+		if errands > 0 || adoptedOnly {
 			// Errand-only: nothing lands, so the Checkpoint closes empty and its branch
 			// goes (ADR 0015 close gate, amended). Carry first, as the Builds arm does:
 			// a carry error closes nothing and leaves both beads open for the retry.
@@ -413,7 +459,11 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 			if err := eventlog.RecordCarry(spec, checkpointID, moved, skipped, err); err != nil {
 				return err
 			}
-			if err := bd.Close(checkpointID, bd.NothingToLandReason+" Errand-only Spec "+spec.ID); err != nil {
+			reason := bd.NothingToLandReason + " Errand-only Spec " + spec.ID
+			if adoptedOnly {
+				reason = adoptedErrandsCloseReason(spec)
+			}
+			if err := bd.Close(checkpointID, reason); err != nil {
 				return err
 			}
 			// A branch outcome never fails the pass, and no land lock is taken.

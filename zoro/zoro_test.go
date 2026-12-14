@@ -24,6 +24,7 @@ type recordingHarness struct {
 	invs []contract.Invocation
 	err  error  // non-nil → the slicing session failed
 	lay  func() // called on Run to model the fork laying Builds onto the Checkpoint
+	out  string
 
 	launched contract.Invocation // the HITL Invocation Launch composed
 }
@@ -33,7 +34,7 @@ func (h *recordingHarness) Run(_ contract.Ctx, inv contract.Invocation) (contrac
 	if h.lay != nil {
 		h.lay()
 	}
-	return contract.Result{}, h.err
+	return contract.Result{Output: h.out}, h.err
 }
 func (h *recordingHarness) LaunchCommand(inv contract.Invocation) (contract.LaunchCommand, error) {
 	h.launched = inv

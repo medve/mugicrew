@@ -131,6 +131,15 @@ left out of the title-dedupe enumeration. Resolve it first:
 - The adopted Errand stays where it is: print a line saying so, and that the human
   moves it into an Initiative with `initiative adopt`.
 
+If the Spec requires no Builds and every Errands entry adopts an existing open
+Errand with just `after: land`, verify that each Errand waits on this Checkpoint.
+Finish your response with this exact line after verifying every edge:
+
+%[3]s
+
+Use that outcome only when the slice has at least one such Errand and no Builds
+or newly filed Errands.
+
 The Errands publish with your Builds.
 
 ## Lay each Build into the Checkpoint
