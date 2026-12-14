@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"jayulabs.org/mugicrew/eventlog"
@@ -22,6 +23,8 @@ type capacity struct{ Agents, Slots, Running, Waiting int }
 func (g *capacityGauge) observe(a, s, r, w int) { g.latest.Store(&capacity{a, s, r, w}) }
 
 type resourceWindow struct {
+	groupCPU, loopCPU, reapedCPU cpuWindow
+
 	sampler            loadsample.Sampler
 	start              time.Time
 	samples            int
@@ -40,7 +43,12 @@ func (m *resourceWindow) record(now time.Time, g *capacityGauge) error {
 		}
 		m.samples++
 		m.peak = capacity{max(c.Agents, m.peak.Agents), c.Slots, max(c.Running, m.peak.Running), max(c.Waiting, m.peak.Waiting)}
-		for k, v := range m.sampler.Sample() {
+		sample := m.sampler.Sample()
+		usage, ok := sample["cgroup_cpu_usage_usec"].(uint64)
+		m.groupCPU.observe(now, usage, ok, m.high, "cgroup_cpu_mean_cores")
+		m.loopCPU.read(now, syscall.RUSAGE_SELF, m.high, "loop_cpu_mean_cores")
+		m.reapedCPU.read(now, syscall.RUSAGE_CHILDREN, m.high, "reaped_cpu_mean_cores")
+		for k, v := range sample {
 			var n float64
 			switch x := v.(type) {
 			case float64:
@@ -150,4 +158,31 @@ func (m *resourceWindow) observeCPU(n float64) {
 	m.high["host_cpu_samples"] = float64(m.cpuSamples)
 	m.high["host_cpu_mean_pct"] = m.cpuSum / float64(m.cpuSamples)
 	m.high["host_cpu_over_90_pct"] = 100 * float64(m.cpuHot) / float64(m.cpuSamples)
+}
+
+// CPU time in the caller's cgroup includes the loop. Reaped children can
+// report work done before this window, so keep each counter separate.
+type cpuWindow struct {
+	at         time.Time
+	last, used uint64
+	elapsed    time.Duration
+}
+
+func (w *cpuWindow) read(now time.Time, who int, out map[string]float64, key string) {
+	var r syscall.Rusage
+	err := syscall.Getrusage(who, &r)
+	w.observe(now, uint64(r.Utime.Nano()+r.Stime.Nano())/1000, err == nil, out, key)
+}
+
+func (w *cpuWindow) observe(now time.Time, usage uint64, ok bool, out map[string]float64, key string) {
+	if !ok {
+		w.at = time.Time{}
+		return
+	}
+	if !w.at.IsZero() && now.After(w.at) && usage >= w.last {
+		w.elapsed += now.Sub(w.at)
+		w.used += usage - w.last
+		out[key] = float64(w.used) / 1e6 / w.elapsed.Seconds()
+	}
+	w.at, w.last = now, usage
 }

@@ -241,6 +241,8 @@ var (
 // stack and the ? reference, and routes a key to the topmost modal first, then the
 // shell keys, then the active tab.
 type Model struct {
+	lastInput, lastPoll time.Time
+
 	noSnap     bool // a synthesized click key is running: the list stays scrolled
 	ctx        contract.Ctx
 	crew       map[string]contract.Crewmate
@@ -383,14 +385,15 @@ func newTabs() []component {
 
 func New(ctx contract.Ctx, crew map[string]contract.Crewmate) Model {
 	return Model{
-		ctx:      ctx,
-		crew:     crew,
-		tabs:     newTabs(),
-		loading:  true, // Init's slow load is in flight; a tick must not stack another
-		spinning: true, // Init starts the frame chain
-		w:        80,
-		h:        24,
-		wheelAcc: &wheelAcc{},
+		ctx:       ctx,
+		lastInput: time.Now(),
+		crew:      crew,
+		tabs:      newTabs(),
+		loading:   true, // Init's slow load is in flight; a tick must not stack another
+		spinning:  true, // Init starts the frame chain
+		w:         80,
+		h:         24,
+		wheelAcc:  &wheelAcc{},
 	}
 }
 
@@ -410,6 +413,10 @@ func (m Model) Init() tea.Cmd {
 }
 
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg.(type) {
+	case tea.KeyMsg, tea.MouseMsg, tea.ResumeMsg, tea.WindowSizeMsg:
+		m.lastInput = time.Now()
+	}
 	m = m.flushWheel() // merged wheel presses land before any message acts
 	if _, ok := msg.(wheelFlush); ok {
 		return m, nil

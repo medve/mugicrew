@@ -115,3 +115,24 @@ func TestTestWaitIsNotRecovery(t *testing.T) {
 		t.Fatal("missed later successful effort")
 	}
 }
+
+func TestCPUWindow(t *testing.T) {
+	var w cpuWindow
+	out := map[string]float64{}
+	observe := func(sec int64, usage uint64, ok bool) { w.observe(time.Unix(sec, 0), usage, ok, out, "cores") }
+	observe(0, 9000000, true)
+	observe(1, 0, false)
+	observe(2, 11000000, true)
+	observe(3, 0, true)
+	if len(out) != 0 {
+		t.Fatal("missing or reset counters", out)
+	}
+	observe(4, 2000000, true)
+	if out["cores"] != 2 {
+		t.Fatal(out)
+	}
+	observe(7, 2000000, true)
+	if out["cores"] != 0.5 {
+		t.Fatal("expected a time-weighted mean", out)
+	}
+}
