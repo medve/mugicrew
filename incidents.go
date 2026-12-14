@@ -93,3 +93,8 @@ func writeIncidents(w io.Writer, rows [][]string) error {
 	}
 	return nil
 }
+
+// Yielding to the queue is not evidence that a failed verification recovered.
+func recordsOutcome(e eventlog.Event) bool {
+	return e.Msg == "effort.ended" && e.Raw["test_wait"] != true && stallCode.MatchString(e.Bead) && !e.Time.IsZero()
+}

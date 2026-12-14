@@ -315,8 +315,8 @@ repository. It checks the full argument list and any explicit environment
 assignments. Broad suites, service provisioning, opaque shell scripts and
 unfamiliar commands use heavy slots. A literal serial shell list or a group of
 Corpus Make targets qualifies only when every check matches a light rule.
-The direct vendored Billing Quota Gate test can use a light slot with a
-pre-existing loopback fixture. The race variant stays heavy in this form.
+Direct Go integration tests stay heavy because separate requests can mutate
+the same database fixture.
 
 Known Corpus adapter checks and uncached Nx migration lint can return a
 missing dependency receipt before waiting. Cacheable Nx runs stay eligible.
@@ -351,7 +351,7 @@ The original request ID still identifies the precise invocation.
 | Reason | Decision |
 | --- | --- |
 | `project_nx`, `project_helper`, `corpus_make` | A focused rule matched in the expected repository. |
-| `gate_fixture`, `focused_shell` | A direct local Gate check or a recognized serial list qualified. |
+| `focused_shell` | Every check in a recognized serial list qualified. |
 | `shell_not_focused` | At least one shell step did not qualify. |
 | `repository_unverified` | The command matched but the checkout could not be confirmed. |
 | `unsupported_env` | The environment wrapper fell outside the accepted forms. |

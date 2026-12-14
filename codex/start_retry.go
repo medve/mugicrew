@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"syscall"
 	"time"
 
@@ -36,8 +37,12 @@ var routingTimeoutLine = regexp.MustCompile(`^Error: account/read failed(?: duri
 func RetryInteractiveStart(once, beforeRetry func() error, readPane func() (string, bool)) error {
 	var failedPane string
 	return retry.Do(func() error {
-		failedPane = ""
 		before, ok := readPane()
+		if failedPane != "" && (!ok || before != failedPane) {
+			failedPane = ""
+			return errors.New("startup retry refused: Codex pane changed during claim check")
+		}
+		failedPane = ""
 		err := once()
 		var status *exec.ExitError
 		if ok && errors.As(err, &status) && status.ExitCode() == 1 {
@@ -59,18 +64,6 @@ func RetryInteractiveStart(once, beforeRetry func() error, readPane func() (stri
 }
 
 func newRoutingTimeout(before, after string) bool {
-	current := visibleRows(after)
-	if len(current) == 0 || !routingTimeoutLine.MatchString(current[len(current)-1].plain) {
-		return false
-	}
-	count := func(rows []terminalRow) int {
-		n := 0
-		for _, row := range rows {
-			if routingTimeoutLine.MatchString(row.plain) {
-				n++
-			}
-		}
-		return n
-	}
-	return count(current) > count(visibleRows(before))
+	prior, current := visibleRows(before), visibleRows(after)
+	return len(current) == len(prior)+1 && slices.Equal(current[:len(prior)], prior) && routingTimeoutLine.MatchString(current[len(prior)].plain)
 }

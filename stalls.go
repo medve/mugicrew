@@ -160,7 +160,7 @@ func syncStalls(path string, state *eventlog.State) error {
 		if configErr == nil && e.Time.Before(cutoff) {
 			continue
 		}
-		if e.Msg == "effort.ended" && stallCode.MatchString(e.Bead) && !e.Time.IsZero() {
+		if recordsOutcome(e) {
 			stamp := e.Time.UTC().Format(stampFormat)
 			rows = append(rows, stallRow{ID: stallID(stamp, e.Pid, e.Msg, e.Bead), Stamp: stamp, Bead: e.Bead, Source: "outcome", Category: e.Msg, Detail: "{}"})
 		}

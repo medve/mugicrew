@@ -104,3 +104,14 @@ func TestExpireOnlyClosedFinishedOutput(t *testing.T) {
 		}
 	}
 }
+
+func TestTestWaitIsNotRecovery(t *testing.T) {
+	e := eventlog.Event{Time: time.Now(), Bead: "x-1", Msg: "effort.ended", Raw: map[string]any{"test_wait": true}}
+	if recordsOutcome(e) {
+		t.Fatal("test handoff counted as recovery")
+	}
+	delete(e.Raw, "test_wait")
+	if !recordsOutcome(e) {
+		t.Fatal("missed later successful effort")
+	}
+}

@@ -22,12 +22,6 @@ func TestCommandClassification(t *testing.T) {
 		return dir
 	}
 	project := repo("effort-worktree", "git@gitlab.com:caselaw-group/caselaw-project.git")
-	gate := []string{"env", "GOTOOLCHAIN=local", "CGO_ENABLED=0", "BILLING_QUOTA_GATE_INTEGRATION_DSN=postgres://fixture@127.0.0.1:12345/local?sslmode=disable", "go", "-C", "apps/billing-quota-gate", "test", "-mod=vendor", "-timeout=60s", "-count=1", "-v", "./..."}
-	if commandSignature(gate) != "go billing-quota-gate test local-fixture" {
-		t.Fatal("missing redacted Gate fixture signature")
-	}
-	remoteGate := slices.Clone(gate)
-	remoteGate[3] = strings.Replace(gate[3], "127.0.0.1", "remote", 1)
 	corpus := repo("caselaw-corpus", "https://gitlab.com/caselaw-group/caselaw-corpus.git")
 	other := repo("caselaw-project", "git@gitlab.com:other-group/caselaw-project.git")
 	if err := os.Mkdir(filepath.Join(project, "apps"), 0700); err != nil {
@@ -46,10 +40,6 @@ func TestCommandClassification(t *testing.T) {
 		argv      []string
 		want      Class
 	}{
-		{"local Gate fixture", project, gate, Light},
-		{"Gate remote", project, remoteGate, Heavy},
-		{"Gate other checkout", other, gate, Heavy},
-		{"extra Gate argument", project, append(slices.Clone(gate), "-race"), Heavy},
 		{"corpus make rule", corpus, []string{"make", "check-pacer-hardening-tests"}, Light},
 		{"corpus make rule with runtime PATH", corpus, append(slices.Clone(pathEnv), "make", "check-pacer-hardening-tests"), Light},
 		{"existing corpus make rule", corpus, []string{"make", "check-search"}, Light},

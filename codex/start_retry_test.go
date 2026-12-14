@@ -67,6 +67,8 @@ func TestRetryInteractiveStartRequiresNewBootstrapFailure(t *testing.T) {
 		{name: "previous release", output: priorDiagnostic, exit: exit, calls: 2, guards: 1},
 		{name: "exhaustion", output: diagnostic, exit: exit, failed: true, calls: 3, guards: 2},
 		{name: "stale diagnostic", before: diagnostic, exit: exit, calls: 1},
+		{name: "post-start output", output: "turn started\n" + diagnostic, exit: exit, calls: 1},
+		{name: "changed during guard", output: diagnostic, exit: exit, calls: 1, guards: 1},
 		{name: "other exit status", output: diagnostic, exit: otherExit, calls: 1},
 		{name: "missing pane", output: diagnostic, exit: exit, unavailable: true, calls: 1},
 		{name: "pane changed during wait", output: diagnostic, exit: exit, changed: true, calls: 1},
@@ -88,6 +90,9 @@ func TestRetryInteractiveStartRequiresNewBootstrapFailure(t *testing.T) {
 				return nil
 			}, func() error {
 				guards++
+				if tc.name == "changed during guard" {
+					pane += "new activity\n"
+				}
 				return nil
 			}, func() (string, bool) { return pane, !tc.unavailable })
 			if calls != tc.calls || guards != tc.guards || (result == nil) != (tc.calls == 2) {
