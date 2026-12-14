@@ -271,7 +271,7 @@ func (l *Loop) sweep(open []bd.Bead, free int) {
 			}
 			if t.QAAction == "pending" && newFeedback(t) && !l.leaving() && !b.MRError {
 				action, err := qaRoute(t, open)
-				if err == nil && (action == "verification-signal" || action == "owner-notified") {
+				if err == nil && action == "verification-signal" {
 					t.QAAction = action
 				}
 			}

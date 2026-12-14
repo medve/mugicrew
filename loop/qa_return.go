@@ -40,7 +40,7 @@ func qaRoute(t jira.SprintTicket, open []bd.Bead) (string, error) {
 			return err
 		}
 		for _, k := range kids {
-			if k.Title == title {
+			if k.Title == title && k.Kind == contract.KindSignal {
 				action = "verification-signal"
 				return nil
 			}
@@ -58,7 +58,7 @@ func qaRoute(t jira.SprintTicket, open []bd.Bead) (string, error) {
 						return err
 					}
 				}
-				action = "owner-notified"
+				action = "pending"
 				return nil
 			}
 		}

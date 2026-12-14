@@ -2,8 +2,11 @@ package loop
 
 import (
 	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/bd/bdtest"
+	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/jira"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -76,5 +79,33 @@ func TestSprintUsesAuthoritativeParent(t *testing.T) {
 	x := bd.Bead{ID: "x", Title: "EX-1 follow-up", Parent: "p"}
 	if TicketOf(x, map[string]bd.Bead{"p": {ID: "p", ExternalRef: "jira-EX-2"}}) != "EX-2" || TicketOf(x, nil) != "" {
 		t.Fatal("title overrode lineage")
+	}
+}
+
+func TestQAReturnWaitsForUnrelatedChild(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := exec.Command("git", "init", "-q").Run(); err != nil {
+		t.Fatal(err)
+	}
+	ini := bd.Bead{ID: "xx-1", Status: "open", Kind: contract.KindInitiative, Container: true, ExternalRef: "jira-EX-1"}
+	other := bd.Bead{ID: "xx-1.1", Parent: ini.ID, Kind: contract.KindErrand, Title: "other", Status: "open"}
+	f := bdtest.New(t, ini, other)
+	ticket := jira.SprintTicket{Key: "EX-1", Return: "episode-1"}
+	for range 2 {
+		if action, err := qaRoute(ticket, []bd.Bead{ini}); err != nil || action != "pending" {
+			t.Fatal(action, err)
+		}
+	}
+	if cs, err := bd.Comments(ini.ID); err != nil || len(cs) != 1 {
+		t.Fatal(cs, err)
+	}
+	f.Mutate(other.ID, func(x *bd.Bead) { x.Status = "closed" })
+	for range 2 {
+		if action, err := qaRoute(ticket, []bd.Bead{ini}); err != nil || action != "verification-signal" {
+			t.Fatal(action, err)
+		}
+	}
+	if children, err := bd.ListChildren(ini.ID); err != nil || len(children) != 2 {
+		t.Fatal(children, err)
 	}
 }
