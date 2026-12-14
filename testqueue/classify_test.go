@@ -93,8 +93,8 @@ func TestCommandClassification(t *testing.T) {
 		{"login shell", corpus, []string{"bash", "-lc", "make check-search"}, Heavy},
 		{"shell changes checkout", corpus, []string{"bash", "-c", "cd /tmp && make check-search"}, Heavy},
 		{"shell wrapper around helper", project, []string{"bash", "-c", "bash tools/dev-helpers/test-run.sh . --files apps/caselaw-web-app/src/button.spec.ts"}, Heavy},
-		{"parallel targets", project, []string{"pnpm", "nx", "run-many", "-t", "compile,lint,test", "-p", "billing-quota-gate", "--parallel=2"}, Heavy},
-		{"missing serial setting", project, []string{"pnpm", "nx", "run-many", "-t", "compile,lint,test", "-p", "billing-quota-gate"}, Heavy},
+		{"bounded targets with two workers", project, []string{"pnpm", "nx", "run-many", "-t", "compile,lint,test", "-p", "billing-quota-gate", "--parallel=2"}, Light},
+		{"bounded targets with repository default", project, []string{"pnpm", "nx", "run-many", "-t", "compile,lint,test", "-p", "billing-quota-gate"}, Light},
 		{"multiple projects", project, []string{"pnpm", "nx", "run-many", "-t", "compile,lint,test", "-p", "billing-quota-gate,alert-hygiene", "--parallel=1"}, Heavy},
 		{"container target", project, []string{"pnpm", "nx", "run-many", "-t", "build,compile,lint,test", "-p", "billing-quota-gate", "--parallel=1"}, Heavy},
 		{"affected projects", project, []string{"pnpm", "nx", "affected", "-t", "test", "--parallel=1"}, Heavy},
@@ -163,10 +163,10 @@ func TestClassificationEvidence(t *testing.T) {
 		{[]string{"bash", "-ec", "cd /tmp/private && make check-opinion-text-links && make PGTAP_FILES=/tmp/private.sql test-db"}, "make check-opinion-text-links + make pgtap-filter test-db", "shell_not_focused"},
 		{[]string{"env", "SECRET=private", "bash", "-ec", "make test-api && docker compose run private"}, "make test-api + docker compose", "unsupported_env"},
 		{[]string{"bash", "-ec", "env PGTAP_FILES=/tmp/private.sql make test-db; private-tool private"}, "pgtap-filter make test-db + <other>", "shell_not_focused"},
-		{[]string{"bash", "-c", "cd \"$private\"\ngo test -race ./private -run \"$private\"\nPGTAP_FILES=private make test-db >private"}, "shell: go test -race <other> -run + pgtap-filter make test-db", "default"},
-		{[]string{"bash", "-lc", "make check-search"}, "shell: make check-search", "default"},
-		{[]string{"bash", "-ec", "pg_prove \"$private\""}, "shell: pgtap", "default"},
-		{[]string{"bash", "-ec", "echo \"private; make test-db\""}, "shell", "default"},
+		{[]string{"bash", "-c", "cd \"$private\"\ngo test -race ./private -run \"$private\"\nPGTAP_FILES=private make test-db >private"}, "shell: go test -race <other> -run + pgtap-filter make test-db", "opaque_shell"},
+		{[]string{"bash", "-lc", "make check-search"}, "shell: make check-search", "opaque_shell"},
+		{[]string{"bash", "-ec", "pg_prove \"$private\""}, "shell: pgtap", "opaque_shell"},
+		{[]string{"bash", "-ec", "echo \"private; make test-db\""}, "shell", "opaque_shell"},
 		{[]string{"bash", "/tmp/private/test-run.sh", "/tmp/private", "--files", "private.spec.ts"}, "test-run.sh <other> --files <spec>", "default"},
 		{[]string{"/tmp/private", "private"}, "other", "default"},
 	} {
@@ -239,5 +239,81 @@ func TestCorpusOverlapRequiresIsolatedRunner(t *testing.T) {
 	t.Setenv("BILLING_QUOTA_GATE_INTEGRATION_DSN", "fixture")
 	if !fixtureConflict(fixtureClaim(pg), fixtureClaim(Entry{Class: Light, Request: Request{Argv: strings.Fields("nx test billing-quota-gate")}})) {
 		t.Error("inherited integration fixture")
+	}
+}
+
+func TestScopeAndResourceExclusions(t *testing.T) {
+	repo := func(name string) string {
+		dir := t.TempDir()
+		projecttest.Git(t, dir, "init", "-b", "main", "--template=")
+		projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/"+name+".git")
+		return dir
+	}
+	project, platform, corpus := repo("caselaw-project"), repo("caselaw-platform"), repo("caselaw-corpus")
+	for _, tc := range []struct {
+		dir, cmd string
+		want     Class
+	}{
+		{project, "env CI=true NO_COLOR=1 PATH=/opt/go/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin pnpm nx run-many -t test-race,compile,lint,test --output-style=static -p billing-quota-gate --parallel=2", Light},
+		{project, "nx run billing-new:lint --verbose", Light},
+		{project, "nx run-many --targets compile lint --projects billing-new", Light},
+		{project, "nx run-many -t lint -p billing-new --all", Heavy},
+		{project, "nx run-many -t lint -p billing-new --parallel=8", Heavy},
+		{project, "nx run-many -t lint -p billing-new,billing-quota-gate", Heavy},
+		{project, "nx lint caddy", Heavy},
+		{project, "nx run caddy:lint", Heavy},
+		{project, "nx run-many -t lint -p caddy", Heavy},
+		{project, "nx lint app-e2e", Heavy},
+		{project, "nx run billing-new:test", Heavy},
+		{project, "scripts/ci/bin/test-shell scripts/ci/ci-runtime.bats", Light},
+		{project, "scripts/ci/bin/test-shell scripts/ci/../other.bats", Heavy},
+		{project, "scripts/ci/bin/test-shell scripts/ci/a.bats scripts/ci/b.bats scripts/ci/c.bats scripts/ci/d.bats", Heavy},
+		{platform, "bash scripts/check-service-sources.sh", Light},
+		{project, "bash scripts/check-service-sources.sh", Heavy},
+		{platform, "bash scripts/service-admission-tests/test.sh", Heavy},
+		{corpus, "make check-sql-loops check-migration-order", Light},
+		{corpus, "make check-postgrest-ro", Heavy},
+		{corpus, "make check-sql-loops test-db", Heavy},
+		{corpus, "make check-docker-build", Heavy},
+	} {
+		if got, why := classify(Request{Dir: tc.dir, Argv: strings.Fields(tc.cmd)}); got != tc.want {
+			t.Errorf("%s: %s (%s), want %s", tc.cmd, got, why, tc.want)
+		}
+	}
+	if got, _ := classify(Request{Dir: project, Argv: []string{"bash", "-c", "scripts/ci/bin/test-shell scripts/ci/ci-runtime.bats"}}); got != Heavy {
+		t.Error("shell wrapper lost fixture guard")
+	}
+}
+
+func TestNamedPlatformHelper(t *testing.T) {
+	dir := t.TempDir()
+	projecttest.Git(t, dir, "init", "-b", "main", "--template=")
+	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
+	for _, name := range []string{"amw-yiw-45-1-pgtap", "caselaw", "shared", "amw-other", "../amw-pgtap"} {
+		args := strings.Fields("env -u HOST_PROJECT_PATH E2E_COMPOSE_PROJECT_NAME=" + name + " tools/dev-helpers/test-run.sh . --files apps/caselaw-platform-api-db-e2e/src/guard.sql")
+		class, reason := classify(Request{Dir: dir, Argv: args})
+		bound, err := foreground(args, dir)
+		if name == "amw-yiw-45-1-pgtap" {
+			if err != nil || class != Light || reason != platformSQL || bound[5] != dir || args[5] != "." || bound[3] != args[3] {
+				t.Fatal(name, err, reason, bound)
+			}
+		} else if err == nil || class != Heavy {
+			t.Fatal("unsafe project name", name)
+		}
+	}
+}
+
+func TestGateOverlapOnlyWithSharedIntegration(t *testing.T) {
+	cmd := "pnpm nx run-many -t compile,lint,test,test-race -p billing-quota-gate"
+	t.Setenv("BILLING_QUOTA_GATE_INTEGRATION_DSN", "")
+	if gateOverlap(strings.Fields(cmd)) {
+		t.Fatal("standalone unit tests blocked")
+	}
+	t.Setenv("BILLING_QUOTA_GATE_INTEGRATION_DSN", "fixture")
+	if !gateOverlap(strings.Fields(strings.Replace(cmd, "nx run-many", "nx --verbose run-many", 1))) {
+		t.Fatal("leading output flag hid shared targets")
+	}
+	if !gateOverlap(strings.Fields(cmd)) || !gateOverlap([]string{"bash", "-ec", cmd + " --parallel=2"}) || gateOverlap(strings.Fields(cmd+" --parallel=1")) || gateOverlap(strings.Fields(strings.Replace(cmd, ",test-race", "", 1))) {
+		t.Fatal("incorrect overlap detection")
 	}
 }

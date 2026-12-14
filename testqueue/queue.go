@@ -83,6 +83,7 @@ type Entry struct {
 	Class                Class  `json:"class"`
 	ClassificationReason string `json:"classification_reason,omitempty"`
 	fixture              byte
+	ClassifierVersion    int     `json:"classifier_version,omitempty"`
 	CommandSignature     string  `json:"command_signature,omitempty"`
 	Status               Status  `json:"-"`
 	Result               *Result `json:"-"`
@@ -145,7 +146,7 @@ func (q Queue) submit(r Request, rejection Rejection) (string, error) {
 			return err
 		}
 		class, reason := classify(r)
-		entry := Entry{ID: id, Request: r, Class: class, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
+		entry := Entry{ID: id, Request: r, Class: class, ClassifierVersion: 2, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
 		}

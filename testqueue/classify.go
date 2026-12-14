@@ -18,8 +18,31 @@ func classify(r Request) (Class, string) {
 		return Heavy, "repository_unverified"
 	}
 	argv, _, safe := commandEnv(r.Argv, false)
+	if len(argv) > 0 {
+		switch argv[0] {
+		case "docker", "docker-compose":
+			return Heavy, "container"
+		case "bash", "sh", "/bin/bash", "/bin/sh":
+			if script, _ := shellCommandText(argv); script != "" && len(literalShellCommands(argv)) == 0 {
+				return Heavy, "opaque_shell"
+			}
+		case "pnpm", "nx", "./node_modules/.bin/nx":
+			if slices.Contains(argv, "affected") || slices.Contains(argv, "--all") {
+				return Heavy, "broad_suite"
+			}
+		}
+	}
 	if !safe || len(argv) == 0 {
 		return Heavy, "unsupported_env"
+	}
+	if argv[0] == "scripts/ci/bin/test-shell" {
+		if len(argv) < 2 || len(argv) > 4 || slices.ContainsFunc(argv[1:], func(a string) bool { return !batsFile.MatchString(a) }) {
+			return Heavy, "broad_suite"
+		}
+		if caseLawRepo(r.Dir, "caselaw-project") {
+			return Light, "project_shell_tests"
+		}
+		return Heavy, "repository_unverified"
 	}
 	if commands := literalShellCommands(argv); len(commands) > 0 {
 		checks := 0
@@ -53,7 +76,7 @@ func classify(r Request) (Class, string) {
 	return classifyDirect(r.Dir, argv)
 }
 
-func focusedCorpusTarget(target string) bool {
+func namedCorpusCheck(target string) bool {
 	switch target {
 	case "check-lineage", "check-search", "check-adapters", "check-pacer-hardening-tests",
 		"check-uksc-coverage", "check-opinion-text-links", "check-courtlistener-contract":
@@ -62,11 +85,32 @@ func focusedCorpusTarget(target string) bool {
 	return false
 }
 
+// Check families are local by default. The aggregate check, Docker-backed
+// checks, generated suites and arbitrary Make flags are outside this class.
+func focusedCorpusTarget(target string) bool {
+	if !strings.HasPrefix(target, "check-") || !projectName.MatchString(target) || strings.Contains(target, "docker") || strings.Contains(target, "compose") || strings.Contains(target, "build") {
+		return false
+	}
+	switch target {
+	case "check-all", "check-full", "check-postgrest-ro", "check-database-scripts", "check-review-contract", "check-repository", "check-enrich-eval", "check-prod-shape":
+		return false
+	}
+	return !serviceScope(target)
+}
+
 func classifyDirect(dir string, argv []string) (Class, string) {
 	tool, args := argv[0], argv[1:]
 	switch tool {
+	case "bash", "./scripts/check-service-sources.sh", "scripts/check-service-sources.sh":
+		if tool == "bash" && len(args) == 1 && args[0] == "scripts/check-service-sources.sh" || tool != "bash" && len(args) == 0 {
+			if caseLawRepo(dir, "caselaw-platform") {
+				return Light, "platform_sources"
+			}
+			return Heavy, "repository_unverified"
+		}
+		return Heavy, "default"
 	case "make":
-		if len(args) == 0 {
+		if len(args) == 0 || len(args) > 6 {
 			return Heavy, "make_not_focused"
 		}
 		for i, target := range args {
@@ -146,7 +190,7 @@ func commandEnv(argv []string, shell bool) (command, labels []string, safe bool)
 		}
 		seen[key] = true
 		switch {
-		case arg == "NX_DAEMON=false", arg == "pnpm_config_verify_deps_before_run=false":
+		case arg == "CI=true", arg == "NO_COLOR=1", arg == "FORCE_COLOR=0", arg == "NX_TASKS_RUNNER_DYNAMIC_OUTPUT=false", arg == "NX_DAEMON=false", arg == "pnpm_config_verify_deps_before_run=false":
 		case key == "PATH" && runtimePath(value):
 		case key == "PGTAP_FILES" || key == "PGTAP_TEST_PATHS":
 			labels = append(labels, "pgtap-filter")
@@ -162,42 +206,85 @@ func commandEnv(argv []string, shell bool) (command, labels []string, safe bool)
 	return argv, labels, safe
 }
 
+var batsFile = regexp.MustCompile(`^scripts/ci/[a-z0-9][a-z0-9-]*\.bats$`)
 var envName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 func runtimePath(value string) bool {
 	paths := filepath.SplitList(value)
-	runtime := filepath.SplitList(os.Getenv("PATH"))
+	runtime := append(filepath.SplitList(os.Getenv("PATH")), "/opt/go/bin", "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")
 	return len(paths) > 0 && !slices.ContainsFunc(paths, func(path string) bool {
 		return !filepath.IsAbs(path) || filepath.Clean(path) != path || !slices.Contains(runtime, path)
 	})
 }
 
+// Normalize only presentation and cache options. Scope flags, forwarded
+// arguments and project selectors must still be understood in full.
 func focusedNx(args []string) bool {
-	if len(args) < 2 {
+	var positional []string
+	parallel := ""
+	for i, arg := range args {
+		if arg == "--" {
+			positional = append(positional, args[i:]...)
+			break
+		}
+		switch arg {
+		case "--outputStyle=stream", "--outputStyle=static", "--output-style=stream", "--output-style=static", "--skip-nx-cache", "--no-cloud", "--verbose":
+			continue
+		case "--parallel=1", "--parallel=2":
+			if parallel != "" {
+				return false
+			}
+			parallel = arg
+		default:
+			positional = append(positional, arg)
+		}
+	}
+	if len(positional) < 2 {
 		return false
 	}
-	flags := args[2:]
-	switch args[0] {
-	case "test":
-		return (args[1] == "billing-quota-gate" || args[1] == "alert-hygiene") && nxOutputFlags(flags, false)
-	case "run":
-		switch args[1] {
-		case "billing-quota-gate:test", "alert-hygiene:test":
-			return nxOutputFlags(flags, false)
-		case "caselaw-web-app:test":
-			i := slices.Index(flags, "--")
-			return i >= 0 && len(flags) == i+2 && nxOutputFlags(flags[:i], false) && webSpec(flags[i+1])
-		}
+	op, project := positional[0], positional[1]
+	targets := []string{op}
+	switch op {
 	case "run-many":
-		i := slices.Index(args, "-p")
-		if args[1] != "-t" || i < 3 || len(args) < i+3 || args[i+1] != "billing-quota-gate" {
+		i := slices.Index(positional, "-p")
+		if i < 0 {
+			i = slices.Index(positional, "--projects")
+		}
+		if i < 3 || i+2 != len(positional) || (project != "-t" && project != "--targets") {
 			return false
 		}
-		targets, flags := strings.Join(args[2:i], ","), args[i+2:]
-		return (targets == "compile,lint,test" || targets == "compile,lint,test,test-race") &&
-			slices.Contains(flags, "--parallel=1") && nxOutputFlags(flags, true)
+		project = positional[i+1]
+		targets = strings.Split(strings.Join(positional[2:i], ","), ",")
+	case "run":
+		var ok bool
+		project, op, ok = strings.Cut(project, ":")
+		if !ok {
+			return false
+		}
+		targets = []string{op}
 	}
-	return false
+	if positional[0] != "run-many" && len(positional) > 2 {
+		return op == "test" && project == "caselaw-web-app" && len(positional) == 4 && positional[2] == "--" && webSpec(positional[3])
+	}
+	if !projectName.MatchString(project) || serviceScope(project) || project == "caddy" || project == "clusters" || project == "scripts" || project == "all" || len(targets) > 4 {
+		return false
+	}
+	for i, target := range targets {
+		if slices.Contains(targets[:i], target) {
+			return false
+		}
+		switch target {
+		case "lint", "typecheck", "type-check", "compile":
+		case "test", "test-race":
+			// A single Nx test can still start a service or a complete browser suite.
+			if project != "billing-quota-gate" && project != "alert-hygiene" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func nxOutputFlags(flags []string, serial bool) bool {
@@ -306,6 +393,11 @@ func directCommandSignature(argv, labels []string) string {
 		add(label)
 	}
 	switch tool {
+	case "test-shell":
+		if argv[0] == "scripts/ci/bin/test-shell" {
+			return "project bats"
+		}
+		return "other"
 	case "go", "make", "test-run.sh", "nx":
 		add(tool)
 	case "docker":
@@ -319,7 +411,22 @@ func directCommandSignature(argv, labels []string) string {
 		return "other"
 	}
 	for _, arg := range args {
-		if tool == "make" && focusedCorpusTarget(arg) {
+		if tool == "make" && focusedCorpusTarget(arg) && !namedCorpusCheck(arg) {
+			add("<check>")
+			continue
+		}
+		if tool == "test-run.sh" && strings.HasSuffix(arg, ".sql") {
+			add("<sql>")
+			continue
+		}
+		if tool == "go" && strings.HasSuffix(arg, "/apps/billing-quota-gate") {
+			add("billing-quota-gate")
+			continue
+		}
+		if tool == "nx" && strings.HasPrefix(arg, "--output-style=") {
+			continue
+		}
+		if tool == "make" && namedCorpusCheck(arg) {
 			add(arg)
 			continue
 		}
@@ -329,7 +436,7 @@ func directCommandSignature(argv, labels []string) string {
 			"run", "run-many", "affected", "compile", "lint", "test-race",
 			"billing-quota-gate", "alert-hygiene", "billing-provisioner", "clusters",
 			"billing-quota-gate:test", "alert-hygiene:test", "caselaw-web-app:test",
-			"--parallel=1", "--skip-nx-cache", "--base", "--files", "--full", "--background", "-run", "-race":
+			"--parallel=1", "--parallel=2", "--skip-nx-cache", "--base", "--files", "--full", "--background", "-run", "-race":
 			add(arg)
 		case "compile,lint,test", "compile,lint,test,test-race":
 			for _, target := range strings.Split(arg, ",") {

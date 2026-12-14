@@ -46,9 +46,7 @@ func (m runMetrics) attrs(argv []string, log string) []any {
 	}
 	suite := SuiteLabel(argv)
 	attrs := []any{"suite", suite}
-	if ms := m.wall.Milliseconds(); ms > 0 {
-		attrs = append(attrs, "wall_ms", ms)
-	}
+	attrs = append(attrs, "wall_ms", m.wall.Milliseconds())
 	if ms := m.cpu.Milliseconds(); ms > 0 {
 		attrs = append(attrs, "cpu_ms", ms)
 	}
@@ -108,7 +106,7 @@ func SuiteLabel(argv []string) string {
 			return "scripts/validate.sh"
 		}
 		if i := shellScriptIndex(argv); i < len(argv) {
-			for _, known := range []string{"scripts/validate.sh", "scripts/flux-bundle-test.sh", "scripts/service-admission-tests/test.sh"} {
+			for _, known := range []string{"scripts/check-service-sources.sh", "scripts/validate.sh", "scripts/flux-bundle-test.sh", "scripts/service-admission-tests/test.sh"} {
 				if strings.HasSuffix("/"+argv[i], "/"+known) {
 					return known
 				}
@@ -149,6 +147,14 @@ func SuiteLabel(argv []string) string {
 		return "make"
 	case "go", "pnpm", "pytest", "test-run.sh", "cargo", "npm":
 		return tool
+	case "test-shell":
+		if argv[0] == "scripts/ci/bin/test-shell" {
+			return "project bats"
+		}
+	case "check-service-sources.sh":
+		if argv[0] == "scripts/check-service-sources.sh" || argv[0] == "./scripts/check-service-sources.sh" {
+			return "scripts/check-service-sources.sh"
+		}
 	case "validate.sh":
 		if strings.HasSuffix("/"+argv[0], "/scripts/validate.sh") {
 			return "scripts/validate.sh"

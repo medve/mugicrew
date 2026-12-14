@@ -119,7 +119,13 @@ func RunWorker(path string, verifyRuntime func(string) error) error {
 	if err := writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
 		return err
 	}
-	attrs := []any{"bead", e.Owner, "request", filepath.Base(dir), "head", e.Head, "exit", result.Exit, "log", result.Log, "error", result.Error}
+	attrs := []any{"process_started", metrics.wall > 0, "bead", e.Owner, "request", filepath.Base(dir), "head", e.Head, "exit", result.Exit, "log", result.Log, "error", result.Error}
+	var claim [1]byte
+	if _, err := lock.ReadAt(claim[:], 0); err == nil {
+		if name := map[byte]string{sharedFixture: "shared", independent: "independent", broadSuite: "broad"}[claim[0]]; name != "" {
+			attrs = append(attrs, "fixture", name)
+		}
+	}
 	slog.Info("test_queue.completed", append(attrs, metrics.attrs(e.Argv, result.Log)...)...)
 	return nil
 }
@@ -161,6 +167,9 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 	}
 	if _, err := git.Repo(e.Dir).VerifyEffortHead(e.Owner, e.Head); err != nil {
 		return -1, err
+	}
+	if gateOverlap(e.Argv) {
+		return -1, errors.New("Billing Gate test and test-race share an inherited integration database. Submit separately or use --parallel=1")
 	}
 	argv, err := foreground(e.Argv, e.Dir)
 	if err != nil {
@@ -217,12 +226,7 @@ func foreground(argv []string, dir string) ([]string, error) {
 
 func testHelperIndex(argv []string) (int, error) {
 	tool := filepath.Base(argv[0])
-	start := 0
-	// Keep the helper's opt-in for a serial base/head pair in the executed argv.
-	// Other env forms may hide the helper or change how it executes.
-	if tool == "env" && len(argv) > 2 && argv[1] == "TEST_RUN_BASE_SERIAL=1" {
-		start = 2
-	}
+	start := helperPrefix(argv)
 	command := argv[start:]
 	switch filepath.Base(command[0]) {
 	case "test-run.sh":
@@ -234,7 +238,7 @@ func testHelperIndex(argv []string) (int, error) {
 	}
 	if (tool == "env" || tool == "bash" || tool == "sh") &&
 		slices.ContainsFunc(argv[1:], func(arg string) bool { return strings.Contains(arg, "test-run.sh") }) {
-		return -1, errors.New("invoke test-run.sh directly or via Bash/sh with the retained checkout as its first argument. The supported environment prefix is env TEST_RUN_BASE_SERIAL=1")
+		return -1, errors.New("invoke test-run.sh directly or via Bash/sh with the retained checkout as its first argument. Use env TEST_RUN_BASE_SERIAL=1 or env -u HOST_PROJECT_PATH E2E_COMPOSE_PROJECT_NAME=amw-<stage>-pgtap")
 	}
 	return -1, nil
 }

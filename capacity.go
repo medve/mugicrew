@@ -97,11 +97,21 @@ func completedRun(base string, e eventlog.Event, r stallRow) stallRow {
 			fields[k] = n
 		}
 	}
+	if started, ok := e.Raw["process_started"].(bool); ok {
+		fields["process_started"] = started
+	}
+	switch e.Raw["fixture"] {
+	case "shared", "independent", "broad":
+		fields["fixture"] = e.Raw["fixture"]
+	}
 	var q testqueue.Entry
 	file := filepath.Join(dir, "request.json")
 	if data, err := os.ReadFile(file); err == nil && json.Unmarshal(data, &q) == nil && q.Owner == e.Bead && q.ID == request {
 		r.Category = testqueue.SuiteLabel(q.Argv)
 		fields["class"] = q.Class
+		if q.ClassifierVersion > 0 {
+			fields["classifier_version"] = q.ClassifierVersion
+		}
 		if q.ClassificationReason != "" {
 			fields["classification_reason"] = q.ClassificationReason
 			fields["command_signature"] = q.CommandSignature
@@ -109,6 +119,7 @@ func completedRun(base string, e eventlog.Event, r stallRow) stallRow {
 		fields["attempt"] = q.Attempt
 		started, err := os.Stat(filepath.Join(dir, "started"))
 		if err == nil {
+			fields["started_at"] = started.ModTime().UTC().Format(time.RFC3339Nano)
 			if f, err := os.Stat(file); err == nil && !f.ModTime().After(started.ModTime()) {
 				fields["wait_ms"] = started.ModTime().Sub(f.ModTime()).Milliseconds()
 			}

@@ -93,13 +93,16 @@ func TestQueueReceipt(t *testing.T) {
 		t.Fatal("inferred a historical decision")
 	}
 	req.ClassificationReason = "default"
+	req.ClassifierVersion = 2
+	e.Raw["process_started"] = false
+	e.Raw["fixture"] = "shared"
 	req.CommandSignature = "scripts/validate.sh"
 	data, _ = json.Marshal(req)
 	if err := os.WriteFile(filepath.Join(dir, "request.json"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
 	var fields map[string]any
-	if err := json.Unmarshal([]byte(completedRun(root, e, r).Detail), &fields); err != nil || fields["classification_reason"] != "default" || fields["command_signature"] != "scripts/validate.sh" || fields["class"] != "heavy" {
+	if err := json.Unmarshal([]byte(completedRun(root, e, r).Detail), &fields); err != nil || fields["classification_reason"] != "default" || fields["command_signature"] != "scripts/validate.sh" || fields["class"] != "heavy" || fields["classifier_version"] != float64(2) || fields["started_at"] == nil || fields["process_started"] != false || fields["fixture"] != "shared" {
 		t.Fatal(fields, err)
 	}
 }

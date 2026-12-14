@@ -14,13 +14,27 @@ const (
 	gateIntegration = "project_gate_integration"
 )
 
+// Keep helper recognition and checkout binding in sync. A named local
+// Compose project is still a shared fixture, never an isolation exemption.
+func helperPrefix(a []string) int {
+	if len(a) < 3 || !slices.Contains([]string{"env", "/usr/bin/env", "/bin/env"}, a[0]) {
+		return 0
+	}
+	if a[1] == "TEST_RUN_BASE_SERIAL=1" {
+		return 2
+	}
+	if len(a) > 4 && a[1] == "-u" && a[2] == "HOST_PROJECT_PATH" {
+		if name, ok := strings.CutPrefix(a[3], "E2E_COMPOSE_PROJECT_NAME="); ok && projectName.MatchString(name) && strings.HasPrefix(name, "amw-") && strings.HasSuffix(name, "-pgtap") {
+			return 4
+		}
+	}
+	return 0
+}
+
 // Match the repository's bounded runners. Keep the original argv for execution.
 func projectScope(r Request) string {
-	a := r.Argv
-	if len(a) > 2 && a[0] == "env" && a[1] == "TEST_RUN_BASE_SERIAL=1" {
-		a = a[2:]
-	}
-	if len(a) > 0 && focusedProjectHelper(a, r.Dir) {
+	a := r.Argv[helperPrefix(r.Argv):]
+	if len(a) > 0 && helperPrefix(r.Argv) != 4 && focusedProjectHelper(a, r.Dir) {
 		return "project_helper"
 	}
 	if len(a) > 0 && platformFiles(a, r.Dir) {
@@ -135,7 +149,7 @@ const (
 )
 
 func fixtureClaim(e Entry) byte {
-	if e.ClassificationReason == platformSQL || e.ClassificationReason == gateIntegration ||
+	if e.ClassificationReason == "project_shell_tests" || e.ClassificationReason == platformSQL || e.ClassificationReason == gateIntegration ||
 		(os.Getenv("BILLING_QUOTA_GATE_INTEGRATION_DSN") != "" && strings.Contains(strings.Join(e.Argv, " "), "billing-quota-gate")) {
 		return sharedFixture
 	}
@@ -143,6 +157,53 @@ func fixtureClaim(e Entry) byte {
 		return broadSuite
 	}
 	return independent
+}
+
+// The queue can serialize requests, but cannot separate two targets within
+// a single Nx invocation. Require the caller to choose serial execution only
+// when both tests actually inherit the same Gate integration database.
+func gateOverlap(argv []string) bool {
+	if os.Getenv("BILLING_QUOTA_GATE_INTEGRATION_DSN") == "" {
+		return false
+	}
+	cmd, _, _ := commandEnv(argv, false)
+	if commands := literalShellCommands(cmd); len(commands) > 0 {
+		for _, a := range commands {
+			direct, _, _ := commandEnv(a, true)
+			if parallelGateTargets(direct) {
+				return true
+			}
+		}
+		return false
+	}
+	return parallelGateTargets(cmd)
+}
+
+func parallelGateTargets(a []string) bool {
+	if len(a) > 0 && a[0] == "pnpm" {
+		a = a[1:]
+	}
+	if len(a) < 2 || filepath.Base(a[0]) != "nx" || !slices.Contains(a[1:], "run-many") || slices.Contains(a, "--parallel=1") {
+		return false
+	}
+	var test, race, gate bool
+	for _, word := range a[1:] {
+		_, value, ok := strings.Cut(word, "=")
+		if !ok {
+			value = word
+		}
+		for _, name := range strings.Split(value, ",") {
+			switch name {
+			case "test":
+				test = true
+			case "test-race":
+				race = true
+			case "billing-quota-gate":
+				gate = true
+			}
+		}
+	}
+	return gate && test && race
 }
 
 func fixtureConflict(a, b byte) bool {

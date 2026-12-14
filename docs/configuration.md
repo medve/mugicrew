@@ -309,18 +309,32 @@ Set either limit in the Workspace configuration or its machine-local override.
 The next test start uses the new limits, and active tests run to completion.
 Zero holds new starts for that class. Queued tests use effective stage priority
 with arrival order for ties. Each full hour since submission improves priority
-by one level up to P0. Holds still prevent dispatch. The queue assigns light
-slots to recognized commands in the owning CaseLaw Project or Corpus
-repository. It checks the full argument list and any explicit environment
-assignments. Broad suites, service provisioning, opaque shell scripts and
-unfamiliar commands use heavy slots. A literal serial shell list or a group of
-Corpus Make targets qualifies only when every check matches a light rule.
-The light slot also accepts up to six explicit platform pgTAP files via
-`test-run.sh . --files` (optional pinned base) and the Billing Gate module
-runner. Shared fixture checks wait for one another and for unverified heavy
-commands. They may overlap a known direct Corpus Make suite using its own
-Compose namespace. Keep the repository defaults for parallel head/base runs.
-Use direct commands and separate short checks from full suites.
+by one level up to P0. Holds still prevent dispatch. The queue applies scope rules in the
+verified owning checkout. It keeps the original arguments for execution.
+
+- Ordinary Corpus `check-*` targets in groups of up to six use light slots,
+  with exceptions for broad or service-backed checks. Aggregate `make check`,
+  builds, `test-db`, `test-api` and arbitrary Make options stay heavy.
+- Single-project Nx lint, compile and type checks normally use light slots.
+  Caddy lint builds a shared Docker tag. Clusters, scripts, integration and
+  end-to-end projects can start broad suites. These stay heavy. Selected
+  Billing Gate and alert-hygiene unit targets can run together within a
+  project. A shared Gate integration DSN requires separate requests or
+  `--parallel=1` for test and test-race. Output flags and the standard
+  devcontainer PATH do not change the scope. Multi-project runs stay heavy.
+- The Platform source check, up to three selected Project Bats files,
+  supported spec files, up to six platform pgTAP files and the Billing Gate
+  module runner are light. Docker-based Platform checks stay heavy.
+- Unverified checkouts, opaque scripts and unknown execution modes stay heavy.
+  Use direct commands and separate short checks from full suites.
+
+Shared fixture checks wait for one another and for heavy commands with
+unknown isolation. They may overlap a known direct Corpus Make suite using
+its own Compose namespace. Each supervisor's run lock retains the isolation
+decision across dispatcher restarts. Use repository defaults for head/base
+parallelism. The Project helper also supports the explicit local prefix
+`env -u HOST_PROJECT_PATH E2E_COMPOSE_PROJECT_NAME=amw-<stage>-pgtap`.
+Use a dedicated name, never the dev stack name.
 
 Known Corpus adapter checks and uncached Nx migration lint can return a
 missing dependency receipt before waiting. Cacheable Nx runs stay eligible.
@@ -347,6 +361,15 @@ the stall journal is enabled. Group by `event`, `detail.command_signature` and
 `detail.classification_reason`. Compare `detail.wait_ms` and `detail.wall_ms`
 separately and check the exit status before treating a short run as cheap.
 
+For new requests, compare matching `classifier_version` values. Use
+`started_at` with the completion timestamp to inspect overlaps and
+`fixture` to distinguish independent, shared and broad work. A false
+`process_started` means the runner never started the command. Exclude these
+receipts and early failures when estimating typical runtime. Historical
+records may have only `elapsed_ms`. CPU and peak RSS cover the local process
+and collected child usage. Docker services and detached workloads require
+the existing host load measurements, which include other activity too.
+
 The queue records the decision at submission. The signature groups equivalent
 command shapes using known targets and flags. It omits environment values,
 paths and shell bodies. Unknown arguments collapse to `<other>`.
@@ -356,6 +379,8 @@ The original request ID still identifies the precise invocation.
 | --- | --- |
 | `project_nx`, `project_helper`, `corpus_make` | A focused rule matched in the expected repository. |
 | `project_pgtap_files`, `project_gate_integration`, `project_gate_unit` | Focused platform SQL files or a single Billing Gate module. |
+| `platform_sources`, `project_shell_tests` | Local Platform validation or a bounded Project Bats group. |
+| `container`, `broad_suite`, `opaque_shell` | Container work, wide selection or a shell body with unknown scope. |
 | `focused_shell` | Every check in a recognized serial list qualified. |
 | `shell_not_focused` | At least one shell step did not qualify. |
 | `repository_unverified` | The command matched but the checkout could not be confirmed. |
