@@ -61,12 +61,17 @@ func platformFiles(a []string, dir string) bool {
 	if n := len(files); n >= 2 && files[n-2] == "--base" && baseSHA.MatchString(files[n-1]) {
 		files = files[:n-2]
 	}
-	// One small group including the standard guard files. Full schema stays heavy.
-	if len(files) == 0 || len(files) > 6 {
+	// The helper adds the standard migration guards to the same schema job.
+	const src = "apps/caselaw-platform-api-db-e2e/src/"
+	limit := 6
+	if slices.Contains(files, src+"18_rls_behavioral.sql") && slices.Contains(files, src+"93_tenant_isolation_sweep.sql") {
+		limit += 2
+	}
+	if len(files) == 0 || len(files) > limit {
 		return false
 	}
 	for _, file := range files {
-		name, ok := strings.CutPrefix(file, "apps/caselaw-platform-api-db-e2e/src/")
+		name, ok := strings.CutPrefix(file, src)
 		if !ok || !sqlFile.MatchString(name) {
 			return false
 		}

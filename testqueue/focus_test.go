@@ -60,3 +60,25 @@ func TestFocusedForms(t *testing.T) {
 		t.Error("missed parallel Gate tests")
 	}
 }
+
+func TestPlatformGuardsShareFocusedSchemaJob(t *testing.T) {
+	const src = "apps/caselaw-platform-api-db-e2e/src/"
+	a := []string{"tools/dev-helpers/test-run.sh", ".", "--files"}
+	for _, n := range []string{"a", "b", "c", "d", "e", "f", "18_rls_behavioral", "93_tenant_isolation_sweep"} {
+		a = append(a, src+n+".sql")
+	}
+	if !platformFiles(a, ".") || platformFiles(append(a, src+"g.sql"), ".") || platformFiles(a[:10], ".") {
+		t.Fatal("expected six files plus the standard pair only")
+	}
+}
+
+func TestRegressionSummary(t *testing.T) {
+	path := t.TempDir() + "/result"
+	const line = "test-run: pass=3 fail=0 error=0 skip=0 base-red=0 base-green=0 base-unproven=3 base-existing=0"
+	for log, want := range map[string]string{"other\n" + line: line, line + " extra": "", line + "\n" + line: ""} {
+		projecttest.WriteFile(t, path, log)
+		if got := HelperSummary(path); got != want {
+			t.Fatalf("got %q want %q", got, want)
+		}
+	}
+}

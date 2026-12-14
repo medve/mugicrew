@@ -325,7 +325,8 @@ verified owning checkout. It keeps the original arguments for execution.
   except serial lint of up to two known database projects or two named
   Manage frontend projects. Both `pnpm nx` and `pnpm exec nx` are recognized.
 - The Platform source check, up to three selected Project Bats files,
-  supported spec files, up to six platform pgTAP files and the Billing Gate
+  supported spec files, up to six platform pgTAP files plus the standard RLS and
+  tenant isolation guard pair, and the Billing Gate
   module runner are light. The same fixture guard covers the documented
   filtered schema target and the validated loopback Gate launcher.
   Docker-based Platform checks stay heavy.

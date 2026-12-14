@@ -45,6 +45,9 @@ The dispatcher keeps the checkout and returns after the actual test exits. End t
 	if receipt != nil {
 		command, _ := json.Marshal(receipt.Argv)
 		fmt.Fprintf(&out, "\nThe original stage is continuing after local test %s.\nCommand: %s\nRevision: %s\nAttempt: %d\nExit: %d\nLog: %s\n", receipt.ID, command, receipt.Head, receipt.Attempt, receipt.Exit, receipt.Log)
+		if receipt.Summary != "" {
+			fmt.Fprintln(&out, receipt.Summary)
+		}
 		if receipt.Error != "" {
 			fmt.Fprintf(&out, "Runner error: %s\n", receipt.Error)
 		}

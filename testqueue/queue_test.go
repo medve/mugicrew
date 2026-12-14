@@ -233,6 +233,7 @@ func TestPreserveProjectBaselineArchiveModes(t *testing.T) {
 
 	const helper = "tools/dev-helpers/test-run.sh"
 	const pgtap = "apps/caselaw-platform-api-db-e2e/src/03_tables.sql"
+	const migration = "apps/caselaw-billing-db/src/V163__pacer_per_page_markup.sql"
 	baseline := []string{helper, ".", "--files", pgtap, "--base", "origin/master"}
 	for _, tt := range []struct {
 		name string
@@ -242,9 +243,15 @@ func TestPreserveProjectBaselineArchiveModes(t *testing.T) {
 	}{
 		{"baseline", baseline, project, true},
 		{"with Compose name", append([]string{"env", "-u", "HOST_PROJECT_PATH", "E2E_COMPOSE_PROJECT_NAME=amw-stage-pgtap"}, baseline...), project, true},
+		{"billing migration and platform test", []string{helper, ".", "--files", migration, pgtap, "--base", "HEAD"}, project, true},
+		{"checkout-relative path and large file group", []string{"./" + helper, ".", "--files",
+			pgtap, pgtap, pgtap, pgtap, pgtap, pgtap, pgtap, "--base", "HEAD"}, project, true},
 		{"head only", baseline[:4], project, false},
 		{"another repository", baseline, t.TempDir(), false},
 		{"another suite", []string{helper, ".", "--files", "apps/caselaw-web-app/src/app.spec.ts", "--base", "origin/master"}, project, false},
+		{"mixed test runners", []string{helper, ".", "--files", pgtap, "tools/serve_test.py", "--base", "HEAD"}, project, false},
+		{"billing-only migration", []string{helper, ".", "--files", migration, "--base", "HEAD"}, project, false},
+		{"full run", append(slices.Clone(baseline), "--full"), project, false},
 		{"through shell", append([]string{"bash"}, baseline...), project, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

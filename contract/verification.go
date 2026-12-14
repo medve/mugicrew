@@ -13,6 +13,7 @@ type LocalTestYield struct{ LocalTest }
 func (*LocalTestYield) Error() string { return "waiting for local verification" }
 
 type LocalTestReceipt struct {
+	Summary string
 	ID      string
 	Head    string
 	Argv    []string

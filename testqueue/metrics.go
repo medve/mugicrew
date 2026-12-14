@@ -350,3 +350,21 @@ func readGoCounts(path string) (Counts, bool) {
 	})
 	return counts, complete && valid && openPackages == 0 && counts.Passed+counts.Failed+counts.Skipped > 0
 }
+
+// HelperSummary returns only the runner's numeric result line. Never use a
+// subtest count as the exit status or pass arbitrary log text into the prompt.
+func HelperSummary(path string) string {
+	var summary string
+	count := 0
+	if scanSummary(path, func(line string) {
+		if helperResult.MatchString(line) {
+			count++
+			summary = line
+		}
+	}) && count == 1 {
+		return summary
+	}
+	return ""
+}
+
+var helperResult = regexp.MustCompile(`^test-run: pass=[0-9]+ fail=[0-9]+ error=[0-9]+ skip=[0-9]+( base-red=[0-9]+ base-green=[0-9]+ base-unproven=[0-9]+ base-existing=[0-9]+)?$`)

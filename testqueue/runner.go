@@ -204,10 +204,28 @@ func preserveBaselineArchiveModes(cmd *exec.Cmd, argv []string) {
 	}
 	a := argv[helperPrefix(argv):]
 	n := len(a)
-	if n < 6 || a[n-2] != "--base" || a[n-1] == "" || strings.HasPrefix(a[n-1], "-") {
+	const script = "tools/dev-helpers/test-run.sh"
+	if n < 6 || a[2] != "--files" || a[n-2] != "--base" || a[n-1] == "" || strings.HasPrefix(a[n-1], "-") {
 		return
 	}
-	if platformFiles(a[:n-2], cmd.Dir) && caseLawRepo(cmd.Dir, "caselaw-project") {
+	if helper := filepath.Clean(a[0]); helper != script && helper != filepath.Join(cmd.Dir, script) {
+		return
+	}
+	hasPlatformSQL := false
+	for _, file := range a[3 : n-2] {
+		dir, name := filepath.Split(strings.TrimPrefix(file, "./"))
+		if !sqlFile.MatchString(name) {
+			return
+		}
+		switch dir {
+		case "apps/caselaw-platform-api-db-e2e/src/", "apps/caselaw-platform-api-db/src/":
+			hasPlatformSQL = true
+		case "apps/caselaw-billing-db/src/":
+		default:
+			return
+		}
+	}
+	if hasPlatformSQL && caseLawRepo(cmd.Dir, "caselaw-project") {
 		cmd.Env = append(cmd.Environ(), "TAR_OPTIONS=--same-permissions")
 	}
 }

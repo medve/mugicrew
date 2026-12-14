@@ -65,6 +65,9 @@ func verificationInput(b bd.Bead, q testqueue.Queue) (in intent, wt string, tear
 			ID: e.ID, Head: e.Head, Argv: e.Argv, Attempt: e.Attempt,
 			Exit: e.Result.Exit, Log: e.Result.Log, Error: e.Result.Error,
 		}
+		if testqueue.SuiteLabel(e.Argv) == "test-run.sh" {
+			in.TestReceipt.Summary = testqueue.HelperSummary(e.Result.Log)
+		}
 	}
 	if session.BuildKind(b.Kind) && len(entries) != 0 {
 		in.TestHistory = verificationHistory(b, q, entries, resumed)
