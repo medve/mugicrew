@@ -275,6 +275,16 @@ func TestScopeAndResourceExclusions(t *testing.T) {
 		{corpus, "make check-postgrest-ro", Heavy},
 		{corpus, "make check-sql-loops test-db", Heavy},
 		{corpus, "make check-docker-build", Heavy},
+		{corpus, "env PATH=/home/user/workspaces/bin:/usr/bin make check-pacer-hardening-tests", Light},
+		{corpus, "bash apps/connect-corpus-image/connect/cmd/pacerfilingtie/test-postgres.sh", Light},
+		{corpus, "env SMOKE_JOBS=1 bash clusters/database/base/corpus-search-smoke/test/smoke-scenarios.sh", Light},
+		{corpus, "env SMOKE_JOBS=8 bash clusters/database/base/corpus-search-smoke/test/smoke-scenarios.sh", Heavy},
+		{project, "env PYTHONPATH=/tmp/amw-stage/sqlfluff pnpm nx run-many -t lint -p caselaw-platform-api-db-e2e caselaw-billing-db --parallel=1", Light},
+		{project, "pnpm nx run-many -t lint -p caselaw-billing-db caselaw-platform-api-db-e2e --parallel=2", Heavy},
+		{project, "pnpm nx run-many -t lint -p --parallel=1 caselaw-billing-db", Heavy},
+		{project, "nx run-many --targets --verbose lint --projects billing-new", Heavy},
+		{project, "nx run-many -t lint --projects --output-style=static billing-new", Heavy},
+		{project, "pnpm nx run-many -t lint -p caselaw-billing-db caddy --parallel=1", Heavy},
 	} {
 		if got, why := classify(Request{Dir: tc.dir, Argv: strings.Fields(tc.cmd)}); got != tc.want {
 			t.Errorf("%s: %s (%s), want %s", tc.cmd, got, why, tc.want)
@@ -315,5 +325,43 @@ func TestGateOverlapOnlyWithSharedIntegration(t *testing.T) {
 	}
 	if !gateOverlap(strings.Fields(cmd)) || !gateOverlap([]string{"bash", "-ec", cmd + " --parallel=2"}) || gateOverlap(strings.Fields(cmd+" --parallel=1")) || gateOverlap(strings.Fields(strings.Replace(cmd, ",test-race", "", 1))) {
 		t.Fatal("incorrect overlap detection")
+	}
+}
+
+func TestFocusedFixtureForms(t *testing.T) {
+	sql := []string{"env", "E2E_COMPOSE_PROJECT_NAME=amw-stage-schema", "PGTAP_TEST_PATHS=/tests/a.sql /tests/b.sql", "pnpm", "nx", "run", "caselaw-platform-api-db-e2e:test-current-schema", "--skip-nx-cache"}
+	bypass := append([]string{"env", "E2E_ALLOW_HOST_PATH_MISMATCH=1"}, sql[1:]...)
+	if filteredSchema(Request{Dir: "/wt", Argv: bypass}) || !filteredSchema(Request{Dir: "/wt", Argv: append([]string{"env", "HOST_PROJECT_PATH=/wt"}, bypass[1:]...)}) {
+		t.Fatal("host path must match the worktree")
+	}
+	if !filteredSchema(Request{Argv: sql}) {
+		t.Fatal("filtered schema blocked")
+	}
+	for _, bad := range []string{"PGTAP_TEST_PATHS=", "PGTAP_TEST_PATHS=/tests/*.sql", "PGTAP_TEST_PATHS=/tests/../all.sql", "PGTAP_TEST_PATHS=" + strings.Repeat("/tests/a.sql ", 7), "OTHER=x"} {
+		a := slices.Clone(sql)
+		a[2] = bad
+		if filteredSchema(Request{Argv: a}) {
+			t.Error(bad)
+		}
+	}
+	if filteredSchema(Request{Argv: sql[3:]}) || filteredSchema(Request{Argv: append(sql, "--all")}) {
+		t.Error("unbounded schema")
+	}
+	fixture := `set -eo pipefail
+endpoint=$(< /tmp/fixture/endpoint)
+[[ "$endpoint" =~ ^127\.0\.0\.1:[0-9]+$ ]]
+export BILLING_QUOTA_GATE_INTEGRATION_DSN="postgres://private@$endpoint/platform_test?sslmode=disable"
+cd apps/billing-quota-gate
+env GOTOOLCHAIN=local CGO_ENABLED=0 go test -mod=vendor -timeout=60s -count=1 -v ./...`
+	for _, suffix := range []string{"", " | tee /tmp/fixture/go.log"} {
+		a := []string{"bash", "-c", fixture + suffix}
+		if projectScope(Request{Argv: a}) != gateIntegration || commandSignature(a) != "go billing-quota-gate integration" {
+			t.Fatal("expected redacted fixture")
+		}
+	}
+	for _, bad := range []string{fixture + " && make test-db", fixture + " | tee $(other)", strings.Replace(fixture, "private", "$(other)", 1), strings.Replace(fixture, "$endpoint", "$remote", 1), strings.Replace(fixture, "/tmp/fixture", "/tmp/..", 1)} {
+		if gateLauncher([]string{"bash", "-c", bad}) {
+			t.Fatal("opaque wrapper admitted")
+		}
 	}
 }

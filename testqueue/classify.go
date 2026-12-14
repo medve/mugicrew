@@ -11,6 +11,18 @@ import (
 )
 
 func classify(r Request) (Class, string) {
+	if slices.Equal(r.Argv, []string{"bash", "apps/connect-corpus-image/connect/cmd/pacerfilingtie/test-postgres.sh"}) || slices.Equal(r.Argv, []string{"env", "SMOKE_JOBS=1", "bash", "clusters/database/base/corpus-search-smoke/test/smoke-scenarios.sh"}) {
+		if caseLawRepo(r.Dir, "caselaw-corpus") {
+			return Light, "corpus_fixture"
+		}
+		return Heavy, "repository_unverified"
+	}
+	if focusedDBLint(r.Argv) {
+		if caseLawRepo(r.Dir, "caselaw-project") {
+			return Light, "project_nx"
+		}
+		return Heavy, "repository_unverified"
+	}
 	if reason := projectScope(r); reason != "" {
 		if caseLawRepo(r.Dir, "caselaw-project") {
 			return Light, reason
@@ -211,7 +223,7 @@ var envName = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
 
 func runtimePath(value string) bool {
 	paths := filepath.SplitList(value)
-	runtime := append(filepath.SplitList(os.Getenv("PATH")), "/opt/go/bin", "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")
+	runtime := append(filepath.SplitList(os.Getenv("PATH")), "/home/user/workspaces/bin", "/opt/go/bin", "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin", "/sbin", "/bin")
 	return len(paths) > 0 && !slices.ContainsFunc(paths, func(path string) bool {
 		return !filepath.IsAbs(path) || filepath.Clean(path) != path || !slices.Contains(runtime, path)
 	})
@@ -223,6 +235,12 @@ func focusedNx(args []string) bool {
 	var positional []string
 	parallel := ""
 	for i, arg := range args {
+		switch arg {
+		case "-p", "--projects", "-t", "--targets":
+			if i+1 == len(args) || strings.HasPrefix(args[i+1], "-") {
+				return false
+			}
+		}
 		if arg == "--" {
 			positional = append(positional, args[i:]...)
 			break
@@ -335,6 +353,12 @@ func focusedProjectHelper(argv []string, dir string) bool {
 // commandSignature describes scope without storing free-form arguments in
 // diagnostics. Use a fixed vocabulary even for paths, flags and env values.
 func commandSignature(argv []string) string {
+	if gateLauncher(argv) {
+		if strings.Contains(argv[2], " -race ") {
+			return "go billing-quota-gate integration -race"
+		}
+		return "go billing-quota-gate integration"
+	}
 	argv, labels, _ := commandEnv(argv, false)
 	if commands := literalShellCommands(argv); len(commands) > 0 {
 		var parts []string
@@ -456,4 +480,36 @@ func directCommandSignature(argv, labels []string) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// SQLFluff may be installed in an isolated target directory. Keep this
+// exception local to serial lint of the two database projects.
+func focusedDBLint(a []string) bool {
+	if len(a) > 2 && a[0] == "env" {
+		dir, ok := strings.CutPrefix(a[1], "PYTHONPATH=")
+		if !ok || !strings.HasPrefix(dir, "/tmp/amw-") || filepath.Clean(dir) != dir || strings.Contains(dir, ":") {
+			return false
+		}
+		a = a[2:]
+	}
+	if len(a) < 8 || !slices.Equal(a[:6], []string{"pnpm", "nx", "run-many", "-t", "lint", "-p"}) {
+		return false
+	}
+	serial := false
+	projects := 0
+	for i, arg := range a[6:] {
+		switch arg {
+		case "--parallel=1":
+			serial = true
+		case "--skip-nx-cache", "--output-style=static", "--outputStyle=stream":
+		case "caselaw-billing-db", "caselaw-platform-api-db-e2e", "caselaw-platform-api-db":
+			if i != projects {
+				return false
+			}
+			projects++
+		default:
+			return false
+		}
+	}
+	return serial && projects > 0 && projects <= 2
 }

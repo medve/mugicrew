@@ -321,10 +321,13 @@ verified owning checkout. It keeps the original arguments for execution.
   Billing Gate and alert-hygiene unit targets can run together within a
   project. A shared Gate integration DSN requires separate requests or
   `--parallel=1` for test and test-race. Output flags and the standard
-  devcontainer PATH do not change the scope. Multi-project runs stay heavy.
+  devcontainer PATH do not change the scope. Multi-project runs stay heavy
+  except serial lint of up to two known database projects.
 - The Platform source check, up to three selected Project Bats files,
   supported spec files, up to six platform pgTAP files and the Billing Gate
-  module runner are light. Docker-based Platform checks stay heavy.
+  module runner are light. The same fixture guard covers the documented
+  filtered schema target and the validated loopback Gate launcher.
+  Docker-based Platform checks stay heavy.
 - Unverified checkouts, opaque scripts and unknown execution modes stay heavy.
   Use direct commands and separate short checks from full suites.
 
@@ -380,6 +383,7 @@ The original request ID still identifies the precise invocation.
 | `project_nx`, `project_helper`, `corpus_make` | A focused rule matched in the expected repository. |
 | `project_pgtap_files`, `project_gate_integration`, `project_gate_unit` | Focused platform SQL files or a single Billing Gate module. |
 | `platform_sources`, `project_shell_tests` | Local Platform validation or a bounded Project Bats group. |
+| `corpus_fixture` | Isolated filing-tie PostgreSQL or single-worker search smoke scenarios. |
 | `container`, `broad_suite`, `opaque_shell` | Container work, wide selection or a shell body with unknown scope. |
 | `focused_shell` | Every check in a recognized serial list qualified. |
 | `shell_not_focused` | At least one shell step did not qualify. |

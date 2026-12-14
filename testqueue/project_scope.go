@@ -33,6 +33,12 @@ func helperPrefix(a []string) int {
 
 // Match the repository's bounded runners. Keep the original argv for execution.
 func projectScope(r Request) string {
+	if gateLauncher(r.Argv) {
+		return gateIntegration
+	}
+	if filteredSchema(r) {
+		return platformSQL
+	}
 	a := r.Argv[helperPrefix(r.Argv):]
 	if len(a) > 0 && helperPrefix(r.Argv) != 4 && focusedProjectHelper(a, r.Dir) {
 		return "project_helper"
@@ -211,4 +217,78 @@ func fixtureConflict(a, b byte) bool {
 		return false
 	}
 	return a == sharedFixture || b == sharedFixture
+}
+
+// The DB project documents test-current-schema with explicit pg_prove paths
+// as its focused runner. A target name alone does not narrow a test run.
+func filteredSchema(r Request) bool {
+	if len(r.Argv) < 6 || r.Argv[0] != "env" {
+		return false
+	}
+	a, _, _ := commandEnv(r.Argv, false)
+	if len(a) < 4 || !slices.Equal(a[:4], []string{"pnpm", "nx", "run", "caselaw-platform-api-db-e2e:test-current-schema"}) {
+		return false
+	}
+	for _, flag := range a[4:] {
+		switch flag {
+		case "--skip-nx-cache", "--output-style=static", "--outputStyle=stream":
+		default:
+			return false
+		}
+	}
+	seen := map[string]bool{}
+	for _, arg := range r.Argv[1 : len(r.Argv)-len(a)] {
+		k, v, ok := strings.Cut(arg, "=")
+		if !ok || seen[k] {
+			return false
+		}
+		seen[k] = true
+		switch {
+		case arg == "NX_DAEMON=false", arg == "E2E_ALLOW_HOST_PATH_MISMATCH=1", k == "HOST_PROJECT_PATH" && v == r.Dir:
+		case k == "E2E_COMPOSE_PROJECT_NAME" && projectName.MatchString(v) && strings.HasPrefix(strings.TrimPrefix(v, "platform-e2e-"), "amw-"):
+		case k == "PGTAP_TEST_PATHS":
+			files := strings.Fields(v)
+			if len(files) == 0 || len(files) > 6 {
+				return false
+			}
+			for _, file := range files {
+				name, ok := strings.CutPrefix(file, "/tests/")
+				if !ok || !sqlFile.MatchString(name) {
+					return false
+				}
+			}
+		default:
+			return false
+		}
+	}
+	return seen["PGTAP_TEST_PATHS"] && (!seen["E2E_ALLOW_HOST_PATH_MISMATCH"] || seen["HOST_PROJECT_PATH"])
+}
+
+// A fixed local fixture launcher reads a loopback port, exports one DSN,
+// then runs the same Gate module tests as direct argv. Match the entire
+// launcher without evaluating shell text or storing any interpolated value.
+var gateEndpoint = regexp.MustCompile(`^endpoint=\$\(< /tmp/[a-zA-Z0-9][a-zA-Z0-9_.-]*/endpoint\)$`)
+var gateExport = regexp.MustCompile(`^export BILLING_QUOTA_GATE_INTEGRATION_DSN="postgres://[a-zA-Z0-9_.:%-]+@\$endpoint/platform_test\?sslmode=disable"$`)
+var gateLog = regexp.MustCompile(`^/tmp/[a-zA-Z0-9][a-zA-Z0-9_.-]*/[a-zA-Z0-9_.-]+$`)
+
+func gateLauncher(a []string) bool {
+	if len(a) != 3 || a[0] != "bash" || a[1] != "-c" {
+		return false
+	}
+	lines := strings.Split(a[2], "\n")
+	if len(lines) != 6 || lines[0] != "set -eo pipefail" || !gateEndpoint.MatchString(lines[1]) ||
+		lines[2] != `[[ "$endpoint" =~ ^127\.0\.0\.1:[0-9]+$ ]]` || !gateExport.MatchString(lines[3]) ||
+		lines[4] != "cd apps/billing-quota-gate" {
+		return false
+	}
+	cmd, log, tee := strings.Cut(lines[5], " | tee ")
+	if tee && !gateLog.MatchString(log) {
+		return false
+	}
+	switch cmd {
+	case "env GOTOOLCHAIN=local CGO_ENABLED=0 go test -mod=vendor -timeout=60s -count=1 -v ./...",
+		"env GOTOOLCHAIN=local CGO_ENABLED=1 go test -mod=vendor -race -timeout=120s -count=1 -v ./...":
+		return true
+	}
+	return false
 }
