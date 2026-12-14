@@ -938,9 +938,13 @@ func (m Model) fold(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		return m, spinTick(), true
 	case tickMsg:
 		swap := m.checkSwap()
-		if m.loading {
+		// Keep the tick and upgrade check alive, but spare idle dashboards repeated bd reads.
+		now := time.Now()
+		idle := !m.lastInput.IsZero() && now.Sub(m.lastInput) >= time.Minute
+		if m.loading || (idle && now.Sub(m.lastPoll) < slowInterval && m.loaded && !m.slowWant && !m.loopBusy) {
 			return m, tea.Batch(m.loadLogs(), tick(), swap), true
 		}
+		m.lastPoll = now
 		m.loading = true
 		return m, tea.Batch(m.loadTier(m.slowDue() || m.slowWant), m.loadLogs(), tick(), swap), true
 	case logsMsg:

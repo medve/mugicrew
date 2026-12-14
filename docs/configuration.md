@@ -463,6 +463,12 @@ events may lack counters. Do not infer subscription usage or price from them.
 
 ### Monitoring overhead
 
+The TUI normally refreshes its Beads snapshot every three seconds (ADR 0197).
+After one minute without input, a loaded dashboard polls the graph every 30
+seconds. Logs and upgrade checks still run every three seconds. Input restores
+the normal cadence. F5 requests an immediate refresh. A pending loop action or
+requested slow read bypasses the idle delay. Controller dispatch is unchanged.
+
 The scheduler publishes four counts in memory. Its dispatch path never waits
 for journal SQL or reads a test log. A background collector samples at most
 once per minute during active work, storing a summary after 15 minutes.
@@ -473,6 +479,14 @@ For active host CPU samples, `host_cpu_samples` counts valid readings,
 `host_cpu_mean_pct` is their arithmetic mean and `host_cpu_over_90_pct` is the
 percentage above 90%. Missing readings contribute to neither measure.
 A restart can lose the incomplete sampling window.
+
+The same window reports average cores consumed by the controller process
+(`loop_cpu_mean_cores`) and its cgroup (`cgroup_cpu_mean_cores`, when available).
+The latter includes the controller and other processes in the group. Docker
+siblings such as a test database may be outside it. `reaped_cpu_mean_cores`
+counts child CPU charged on exit and can include earlier work. These figures
+overlap. Do not sum them. For attribution during a spike compare host cgroup
+usage deltas and container statistics over the same interval.
 
 Each completed queued run has one measurement. The suite label is derived
 from recognized command shapes. No raw commands or test output enter the
