@@ -160,8 +160,12 @@ func runStats(argv []string, w io.Writer) error {
 	if kinds != nil {
 		kindHdr = "\tKIND"
 	}
-	fmt.Fprintln(tw, keyCol+kindHdr+"\tSESSIONS\tFAILED\tWALL\tAPI\tCOST\tAVG_COST\tAVG_API\tFAIL%\tIN\tOUT\tCACHE_R\tCACHE_W")
+	fmt.Fprintln(tw, keyCol+kindHdr+"\tSESSIONS\tFAILED\tWALL\tAPI\tCOST\tAVG_COST\tAVG_API\tFAIL%\tIN\tOUT\tCACHE_R\tCACHE_W\tTOKEN_REPORTS")
 	for i, r := range append(rows, total) {
+		reports := "–"
+		if r.Sessions > 0 {
+			reports = fmt.Sprintf("%d/%d", r.TokensReported, r.Sessions)
+		}
 		c := r.Cells(by == "model" && r.Key != total.Key)
 		key := r.Key
 		if kinds != nil {
@@ -170,8 +174,8 @@ func runStats(argv []string, w io.Writer) error {
 				key += kinds[i]
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", key, c[0], c[1], c[2], c[3],
-			r.USD(), c[4], c[5], c[6], stats.Tokens(r.In), stats.Tokens(r.Out), stats.Tokens(r.CacheRead), stats.Tokens(r.CacheWrite))
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", key, c[0], c[1], c[2], c[3],
+			r.USD(), c[4], c[5], c[6], stats.Tokens(r.In), stats.Tokens(r.Out), stats.Tokens(r.CacheRead), stats.Tokens(r.CacheWrite), reports)
 	}
 	if err := tw.Flush(); err != nil {
 		return err

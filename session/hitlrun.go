@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/codex"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
@@ -311,7 +312,11 @@ func HitlRun(args []string, meter func(sessionID string) func() contract.Metered
 		return 1
 	}
 	// After applyEnvFile: the agent's CLAUDE_CONFIG_DIR is where its transcript is.
-	readCost := meter(sess)
+	isCodex := len(argv) > 0 && filepath.Base(argv[0]) == "codex"
+	readCost := func() contract.Metered { return contract.Metered{} }
+	if !isCodex {
+		readCost = meter(sess)
+	}
 	sessAttrs := slices.Clip(attrs) // the bead and session attrs, for the backstop's events
 	fire, done := make(chan struct{}, 1), make(chan struct{})
 	if sock, _, _ := strings.Cut(tmuxEnv, ","); sock != "" && pane != "" {
@@ -320,6 +325,13 @@ func HitlRun(args []string, meter func(sessionID string) func() contract.Metered
 	err = runAgent(argv, fire)
 	close(done)
 	metered := readCost()
+	if sock, _, _ := strings.Cut(tmuxEnv, ","); isCodex && err == nil && startEvent == "hitl.launched" && sess == "" && sock != "" && pane != "" {
+		// After Wait the provider has flushed its footer. Capture just this
+		// pane once, before the wrapper emits anything. Resumes are cumulative.
+		if out, captureErr := codexPaneOutput(sock, "capture-pane", "-J", "-p", "-t", pane, "-S", "-4"); captureErr == nil {
+			metered = codex.ExitUsage(string(out))
+		}
+	}
 	cost, follow := Handoff(sessAttrs, metered, SpawnFollower) // resolves the log before the teardown
 	dropped := err == nil && bead != "" && hungUp(hup)
 	chartBranch, stranded := "", false

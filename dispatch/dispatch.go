@@ -74,7 +74,8 @@ type intent struct {
 	Limit *contract.Limit
 	// Held is set on a run that ended on a verified hold (contract.ErrHeld): the child's
 	// channel to the parent for it, as Limit is (ADR 0473 §3).
-	Held bool
+	Held    bool
+	Handoff *bd.Handoff `json:",omitempty"`
 	// TestEnabled and TestReceipt are initial input from the dispatcher. A
 	// child that yields verification returns Test alone, before publishing.
 	TestEnabled bool                       `json:",omitempty"`
@@ -95,6 +96,8 @@ type publishCtx struct {
 func (c publishCtx) CloseOnPublish(reason string) {
 	c.in.Close = &bd.Closing{ID: c.id, Reason: reason}
 }
+
+func (c publishCtx) HandoffOnPublish(h bd.Handoff) { c.in.Handoff = &h }
 
 func (c publishCtx) EdgeOnPublish(e contract.Edge) { c.in.Edges = append(c.in.Edges, e) }
 
@@ -409,6 +412,9 @@ func (e *effort) fail(b bd.Bead, err error) error {
 // draft.published with the ids, or draft.failed. Nothing to publish records nothing.
 func (e *effort) publish(b bd.Bead) error {
 	ids, err := bd.Publish(b.ID, e.intent.Edges, e.intent.Close)
+	if err == nil && e.intent.Close != nil && e.intent.Handoff != nil {
+		bd.PublishHandoff(b.ID, *e.intent.Handoff)
+	}
 	return eventlog.RecordDrafts("draft.published", b.ID, ids, err, e.attrs...)
 }
 

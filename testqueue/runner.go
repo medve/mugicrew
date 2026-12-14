@@ -102,15 +102,17 @@ func RunWorker(path string, verifyRuntime func(string) error) error {
 	if err := mark.Close(); err != nil {
 		return err
 	}
-	e, result := run(path, filepath.Join(dir, "output.log"), verifyRuntime)
+	var metrics runMetrics
+	e, result := run(path, filepath.Join(dir, "output.log"), verifyRuntime, &metrics)
 	if err := writeJSON(filepath.Join(dir, "result.json"), result); err != nil {
 		return err
 	}
-	slog.Info("test_queue.completed", "bead", e.Owner, "request", filepath.Base(dir), "head", e.Head, "exit", result.Exit, "log", result.Log, "error", result.Error)
+	attrs := []any{"bead", e.Owner, "request", filepath.Base(dir), "head", e.Head, "exit", result.Exit, "log", result.Log, "error", result.Error}
+	slog.Info("test_queue.completed", append(attrs, metrics.attrs(e.Argv, result.Log)...)...)
 	return nil
 }
 
-func run(path, log string, verifyRuntime func(string) error) (Entry, Result) {
+func run(path, log string, verifyRuntime func(string) error, metrics *runMetrics) (Entry, Result) {
 	var e Entry
 	result := Result{Exit: -1, Log: log}
 	out, err := os.OpenFile(log, os.O_CREATE|os.O_WRONLY|os.O_EXCL, 0600)
@@ -120,7 +122,7 @@ func run(path, log string, verifyRuntime func(string) error) (Entry, Result) {
 	}
 	defer out.Close()
 	if err := readJSON(path, &e); err == nil {
-		result.Exit, err = runCommand(e, path, out, verifyRuntime)
+		result.Exit, err = runCommand(e, path, out, verifyRuntime, metrics)
 		if err == nil {
 			return e, result
 		}
@@ -132,7 +134,7 @@ func run(path, log string, verifyRuntime func(string) error) (Entry, Result) {
 	return e, result
 }
 
-func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) error) (int, error) {
+func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) error, metrics *runMetrics) (int, error) {
 	if err := e.Request.validate(); err != nil {
 		return -1, err
 	}
@@ -154,7 +156,7 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = e.Dir, out, out
-	err = cmd.Run()
+	err = metrics.run(cmd)
 	if head, headErr := git.Repo(e.Dir).Head("HEAD"); headErr != nil || head != e.Head {
 		return -1, errors.New("the effort revision changed while the test ran")
 	}

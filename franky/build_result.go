@@ -39,6 +39,7 @@ type buildResult struct {
 	FullSuite  *buildCheck    `json:"full_suite,omitempty"`
 	SelfReview *buildCheck    `json:"self_review,omitempty"`
 	NoChange   *noChangeClaim `json:"no_change,omitempty"`
+	Handoff    *bd.Handoff    `json:"handoff,omitempty"`
 	Cause      string         `json:"cause,omitempty"`
 	Detail     string         `json:"detail,omitempty"`
 	Command    []string       `json:"command,omitempty"`
@@ -91,6 +92,9 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 			return err
 		}
 		return retryBuild(fresh, "invalid-verification-result", err.Error())
+	}
+	if report.Status == "hold" || report.Status == "retry" || report.Status == "behind-mainline" {
+		slog.Info("agent.stall", append(eventlog.BeadAttrs(fresh), "status", report.Status, "cause", report.Cause)...)
 	}
 	switch report.Status {
 	case "retry":
@@ -178,7 +182,19 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 			return err
 		}
 	}
-	return bd.CloseOnPublish(ctx, fresh.ID, finishReason(fresh), nil)
+	return bd.CloseWithHandoffOnPublish(ctx, fresh.ID, finishReason(fresh), verifiedBuildHandoff(report))
+}
+
+func verifiedBuildHandoff(report buildResult) bd.Handoff {
+	var handoff bd.Handoff
+	if report.Handoff != nil {
+		handoff = *report.Handoff
+	}
+	// Tie the receipt to the attestation the integration gate accepted.
+	handoff.Head = report.Head
+	handoff.Verification = fmt.Sprintf("Full suite %s, build check %s, self-review %s. Suite evidence: %s",
+		report.FullSuite.Status, report.BuildCheck.Status, report.SelfReview.Status, report.FullSuite.Evidence)
+	return handoff
 }
 
 // completeConflict closes a Conflict resolved only on the same verified result a

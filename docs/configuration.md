@@ -308,7 +308,7 @@ light = 2
 Set either limit in the Workspace configuration or its machine-local override.
 The next test start uses the new limits, and active tests run to completion.
 Zero holds new starts for that class. Queued tests use effective stage priority
-with arrival order for ties. Bounded unit checks use light slots. Full suites,
+with arrival order for ties. Each full hour since submission improves priority by one level up to P0. Holds still prevent dispatch. Bounded unit checks use light slots. Full suites,
 service-backed checks and unfamiliar commands use heavy slots.
 
 `mugicrew ps --stages` shows `local-test-queued` or `local-test-running`.
@@ -344,3 +344,96 @@ The `[jira] site` they poll is written by `mugicrew init workspace --jira-site <
 `y` copies the selected bead's id with an OSC 52 escape sequence, so it needs
 no clipboard tool on the host. tmux forwards OSC 52 only when `set-clipboard`
 is `on` or `external`.
+
+## Stall history and token coverage
+
+Run `mugicrew stalls enable` once in the workspace. This requires server-mode
+Beads with `bd sql`. The loop copies selected operational fields into the
+`mugicrew_stalls` Dolt table. A Dolt ignore rule keeps this new table out of
+normal versioned backups. Treat it as local data. Only import a journal
+suitable for that workspace. Keep a copy of the original file.
+
+The collector reads the existing rotating event log incrementally. It retries
+a failed batch from the last successful position. Restarting replays the two
+retained files with stable keys. Events already rotated away cannot be recovered.
+A queue transition is not an incident count. Several events can describe the
+same failure. The journal does not change workflow state or authorize recovery.
+
+Use `mugicrew stalls list --bead ID` to see events and explanations for one
+stage. The note role is a label supplied by the caller. Report only the
+symptom, safe evidence, remedy and next trigger. Never paste raw output,
+credentials or user data. A note supplements the native handoff. The collector
+indexes validated Build, Critique and Conflict reports of retries, holds and
+missing mainline changes as agent records. It links to the worker's explanation
+on the bead without copying raw output. Other stages can still add a short note.
+
+`mugicrew stats --since 24h --by kind` includes TOKEN_REPORTS, the number of
+ended sessions reporting input tokens over all ended sessions. For Codex exec,
+IN excludes CACHE_R and OUT includes any reasoning tokens reported in output.
+A missing report is not evidence of zero usage. Interactive sessions and old
+events may lack counters. Do not infer subscription usage or price from them.
+
+### Monitoring overhead
+
+The scheduler publishes four counts in memory. Its dispatch path never waits
+for journal SQL or reads a test log. A background collector samples at most
+once per minute during active work, storing a summary after 15 minutes.
+The summary shows peak occupied agent slots, the last configured capacity,
+peak running and pending tests, high resource readings and minimum available
+memory. Peaks need not coincide. Pending requests may include paused owners.
+A restart can lose the incomplete sampling window.
+
+Each completed queued run has one measurement. The suite label is derived
+from recognized command shapes. No raw commands or test output enter the
+journal. CPU and peak RSS reflect OS process accounting, excluding separate
+services. Missing test totals mean no single recognized complete summary.
+Historical elapsed times use existing timestamps. No retroactive CPU estimate.
+Direct shell and GitLab CI runs are outside the queue.
+
+For a single complete pg_prove summary, `tests` counts assertions including
+TODO and skipped cases. Recognized Jest, Vitest and direct Go JSON summaries
+report outcomes separately. Missing or ambiguous totals stay unknown.
+
+Run `mugicrew stalls status` to check record counts, detail bytes and latest
+timestamps. Override either default in the machine-local
+`<git-common-dir>/mugicrew/config.toml` with a positive integer.
+
+```toml
+[stalls]
+retention_days = 90
+max_mb = 100
+```
+
+These limits cover all journal rows, including agent and operator notes and
+imported Markdown. Daily cleanup and `mugicrew stalls sync` remove expired rows.
+After each batch the collector trims the oldest whole rows first until their
+combined field sizes fit the budget (1 MB = 1,000,000 bytes). Database indexes,
+Dolt history, test output files and the rotating event logs are separate.
+Cleanup never deletes issues, comments or stage decisions. Invalid settings
+suspend cleanup. Markdown dates stay in the text. Retention starts at import
+or, for older line-numbered imports, at upgrade. Keep the original file outside
+the journal. After cleanup, `stalls export` returns only retained Markdown.
+
+The table is opt-in. Remove the local `events.jsonl.stalls-enabled` marker
+next to the workspace event log to stop further collection without deleting
+history. Collector failures do not affect ticket results.
+
+### Stage handoffs
+
+Run `mugicrew handoff <bead>` to see the latest structured records for a stage and its sources.
+A closed research or decision record can supply its existing result without a new summary.
+Unattended Codex sessions receive up to 8 KiB over stdin. If the read fails, the ordinary
+record pointers remain available. Confirm scope, authority and revision before reusing evidence.
+
+Build and changed Critique record the accepted revision and suite result after publication.
+In a verified result, add a compact `handoff` object for any remaining delivery step,
+for example `{"artifact":"job.yaml","next":"Publish MR and record image digest","owner":"ws-publish"}`.
+Use an existing bead ID. Leave the owner out if unknown. Optional `decisions` and `research`
+strings should point to existing evidence. Keep sensitive content and raw logs out of these
+records. Interrupted work can instead carry its checkout and recovery action.
+
+During a campaign check, run `mugicrew handoff --gaps` once. Check flagged owners and compare
+an open Initiative with no remaining children against its Done when conditions. A declared
+owner does not prove that the work was delivered. Correct a stale pointer by adding a new
+`MugiCrew handoff ` JSON comment on the source bead. The report never schedules work, changes
+a hold, or authorizes a deployment.

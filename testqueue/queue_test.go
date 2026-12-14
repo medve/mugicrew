@@ -97,6 +97,11 @@ check-search:
 	waitStatus(t, queue, "ws-first", Running)
 	waitStatus(t, queue, "ws-second", Queued)
 	waitStatus(t, queue, "ws-light", Done)
+	for _, owner := range []string{"ws-first", "ws-light"} {
+		if err := queue.Withdraw(owner, requests[owner].id()); err == nil {
+			t.Fatal("withdrew running or completed test", owner)
+		}
+	}
 
 	// A new observer/dispatcher can see the inherited run lock. Opening a
 	// second heavy slot admits the higher-priority newcomer ahead of ws-second.
@@ -330,5 +335,72 @@ func TestQueueWorkerRejectsInvalidIdentityRuntimeAndHelperCheckout(t *testing.T)
 				t.Fatalf("rejected command changed the marker: %v", err)
 			}
 		})
+	}
+}
+
+func TestQueueAgesEligibleRequestsAcrossRestarts(t *testing.T) {
+	dir := t.TempDir()
+	q := AtCommon(dir)
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fixture worker rejects this runtime before trying to run a command.
+	for _, owner := range []string{"paused", "waiting", "newer", "urgent"} {
+		r := Request{Owner: owner, Root: dir, Dir: dir, Head: strings.Repeat("a", 40), Runtime: "rejected", Attempt: 1, Argv: []string{"make", "check"}}
+		id, err := q.Submit(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		age := map[string]time.Duration{"paused": 10 * time.Hour, "waiting": 150 * time.Minute, "newer": 90 * time.Minute}[owner]
+		then := time.Now().Add(-age)
+		if err := os.Chtimes(q.path(id, "request.json"), then, then); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, want := range []string{"waiting", "urgent", "newer"} {
+		err := AtCommon(dir).Poll(Limits{Heavy: 1}, func(e Entry) (int, bool) {
+			if e.Owner == "urgent" {
+				return 0, true
+			}
+			return 2, e.Owner != "paused"
+		}, exe)
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitStatus(t, q, want, Done)
+		waitStatus(t, q, "paused", Queued)
+	}
+}
+
+func TestWithdrawQueued(t *testing.T) {
+	q := Queue{Dir: t.TempDir()}
+	req := Request{Owner: "ws-1", Runtime: "fixture-runtime", Root: q.Dir, Dir: q.Dir, Head: strings.Repeat("a", 40), Argv: []string{"bash", "scripts/validate.sh"}, Attempt: 1}
+	if q.Withdraw(req.Owner, req.id()) == nil {
+		t.Fatal("absent request")
+	}
+	id, err := q.Submit(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q.Withdraw("other", id) == nil || q.Withdraw(req.Owner, "stale") == nil {
+		t.Fatal("wrong request withdrawn")
+	}
+	if err := q.Withdraw(req.Owner, id); err != nil {
+		t.Fatal(err)
+	}
+	e, err := q.Latest(req.Owner)
+	if err != nil || e.Status != Done || e.Result.Exit != -1 || e.Result.Error == "" || e.Root != req.Root || e.Head != req.Head {
+		t.Fatal(e, err)
+	}
+	if _, err := os.Stat(e.Result.Log); err != nil {
+		t.Fatal(err)
+	}
+	if q.Withdraw(req.Owner, id) == nil {
+		t.Fatal("overwrote completed result")
+	}
+	req.Attempt++
+	if _, err := q.Submit(req); err != nil {
+		t.Fatal(err)
 	}
 }

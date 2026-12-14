@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,13 +18,48 @@ func TestParse(t *testing.T) {
 {"type":"item.completed","item":{"type":"command_execution","text":"ignored"}}
 {"type":"item.completed","item":{"type":"agent_message","text":"final"}}
 {"type":"turn.completed"}
-`))
+`), "model-x")
 	if err != nil || result.Output != "final" || result.ProviderSessionID != "real-id" || result.Cost.Known {
 		t.Fatalf("%+v: %v", result, err)
 	}
 	for _, input := range []string{"", `{"type":"turn.failed","error":{"message":"rate limited"}}`, `not JSON`} {
-		if _, err := parse(strings.NewReader(input)); err == nil {
+		if _, err := parse(strings.NewReader(input), "model-x"); err == nil {
 			t.Fatalf("accepted incomplete turn %q", input)
+		}
+	}
+}
+
+func TestTurnUsage(t *testing.T) {
+	const first = `{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":60,"output_tokens":9}}` + "\n"
+	const second = `{"type":"turn.completed","usage":{"input_tokens":12,"cached_input_tokens":0,"output_tokens":2}}`
+	const failed = `{"type":"turn.failed","usage":{"input_tokens":1,"cached_input_tokens":0,"output_tokens":3}}`
+	for _, tc := range []struct {
+		input string
+		fail  bool
+		want  string
+	}{
+		{first + second, false, `{"model-x":{"cache_read":60,"in":52,"out":11}}`},
+		{first + failed, true, `{"model-x":{"cache_read":60,"in":40,"out":9}}`},
+		{second, false, `{"model-x":{"cache_read":0,"in":12,"out":2}}`},
+		{failed, true, ""},
+		{`{"type":"turn.completed"}`, false, ""},
+		{`{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}`, false, ""},
+		{`{"type":"turn.completed","usage":{"input_tokens":1,"cached_input_tokens":2,"output_tokens":1}}`, false, ""},
+		{`{"type":"turn.completed","usage":"invalid"}`, false, ""},
+	} {
+		res, err := parse(strings.NewReader(tc.input), "model-x")
+		if (err != nil) != tc.fail || res.Cost.Known {
+			t.Fatalf("%s: cost %+v, err %v", tc.input, res.Cost, err)
+		}
+		attrs := res.Cost.Attrs()
+		if tc.want == "" && len(attrs) == 0 {
+			continue
+		}
+		if len(attrs) != 2 || attrs[0] != "models" {
+			t.Fatalf("%s: unexpected attrs %v", tc.input, attrs)
+		}
+		if got, err := json.Marshal(attrs[1]); err != nil || string(got) != tc.want {
+			t.Fatalf("%s: models %s, want %s, err %v", tc.input, got, tc.want, err)
 		}
 	}
 }
@@ -193,5 +229,40 @@ func TestRunReportsTheSessionPid(t *testing.T) {
 	b.Run(nil, inv) // the fake prints no events: only the pid report is under test
 	if len(pids) != 1 || !leader {
 		t.Errorf("OnStart pids = %v, leads its own group = %v; want one pid that leads its group", pids, leader)
+	}
+}
+
+func TestStageEvidenceOnlyOnStdin(t *testing.T) {
+	dir := t.TempDir()
+	projecttest.WriteFile(t, filepath.Join(dir, "bd"), `#!/bin/sh
+printf '%s\n' 'id,status,reason,text' 'ws-old,closed,answered: fixture-decision,'
+`)
+	projecttest.WriteFile(t, filepath.Join(dir, "codex"), `#!/bin/sh
+case "$*" in *fixture-decision*) exit 9;; esac
+/bin/cat > "$INPUT"
+printf '%s\n' '{"type":"thread.started","thread_id":"native"}' '{"type":"item.completed","item":{"type":"agent_message","text":"result"}}' '{"type":"turn.completed"}'
+`)
+	for _, n := range []string{"codex", "bd"} {
+		if err := os.Chmod(filepath.Join(dir, n), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir)
+	file := filepath.Join(dir, "input")
+	t.Setenv("INPUT", file)
+	inv := contract.Invocation{Prompt: contract.WithDecisionSources("stage", "ws-new"), BeadID: "ws-new"}
+	for _, available := range []bool{true, false} {
+		if !available {
+			if err := os.Remove(filepath.Join(dir, "bd")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := (&Backend{}).Run(nil, inv); err != nil {
+			t.Fatal(err)
+		}
+		text, err := os.ReadFile(file)
+		if err != nil || strings.Contains(string(text), "fixture-decision") != available || !strings.Contains(string(text), "bd show ws-new") {
+			t.Fatalf("handoff %v: %v", available, err)
+		}
 	}
 }

@@ -1,7 +1,10 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -137,5 +140,95 @@ func TestRetainBuildTreeReturnsATypedHoldOnlyForAnUnclosedPausedBead(t *testing.
 	g.FailOn("AddLabels", "ws-d", errors.New("bd down"))
 	if err := retainBuildTree(g.Bead("ws-d"), "/wt", "/wt", false); err == nil || errors.Is(err, contract.ErrHeld) {
 		t.Errorf("failed pause write: err = %v, want an untyped error", err)
+	}
+}
+
+func TestFinishBuildTreeRecordsRecoveryOnlyWhenRetained(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		dirty       bool
+		limited     bool
+		failComment bool
+		next        string
+	}{
+		{name: "interrupted with local edits", dirty: true, next: "git status"},
+		{name: "provider-limited with local edits", dirty: true, limited: true, next: "after the provider limit resets"},
+		{name: "provider-limited with unavailable comments", dirty: true, limited: true, failComment: true},
+		{name: "clean checkout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eventlogtest.Capture(t)
+			b := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open"}
+			g := bdtest.New(t, b)
+			if tc.failComment {
+				g.FailOn("AddComment", b.ID, errors.New("comments unavailable"))
+			}
+			repo := t.TempDir()
+			projecttest.Git(t, repo, "init", "-b", "main", "--template=")
+			projecttest.WriteFile(t, filepath.Join(repo, "work.txt"), "initial fixture")
+			projecttest.Commit(t, repo)
+			t.Chdir(repo)
+			wt, teardown, err := git.NewEffortWorktree(b.ID, "main", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(teardown)
+			head, err := git.Repo(wt).Head("HEAD")
+			if err != nil {
+				t.Fatal(err)
+			}
+			work := filepath.Join(wt, "work.txt")
+			const edit = "uncommitted fixture contents"
+			if tc.dirty {
+				projecttest.WriteFile(t, work, edit)
+			}
+			var tornDown bool
+			held, err := FinishBuildTree(b, wt, func() { tornDown = true }, nil, tc.limited)
+			cs, commentsErr := bd.Comments(b.ID)
+			if commentsErr != nil {
+				t.Fatal(commentsErr)
+			}
+			if !tc.dirty {
+				if err != nil || held || !tornDown || len(cs) != 0 || bd.Paused(g.Bead(b.ID)) {
+					t.Fatalf("clean checkout: held=%v err=%v teardown=%v comments=%+v labels=%v", held, err, tornDown, cs, g.Bead(b.ID).Labels)
+				}
+				return
+			}
+			if tc.limited {
+				if !held || err != nil || tornDown || bd.Paused(g.Bead(b.ID)) || !hasLimitMarker(b, wt) {
+					t.Fatalf("provider limit: held=%v err=%v teardown=%v labels=%v marker=%v", held, err, tornDown, g.Bead(b.ID).Labels, hasLimitMarker(b, wt))
+				}
+			} else if !held || !errors.Is(err, contract.ErrHeld) || tornDown || !bd.PausedBy(g.Bead(b.ID), bd.PausedNotBuilt) {
+				t.Fatalf("dirty checkout: held=%v err=%v teardown=%v labels=%v", held, err, tornDown, g.Bead(b.ID).Labels)
+			}
+			if data, err := os.ReadFile(work); err != nil || string(data) != edit {
+				t.Fatalf("retained edit changed: %q, %v", data, err)
+			}
+			if tc.failComment {
+				if len(cs) != 0 {
+					t.Fatalf("expected no comment after write failure, got %+v", cs)
+				}
+				return
+			}
+			if len(cs) != 1 || strings.Contains(cs[0].Text, edit) {
+				t.Fatalf("expected one retained comment without edit contents, got %+v", cs)
+			}
+			payload, ok := strings.CutPrefix(cs[0].Text, bd.HandoffPrefix)
+			if !tc.limited {
+				prefix, line, found := strings.Cut(cs[0].Text, "\n")
+				payload, ok = strings.CutPrefix(line, bd.HandoffPrefix)
+				ok = ok && found && strings.HasPrefix(prefix, "Retained Build work:")
+			}
+			if !ok {
+				t.Fatalf("missing recovery handoff in %q", cs[0].Text)
+			}
+			var h bd.Handoff
+			if err := json.Unmarshal([]byte(payload), &h); err != nil {
+				t.Fatal(err)
+			}
+			if h.Checkout != wt || h.Head != head || h.Owner != b.ID || !strings.Contains(h.Next, tc.next) {
+				t.Fatalf("handoff = %+v, want checkout %s, HEAD %s, owner %s, and recovery action %q", h, wt, head, b.ID, tc.next)
+			}
+		})
 	}
 }

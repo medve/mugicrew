@@ -98,13 +98,23 @@ If you explicitly want Codex's reviewer for eligible escalation requests, add
 `env = { MUGICREW_CODEX_APPROVE_FOR_ME = "1" }` to a trusted Codex profile.
 This requires a CLI that supports `--approve-for-me` and the policy still
 reviews each request. It never applies to read-only beads. HITL opens the native Codex TUI
-in the existing tmux pane, with normal human approvals. Close the CLI normally
-for MugiCrew to settle the bead and publish its local drafts. Codex's own
-interactive resume picker is available in the same worktree; MugiCrew's
-automatic resume of a dead Codex pane and Claude's waiting/auto-exit hooks are
-not yet ported. No Claude usage or price is invented for Codex.
+in the existing tmux pane, with normal human approvals. After the configured
+`auto_exit` delay, the progression loop submits `/exit` to a detached Codex pane
+it launched when the pane shows MugiCrew's closing banner, Codex's completed-turn
+footer, and the empty Codex composer. A hold, an attached viewer, or an
+unrecognized pane leaves the CLI open. On normal exit, MugiCrew settles the
+bead and publishes its local drafts. Codex's own interactive resume picker is
+available in the same worktree. No Claude usage or price is invented for Codex.
 
 ## Debug
+
+`mugicrew stats` reports observed Codex input, cached input and output tokens.
+Exec reads the CLI's completed-turn events. Interactive accounting covers
+fresh Codex sessions launched in a MugiCrew tmux pane. On clean exit it reads
+the CLI usage footer once. Resumes, foreground sessions outside the managed
+pane and missing or ambiguous footers leave a gap in `TOKEN_REPORTS`.
+Interactive totals use the `codex-default` model bucket because the TUI can
+switch models within a session. Codex does not contribute price or API time.
 
 Check the MugiCrew event log for `session.failed` and its bounded stderr and
 turn summary. A completed Codex turn's final text is passed back to the
