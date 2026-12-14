@@ -162,3 +162,27 @@ func TestInterruptedOrMixedReport(t *testing.T) {
 		}
 	}
 }
+
+func TestMultipleTAPReportsMeasureWorkOnly(t *testing.T) {
+	const small = "Files=1, Tests=37, 16 wallclock secs\nResult: PASS\n"
+	const large = "Files=707, Tests=21024, 3251 wallclock secs\nResult: FAIL\n"
+	m := runMetrics{wall: time.Millisecond}
+	base := []any{"suite", "make test-db", "wall_ms", int64(1)}
+	for _, tc := range []struct {
+		log   string
+		valid bool
+	}{
+		{small + large, true},
+		{small + large + "Files=1, Tests=3, 1 wallclock secs\n", false},
+		{small + large + "Test run interrupted!\n", false},
+		{small + large + "Tests: 2 passed, 2 total\n", false},
+	} {
+		want := base
+		if tc.valid {
+			want = append(want, "tap_reports", 2, "tap_assertions", int64(21061))
+		}
+		if got := m.attrs([]string{"make", "test-db"}, metricLog(t, tc.log)); !reflect.DeepEqual(got, want) {
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+}

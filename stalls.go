@@ -61,7 +61,7 @@ func stallEvent(e eventlog.Event) (stallRow, bool) {
 		r.Detail = status + ". Check the stage record and bd comments " + e.Bead + " --json."
 		r.ID = stallID(r.Stamp, e.Pid, e.Msg, e.Bead)
 		return r, true
-	case "handoff.unowned", "handoff.write_failed", "progression.stalled", "effort.paused", "hitl.failed", "session.failed", "effort.failed", "integrate.failed", "land.failed", "land.stalled", "land.pipeline_failed", "reconcile.failed", "claim.failed", "progression.awaiting_decision", "test_queue.completed":
+	case "handoff.unowned", "handoff.write_failed", "progression.stalled", "effort.paused", "hitl.failed", "session.failed", "effort.failed", "integrate.failed", "land.failed", "land.stalled", "land.pipeline_failed", "reconcile.failed", "claim.failed", "progression.awaiting_decision", "test_queue.rejected", "test_queue.completed":
 	default:
 		return stallRow{}, false
 	}
@@ -70,6 +70,11 @@ func stallEvent(e eventlog.Event) (stallRow, bool) {
 	for _, key := range []string{"kind", "parent", "cause", "status", "effort", "exit", "class", "request", "head", "dur_ms", "since", "profile", "pipeline"} {
 		if v, ok := e.Raw[key]; ok && stallCode.MatchString(fmt.Sprint(v)) {
 			fields[key] = fmt.Sprint(v)
+		}
+	}
+	if fields["cause"] == "" {
+		if c := failureCause(e); c != "" {
+			fields["cause"] = c
 		}
 	}
 	data, _ := json.Marshal(fields)
@@ -155,6 +160,10 @@ func syncStalls(path string, state *eventlog.State) error {
 		if configErr == nil && e.Time.Before(cutoff) {
 			continue
 		}
+		if e.Msg == "effort.ended" && stallCode.MatchString(e.Bead) && !e.Time.IsZero() {
+			stamp := e.Time.UTC().Format(stampFormat)
+			rows = append(rows, stallRow{ID: stallID(stamp, e.Pid, e.Msg, e.Bead), Stamp: stamp, Bead: e.Bead, Source: "outcome", Category: e.Msg, Detail: "{}"})
+		}
 		if r, ok := stallEvent(e); ok {
 			if e.Msg == "test_queue.completed" {
 				r = completedRun(filepath.Dir(path), e, r)
@@ -200,7 +209,7 @@ func collectStalls(common string, stop <-chan struct{}, gauge *capacityGauge) {
 				slog.Warn("stalls.sample_failed")
 			}
 			if time.Since(lastClean) >= 24*time.Hour {
-				if err := expireMetrics(time.Now()); err != nil {
+				if err := expireMetrics(time.Now(), filepath.Dir(path)); err != nil {
 					slog.Warn("stalls.cleanup_failed")
 				} else {
 					lastClean = time.Now()
@@ -317,7 +326,7 @@ func importStalls(path string, w io.Writer) error {
 }
 
 func runStalls(args []string, w io.Writer) error {
-	usage := errors.New("usage: mugicrew stalls enable | sync | status | import FILE | export | list|tests|load [--bead ID] [--limit N] | note ID --role agent|orchestrator --text TEXT [--incident ID]")
+	usage := errors.New("usage: mugicrew stalls enable | sync | status | import FILE | export | list|incidents|tests|load [--bead ID] [--limit N] | note ID --role agent|orchestrator --text TEXT [--incident ID]")
 	if len(args) == 0 {
 		return usage
 	}
@@ -356,7 +365,7 @@ func runStalls(args []string, w io.Writer) error {
 	switch args[0] {
 	case "sync":
 		if len(args) == 1 {
-			if err := expireMetrics(time.Now()); err != nil {
+			if err := expireMetrics(time.Now(), filepath.Dir(path)); err != nil {
 				return err
 			}
 			return syncStalls(path, &eventlog.State{})
@@ -404,13 +413,16 @@ func runStalls(args []string, w io.Writer) error {
 			fmt.Fprintln(w, out)
 		}
 		return err
-	case "list", "tests", "load":
+	case "list", "incidents", "tests", "load":
 		bead := fs.String("bead", "", "")
 		limit := fs.Int("limit", 30, "")
 		if fs.Parse(args[1:]) != nil || fs.NArg() != 0 || *limit < 1 || *limit > 1000 {
 			return usage
 		}
-		where := " WHERE source NOT IN ('load','test')"
+		where := " WHERE source NOT IN ('load','test','outcome')"
+		if args[0] == "incidents" {
+			where = " WHERE source IN ('engine','outcome')"
+		}
 		if args[0] == "tests" {
 			where = " WHERE source='test'"
 		}
@@ -430,6 +442,9 @@ func runStalls(args []string, w io.Writer) error {
 		rows, err := readStalls("SELECT " + fields + " FROM mugicrew_stalls" + where + " ORDER BY stamp DESC,id DESC LIMIT " + strconv.Itoa(*limit))
 		if err != nil {
 			return err
+		}
+		if args[0] == "incidents" {
+			return writeIncidents(w, rows)
 		}
 		enc := json.NewEncoder(w)
 		for _, r := range rows {
