@@ -42,7 +42,9 @@ const (
 	CauseBlocked          Cause = "blocked"
 	CauseBehindMainline   Cause = "behind-mainline"
 	CausePaced            Cause = "paced"
+	CauseResearchIndex    Cause = "missing-research-index"
 	CauseSurgeryHold      Cause = "surgery-hold"
+	CauseCheckpointLanded Cause = "checkpoint-landed"
 	CauseUndrained        Cause = "undrained"
 	CauseLandingOpen      Cause = "landing-open"
 	CauseForeignLanding   Cause = "foreign-landing"
@@ -57,7 +59,7 @@ const (
 // Causes is every Cause, in precedence order where one applies.
 var Causes = []Cause{
 	CauseNotCandidate, CausePaused, CauseInheritedPause, CauseContainerFrozen, CauseBlocked, CauseBehindMainline, CausePaced,
-	CauseSurgeryHold, CauseUndrained, CauseLandingOpen, CauseForeignLanding,
+	CauseResearchIndex, CauseSurgeryHold, CauseCheckpointLanded, CauseUndrained, CauseLandingOpen, CauseForeignLanding,
 	CauseDefectOpen, CausePivotOpen, CauseAwaitingApproval, CauseNoMembers, CauseLandHeld, CauseReviewDue,
 }
 
@@ -398,6 +400,15 @@ func isContainer(b bd.Bead) bool {
 }
 
 func leafArm(b bd.Bead, view View) (Verdict, error) {
+	if b.Kind == contract.KindResearch && b.Parent != "" {
+		chart, err := view.Bead(b.Parent)
+		if err != nil {
+			return Verdict{}, err
+		}
+		if chart.Kind == contract.KindChart && !contract.HasResearchIndex(chart.Description) {
+			return Verdict{Cause: CauseResearchIndex, Holders: []Holder{{Bead: chart}}}, nil
+		}
+	}
 	if b.Kind == contract.KindCritique && b.Parent != "" {
 		kids, err := view.Children(b.Parent)
 		if err != nil {
@@ -406,8 +417,32 @@ func leafArm(b bd.Bead, view View) (Verdict, error) {
 		if open := openOfKind(kids, contract.KindSurgery); len(open) > 0 {
 			return Verdict{Cause: CauseSurgeryHold, Holders: holders(open)}, nil
 		}
+		cp, err := landedCritiqueCheckpoint(b, kids, view)
+		if err != nil {
+			return Verdict{}, err
+		}
+		if cp.ID != "" {
+			return Verdict{Cause: CauseCheckpointLanded, Holders: []Holder{{Bead: cp}}}, nil
+		}
 	}
 	return runnable(ActionRun), nil
+}
+
+// A Landing can merge before the graph closes the Checkpoint. Use the canonical
+// mainline proof, memoized by view, and skip the probe before any Landing exists.
+func landedCritiqueCheckpoint(b bd.Bead, kids []bd.Bead, view View) (bd.Bead, error) {
+	if !slices.ContainsFunc(kids, func(k bd.Bead) bool { return k.Kind == contract.KindLanding }) {
+		return bd.Bead{}, nil
+	}
+	cp, err := view.Bead(b.Parent)
+	if err != nil || cp.Kind != contract.KindCheckpoint {
+		return bd.Bead{}, err
+	}
+	land, err := view.Landed(cp)
+	if err != nil || !land.Landed {
+		return bd.Bead{}, err
+	}
+	return cp, nil
 }
 
 func openOfKind(kids []bd.Bead, kinds ...contract.Kind) []bd.Bead {

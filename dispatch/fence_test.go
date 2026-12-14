@@ -1005,6 +1005,38 @@ func TestSessionHarnessRegistersItsSessionGroup(t *testing.T) {
 	}
 }
 
+func TestSessionStartRetryChecksClaimPauseAndStop(t *testing.T) {
+	t.Cleanup(liveSessions.reset)
+	b := bd.Bead{ID: "mc-retry", Kind: contract.KindBuild}
+	f := bdtest.New(t, stampedClaim(b, "tokA"))
+	retryAllowed := false
+	h := sessionHarness{token: "tokA", Harness: startFunc(func(inv contract.Invocation) (contract.Result, error) {
+		if err := inv.BeforeStartRetry(); err != nil {
+			t.Fatalf("current claim refused: %v", err)
+		}
+		if err := bd.Pause(b.ID, bd.PausedManual); err != nil {
+			t.Fatal(err)
+		}
+		if err := inv.BeforeStartRetry(); err == nil {
+			t.Fatal("retry allowed through a manual pause")
+		}
+		f.Seed(stampedClaim(b, "tokB"))
+		if err := inv.BeforeStartRetry(); err == nil {
+			t.Fatal("retry allowed after another execution claimed the bead")
+		}
+		f.Seed(stampedClaim(b, "tokA"))
+		liveSessions.stop(0)
+		if err := inv.BeforeStartRetry(); !errors.Is(err, ErrStopping) {
+			t.Fatalf("retry on stop returned %v, want %v", err, ErrStopping)
+		}
+		retryAllowed = true
+		return contract.Result{}, nil
+	})}
+	if _, err := h.Run(nil, contract.Invocation{BeadID: b.ID}); err != nil || !retryAllowed {
+		t.Fatalf("guard did not run: %v", err)
+	}
+}
+
 // startFunc is a Harness whose Run is fn, with the rest of the interface unused.
 type startFunc func(contract.Invocation) (contract.Result, error)
 

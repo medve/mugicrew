@@ -194,6 +194,16 @@ func TestJudge(t *testing.T) {
 		blockers: map[string][]Blocker{"ch": {blk(errand)}},
 	}
 	add(tc{name: "inherits a chart's open blocker", b: inChart, frontier: []bd.Bead{}, view: chartBlocked, want: Verdict{Cause: CauseBlocked}, wantIDs: []string{"er"}})
+	missingIndex := fakeView{beads: map[string]bd.Bead{"ch": chart}}
+	add(tc{name: "research waits for its Chart index heading", b: inChart, view: missingIndex,
+		want: Verdict{Cause: CauseResearchIndex}, wantIDs: []string{"ch"}})
+	add(tc{name: "force cannot waive the missing index", b: inChart, view: missingIndex, in: Inputs{Force: true},
+		want: Verdict{Cause: CauseResearchIndex}, wantIDs: []string{"ch"}}, ModeRunNow)
+	add(tc{name: "research resumes when even an empty index exists", b: inChart, view: with(missingIndex, func(v *fakeView) {
+		repaired := chart
+		repaired.Description = "## Destination\nA scheduled change\n\n## Decisions-so-far\n"
+		v.beads = map[string]bd.Bead{"ch": repaired}
+	}), want: Verdict{Runnable: true, Action: ActionRun}})
 
 	// behind-mainline
 	cpBuild := build("bm", "open")
@@ -238,6 +248,21 @@ func TestJudge(t *testing.T) {
 		v.kids = map[string][]bd.Bead{"cp": {child(cp, "sg2", contract.KindSurgery, "closed")}}
 	}),
 		want: Verdict{Runnable: true, Action: ActionRun}})
+	landing := child(cp, "launch", contract.KindLanding, "open")
+	critLanding := fakeView{
+		beads: map[string]bd.Bead{"cp": cp},
+		kids:  map[string][]bd.Bead{"cp": {crit, landing}},
+	}
+	add(tc{name: "an open Landing alone does not hold a Critique", b: crit, view: critLanding, want: Verdict{Runnable: true, Action: ActionRun}})
+	add(tc{name: "a foreign landing does not retire the Critique", b: crit, view: with(critLanding, func(v *fakeView) {
+		v.landed = map[string]Trailer{"cp": {Foreign: foreign}}
+	}), want: Verdict{Runnable: true, Action: ActionRun}})
+	merged := with(critLanding, func(v *fakeView) {
+		v.landed = map[string]Trailer{"cp": {Sha: "land1", Landed: true}}
+	})
+	add(tc{name: "a landed Checkpoint holds its stale Critique", b: crit, view: merged, want: Verdict{Cause: CauseCheckpointLanded}, wantIDs: []string{"cp"}})
+	add(tc{name: "run-now cannot force a Critique after landing", b: crit, view: merged, in: Inputs{Force: true},
+		want: Verdict{Cause: CauseCheckpointLanded}, wantIDs: []string{"cp"}}, ModeRunNow)
 
 	// undrained chart
 	add(tc{name: "chart with an open remnant child", b: chart, view: chKids(mk("rm", contract.KindRemnant, "open")), want: Verdict{Cause: CauseUndrained}, wantIDs: []string{"rm"}})
@@ -369,13 +394,13 @@ func TestJudgeHolderBranches(t *testing.T) {
 	}
 }
 
-func TestCausesIsClosedAt17(t *testing.T) {
+func TestCausesIsClosedAt19(t *testing.T) {
 	seen := map[Cause]bool{}
 	for _, c := range Causes {
 		seen[c] = true
 	}
-	if len(Causes) != 17 || len(seen) != 17 {
-		t.Errorf("Causes has %d entries, %d distinct, want 17", len(Causes), len(seen))
+	if len(Causes) != 19 || len(seen) != 19 {
+		t.Errorf("Causes has %d entries, %d distinct, want 19", len(Causes), len(seen))
 	}
 	if i := slices.Index(Causes, CauseBlocked); Causes[i+1] != CauseBehindMainline || Causes[i+2] != CausePaced {
 		t.Errorf("behind-mainline must sit right after blocked, ahead of paced: %v", Causes)

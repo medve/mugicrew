@@ -150,7 +150,7 @@ func TestRunResearchRefusedForALandedChartFinishesClean(t *testing.T) {
 		wantErr bool
 	}{"chart landed": {true, false}, "chart not landed": {false, true}} {
 		t.Run(name, func(t *testing.T) {
-			f := bdtest.New(t, bd.Bead{ID: "mc-c", Kind: contract.KindChart, Status: "open"},
+			f := bdtest.New(t, bd.Bead{ID: "mc-c", Kind: contract.KindChart, Status: "open", Description: "## Decisions-so-far"},
 				bd.Bead{ID: "mc-r", Kind: contract.KindResearch, Status: "open", Parent: "mc-c"})
 			swap(t, &landedBase, func(trailer string) (string, error) {
 				if trailer != "Chart: mc-c" || !c.landed {
@@ -166,6 +166,25 @@ func TestRunResearchRefusedForALandedChartFinishesClean(t *testing.T) {
 				t.Error("the bead must stay unclosed")
 			}
 		})
+	}
+}
+
+func TestRunResearchChecksChartIndexBeforeHarness(t *testing.T) {
+	leaf := openResearch()
+	leaf.Parent = "mc-c"
+	f := bdtest.New(t, bd.Bead{ID: leaf.Parent, Kind: contract.KindChart, Status: "open", Description: "## Destination\nSomething to research\n### Decisions-so-far"}, leaf)
+	h := &stubHarness{out: "Wrote docs/research/finding.md: summary"}
+	bead := contract.Bead{ID: leaf.ID, Kind: leaf.Kind}
+	err := (Nami{}).Run(stubCtx{h}, bead)
+	if err == nil || !strings.Contains(err.Error(), "## Decisions-so-far heading to Chart mc-c") || h.runInv.BeadID != "" {
+		t.Fatalf("missing index reached the harness or had no actionable error: %+v, %v", h.runInv, err)
+	}
+	if !f.Bead(leaf.ID).Open() {
+		t.Fatal("missing index changed the Research status")
+	}
+	f.Mutate(leaf.Parent, func(b *bd.Bead) { b.Description += "\n## Decisions-so-far" })
+	if err := (Nami{}).Run(stubCtx{h}, bead); err != nil || h.runInv.BeadID != leaf.ID {
+		t.Fatalf("repaired Chart did not reach the harness: %+v, %v", h.runInv, err)
 	}
 }
 
@@ -1366,13 +1385,13 @@ func TestNamiFocusLineByteIdentity(t *testing.T) {
 			return h.inv.Prompt
 		},
 		"research": func(label string, noShow bool) string {
-			f := bdtest.New(t, bd.Bead{ID: "ws-chart", Kind: contract.KindChart, Labels: []string{label}},
+			f := bdtest.New(t, bd.Bead{ID: "ws-chart", Kind: contract.KindChart, Labels: []string{label}, Description: "## Decisions-so-far"},
 				bd.Bead{ID: "ws-leaf", Kind: contract.KindResearch, Status: "open", Parent: "ws-chart"})
 			h := &stubHarness{}
 			h.onRun = func() {
-				// The leaf provides the decision pointers. Focus still skips the container.
-				if noShow && !slices.Equal(f.Calls(), []string{"Show ws-leaf"}) {
-					t.Errorf("expected only the decision-source read on a no-context Workspace, got %q", f.Calls())
+				// Focus reuses the Chart already read for the index prerequisite.
+				if !slices.Equal(f.Calls(), []string{"Show ws-leaf", "Show ws-chart"}) {
+					t.Errorf("expected one read per bead before Research starts, got %q", f.Calls())
 				}
 				f.Mutate("ws-leaf", func(b *bd.Bead) { b.Status = "closed" })
 			}

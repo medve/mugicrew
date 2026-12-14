@@ -730,7 +730,7 @@ func (l *Loop) tick() error {
 	}
 	gone := func(b bd.Bead) bool { return retired[b.ID] }
 	ready, open = slices.DeleteFunc(ready, gone), slices.DeleteFunc(open, gone)
-	tests, err := l.pollTests(open)
+	tests, err := l.pollTests(open, retired)
 	if err != nil {
 		slog.Error("test_queue.poll_failed", "error", err)
 	}
@@ -738,7 +738,7 @@ func (l *Loop) tick() error {
 	resumeProfiles(l.Ctx, ready)
 	pauseContexts(ready, open, paused, inProgress)
 	l.clearHolds(open)
-	cands, err := l.candidates(Readmit(ready, open), slices.Concat(paused, inProgress))
+	cands, err := l.candidates(Readmit(ready, open), slices.Concat(open, paused, inProgress))
 	if err != nil {
 		return err
 	}
@@ -932,8 +932,8 @@ func Readmit(ready, open []bd.Bead) []bd.Bead {
 // included; Jinbe spawns the Review). Non-mugicrew beads (no kind) and known-but-unowned
 // kinds (e.g. kind:spec) are not candidates, left sitting open (§6.1).
 //
-// known is the tick's paused list (closed included) plus its in-progress rows, which seed
-// the view so the inherited-pause walk (ADR 0081) resolves them without a bd show. A
+// known is the tick's open, paused and in-progress rows, which seed the view so
+// parent reads and the inherited-pause walk (ADR 0081) can reuse the snapshot. A
 // foreign-landing verdict files its hold Errand here and skips that bead; a failed read
 // or filing fails the tick, never a silent "not paused" or "not landed".
 func (l *Loop) candidates(ready, known []bd.Bead) ([]bd.Bead, error) {

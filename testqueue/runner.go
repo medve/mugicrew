@@ -204,16 +204,25 @@ func foreground(argv []string, dir string) ([]string, error) {
 }
 
 func testHelperIndex(argv []string) (int, error) {
-	switch filepath.Base(argv[0]) {
+	tool := filepath.Base(argv[0])
+	start := 0
+	// Keep the helper's opt-in for a serial base/head pair in the executed argv.
+	// Other env forms may hide the helper or change how it executes.
+	if tool == "env" && len(argv) > 2 && argv[1] == "TEST_RUN_BASE_SERIAL=1" {
+		start = 2
+	}
+	command := argv[start:]
+	switch filepath.Base(command[0]) {
 	case "test-run.sh":
-		return 0, nil
+		return start, nil
 	case "bash", "sh":
-		if i := shellScriptIndex(argv); i < len(argv) && filepath.Base(argv[i]) == "test-run.sh" {
-			return i, nil
+		if i := shellScriptIndex(command); i < len(command) && filepath.Base(command[i]) == "test-run.sh" {
+			return start + i, nil
 		}
-		if slices.ContainsFunc(argv[1:], func(arg string) bool { return strings.Contains(arg, "test-run.sh") }) {
-			return -1, errors.New("invoke test-run.sh as a script with the retained checkout as its first argument")
-		}
+	}
+	if (tool == "env" || tool == "bash" || tool == "sh") &&
+		slices.ContainsFunc(argv[1:], func(arg string) bool { return strings.Contains(arg, "test-run.sh") }) {
+		return -1, errors.New("invoke test-run.sh directly or via Bash/sh with the retained checkout as its first argument. The supported environment prefix is env TEST_RUN_BASE_SERIAL=1")
 	}
 	return -1, nil
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+const graphReadTimeout = "[mysql] 2026/12/12 11:25:12 packets.go:58 read tcp 127.0.0.1:1234->127.0.0.1:41655: i/o timeout\nError: query error: invalid connection"
+
 // exitErr fakes a failed bd exec whose stderr is folded into the text, as runOnce does.
 func exitErr(stderr string) error {
 	return fmt.Errorf("bd x: %w: %s", &exec.ExitError{}, stderr)
@@ -35,6 +37,7 @@ func TestRunInRetry(t *testing.T) {
 		{"other exit", exitErr("exit status 13"), 1, 1, true},
 		{"non-exit", errors.New("bd: not found"), 1, 1, true},
 		{"persistent", exitErr("1213 (40001)"), 99, 3, true},
+		{"graph timeout on other command", exitErr(graphReadTimeout), 1, 1, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -65,13 +68,36 @@ func TestRunInRetry(t *testing.T) {
 
 var calls int
 
-func TestBackoffNearSchedule(t *testing.T) {
-	for i, base := range []time.Duration{200 * time.Millisecond, 500 * time.Millisecond, time.Second} {
-		for range 50 {
-			if d := backoff(i); d < base/2 || d >= base*3/2 {
-				t.Fatalf("backoff(%d)=%v outside ±50%% of %v", i, d, base)
+func TestGraphIdentityReadStartupRetry(t *testing.T) {
+	origRun, origSleep := runOnce, sleep
+	t.Cleanup(func() { runOnce, sleep = origRun, origSleep })
+	sleep = func(time.Duration) {}
+	for _, tc := range []struct {
+		name      string
+		fail      error
+		failures  int
+		wantCalls int
+	}{
+		{"transient", exitErr(graphReadTimeout), 1, 2},
+		{"persistent", exitErr(graphReadTimeout), 3, 3},
+		{"ambiguous", exitErr(graphReadTimeout + "\nindeterminate"), 1, 1},
+		{"different error", exitErr("Error: query error: invalid connection"), 1, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls := 0
+			runOnce = func(_ string, args ...string) (string, error) {
+				calls++
+				if calls <= tc.failures {
+					return "", tc.fail
+				}
+				return "commit_hash\nexample", nil
 			}
-		}
+			root, err := readGraphRoot()
+			if calls != tc.wantCalls || (err != nil) != (tc.failures >= tc.wantCalls) ||
+				(err == nil && root != "example") {
+				t.Fatalf("root=%q err=%v calls=%d, want %d calls", root, err, calls, tc.wantCalls)
+			}
+		})
 	}
 }
 
@@ -96,6 +122,7 @@ func TestRunBatchRetry(t *testing.T) {
 		{"other exit", exitErr("exit status 13"), 1, 1, true},
 		{"non-exit", errors.New("bd: not found"), 1, 1, true},
 		{"persistent", exitErr("1213 (40001)"), 99, 3, true},
+		{"graph timeout on batch", exitErr(graphReadTimeout), 1, 1, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

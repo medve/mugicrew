@@ -1,6 +1,19 @@
 package contract
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
+
+// ResearchIndexSection is the Chart heading that indexes Research findings.
+const ResearchIndexSection = "Decisions-so-far"
+
+// HasResearchIndex reports whether a Chart can index a Research finding.
+func HasResearchIndex(body string) bool {
+	return slices.ContainsFunc(ChartSections(strings.Split(body, "\n")), func(s Section) bool {
+		return s.Name == ResearchIndexSection
+	})
+}
 
 // Section is one "## " block of a Chart body, read over its lines: lines[Head] is the
 // heading and lines[Head+1:End] the section's lines. Name is the heading text, trimmed.
@@ -33,7 +46,7 @@ func ChartSummary(body string) string {
 	lines := strings.Split(body, "\n")
 	secs := ChartSections(lines)
 	var parts []string
-	for _, name := range []string{"Destination", "Decisions-so-far"} {
+	for _, name := range []string{"Destination", ResearchIndexSection} {
 		for _, s := range secs {
 			if strings.EqualFold(s.Name, name) {
 				if t := strings.TrimSpace(strings.Join(lines[s.Head+1:s.End], "\n")); t != "" {

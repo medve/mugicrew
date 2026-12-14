@@ -115,9 +115,9 @@ func integrateEffort(sg bd.Bead, r git.Repo) error {
 }
 
 // implementPrompt (build.md) carries implement's four steps inline over one Build
-// or Critique: test-first from the tdd Crew doc, check as you go, the full suite at
-// the end, and a self-pass from the code-review Crew doc. conflictPrompt
-// (conflict.md) carries the merge-conflict resolution steps inline over a conflict
+// or Critique: test-first from the tdd Crew doc, check as you go, required local
+// coverage on the final HEAD, and a self-pass from the code-review Crew doc.
+// conflictPrompt (conflict.md) carries the resolution steps inline over a conflict
 // bead, with the base SHA to rebase onto, and a numbered-file clash goes to the
 // sequence-renumber Crew doc (ADR 0030). Both read the checkpoint-rules Crew doc for the
 // effective Spec, Critiques and pivots (ADR 0005, ADR 0043–0045, ADR 0087,

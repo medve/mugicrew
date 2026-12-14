@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,7 @@ func TestQueueRunsIndependentClassesAndAdoptsActiveSupervisor(t *testing.T) {
 	projecttest.Git(t, root, "init", "-b", "main", "--template=")
 	projecttest.Git(t, root, "config", "user.name", "Fixture")
 	projecttest.Git(t, root, "config", "user.email", "fixture@example.invalid")
+	projecttest.Git(t, root, "remote", "add", "origin", "git@gitlab.com:caselaw-group/caselaw-corpus.git")
 	projecttest.WriteFile(t, filepath.Join(root, ".gitignore"), "release\n")
 	projecttest.WriteFile(t, filepath.Join(root, "Makefile"), `test-api:
 	@echo "running $$PWD"
@@ -184,42 +186,39 @@ func TestRepeatedRequestResumesWithItsOwnReceipt(t *testing.T) {
 	}
 }
 
-func TestCommandClassificationAndForegroundHelper(t *testing.T) {
-	for _, tc := range []struct {
-		argv []string
-		want Class
-	}{
-		{[]string{"make", "test-api"}, Heavy},
-		{[]string{"make", "test-db"}, Heavy},
-		{[]string{"make", "check-search"}, Light},
-		{[]string{"go", "test", "./loop", "-run", "TestPool"}, Light},
-		{[]string{"go", "test", "./loop", "-run=TestPool"}, Light},
-		{[]string{"go", "test", "./..."}, Heavy},
-		{[]string{"pnpm", "nx", "run", "caselaw-web-app:test", "--include=widget.spec.ts"}, Light},
-		{[]string{"pnpm", "nx", "run", "caselaw-web-app:test"}, Heavy},
-		{[]string{"pnpm", "nx", "run", "caselaw-api:test", "--", "server.spec.ts"}, Heavy},
-		{[]string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts"}, Light},
-		{[]string{"bash", "-euo", "pipefail", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts"}, Light},
-		{[]string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "button.spec.ts", "--full"}, Heavy},
-		{[]string{"custom-test-runner"}, Heavy},
+func TestForegroundHelper(t *testing.T) {
+	dir := t.TempDir()
+	for _, prefix := range [][]string{
+		{"bash"},
+		{"env", "TEST_RUN_BASE_SERIAL=1"},
+		{"/usr/bin/env", "TEST_RUN_BASE_SERIAL=1", "bash", "-o", "pipefail"},
 	} {
-		if got := classify(tc.argv); got != tc.want {
-			t.Errorf("%q classified as %s, want %s", tc.argv, got, tc.want)
+		argv := append(slices.Clone(prefix), "tools/dev-helpers/test-run.sh", ".", "--files", "a.ts", "--full")
+		want := append(slices.Clone(argv), "--worker")
+		want[len(prefix)+1] = dir
+		if got, err := foreground(argv, dir); err != nil || !slices.Equal(got, want) || argv[len(prefix)+1] != "." {
+			t.Errorf("foreground(%q) = %q, %v, want %q", argv, got, err, want)
 		}
-	}
-	argv := []string{"bash", "tools/dev-helpers/test-run.sh", ".", "--files", "a.ts", "--full"}
-	if got, err := foreground(argv, t.TempDir()); err != nil || got[len(got)-1] != "--worker" {
-		t.Errorf("suite remains detached: %q", got)
 	}
 	for _, command := range [][]string{
 		{"bash", "-c", "tools/dev-helpers/test-run.sh . --full"},
 		{"bash", "-n", "tools/dev-helpers/test-run.sh", ".", "--full"},
 		{"bash", "-o", "noexec", "tools/dev-helpers/test-run.sh", ".", "--full"},
 		{"bash", "--version", "tools/dev-helpers/test-run.sh", ".", "--full"},
+		{"env", "-S", "tools/dev-helpers/test-run.sh . --full"},
+		{"env", "NX_DAEMON=false", "tools/dev-helpers/test-run.sh", ".", "--full"},
+		{"env", "TEST_RUN_BASE_SERIAL=0", "tools/dev-helpers/test-run.sh", ".", "--full"},
+		{"env", "TEST_RUN_BASE_SERIAL=1", "TEST_RUN_BASE_SERIAL=1", "tools/dev-helpers/test-run.sh", ".", "--full"},
+		{"env", "TEST_RUN_BASE_SERIAL=1", "bash", "-c", "tools/dev-helpers/test-run.sh . --full"},
+		{"env", "TEST_RUN_BASE_SERIAL=1", "tools/dev-helpers/test-run.sh", t.TempDir(), "--full"},
 	} {
-		if _, err := foreground(command, t.TempDir()); err == nil {
+		if _, err := foreground(command, dir); err == nil {
 			t.Errorf("accepted unsupported helper invocation %q", command)
 		}
+	}
+	other := []string{"env", "NX_DAEMON=false", "pnpm", "nx", "run-many", "-t", "lint", "-p", "api", "--parallel=1"}
+	if got, err := foreground(other, dir); err != nil || !slices.Equal(got, other) {
+		t.Errorf("foreground changed unrelated command: %q, %v", got, err)
 	}
 }
 
@@ -230,6 +229,7 @@ func TestQueueWaitsForProjectHelperExit(t *testing.T) {
 	projecttest.Git(t, path, "config", "user.email", "fixture@example.invalid")
 	projecttest.WriteFile(t, filepath.Join(path, "test-run.sh"), `for arg do
   if [ "$arg" = --worker ]; then
+    echo "serial=${TEST_RUN_BASE_SERIAL:-unset}, checkout=$1"
     echo 'actual suite failed'
     echo 'done: exit=7'
     exit 7
@@ -245,7 +245,8 @@ exit 0
 		t.Fatal(err)
 	}
 	q := AtCommon(filepath.Join(path, ".git"))
-	_, err = q.Submit(Request{Owner: "ws-helper", Head: strings.TrimSpace(string(head)), Root: path, Dir: path, Argv: []string{"bash", "-o", "pipefail", "./test-run.sh", ".", "--files", "a.spec.ts", "--full"}, Attempt: 1, Runtime: "fixture-runtime"})
+	argv := []string{"env", "TEST_RUN_BASE_SERIAL=1", "bash", "-o", "pipefail", "./test-run.sh", ".", "--files", "a.spec.ts", "--base", "origin/master", "--background"}
+	_, err = q.Submit(Request{Owner: "ws-helper", Head: strings.TrimSpace(string(head)), Root: path, Dir: path, Argv: argv, Attempt: 1, Runtime: "fixture-runtime"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +259,8 @@ exit 0
 	}
 	result := waitStatus(t, q, "ws-helper", Done).Result
 	log, err := os.ReadFile(result.Log)
-	if err != nil || result.Exit != 7 || !strings.Contains(string(log), "done: exit=7") || strings.Contains(string(log), "background launch accepted") {
+	if err != nil || result.Exit != 7 || !strings.Contains(string(log), "serial=1, checkout="+path) ||
+		!strings.Contains(string(log), "done: exit=7") || strings.Contains(string(log), "background launch accepted") {
 		t.Fatalf("helper result = %+v, log %q, read error %v", result, log, err)
 	}
 }

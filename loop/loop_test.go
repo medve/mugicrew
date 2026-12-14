@@ -27,6 +27,7 @@ import (
 	"jayulabs.org/mugicrew/backup"
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/bd/bdtest"
+	"jayulabs.org/mugicrew/contexts/contextstest"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/dispatch"
 	"jayulabs.org/mugicrew/eventlog"
@@ -226,6 +227,36 @@ func TestCandidatesHoldCritiqueWhileSurgeryOpen(t *testing.T) {
 	}
 }
 
+func TestCandidatesHoldCritiqueOnlyAfterOwningCheckpointLands(t *testing.T) {
+	workspace, childRepo := contextstest.Workspace(t)
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", Labels: []string{contextstest.Label}}
+	critique := child(cp, "ws-crit", contract.KindCritique, "open")
+	landing := child(cp, "ws-landing", contract.KindLanding, "open")
+	g := stubLoopReads(t, cp, critique, landing)
+	trailer := git.TrailerFor(string(cp.Kind), cp.ID)
+	frontier := []bd.Bead{critique, cp}
+	wantCandidates := func(want ...string) {
+		t.Helper()
+		got, err := (&Loop{}).candidates(frontier, nil)
+		if err != nil || !slices.Equal(bd.IDs(got), want) {
+			t.Fatalf("candidates = %v, %v; want %v", bd.IDs(got), err, want)
+		}
+	}
+	// The same trailer in the Workspace has no bearing on the child.
+	contextstest.Git(t, workspace, "commit", "-q", "--allow-empty", "-m", "landing elsewhere", "-m", trailer)
+	wantCandidates(critique.ID)
+	// The child's MR source branch alone is also not evidence of landing.
+	contextstest.Git(t, childRepo, "checkout", "-qb", "checkpoint/"+cp.ID)
+	contextstest.Git(t, childRepo, "commit", "-q", "--allow-empty", "-m", "MR source", "-m", trailer)
+	wantCandidates(critique.ID)
+	contextstest.Git(t, childRepo, "checkout", "-q", "main")
+	contextstest.Git(t, childRepo, "merge", "--ff-only", "checkpoint/"+cp.ID)
+	wantCandidates(cp.ID)
+	if b := g.Bead(critique.ID); b.Status != "open" || b.CloseReason != "" || bd.Paused(b) {
+		t.Fatalf("admission changed the Critique before the existing carry step: %+v", b)
+	}
+}
+
 // An open Initiative is a HITL container with no effort (FR45): never a
 // candidate, and an in_progress one takes no pool slot.
 func TestInitiativeIsInertToTheLoop(t *testing.T) {
@@ -291,7 +322,7 @@ func TestMain(m *testing.M) {
 func TestCandidatesSkipInheritedPause(t *testing.T) {
 	known := []bd.Bead{
 		{ID: "mc-paused", Kind: contract.KindChart, Labels: []string{"paused:manual"}},
-		{ID: "mc-failing", Kind: contract.KindChart, Labels: []string{"paused:failing"}},
+		{ID: "mc-failing", Kind: contract.KindChart, Description: "## Decisions-so-far", Labels: []string{"paused:failing"}},
 		{ID: "mc-init", Kind: contract.KindInitiative, Labels: []string{"paused:manual"}},
 	}
 	body := "Destination: ship it"
@@ -876,7 +907,8 @@ func blockingLoop(t *testing.T) (l *Loop, b bd.Bead, started chan string, releas
 	})
 	git.RepoRoot = func() (string, error) { return cwd, nil }
 	b = bd.Bead{ID: "mc-r", Title: "Research: r", Kind: contract.KindResearch, Status: "open", Parent: "mc-c"}
-	p = polls{bdtest.New(t, bd.Bead{ID: "mc-c", Kind: contract.KindChart, Status: "open"}, b)} // the ancestor walk shows b's parent
+	chart := bd.Bead{ID: "mc-c", Kind: contract.KindChart, Status: "open", Description: "## Decisions-so-far"}
+	p = polls{bdtest.New(t, chart, b)}
 	claimBead = func(c bd.Bead) (*liveness.Hold, error) {
 		p.Mutate(c.ID, func(x *bd.Bead) { *x = bdtest.Claimed(*x) })
 		return nil, nil

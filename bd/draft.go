@@ -13,6 +13,7 @@ import (
 	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/internal/retry"
 )
 
 // Build-time check (Spec Further Notes): bd 1.3.0 accepts
@@ -31,17 +32,8 @@ type Closing struct{ ID, Reason string }
 // policy (Spec D2, ADR 0153). A failed batch commits nothing, so the same script
 // is re-piped byte for byte. A var so a test can fake it.
 var runBatch = func(script string) error {
-	var err error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		if err = runBatchOnce(script); err == nil {
-			return nil
-		}
-		if attempt == maxAttempts-1 || !retryable(err) {
-			break
-		}
-		sleep(backoff(attempt))
-	}
-	return err
+	return retry.Do(func() error { return runBatchOnce(script) },
+		func(err error) bool { return retryable(err, false) }, sleep, nil)
 }
 
 // runBatchOnce is one bd batch exec; a var so a test fakes the process under the retry.

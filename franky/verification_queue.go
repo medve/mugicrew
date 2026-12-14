@@ -27,8 +27,7 @@ func withLocalVerification(ctx contract.Ctx, prompt string) string {
 
 ## Native local verification queue
 
-Run affected focused checks while editing. On a failure, reproduce the failing case first.
-Submit the required full suite for the clean committed effort HEAD through the queue, using the repository's usual Make, Nx or test helper command. Submit other long local checks the same way. Use the normal argv array, including test filters and runner concurrency options. The dispatcher runs from the effort repository. For Project test-run.sh, pass the worktree argument and chosen files as usual. Submit one command per turn. Finish the turn with this JSON object and nothing after it:
+Submit long checks from Verification scope for the clean committed effort HEAD. Use the repository command's argv array with its filters and runner options. The dispatcher runs from the effort repository. For test-run.sh, pass the worktree and chosen files as usual. To opt into a serial base/head pair, start the array with ["env","TEST_RUN_BASE_SERIAL=1", ...]. Submit one command per turn. Finish the turn with this JSON object and nothing after it:
 
     {"build_result":"queue-test","head":"<full git rev-parse HEAD>","command":["make","test-api"],"attempt":1}
 
@@ -41,7 +40,7 @@ The dispatcher keeps the checkout and returns after the actual test exits. End t
 		if receipt.Error != "" {
 			fmt.Fprintf(&out, "Runner error: %s\n", receipt.Error)
 		}
-		out.WriteString("Read the saved checkout and this log first. Reuse the result only when HEAD matches. Continue the next unfinished check, or report the observed failure and its reproduction. If this finished the required suite, include the command, result and log in your normal verification evidence. A resolved Conflict should continue from the saved rewrite before integrating.\n")
+		out.WriteString("Check the saved HEAD and read this log first. Apply Verification scope to the outcome and continue with the next unfinished check or report the failure and its reproduction. Include the command, result and log in your verification evidence. A resolved Conflict should continue from the saved rewrite before integrating.\n")
 	}
 	return out.String()
 }

@@ -281,7 +281,8 @@ func HitlRun(args []string, meter func(sessionID string) func() contract.Metered
 	// without killing its wrapper, and a hangup (kill-session) must still leave
 	// the wrapper alive to record hitl.failed. Notify, not Ignore: an ignored
 	// disposition would be inherited by the agent.
-	signal.Notify(make(chan os.Signal, 1), os.Interrupt, syscall.SIGTERM)
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 
@@ -322,7 +323,25 @@ func HitlRun(args []string, meter func(sessionID string) func() contract.Metered
 	if sock, _, _ := strings.Cut(tmuxEnv, ","); sock != "" && pane != "" {
 		go autoExitClock(sock, pane, bead, fire, done) // with no TUI open too (FR13)
 	}
-	err = runAgent(argv, fire)
+	run := func() error { return runAgent(argv, fire) }
+	if isCodex && startEvent == "hitl.launched" && claimToken != "" {
+		err = codex.RetryStart(run, func() error {
+			if err := CheckStartRetry(bead, claimToken); err != nil {
+				return err
+			}
+			select {
+			case <-stop:
+				return errors.New("startup retry refused: pane interrupted")
+			case <-hup:
+				return errors.New("startup retry refused: pane hung up")
+			default:
+			}
+			slog.Info("hitl.start_retry", sessAttrs...)
+			return nil
+		})
+	} else {
+		err = run()
+	}
 	close(done)
 	metered := readCost()
 	if sock, _, _ := strings.Cut(tmuxEnv, ","); isCodex && err == nil && startEvent == "hitl.launched" && sess == "" && sock != "" && pane != "" {

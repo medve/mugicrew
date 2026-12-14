@@ -65,6 +65,15 @@ type stubCtx struct{ h contract.Harness }
 
 func (c stubCtx) Harness() contract.Harness { return c.h }
 
+type queuedVerificationCtx struct {
+	stubCtx
+	receipt contract.LocalTestReceipt
+}
+
+func (c queuedVerificationCtx) VerificationQueue() (bool, *contract.LocalTestReceipt) {
+	return true, &c.receipt
+}
+
 // cpGraph seeds a Checkpoint "ws-cp" caused-by a Spec "ws-spec" (when withSpec) and
 // the given beads, and installs it as bd's core.
 func cpGraph(t *testing.T, withSpec bool, beads ...bd.Bead) *bdtest.Fake {
@@ -243,16 +252,6 @@ func TestFrankyPromptsSkillFree(t *testing.T) {
 			}
 		}
 	}
-	flat := strings.Join(strings.Fields(b), " ")
-	for _, want := range []string{
-		"full test suite required for this slice", "typecheck",
-		"repository-wide validation to CI alone", "cite that policy",
-		"Never omit a required local check", "focused test before a costly rerun",
-	} {
-		if !strings.Contains(flat, want) {
-			t.Errorf("build prompt lost implement step %q", want)
-		}
-	}
 	for _, want := range []string{"git rebase --continue", "never `git rebase --abort`", "intent"} {
 		if !strings.Contains(c, want) {
 			t.Errorf("conflict prompt lost merge-conflict step %q", want)
@@ -261,6 +260,59 @@ func TestFrankyPromptsSkillFree(t *testing.T) {
 	// The AFK seams come from the Spec and the bead, not a user (FR 24).
 	if tdd := promptguard.Docs(t)["tdd.md"]; !strings.Contains(tdd, "acceptance criteria") || !strings.Contains(tdd, "build-sliceable") {
 		t.Errorf("tdd.md does not source its seams from the Spec and the bead")
+	}
+}
+
+func TestFrankyPromptsScopeVerification(t *testing.T) {
+	for kind, prompt := range map[string]string{
+		"build":    implementPrompt(promptArgs{BeadID: "mc-build"}),
+		"critique": implementPrompt(promptArgs{BeadID: "mc-critique", Base: "deadbeef"}),
+		"conflict": conflictPrompt(promptArgs{BeadID: "mc-conflict", Base: "deadbeef"}),
+	} {
+		t.Run(kind, func(t *testing.T) {
+			if strings.Count(prompt, "## Verification scope") != 1 {
+				t.Fatal("prompt must include one verification scope section")
+			}
+			flat := strings.Join(strings.Fields(prompt), " ")
+			for _, want := range []string{
+				"reproduce the failing check first", "required local coverage once", "same HEAD and equivalent checks",
+				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
+				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
+				"fleet `scripts/validate.sh` to CI", "`.caselaw/native-service.json`",
+				"On CLW worktrees, do not run Nx test targets by hand or pass `--skip-nx-cache`",
+				"when authorized for this worktree", "Otherwise record the verification gap",
+				"`TEST_RUN_BASE_SERIAL=1`", "`--parallel=1` limits Nx tasks", "`--test-concurrency` only",
+			} {
+				if !strings.Contains(flat, want) {
+					t.Errorf("prompt misses verification guidance %q", want)
+				}
+			}
+			for _, legacy := range []string{"Run the typecheck (or build)", "the tests, the full suite", "use its owning Nx target"} {
+				if strings.Contains(flat, legacy) {
+					t.Errorf("prompt retains blanket check guidance %q", legacy)
+				}
+			}
+		})
+	}
+}
+
+func TestFrankyQueuePromptUsesVerificationScopeAndReceipt(t *testing.T) {
+	head := strings.Repeat("a", 40)
+	ctx := queuedVerificationCtx{receipt: contract.LocalTestReceipt{
+		ID: "req-1", Head: head, Attempt: 1, Exit: 7, Log: "/fixture/output.log",
+		Argv: []string{"env", "TEST_RUN_BASE_SERIAL=1", "test-run.sh", ".", "--files", "a.spec.ts", "--base", "origin/master"},
+	}}
+	prompt := withLocalVerification(ctx, conflictPrompt(promptArgs{BeadID: "mc-conflict"}))
+	for _, want := range []string{
+		"Submit long checks from Verification scope", `["env","TEST_RUN_BASE_SERIAL=1", ...]`,
+		"Revision: " + head, "Exit: 7", "Log: /fixture/output.log", "report the failure and its reproduction",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("queue prompt missing %q", want)
+		}
+	}
+	if strings.Contains(prompt, "Submit the required full suite") {
+		t.Error("queue prompt overrides repository verification scope")
 	}
 }
 

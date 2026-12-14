@@ -17,6 +17,7 @@ import (
 
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/internal/retry"
 )
 
 // run shells out to the bd CLI and returns trimmed stdout. Every bd call routes
@@ -33,23 +34,17 @@ func runIn(dir string, args ...string) (string, error) {
 	if err := errUnpinned(args...); err != nil {
 		return "", err
 	}
-	return retrying(func() (string, error) { return runOnce(dir, args...) })
-}
-
-// retrying runs once up to maxAttempts times, backing off between retryable failures.
-func retrying(once func() (string, error)) (string, error) {
-	var err error
-	for attempt := 0; attempt < maxAttempts; attempt++ {
-		var out string
-		if out, err = once(); err == nil {
-			return out, nil
-		}
-		if attempt == maxAttempts-1 || !retryable(err) {
-			break
-		}
-		sleep(backoff(attempt))
+	rootRead := slices.Equal(args, []string{"sql", "--csv", graphRootSQL})
+	var out string
+	err := retry.Do(func() error {
+		var err error
+		out, err = runOnce(dir, args...)
+		return err
+	}, func(err error) bool { return retryable(err, rootRead) }, sleep, nil)
+	if err != nil {
+		return "", err
 	}
-	return "", err
+	return out, nil
 }
 
 // runOnce is one bd exec; a var so a test fakes the process under the retry.

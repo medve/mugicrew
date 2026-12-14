@@ -74,10 +74,24 @@ func runResearch(ctx contract.Ctx, bead contract.Bead) error {
 	if hostPublishes {
 		prompt = hostResearchPrompt(bead.ID)
 	}
-	b, _ := bd.Show(bead.ID)
-	b.ID = bead.ID
+	b, err := bd.Show(bead.ID)
+	if err != nil {
+		return err
+	}
+	var chart bd.Bead
+	if b.Parent != "" {
+		chart, err = bd.Show(b.Parent)
+		if err != nil {
+			return err
+		}
+		if chart.Kind == contract.KindChart {
+			if err := requireResearchIndex(b, chart); err != nil {
+				return err
+			}
+		}
+	}
 	prompt = contract.WithDecisionSources(prompt, b.DecisionSourceIDs()...)
-	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, b.Parent, bd.Show))
+	inv, err := contract.NewInvocation(bead.ID, contexts.Focus(prompt, chart))
 	if err != nil {
 		return err
 	}
@@ -129,8 +143,8 @@ func publishHostResearch(b bd.Bead, reason string) error {
 	if !chart.Open() && chartLanded(b.ID) {
 		return fmt.Errorf("research %s: Chart already landed; let backstop carry this finding", b.ID)
 	}
-	if !slices.ContainsFunc(contract.ChartSections(strings.Split(chart.Description, "\n")), func(s contract.Section) bool { return s.Name == "Decisions-so-far" }) {
-		return fmt.Errorf("research %s: Chart has no Decisions-so-far section", b.ID)
+	if err := requireResearchIndex(b, chart); err != nil {
+		return err
 	}
 	repo, err := childTreeOfID(b.Parent)
 	if err != nil {
@@ -173,7 +187,14 @@ func publishHostResearch(b bd.Bead, reason string) error {
 	if code := integrate(&output); code != contract.ExitIntegrated {
 		return fmt.Errorf("research %s: integrate exited %d: %s", b.ID, code, strings.TrimSpace(output.String()))
 	}
-	return bd.EditChartBody(b.Parent, "Decisions-so-far", fmt.Sprintf("- %s: %s (%s)", b.ID, gist, doc), false)
+	return bd.EditChartBody(b.Parent, contract.ResearchIndexSection, fmt.Sprintf("- %s: %s (%s)", b.ID, gist, doc), false)
+}
+
+func requireResearchIndex(research, chart bd.Bead) error {
+	if !contract.HasResearchIndex(chart.Description) {
+		return fmt.Errorf("research %s: add the ## %s heading to Chart %s before running", research.ID, contract.ResearchIndexSection, chart.ID)
+	}
+	return nil
 }
 
 // chartLanded says the Chart parenting bead has landed on mainline (its trailer is
