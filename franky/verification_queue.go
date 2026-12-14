@@ -27,6 +27,8 @@ func withLocalVerification(ctx contract.Ctx, prompt string) string {
 
 ## Native local verification queue
 
+Use the repository runner and its cleanup trap for local fixtures. For an extra disposable service, arrange cleanup on exit, including errors, before starting it. Stop only the exact containers created for this run. Preserve shared services and volumes.
+
 Run short, affected checks directly as you edit. Use the repository defaults for parallel head and base runs. Keep independent checks separate so a short check can finish while a broad suite runs. Prefer direct argv over opaque shell bundles. Use the queue for shared database fixtures even with a narrow filter.
 
 Submit long checks from Verification scope for the clean committed effort HEAD. Use the repository command's argv array with its filters and runner options. The dispatcher runs from the effort repository. For test-run.sh, pass the worktree and chosen files as usual. Only under resource pressure, to opt into a serial base/head pair, start the array with ["env","TEST_RUN_BASE_SERIAL=1", ...]. Submit one command per turn. Finish the turn with this JSON object and nothing after it:
