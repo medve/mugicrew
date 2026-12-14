@@ -89,8 +89,16 @@ func TestQAReturnWaitsForUnrelatedChild(t *testing.T) {
 	}
 	ini := bd.Bead{ID: "xx-1", Status: "open", Kind: contract.KindInitiative, Container: true, ExternalRef: "jira-EX-1"}
 	other := bd.Bead{ID: "xx-1.1", Parent: ini.ID, Kind: contract.KindErrand, Title: "other", Status: "open"}
-	f := bdtest.New(t, ini, other)
+	ini.Parent = "xx-parent"
+	f := bdtest.New(t, ini, other, bd.Bead{ID: ini.Parent, Kind: contract.KindInitiative, Status: "open", Labels: []string{"paused:manual"}})
 	ticket := jira.SprintTicket{Key: "EX-1", Return: "episode-1"}
+	if _, err := qaRoute(ticket, []bd.Bead{ini}); err != nil {
+		t.Fatal(err)
+	}
+	if cs, err := bd.Comments(ini.ID); err != nil || len(cs) != 0 {
+		t.Fatal("inherited pause ignored", cs, err)
+	}
+	f.Mutate(ini.Parent, func(x *bd.Bead) { x.Labels = nil })
 	for range 2 {
 		if action, err := qaRoute(ticket, []bd.Bead{ini}); err != nil || action != "pending" {
 			t.Fatal(action, err)

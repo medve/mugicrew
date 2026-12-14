@@ -34,6 +34,9 @@ func qaRoute(t jira.SprintTicket, open []bd.Bead) (string, error) {
 		if ini.Status != "open" || bd.Paused(ini) || ini.ExternalRef != "jira-"+t.Key {
 			return nil
 		}
+		if held, err := bd.PausedAncestor(ini, bd.Show); err != nil || held != "" {
+			return err
+		}
 		title := fmt.Sprintf("%s verify QA return %s", t.Key, t.Return)
 		kids, err := bd.ListChildren(owner)
 		if err != nil {
