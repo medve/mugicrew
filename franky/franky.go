@@ -312,6 +312,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 			prompt += planPrompt(plan)
 		} else {
 			prompt += verificationSelection(bead.ID)
+			prompt += "\nFor a committed Project diff or a Corpus connect-only Go diff, use queue-test with \"check\":\"@affected\" instead of command. It runs test-run.sh --files or test-corpus-go.sh connect. Keep regression proof, affected service checks and final gates separate. Submit an explicit focused command for other scopes.\n"
 		}
 	}
 	if bead.Kind == contract.KindCritique {

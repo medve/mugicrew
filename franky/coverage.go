@@ -52,6 +52,13 @@ func resolvePlannedCheck(b bd.Bead, report buildResult) ([]string, error) {
 	if !session.BuildKind(b.Kind) {
 		return nil, invalidResult("planned checks require a Build or Critique")
 	}
+	if report.Check == "@affected" {
+		repo, err := effortRepo(b.ID)
+		if err != nil {
+			return nil, err
+		}
+		return plannedCommand(repo, report.Check, report.Head)
+	}
 	spec, _, err := bd.SpecOf(b.Parent)
 	if err != nil {
 		return nil, err

@@ -112,6 +112,19 @@ func corpusDBPath(p string) bool {
 
 // plannedCommand translates a reviewed method into argv for a pinned effort head.
 func plannedCommand(repo git.Repo, method, head string) ([]string, error) {
+	project, err := repo.ForgeProject()
+	if err != nil || project.Host != "gitlab.com" {
+		return nil, fmt.Errorf("unknown verification repository")
+	}
+	// Existing Specs need no migration. Never infer a full gate or a regression base.
+	if method == "@affected" {
+		switch project.Path() {
+		case projectRepo:
+			method = "project-files"
+		case corpusRepo:
+			method = "corpus-connect"
+		}
+	}
 	var repository string
 	switch method {
 	case "project-files", "project-regression":
@@ -121,8 +134,7 @@ func plannedCommand(repo git.Repo, method, head string) ([]string, error) {
 	default:
 		return nil, fmt.Errorf("unsupported verification method %q", method)
 	}
-	project, err := repo.ForgeProject()
-	if err != nil || project.Host != "gitlab.com" || project.Path() != repository {
+	if project.Path() != repository {
 		return nil, fmt.Errorf("verification method %q requires gitlab.com/%s", method, repository)
 	}
 	current, err := repo.Head("HEAD")

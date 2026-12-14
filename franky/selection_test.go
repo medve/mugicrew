@@ -51,6 +51,7 @@ func TestPlannedCommand(t *testing.T) {
 	add("src/feature.spec.ts", "fixture\n")
 	paths := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "src/feature.spec.ts", "src/feature.ts"}
 	check("project-files", head(), paths)
+	check("@affected", head(), paths)
 	check("project-regression", head(), append(paths, "--base", base))
 	check("project-files", stale, nil)
 	check("project-files", "HEAD", nil)
@@ -73,8 +74,10 @@ func TestPlannedCommand(t *testing.T) {
 	run("checkout", "-b", "effort/corpus")
 	add("apps/connect-corpus-image/connect/pacerprep/probe_test.go", "fixture\n")
 	check("corpus-connect", head(), []string{"bash", "scripts/test-corpus-go.sh", "connect"})
+	check("@affected", head(), []string{"bash", "scripts/test-corpus-go.sh", "connect"})
 	check("corpus-db", head(), nil)
 	add("apps/caselaw-corpus-api-db/src/V1.sql", "fixture\n")
+	check("@affected", head(), nil)
 	check("corpus-connect", head(), nil)
 	check("corpus-db", head(), nil)
 	add("Makefile", "test-db:\n\t@echo fixture\n")
