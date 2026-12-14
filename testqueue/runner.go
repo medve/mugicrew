@@ -31,6 +31,13 @@ func (q Queue) readStatus(e *Entry) error {
 	switch {
 	case errors.Is(err, syscall.EWOULDBLOCK):
 		e.Status = Running
+		data, readErr := os.ReadFile(q.path(e.ID, "run.lock"))
+		if readErr != nil {
+			return readErr
+		}
+		if len(data) == 1 {
+			e.fixture = data[0]
+		}
 		return nil
 	case errors.Is(err, fs.ErrNotExist):
 		e.Status = Queued
@@ -66,6 +73,11 @@ func (q Queue) start(e Entry, executable string) error {
 	// Close this copy without unlocking: the child inherits the same open file
 	// description, and holds the lock until it has written the exit receipt.
 	defer lock.Close()
+	// An adopting poller may have different environment overrides. Keep only
+	// the admission decision in the existing lock, never the environment.
+	if _, err := lock.WriteAt([]byte{e.fixture}, 0); err != nil {
+		return err
+	}
 	cmd := exec.Command(executable, WorkerVerb, q.path(e.ID, "request.json"))
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.ExtraFiles = []*os.File{lock}

@@ -11,6 +11,12 @@ import (
 )
 
 func classify(r Request) (Class, string) {
+	if reason := projectScope(r); reason != "" {
+		if caseLawRepo(r.Dir, "caselaw-project") {
+			return Light, reason
+		}
+		return Heavy, "repository_unverified"
+	}
 	argv, _, safe := commandEnv(r.Argv, false)
 	if !safe || len(argv) == 0 {
 		return Heavy, "unsupported_env"
@@ -43,12 +49,6 @@ func classify(r Request) (Class, string) {
 			return Light, "focused_shell"
 		}
 		return Heavy, "shell_not_focused"
-	}
-	if focusedProjectHelper(r.Argv, r.Dir) {
-		if caseLawRepo(r.Dir, "caselaw-project") {
-			return Light, "project_helper"
-		}
-		return Heavy, "repository_unverified"
 	}
 	return classifyDirect(r.Dir, argv)
 }

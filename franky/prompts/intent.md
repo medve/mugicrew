@@ -33,7 +33,8 @@ the description holds what is needed and why.
 ## Verification scope
 
 Use the owning repository's documented runners and the Spec and bead's required
-checks. Start with affected cases and reproduce the failing check first during
+checks. Select tests through the documented repository mapping before expanding
+to a full suite. Start with affected cases and reproduce the failing check first during
 repair. Verify the fix with that check, then run the required local coverage once
 on the final committed HEAD. Reuse evidence only for the same HEAD and equivalent
 checks. Record what ran and its outcome. Leave CI-only checks pending and cite
@@ -53,6 +54,8 @@ skipped or empty runs leave required checks pending.
   `scripts/validate.sh` to CI.
 - CaseLaw Ingest and Corpus: select checks from `.caselaw/native-service.json`
   and the owning repository's targets.
+  Submit independent Corpus Make targets directly, keeping short checks separate
+  from test-db. A CI unit mapping alone does not require every local suite.
 
 Under local resource pressure, opt into `TEST_RUN_BASE_SERIAL=1` for paired
 `test-run.sh --base` runs. For supported Nx commands, `--parallel=1` limits Nx

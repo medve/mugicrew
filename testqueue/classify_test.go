@@ -177,3 +177,67 @@ func TestClassificationEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestPlatformFixtureScheduling(t *testing.T) {
+	t.Setenv("BILLING_QUOTA_GATE_INTEGRATION_DSN", "")
+	t.Setenv("E2E_COMPOSE_PROJECT_NAME", "")
+	t.Setenv("CASELAW_API_DB_E2E_IMAGE_PREFIX", "")
+	dir := t.TempDir()
+	projecttest.Git(t, dir, "init", "-b", "main", "--template=")
+	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
+	sql := "tools/dev-helpers/test-run.sh . --files apps/caselaw-platform-api-db-e2e/src/18_rls_behavioral.sql"
+	gate := "go -C " + filepath.Join(dir, "apps/billing-quota-gate") + " test -mod=vendor -race -timeout=120s -count=1 -v ./..."
+	integration := "env GOTOOLCHAIN=local CGO_ENABLED=1 BILLING_QUOTA_GATE_INTEGRATION_DSN=postgres://127.0.0.1:32790/platform_test?sslmode=disable " + gate
+	check := func(cmd string, want Class) Entry {
+		t.Helper()
+		r := Request{Dir: dir, Argv: strings.Fields(cmd)}
+		class, reason := classify(r)
+		if class != want {
+			t.Fatalf("%s: %s %s, want %s", cmd, class, reason, want)
+		}
+		return Entry{Request: r, Class: class, ClassificationReason: reason}
+	}
+	pg := check("env TEST_RUN_BASE_SERIAL=1 "+sql+" --base "+strings.Repeat("a", 40), Light)
+	db := check(integration, Light)
+	unit := check(gate, Light)
+	full := check(sql+" --full", Heavy)
+	for _, bad := range []string{sql + " --base HEAD", sql + " ../other.sql", sql + " --background", sql + strings.Repeat(" apps/caselaw-platform-api-db-e2e/src/test.sql", 6), strings.Replace(integration, "127.0.0.1", "other", 1), strings.Replace(integration, "disable", "disable&host=other", 1), strings.Replace(gate, "-v", "-tags=e2e", 1), strings.Replace(gate, "billing-quota-gate", "other", 1)} {
+		check(bad, Heavy)
+	}
+	for _, a := range []Entry{pg, db} {
+		for _, b := range []Entry{pg, db, full, {Class: Heavy}} {
+			if !fixtureConflict(fixtureClaim(a), fixtureClaim(b)) || !fixtureConflict(fixtureClaim(b), fixtureClaim(a)) {
+				t.Error("shared fixture overlap")
+			}
+		}
+		if fixtureConflict(fixtureClaim(a), fixtureClaim(unit)) || fixtureConflict(fixtureClaim(unit), fixtureClaim(a)) {
+			t.Error("independent requests blocked")
+		}
+	}
+}
+
+func TestCorpusOverlapRequiresIsolatedRunner(t *testing.T) {
+	dir := t.TempDir()
+	projecttest.Git(t, dir, "init", "-b", "main", "--template=")
+	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-corpus.git")
+	for _, cmd := range []string{"bash -c other", "env E2E_COMPOSE_PROJECT_NAME=shared make test-db", "make -C ../other test-db", "make test-db custom"} {
+		if isolatedCorpus(Request{Dir: dir, Argv: strings.Fields(cmd)}) {
+			t.Error(cmd)
+		}
+	}
+	if !isolatedCorpus(Request{Dir: dir, Argv: strings.Fields("env -u HOST_PROJECT_PATH make test-db")}) {
+		t.Error("known direct suite")
+	}
+	pg := Entry{Class: Light, ClassificationReason: platformSQL}
+	for _, key := range []string{"E2E_COMPOSE_PROJECT_NAME", "CASELAW_API_DB_E2E_IMAGE_PREFIX"} {
+		t.Setenv(key, "shared")
+		if !fixtureConflict(fixtureClaim(pg), fixtureClaim(Entry{Class: Heavy, Request: Request{Dir: dir, Argv: strings.Fields("make test-api")}})) {
+			t.Error(key)
+		}
+		t.Setenv(key, "")
+	}
+	t.Setenv("BILLING_QUOTA_GATE_INTEGRATION_DSN", "fixture")
+	if !fixtureConflict(fixtureClaim(pg), fixtureClaim(Entry{Class: Light, Request: Request{Argv: strings.Fields("nx test billing-quota-gate")}})) {
+		t.Error("inherited integration fixture")
+	}
+}

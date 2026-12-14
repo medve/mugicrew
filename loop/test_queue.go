@@ -75,9 +75,6 @@ func (l *Loop) pollTests(open []bd.Bead, retired map[string]bool) (map[string]te
 		p, _ := bd.EffectivePriority(b, lookup)
 		return p, true
 	}, executable, func(e testqueue.Entry) testqueue.Rejection {
-		if e.Class != testqueue.Heavy {
-			return testqueue.Rejection{}
-		}
 		return staleTestCheckout(e, byID[e.Owner])
 	})
 	pending, err := pendingTests(q)

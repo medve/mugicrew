@@ -315,12 +315,16 @@ repository. It checks the full argument list and any explicit environment
 assignments. Broad suites, service provisioning, opaque shell scripts and
 unfamiliar commands use heavy slots. A literal serial shell list or a group of
 Corpus Make targets qualifies only when every check matches a light rule.
-Direct Go integration tests stay heavy because separate requests can mutate
-the same database fixture.
+The light slot also accepts up to six explicit platform pgTAP files via
+`test-run.sh . --files` (optional pinned base) and the Billing Gate module
+runner. Shared fixture checks wait for one another and for unverified heavy
+commands. They may overlap a known direct Corpus Make suite using its own
+Compose namespace. Keep the repository defaults for parallel head/base runs.
+Use direct commands and separate short checks from full suites.
 
 Known Corpus adapter checks and uncached Nx migration lint can return a
 missing dependency receipt before waiting. Cacheable Nx runs stay eligible.
-Before a heavy launch, a changed checkout or incompatible Checkpoint can
+Before a launch, a changed checkout or incompatible Checkpoint can
 return a stale revision receipt to the owning stage. No check passes on a
 rejection. Re-submit after repairing the prerequisite or updating the revision.
 Run focused checks directly while editing.
@@ -351,6 +355,7 @@ The original request ID still identifies the precise invocation.
 | Reason | Decision |
 | --- | --- |
 | `project_nx`, `project_helper`, `corpus_make` | A focused rule matched in the expected repository. |
+| `project_pgtap_files`, `project_gate_integration`, `project_gate_unit` | Focused platform SQL files or a single Billing Gate module. |
 | `focused_shell` | Every check in a recognized serial list qualified. |
 | `shell_not_focused` | At least one shell step did not qualify. |
 | `repository_unverified` | The command matched but the checkout could not be confirmed. |
