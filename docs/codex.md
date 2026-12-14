@@ -111,8 +111,10 @@ available in the same worktree. No Claude usage or price is invented for Codex.
 `mugicrew stats` reports observed Codex input, cached input and output tokens.
 Exec reads the CLI's completed-turn events. Interactive accounting covers
 fresh Codex sessions launched in a MugiCrew tmux pane. On clean exit it reads
-the CLI usage footer once. Resumes, foreground sessions outside the managed
-pane and missing or ambiguous footers leave a gap in `TOKEN_REPORTS`.
+the CLI usage footer once, falling back to cumulative usage from a local
+rollout when the native exit message names the exact thread and its recorded
+worktree and start time match. Resumes, foreground sessions outside the managed
+pane and sessions without verifiable usage leave a gap in `TOKEN_REPORTS`.
 Interactive totals use the `codex-default` model bucket because the TUI can
 switch models within a session. Codex does not contribute price or API time.
 

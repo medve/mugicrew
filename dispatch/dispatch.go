@@ -290,6 +290,9 @@ func (e *effort) started() {
 // signal that killed it) ride along when one ran.
 func (e *effort) finish(err error) {
 	attrs := append(e.attrs, "dur_ms", time.Since(e.start).Milliseconds())
+	if e.out.TestWait {
+		attrs = append(attrs, "test_wait", true)
+	}
 	if e.child { // an in-process bd/git exit is not the effort's
 		attrs = append(attrs, eventlog.ExitAttrs(err)...)
 	}

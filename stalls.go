@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -61,7 +62,7 @@ func stallEvent(e eventlog.Event) (stallRow, bool) {
 		r.Detail = status + ". Check the stage record and bd comments " + e.Bead + " --json."
 		r.ID = stallID(r.Stamp, e.Pid, e.Msg, e.Bead)
 		return r, true
-	case "handoff.unowned", "handoff.write_failed", "progression.stalled", "effort.paused", "hitl.failed", "session.failed", "effort.failed", "integrate.failed", "land.failed", "land.stalled", "land.pipeline_failed", "reconcile.failed", "claim.failed", "progression.awaiting_decision", "test_queue.completed":
+	case "handoff.unowned", "handoff.write_failed", "progression.stalled", "effort.paused", "hitl.failed", "session.failed", "effort.failed", "integrate.failed", "land.failed", "land.stalled", "land.pipeline_failed", "reconcile.failed", "claim.failed", "progression.awaiting_decision", "test_queue.rejected", "test_queue.completed":
 	default:
 		return stallRow{}, false
 	}
@@ -70,6 +71,11 @@ func stallEvent(e eventlog.Event) (stallRow, bool) {
 	for _, key := range []string{"kind", "parent", "cause", "status", "effort", "exit", "class", "request", "head", "dur_ms", "since", "profile", "pipeline"} {
 		if v, ok := e.Raw[key]; ok && stallCode.MatchString(fmt.Sprint(v)) {
 			fields[key] = fmt.Sprint(v)
+		}
+	}
+	if fields["cause"] == "" {
+		if c := failureCause(e); c != "" {
+			fields["cause"] = c
 		}
 	}
 	data, _ := json.Marshal(fields)
@@ -143,21 +149,39 @@ func saveStalls(rows []stallRow) error {
 	}
 	return trimHistory(p, readStalls, stallSQL)
 }
-func syncStalls(path string, state *eventlog.State) error {
-	events, skipped, next, _, err := eventlog.ReadFrom(path, *state)
+
+type stallCursor struct {
+	offset  eventlog.State
+	pending map[string]bool
+}
+
+func syncStalls(path string, state *stallCursor) error {
+	events, skipped, next, full, err := eventlog.ReadFrom(path, state.offset)
 	if err != nil {
 		return err
 	}
 	p, configErr := readRetention(cfglayer.LocalPath("."))
 	cutoff := p.cutoff(time.Now())
 	var rows []stallRow
+	pending := maps.Clone(state.pending)
+	if full || pending == nil {
+		pending = map[string]bool{}
+	}
 	for _, e := range events {
 		if configErr == nil && e.Time.Before(cutoff) {
 			continue
 		}
+		if pending[e.Bead] && recordsOutcome(e) {
+			delete(pending, e.Bead)
+			stamp := e.Time.UTC().Format(stampFormat)
+			rows = append(rows, stallRow{ID: stallID(stamp, e.Pid, e.Msg, e.Bead), Stamp: stamp, Bead: e.Bead, Source: "outcome", Category: e.Msg, Detail: "{}"})
+		}
 		if r, ok := stallEvent(e); ok {
 			if e.Msg == "test_queue.completed" {
 				r = completedRun(filepath.Dir(path), e, r)
+			}
+			if r.Source == "engine" {
+				pending[e.Bead] = true
 			}
 			rows = append(rows, r)
 		}
@@ -165,7 +189,7 @@ func syncStalls(path string, state *eventlog.State) error {
 	if err := saveStalls(rows); err != nil {
 		return err
 	}
-	*state = next
+	*state = stallCursor{offset: next, pending: pending}
 	if skipped > 0 {
 		slog.Warn("stalls.skipped", "lines", skipped)
 	}
@@ -189,7 +213,7 @@ func stallGraph(marker string, enable bool) (string, error) {
 
 func collectStalls(common string, stop <-chan struct{}, gauge *capacityGauge) {
 	path := filepath.Join(common, "mugicrew", "events.jsonl")
-	var state eventlog.State
+	var state stallCursor
 	var meter resourceWindow
 	var lastClean time.Time
 	tick := time.NewTicker(time.Minute)
@@ -200,7 +224,7 @@ func collectStalls(common string, stop <-chan struct{}, gauge *capacityGauge) {
 				slog.Warn("stalls.sample_failed")
 			}
 			if time.Since(lastClean) >= 24*time.Hour {
-				if err := expireMetrics(time.Now()); err != nil {
+				if err := expireMetrics(time.Now(), filepath.Dir(path)); err != nil {
 					slog.Warn("stalls.cleanup_failed")
 				} else {
 					lastClean = time.Now()
@@ -317,7 +341,7 @@ func importStalls(path string, w io.Writer) error {
 }
 
 func runStalls(args []string, w io.Writer) error {
-	usage := errors.New("usage: mugicrew stalls enable | sync | status | import FILE | export | list|tests|load [--bead ID] [--limit N] | note ID --role agent|orchestrator --text TEXT [--incident ID]")
+	usage := errors.New("usage: mugicrew stalls enable | sync | status | import FILE | export | list|incidents|tests|load [--bead ID] [--limit N] | note ID --role agent|orchestrator --text TEXT [--incident ID]")
 	if len(args) == 0 {
 		return usage
 	}
@@ -343,7 +367,7 @@ func runStalls(args []string, w io.Writer) error {
 		if _, err = stallSQL(journalSchema); err != nil {
 			return err
 		}
-		if err = syncStalls(path, &eventlog.State{}); err != nil {
+		if err = syncStalls(path, &stallCursor{}); err != nil {
 			return err
 		}
 		if err := os.MkdirAll(filepath.Dir(marker), 0700); err != nil {
@@ -356,10 +380,10 @@ func runStalls(args []string, w io.Writer) error {
 	switch args[0] {
 	case "sync":
 		if len(args) == 1 {
-			if err := expireMetrics(time.Now()); err != nil {
+			if err := expireMetrics(time.Now(), filepath.Dir(path)); err != nil {
 				return err
 			}
-			return syncStalls(path, &eventlog.State{})
+			return syncStalls(path, &stallCursor{})
 		}
 	case "import":
 		if len(args) == 2 {
@@ -404,13 +428,16 @@ func runStalls(args []string, w io.Writer) error {
 			fmt.Fprintln(w, out)
 		}
 		return err
-	case "list", "tests", "load":
+	case "list", "incidents", "tests", "load":
 		bead := fs.String("bead", "", "")
 		limit := fs.Int("limit", 30, "")
 		if fs.Parse(args[1:]) != nil || fs.NArg() != 0 || *limit < 1 || *limit > 1000 {
 			return usage
 		}
-		where := " WHERE source NOT IN ('load','test')"
+		where := " WHERE source NOT IN ('load','test','outcome')"
+		if args[0] == "incidents" {
+			where = " WHERE source IN ('engine','outcome')"
+		}
 		if args[0] == "tests" {
 			where = " WHERE source='test'"
 		}
@@ -430,6 +457,9 @@ func runStalls(args []string, w io.Writer) error {
 		rows, err := readStalls("SELECT " + fields + " FROM mugicrew_stalls" + where + " ORDER BY stamp DESC,id DESC LIMIT " + strconv.Itoa(*limit))
 		if err != nil {
 			return err
+		}
+		if args[0] == "incidents" {
+			return writeIncidents(w, rows)
 		}
 		enc := json.NewEncoder(w)
 		for _, r := range rows {

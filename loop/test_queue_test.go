@@ -147,3 +147,71 @@ func TestTestQueueDefersManualHoldAndShowsStages(t *testing.T) {
 		t.Fatalf("status rows = %+v", rows)
 	}
 }
+
+func TestHeavyTestQueueReturnsStaleBuildToItsCheckout(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	projecttest.Git(t, root, "init", "-b", "checkpoint/ws-cp", "--template=")
+	projecttest.Git(t, root, "config", "user.name", "Fixture")
+	projecttest.Git(t, root, "config", "user.email", "fixture@example.invalid")
+	projecttest.WriteFile(t, filepath.Join(root, "original"), "base\n")
+	projecttest.Commit(t, root)
+	effort := filepath.Join(t.TempDir(), "effort")
+	projecttest.Git(t, root, "worktree", "add", "-b", "effort/ws-build", effort)
+	projecttest.WriteFile(t, filepath.Join(effort, "work"), "unpublished work\n")
+	projecttest.Commit(t, effort)
+	head, err := git.Repo(effort).Head("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open"}
+	build := child(cp, "ws-build", contract.KindBuild, "open")
+	r := testqueue.Request{Owner: build.ID, Head: head, Root: effort, Dir: effort, Argv: []string{"make", "test-api"}, Attempt: 1, Runtime: "fixture-runtime"}
+	e := testqueue.Entry{Request: r, Class: testqueue.Heavy}
+	if got := staleTestCheckout(e, build); got.Cause != "" {
+		t.Fatalf("expected valid queued revision: %+v", got)
+	}
+	projecttest.Git(t, root, "branch", "unrelated")
+	projecttest.Git(t, root, "switch", "unrelated")
+	projecttest.Git(t, root, "commit", "--allow-empty", "-m", "unrelated edit")
+	projecttest.Git(t, root, "switch", "checkpoint/ws-cp")
+	if got := staleTestCheckout(e, build); got.Cause != "" {
+		t.Fatalf("unrelated branch invalidated queued revision: %+v", got)
+	}
+	common := filepath.Join(root, ".git")
+	q := testqueue.AtCommon(common)
+	id, err := q.Submit(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projecttest.WriteFile(t, filepath.Join(root, "sibling"), "updated Checkpoint\n")
+	projecttest.Commit(t, root)
+	tip, err := git.Repo(root).Head("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(selfexe.Stub(filepath.Join(root, "no-test-supervisor")))
+	if pending, err := (&Loop{CommonDir: common}).pollTests([]bd.Bead{cp, build}, nil); err != nil || len(pending) != 0 {
+		t.Fatalf("stale heavy request occupied a slot: %v, %v", pending, err)
+	}
+	latest, err := q.Latest(build.ID)
+	if err != nil || latest.ID != id || latest.Status != testqueue.Done || latest.Result.Exit != -1 ||
+		!strings.Contains(latest.Result.Error, tip) || !strings.Contains(latest.Result.Error, "No test ran") {
+		t.Fatalf("stale request failed to return actionable receipt: %+v, %v", latest, err)
+	}
+	if got, err := git.Repo(effort).Head("HEAD"); err != nil || got != head {
+		t.Fatalf("changed retained effort: %s, %v", got, err)
+	}
+	projecttest.Git(t, effort, "rebase", "checkpoint/ws-cp")
+	if got := staleTestCheckout(e, build); got.Cause != "stale_head" {
+		t.Fatalf("moved effort did not invalidate the queued revision: %+v", got)
+	}
+	current, err := git.Repo(effort).Head("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.Head = current
+	if got := staleTestCheckout(e, build); got.Cause != "" {
+		t.Fatalf("updated effort remained blocked: %+v", got)
+	}
+}

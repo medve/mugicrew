@@ -70,6 +70,8 @@ func (m runMetrics) attrs(argv []string, log string) []any {
 			counts := summary.counts
 			attrs = append(attrs, "passed", counts.Passed, "failed", counts.Failed, "skipped", counts.Skipped)
 		}
+	} else if summary.tapReports > 1 {
+		attrs = append(attrs, "tap_reports", summary.tapReports, "tap_assertions", summary.tapAssertions)
 	}
 	return attrs
 }
@@ -206,8 +208,10 @@ var nxTestTotals = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}(?::[a-z][a-z0-9-]{0
 var terminalColor = regexp.MustCompile("\x1b\\[[0-9;]*m")
 
 type testSummary struct {
-	counts   Counts
-	tapTotal int
+	counts        Counts
+	tapTotal      int
+	tapReports    int
+	tapAssertions int64
 }
 
 // ReadCounts reads a complete summary that reports individual outcomes.
@@ -243,12 +247,17 @@ func readTestSummary(path string) (testSummary, bool) {
 			tapResults++
 			if tapTotal > 0 && line != "Result: NOTESTS" {
 				summary.tapTotal, valid = tapTotal, true
+				summary.tapReports++
+				summary.tapAssertions += int64(tapTotal)
 			}
 		case strings.HasPrefix(line, "Tests:") || strings.HasPrefix(line, "Tests "):
 			summaries++
 			summary.counts, valid = parseSplitCounts(line)
 		}
 	})
+	if !complete || interrupted || summary.tapReports != summaries || tapResults != summaries {
+		summary.tapReports, summary.tapAssertions = 0, 0
+	}
 	if interrupted || (summary.tapTotal > 0 && tapResults != 1) || (summary.tapTotal == 0 && tapResults != 0) {
 		valid = false
 	}

@@ -2,12 +2,15 @@ package loop
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"slices"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/selfexe"
 	"jayulabs.org/mugicrew/testqueue"
 )
@@ -58,7 +61,7 @@ func (l *Loop) pollTests(open []bd.Bead, retired map[string]bool) (map[string]te
 	lookup := func(id string) (bd.Bead, bool) { b, ok := byID[id]; return b, ok }
 	q := testqueue.AtCommon(l.CommonDir)
 	checked, admissionErr := checkQueuedCritiques(q, open, lookup, retired)
-	pollErr := q.Poll(testLimits("."), func(e testqueue.Entry) (int, bool) {
+	pollErr := q.PollWithAdmission(testLimits("."), func(e testqueue.Entry) (int, bool) {
 		if retired[e.Owner] {
 			return 0, false
 		}
@@ -71,9 +74,50 @@ func (l *Loop) pollTests(open []bd.Bead, retired map[string]bool) (map[string]te
 		}
 		p, _ := bd.EffectivePriority(b, lookup)
 		return p, true
-	}, executable)
+	}, executable, func(e testqueue.Entry) testqueue.Rejection {
+		if e.Class != testqueue.Heavy {
+			return testqueue.Rejection{}
+		}
+		return staleTestCheckout(e, byID[e.Owner])
+	})
 	pending, err := pendingTests(q)
 	return pending, errors.Join(pollErr, admissionErr, err)
+}
+
+func staleTestCheckout(e testqueue.Entry, b bd.Bead) testqueue.Rejection {
+	repo := git.Repo(e.Dir)
+	if head, err := repo.Head("HEAD"); err == nil && head != e.Head {
+		return testqueue.Rejection{Cause: "stale_head", Message: fmt.Sprintf("The retained checkout moved from %s to %s. Verify and submit its current committed revision.", e.Head, head)}
+	}
+	// Build and Critique use the Checkpoint as their verification base. A
+	// Conflict can verify a rewrite it has already published there.
+	if b.Kind != contract.KindBuild && b.Kind != contract.KindCritique {
+		return testqueue.Rejection{}
+	}
+	d, err := route.Route(b)
+	if err != nil {
+		return testqueue.Rejection{}
+	}
+	tip, err := repo.Head("refs/heads/" + d.Container)
+	if err != nil || tip == e.Head {
+		return testqueue.Rejection{}
+	}
+	if d.Mode == route.Replace {
+		if d.Tip != "" && d.Tip != tip {
+			return testqueue.Rejection{Cause: "stale_base", Message: fmt.Sprintf("%s moved off the pinned tip %s to %s. Check the current Critique target and submit the updated revision.", d.Container, d.Tip, tip)}
+		}
+		return testqueue.Rejection{}
+	}
+	if onTip, err := repo.Contains(e.Head, tip); err != nil || onTip {
+		return testqueue.Rejection{}
+	}
+	// Integration can still accept an already published or no-change tree.
+	headTree, headErr := repo.Head(e.Head + "^{tree}")
+	tipTree, tipErr := repo.Head(tip + "^{tree}")
+	if headErr != nil || tipErr != nil || headTree == tipTree {
+		return testqueue.Rejection{}
+	}
+	return testqueue.Rejection{Cause: "stale_base", Message: fmt.Sprintf("%s is now at %s, outside the queued revision %s. Update the retained effort onto the current Checkpoint and submit verification for the updated revision.", d.Container, tip, e.Head)}
 }
 
 func canStartQueuedTest(b bd.Bead, lookup func(string) (bd.Bead, bool)) bool {
