@@ -40,6 +40,10 @@ on the final committed HEAD. Reuse evidence only for the same HEAD and equivalen
 checks. Record what ran and its outcome. Leave CI-only checks pending and cite
 the repository policy in the `full_suite` evidence. Unexpected failures,
 skipped or empty runs leave required checks pending.
+`full_suite` means the required local scope. Before replaying a broad suite,
+identify the gate or uncovered risk in its evidence. An environment failure
+needs a setup repair before a retry. Never count a passing substep as a pass
+for a failed command.
 
 - CaseLaw Project: follow `docs/agents/where-to-look.md` and its `test-run.sh`
   guidance. Use `--files` for focused specs and pgTAP (including migration
@@ -49,7 +53,9 @@ skipped or empty runs leave required checks pending.
   If the helper cannot run a required check, use another documented runner only
   when authorized for this worktree under the existing guard rules. Otherwise
   record the verification gap. Lint only changed projects and follow repository
-  policy for CI build checks.
+  policy for CI build checks. Use `--dry-run` to inspect uncertain mappings.
+  Exit 3 with `base=unproven` needs the base log and a working baseline.
+  With `base=green`, check the regression test and reference revision.
 - CaseLaw Platform: use its documented focused checks and leave fleet
   `scripts/validate.sh` to CI.
 - CaseLaw Ingest and Corpus: select checks from `.caselaw/native-service.json`
@@ -60,7 +66,9 @@ skipped or empty runs leave required checks pending.
   `bash scripts/test-corpus-go.sh connect` and the affected
   pacerprep or pacerexec integration service. The module script already runs
   vet, tests and build. Reuse these results for the same revision and options.
-  Keep focused tests separate from `make test-db`.
+  Keep focused tests separate from `make test-db`. It runs six services
+  even with PGTAP_FILES. For SQL feedback use the repository pgTAP scope
+  and the affected service. Preserve the required final SQL integration.
   Check the actual CI executor and local contract before a full
   replay. Name the required gate or remaining uncertainty in the handoff. Run
   mandatory full coverage once on the final revision and reuse valid receipts.

@@ -3181,7 +3181,12 @@ func ChangedPaths(base, rev string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := run("diff", "--name-only", "--no-renames", mb, rev)
+	return Repo("").PathsBetween(mb, rev)
+}
+
+// PathsBetween compares pinned revisions without hiding deletions or moves.
+func (r Repo) PathsBetween(mb, rev string) ([]string, error) {
+	out, err := r.run("diff", "--name-only", "--no-renames", mb, rev)
 	if err != nil || out == "" {
 		return nil, err
 	}
