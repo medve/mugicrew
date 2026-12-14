@@ -114,7 +114,32 @@ func gateTest(a []string, dir string) string {
 
 // Only a known Make invocation can claim the worktree-scoped Corpus stack.
 // An arbitrary shell in that checkout could cd into a different repository.
+// The repository's direct runner uses the same checkout-keyed Compose
+// project, image prefix and locks as make test-db. Keep its heavy slot.
+// Custom Compose files can change resource ownership, so stay conservative.
+func directCorpusDB(a []string) bool {
+	prefix := []string{"env", "-u", "HOST_PROJECT_PATH", "-C", "apps/caselaw-corpus-api-db-e2e",
+		"bash", "../../scripts/local/e2e-compose-test.sh", "--up", "api-db"}
+	if os.Getenv("COMPOSE_FILE") != "" || len(a) < len(prefix)+2 || !slices.Equal(a[:len(prefix)], prefix) {
+		return false
+	}
+	for rest := a[len(prefix):]; len(rest) > 0; rest = rest[2:] {
+		if len(rest) < 2 || rest[0] != "--run" {
+			return false
+		}
+		switch rest[1] {
+		case "pgtap", "historylock", "pacerexec", "reviewcopy", "pacerprep", "prodshape":
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func isolatedCorpus(r Request) bool {
+	if directCorpusDB(r.Argv) {
+		return caseLawRepo(r.Dir, "caselaw-corpus")
+	}
 	a, _, _ := commandEnv(r.Argv, false)
 	if len(a) < 2 || a[0] != "make" {
 		return false

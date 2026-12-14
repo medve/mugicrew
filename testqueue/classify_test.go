@@ -395,3 +395,37 @@ func TestRejectUnsupportedHelperBeforeAdmission(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 }
+
+func TestDirectCorpusRunnerOverlap(t *testing.T) {
+	dir := t.TempDir()
+	projecttest.Git(t, dir, "init", "-b", "main", "--template=")
+	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-corpus.git")
+	for _, key := range []string{"COMPOSE_FILE", "E2E_COMPOSE_PROJECT_NAME", "CASELAW_API_DB_E2E_IMAGE_PREFIX"} {
+		t.Setenv(key, "")
+	}
+	const runner = "env -u HOST_PROJECT_PATH -C apps/caselaw-corpus-api-db-e2e bash ../../scripts/local/e2e-compose-test.sh --up api-db --run pacerprep"
+	pg := fixtureClaim(Entry{Class: Light, ClassificationReason: platformSQL})
+	check := func(root, cmd string, overlap bool) {
+		t.Helper()
+		r := Request{Dir: root, Argv: strings.Fields(cmd)}
+		class, reason := classify(r)
+		claim := fixtureClaim(Entry{Class: class, ClassificationReason: reason, Request: r})
+		if class != Heavy || fixtureConflict(pg, claim) == overlap || fixtureConflict(claim, pg) == overlap {
+			t.Fatalf("%s class=%v claim=%c want overlap=%v", cmd, class, claim, overlap)
+		}
+	}
+	check(dir, runner, true)
+	check(dir, runner+" --run pacerexec", true)
+	check(t.TempDir(), runner, false)
+	for _, bad := range []string{
+		strings.Replace(runner, "bash ", "COMPOSE_FILE=custom.yml bash ", 1),
+		strings.Replace(runner, "bash ", "E2E_COMPOSE_PROJECT_NAME=shared bash ", 1),
+		strings.Replace(runner, "api-db-e2e", "other", 1),
+		strings.Replace(runner, "e2e-compose-test.sh", "other.sh", 1),
+		runner + " --run unknown", runner + " --run",
+	} {
+		check(dir, bad, false)
+	}
+	t.Setenv("COMPOSE_FILE", "other.yml")
+	check(dir, runner, false)
+}
