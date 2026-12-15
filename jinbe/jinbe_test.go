@@ -3618,3 +3618,40 @@ func TestCombinedVerificationHasOneOwner(t *testing.T) {
 		t.Fatal(reviews, err)
 	}
 }
+
+func TestDrainedLegacyCheckpointAdoptsBeforeReview(t *testing.T) {
+	cp := openCheckpoint()
+	cp.Labels = []string{"context:caselaw-corpus"}
+	cp.CausedBy = "ws-s"
+	spec := bd.Bead{ID: cp.CausedBy, Kind: contract.KindSpec, Status: "closed", Labels: cp.Labels}
+	seedJinbe(t, &jinbeSeamRec{head: "tree"}, cp, spec, bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID, Status: "closed"})
+	if err := spawnReviewIfDue(cp); err != nil {
+		t.Fatal(err)
+	}
+	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindCritique)
+	if err != nil || len(kids) != 1 || !bd.CombinedOwner(kids[0]) {
+		t.Fatal(kids, err)
+	}
+}
+
+func TestRevisedPlanCanReplaceSuccessfulOwnerAtSameCommit(t *testing.T) {
+	cp := openCheckpoint()
+	cp.Metadata = bd.Meta{bd.Adoption: []byte(`{"Base":"base","Digest":"revised"}`)}
+	prev := bd.Bead{ID: "old", Kind: contract.KindCritique, Parent: cp.ID, Status: "closed", Metadata: bd.Meta{"combined_verification": []byte(`"pin"`)}, Labels: []string{bd.SuiteTree + "previous"}}
+	g := seedJinbe(t, &jinbeSeamRec{}, cp, prev)
+	if err := verifyCombined(cp, "pin"); err != nil {
+		t.Fatal(err)
+	}
+	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindCritique)
+	if err != nil || len(kids) != 2 {
+		t.Fatal(kids, err)
+	}
+	for _, k := range kids {
+		if k.ID != prev.ID {
+			g.Mutate(k.ID, func(b *bd.Bead) { b.Status = "closed" })
+		}
+	}
+	if err := verifyCombined(cp, "pin"); !errors.Is(err, bd.ErrMissingSuite) {
+		t.Fatal("withdrawn owner replaced", err)
+	}
+}

@@ -1,11 +1,15 @@
 package zoro
 
 import (
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
+
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contexts"
 	"jayulabs.org/mugicrew/contract"
-	"strings"
+	"jayulabs.org/mugicrew/git"
 )
 
 // Review the frozen input before any slice can be published, including
@@ -21,23 +25,205 @@ func reviewPlan(ctx contract.Ctx, s bd.Bead, base string) error {
 	pass := "PLAN APPROVED " + digest
 	prompt := fmt.Sprintf(`Independently review verification for Spec %s against base %s. Read its source decisions and repository targets. Verify every criterion has an observable outcome, scoped checks for each change and the necessary combined gates. Check regression inputs, database integration, UI evidence and manual or CI owners where applicable. Reject incompatible methods, missing checks, or unjustified broad runs. Do not edit anything. Return exactly %s on approval. For test-plan defects only, return a corrected complete set of Verify rows from the Spec template, one per line. For requirements or authority conflicts return the exact blocker.
 
-%s`, s.ID, base, pass, s.Description)
-	inv, err := contract.NewInvocation(s.ID, contexts.Focus(prompt, s))
+%s
+
+Assess the plan as a whole. Request changes only for material omissions, conflicts or incorrect checks, not phrasing. Each ID and method pair can require several observations; all are mandatory. Reject contradictory obligations.
+Output protocol: return only the approval line, only the complete corrected Verify rows, or only the blocker. For corrections start each line with Verify followed by criterion IDs, | method | and evidence. No preamble, headings, bullets, fences or closing text. Never mix a blocker with proposed rows.`, s.ID, base, pass, s.Description)
+	answer, err := readPlan(ctx, s.ID, contexts.Focus(prompt, s))
 	if err != nil {
 		return err
 	}
-	inv.ReadOnly = true
-	result, err := ctx.Harness().Run(ctx, inv)
-	if err != nil {
-		return err
-	}
-	if result.Exit != 0 || result.Signal != "" || result.Summary.IsError {
-		return fmt.Errorf("verification reviewer did not complete for %s", s.ID)
-	}
-	if strings.TrimSpace(result.Output) != pass {
-		return correctPlan(s, strings.TrimSpace(result.Output))
+	if answer != pass {
+		return correctPlan(s, answer)
 	}
 	return bd.SetMetadataUnder(s.ID, bd.ReviewedPlan, base+"/"+digest, bd.UnderClaim(s.ID))
+}
+
+func readPlan(ctx contract.Ctx, id, prompt string) (string, error) {
+	inv, err := contract.NewInvocation(id, prompt)
+	if err != nil {
+		return "", err
+	}
+	inv.ReadOnly = true
+	res, err := ctx.Harness().Run(ctx, inv)
+	if err != nil {
+		return "", err
+	}
+	if res.Exit != 0 || res.Signal != "" || res.Summary.IsError {
+		return "", fmt.Errorf("verification planning did not complete for %s", id)
+	}
+	return strings.TrimSpace(res.Output), nil
+}
+
+// Adopt an older published Spec in its next native effort. Do not reopen or
+// rewrite the Spec. The planner and the reviewer run in separate fresh sessions.
+func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, full bool) (bd.Bead, error) {
+	err := git.WithPlanLock(cp.ID, func() error {
+		current, err := bd.Show(cp.ID)
+		if err != nil {
+			return err
+		}
+		fresh, err := bd.VerificationSpec(s.ID)
+		if err != nil {
+			return err
+		}
+		now, err := repo.MergeBase(repo.Mainline(), "HEAD")
+		if err != nil {
+			return err
+		}
+		if !current.Open() || bd.Paused(current) || fresh.Open() || now != base || bd.PlanDigest(fresh, base) != bd.PlanDigest(s, base) {
+			return fmt.Errorf("verification input changed for %s", cp.ID)
+		}
+		var keep []string
+		if bd.Adopted(current, fresh, base) {
+			ids, plan, err := bd.CheckpointPlan(current, fresh)
+			if err != nil || full || !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool { return c.Method == "project-full" }) {
+				return err
+			}
+			keep = ids
+		}
+		return propose(ctx, b, current, fresh, base, full, keep)
+	})
+	if err != nil {
+		return cp, err
+	}
+	return bd.Show(cp.ID)
+}
+
+func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, full bool, keep []string) error {
+	methods := "corpus-connect, corpus-db, corpus-api, historylock, pacerexec, reviewcopy, pacerprep, prodshape"
+	scope := "Use corpus-db for the final database gate on SQL changes. Name the affected integration services separately for focused work."
+	if bd.ContextOf(s) == "caselaw-project" {
+		methods = "project-files, project-regression"
+		scope = "Use project-files for affected files including SQL. Use project-regression for required red-on-base evidence. The helper cannot run Go. Retain each required Go check under manual with executed evidence from an authorized runner, or ci for CI-owned checks. Require the owner and outcome."
+		if full {
+			methods += ", project-full"
+			scope += " Use project-full only for a required module suite supported by the helper outside SQL and Go."
+		}
+		if len(keep) > 0 {
+			scope += " The previous project-full preview produced no jobs. Replace only project-full with the authorized method for the same checks. Keep all other ID and method pairs and all outcomes. Preserve these IDs in order: " + strings.Join(keep, " ") + "\nPrior obligations: " + string(cp.Metadata[bd.Adoption])
+		}
+	}
+	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. The only allowed method names are %s, manual, ci, deployed. %s\nSpec %s: %s\n%s", cp.ID, base, bd.ContextOf(s), methods, scope, s.ID, s.Title, s.Description), s)
+	prefix := "Verification feedback " + bd.PlanDigest(s, base) + ": "
+	notes, err := bd.Comments(cp.ID)
+	if err != nil {
+		return err
+	}
+	for i := len(notes) - 1; i >= 0; i-- {
+		if feedback, ok := strings.CutPrefix(notes[i].Text, prefix); ok {
+			source += "\nPrevious rejection to address (advisory only): " + feedback
+			break
+		}
+	}
+	reject := func(problem error) error {
+		return errors.Join(problem, bd.AddComment(cp.ID, prefix+fmt.Sprintf("%.1600s", problem.Error())))
+	}
+	rows, err := readPlan(ctx, b.ID, source+`
+
+Prepare the verification portion for remaining work. Use existing IDs in order or assign IDs to the existing criteria if absent. Use one exact method token per row. Group IDs sharing the same check. Combine outcomes for a given ID and method in one row. Include the affected integration services in the outcomes. Reserve broad checks for the final gate. Return ONLY plain text rows in this format, without commentary, headings or Markdown:
+Acceptance IDs: A B
+Verify A B | manual | Describe the observable outcome here`)
+	if err != nil {
+		return err
+	}
+	plan, err := bd.AdoptionRows(s, rows)
+	if err != nil {
+		return reject(err)
+	}
+	if len(keep) > 0 {
+		if ids, _ := bd.AcceptanceIDs(rows); !slices.Equal(ids, keep) {
+			return reject(errors.New("preserve all prior acceptance IDs in order"))
+		}
+		_, prior, err := bd.CheckpointPlan(cp, s)
+		if err != nil {
+			return err
+		}
+		for _, old := range prior {
+			if old.Method != "project-full" && !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
+				return c.ID == old.ID && c.Method == old.Method
+			}) {
+				return reject(fmt.Errorf("restore required check %s/%s", old.ID, old.Method))
+			}
+		}
+	}
+	for _, row := range plan {
+		switch row.Method {
+		case "ci", "manual", "deployed":
+			continue
+		}
+		if strings.HasPrefix(row.Method, "project-") != (bd.ContextOf(s) == "caselaw-project") {
+			return reject(fmt.Errorf("wrong repository for %s", row.Method))
+		}
+		if row.Method == "project-full" && !full {
+			return reject(errors.New("project-full has no mapped module. Preserve the required checks with an authorized runner and named owner"))
+		}
+	}
+	a := bd.AdoptedPlan{Base: base, Rows: rows}
+	a.Digest = a.DigestFor(cp.ID, s)
+	pass := "PLAN APPROVED " + a.Digest
+	verdict, err := readPlan(ctx, b.ID, source+"\nIndependently check these proposed rows against every requirement and repository gate. Reject conflicting outcomes, broad intermediate runs, missing integration, regression or final checks and changes to scope. Return exactly "+pass+" if complete, otherwise one concrete blocker.\n"+rows)
+	if err != nil {
+		return err
+	}
+	if verdict != pass {
+		return reject(fmt.Errorf("verification plan rejected for %s: %.1500s", cp.ID, verdict))
+	}
+	// Only the compare and write hold the global land lock.
+	return bd.WithLandLock(func(lock bd.Serializer) error {
+		fresh, err := bd.VerificationSpec(s.ID)
+		if err != nil {
+			return err
+		}
+		if a.DigestFor(cp.ID, fresh) != a.Digest || fresh.Open() {
+			return fmt.Errorf("Spec changed during review of %s", cp.ID)
+		}
+		current, err := bd.Show(cp.ID)
+		if err != nil {
+			return err
+		}
+		if !current.Open() || bd.Paused(current) {
+			return fmt.Errorf("checkpoint %s no longer active", cp.ID)
+		}
+		if string(current.Metadata[bd.Adoption]) != string(cp.Metadata[bd.Adoption]) {
+			return fmt.Errorf("concurrent plan update on %s", cp.ID)
+		}
+		// A no-op Critique may close itself without returning a build result.
+		// Establish the obligation before the first such session can start.
+		if err := bd.MarkDeferred(cp.ID, false); err != nil {
+			return err
+		}
+		return bd.SetMetadataUnder(cp.ID, bd.Adoption, a, lock)
+	})
+}
+
+// Keep every obligation for overlapping IDs without extending it to the other
+// IDs in a shared row. The resulting proposal still needs independent review.
+func correctionRows(s bd.Bead, rows string) (string, error) {
+	ids, err := bd.AcceptanceIDs(s.Description)
+	if err != nil {
+		return "", err
+	}
+	body := "Acceptance IDs: " + strings.Join(ids, " ") + "\n" + rows
+	if _, err := bd.ParsePlan(body, true); err == nil {
+		return rows, nil
+	}
+	checks, err := bd.AdoptionRows(s, body)
+	if err != nil {
+		return "", err
+	}
+	var lines []string
+	index := map[string]int{}
+	for _, c := range checks {
+		key := c.ID + " | " + c.Method
+		if i, ok := index[key]; ok {
+			lines[i] += " AND " + c.Evidence
+		} else {
+			index[key] = len(lines)
+			lines = append(lines, "Verify "+key+" | "+c.Evidence)
+		}
+	}
+	return strings.Join(lines, "\n"), nil
 }
 
 // A proposed correction is never its own approval. Preserve approved scope
@@ -50,10 +236,28 @@ func correctPlan(s bd.Bead, proposal string) error {
 	if proposal == "" || s.Metadata["plan_correction"] != nil {
 		return problem
 	}
+	// A reviewer may explain defects before giving the complete replacement.
+	// Keep that explanation in the comment. Never treat it as an approval.
+	var rows []string
 	for _, line := range strings.Split(proposal, "\n") {
-		if !strings.HasPrefix(line, "Verify ") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "Verify ") || !strings.Contains(line, "|") {
+			if len(rows) == 0 && !strings.Contains(line, "|") {
+				continue
+			}
 			return problem
 		}
+		rows = append(rows, line)
+	}
+	if len(rows) == 0 {
+		return problem
+	}
+	proposal, err := correctionRows(s, strings.Join(rows, "\n"))
+	if err != nil {
+		return errors.Join(problem, err)
 	}
 	if _, chart, err := bd.CausedBy(s.ID, contract.KindChart); err != nil || !chart {
 		return problem

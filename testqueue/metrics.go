@@ -402,8 +402,29 @@ func unmappedSources(argv []string, log string) []string {
 		}
 		switch reason {
 		case "no runner for this file type":
+			// The paired HTTP and upgrade runners cover this fixture together.
+			// Require explicit evidence for each input, never credit the skip.
+			const paired = "apps/caselaw-platform-api-e2e/pacer-paired/"
+			if file := fields[1]; filepath.Clean(file) == file && (file == paired+"manifest.sha256" ||
+				file == paired+"run-http.sh" ||
+				(strings.HasPrefix(file, paired+"cases/") && strings.HasSuffix(file, ".hurl")) ||
+				((strings.HasPrefix(file, paired+"sql/") || strings.HasPrefix(file, paired+"upgrade/")) && strings.HasSuffix(file, ".sql"))) {
+				break
+			}
 			switch filepath.Ext(fields[1]) {
-			case ".md", ".json", ".yaml", ".yml", ".txt", ".dockerignore", "":
+			case ".go", ".md", ".json", ".yaml", ".yml", ".txt", ".dockerignore", "":
+			case ".allowlist":
+				if !strings.HasPrefix(fields[1], ".caselaw/read-surface/") {
+					return
+				}
+			case ".sh":
+				if fields[1] != "apps/billing-delivery-worker/test-integration.sh" {
+					return
+				}
+			case ".hurl":
+				if !strings.HasPrefix(fields[1], "apps/caselaw-platform-api-e2e/src/") {
+					return
+				}
 			case ".sql":
 				if !strings.HasPrefix(fields[1], "clusters/") {
 					return

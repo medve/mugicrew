@@ -2531,6 +2531,29 @@ func spawnReviewIfDue(cp bd.Bead) error {
 	case err != nil:
 		return err
 	}
+	// A drained pre-rollout checkpoint may have no implementation effort left
+	// to adopt the plan. Use the existing verification owner before Review.
+	if bd.NativeContext(cp) && cp.Metadata[bd.Adoption] == nil {
+		id, found, err := bd.SpecOf(cp.ID)
+		if err != nil {
+			return err
+		}
+		if found {
+			needed, err := bd.NeedsAdoption(cp, id)
+			if err != nil {
+				return err
+			}
+			if needed {
+				pin, err := head("refs/heads/" + checkpointBranch(cp.ID))
+				if err != nil {
+					return err
+				}
+				if pin != base {
+					return verifyCombined(cp, pin)
+				}
+			}
+		}
+	}
 	if cp.HasLabel(bd.DeferredSuite) {
 		pin, err := head("refs/heads/" + checkpointBranch(cp.ID))
 		if err != nil {
@@ -2569,6 +2592,11 @@ func verifyCombined(cp bd.Bead, pin string) error {
 	}
 	for _, k := range kids {
 		if bd.CombinedOwner(k) && string(k.Metadata["combined_verification"]) == strconv.Quote(pin) {
+			// CheckCombinedTree already ruled out matching proof. A successfully
+			// completed owner for a superseded plan cannot block its replacement.
+			if cp.Metadata[bd.Adoption] != nil && k.Status == "closed" && slices.ContainsFunc(k.Labels, func(l string) bool { return strings.HasPrefix(l, bd.SuiteTree) }) {
+				continue
+			}
 			return fmt.Errorf("%w at %s, see %s", bd.ErrMissingSuite, pin, k.ID)
 		}
 	}
@@ -2695,7 +2723,7 @@ func checkpointApproval(cp bd.Bead) (*bd.Bead, error) {
 				if err != nil {
 					return nil, err
 				}
-				ids, err := bd.SpecAcceptance(spec)
+				ids, _, err := bd.AcceptanceFor(cp, spec)
 				if err != nil {
 					return nil, err
 				}

@@ -6,11 +6,19 @@ import (
 	"strings"
 )
 
+// ServiceProgress records ordered exits for diagnosis. Only the enclosing
+// command can attest an unfiltered gate.
+type ServiceProgress struct {
+	Completed []string `json:"completed"`
+	Remaining []string `json:"remaining"`
+}
 type CheckReceipt struct {
-	ID       string
-	Attempt  int
-	Passed   bool
-	Unmapped []string // Require separate evidence for each unmatched source file.
+	Services  *ServiceProgress
+	ID        string
+	Attempt   int
+	Passed    bool
+	Alternate bool     // Every input lacks a mapper. Separate evidence is mandatory.
+	Unmapped  []string // Require separate evidence for each unmatched source file.
 }
 
 func CommandKey(argv []string) string {

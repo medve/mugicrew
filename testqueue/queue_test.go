@@ -574,8 +574,56 @@ func TestCheckResultsRejectIncompleteAndSuperseded(t *testing.T) {
 	check(false, entry(r, "skip  other.ts"+mixed))
 	check(false, entry(r, "skip  a.ts  0s  -  # integration test requires PostgreSQL\ntest-run: pass=1 fail=0 error=0 skip=1"))
 	for _, result := range q.CheckResults([]Entry{entry(r, "skip  a.ts"+mixed)}, r) {
-		if !result.Passed || len(result.Unmapped) != 1 || result.Unmapped[0] != "a.ts" {
+		if result.Passed || !result.Alternate || len(result.Unmapped) != 1 || result.Unmapped[0] != "a.ts" {
 			t.Fatal(result)
+		}
+	}
+	goFile := r
+	goFile.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", "fix.go"}
+	for _, c := range q.CheckResults([]Entry{entry(goFile, "skip  fix.go  0s  -  # no runner for this file type\ntest-run: pass=0 fail=0 error=0 skip=1")}, goFile) {
+		if c.Passed || !c.Alternate || len(c.Unmapped) != 1 {
+			t.Fatal(c)
+		}
+	}
+	mixedFiles := r
+	const acl = ".caselaw/read-surface/platform.allowlist"
+	const hurl = "apps/caselaw-platform-api-e2e/src/wallet.hurl"
+	mixedFiles.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", acl, hurl, "wallet.sql"}
+	const skips = "skip  " + acl + "  0s  -  # no runner for this file type\nskip  " + hurl + "  0s  -  # no runner for this file type\n"
+	for _, c := range q.CheckResults([]Entry{entry(mixedFiles, skips+"test-run: pass=1 fail=0 error=0 skip=2")}, mixedFiles) {
+		if c.Passed || !c.Alternate || len(c.Unmapped) != 2 || c.Unmapped[0] != acl || c.Unmapped[1] != hurl {
+			t.Fatal(c)
+		}
+	}
+	wire := r
+	const runner = "apps/billing-delivery-worker/test-integration.sh"
+	wire.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", runner, "wallet.sql"}
+	for _, c := range q.CheckResults([]Entry{entry(wire, "skip  "+runner+"  0s  -  # no runner for this file type\ntest-run: pass=1 fail=0 error=0 skip=1")}, wire) {
+		if c.Passed || !c.Alternate || len(c.Unmapped) != 1 || c.Unmapped[0] != runner {
+			t.Fatal(c)
+		}
+	}
+	const paired = "apps/caselaw-platform-api-e2e/pacer-paired/"
+	fixture := r
+	fixture.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files"}
+	var fixtureLog strings.Builder
+	for _, path := range []string{"manifest.sha256", "run-http.sh", "cases/absence.hurl", "sql/seed-common.sql", "upgrade/post-checks.sql"} {
+		fixture.Argv = append(fixture.Argv, paired+path)
+		fmt.Fprintf(&fixtureLog, "skip  %s  0s  -  # no runner for this file type\n", paired+path)
+	}
+	fixtureLog.WriteString("test-run: pass=0 fail=0 error=0 skip=5")
+	for _, c := range q.CheckResults([]Entry{entry(fixture, fixtureLog.String())}, fixture) {
+		if c.Passed || !c.Alternate || !slices.Equal(c.Unmapped, fixture.Argv[3:]) {
+			t.Fatal(c)
+		}
+	}
+	for _, file := range []string{"unrelated.hurl", "elsewhere.allowlist", "other/test-integration.sh", paired + "other.sh", paired + "sql/../../other.sql"} {
+		unsupported := r
+		unsupported.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", file}
+		for _, c := range q.CheckResults([]Entry{entry(unsupported, "skip  "+file+"  0s  -  # no runner for this file type\ntest-run: pass=0 fail=0 error=0 skip=1")}, unsupported) {
+			if c.Passed || c.Alternate {
+				t.Fatal(c)
+			}
 		}
 	}
 	passed := entry(r, success)

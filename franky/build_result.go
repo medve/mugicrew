@@ -89,7 +89,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 				report.Command, err = focusedRetry(fresh.ID, report.Head, receipt)
 			}
 		} else if enabled && report.Check != "" {
-			report.Command, err = resolvePlannedCheck(fresh, report)
+			err = invalidResult("no pending planned check for this request")
 		}
 		switch {
 		case err != nil: // A missing plan never widens to an unfiltered suite.
@@ -197,10 +197,13 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 			return err
 		}
 	} else if report.FullSuite.Status == "deferred" {
-		if report.NoChange != nil || coverageOwner(fresh, specID) == "" {
-			return retryBuild(fresh, "invalid-verification-result", "no eligible successor, verify cumulative scope")
-		}
-		if err := bd.MarkDeferred(parent.ID, false); err != nil {
+		return retryBuild(fresh, "invalid-verification-result", "deferred checks require a reviewed plan")
+	}
+	if managed != nil && len(report.Checks) > 0 {
+		if err := bd.SetMetadataUnder(fresh.ID, "verification_checks", struct {
+			Head   string
+			Checks []buildCheck
+		}{report.Head, report.Checks}, bd.UnderClaim(fresh.ID)); err != nil {
 			return err
 		}
 	}
@@ -211,7 +214,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		return holdBuild(fresh, "integration", "verified-integration", fmt.Sprintf("verified integration failed: %v", err))
 	}
 	if (managed != nil || parent.HasLabel(bd.DeferredSuite) || dbPassed) && report.FullSuite.Status == "passed" {
-		if err := recordSuite(fresh, wt, report.Head, dbPassed); err != nil {
+		if err := recordSuite(fresh, parent, wt, report.Head, dbPassed); err != nil {
 			return err
 		}
 	}
@@ -377,7 +380,7 @@ func deferUnpublishedConflict(fresh bd.Bead, line string) (bool, error) {
 	return true, fmt.Errorf("Conflict %s: its rewrite is not on the Checkpoint; the integrate backstop settles the refusal or publication, and it closes only on a verified result", fresh.ID)
 }
 
-func recordSuite(b bd.Bead, wt, head string, dbPassed bool) error {
+func recordSuite(b, cp bd.Bead, wt, head string, dbPassed bool) error {
 	repo, err := session.BuildRepo(b, wt)
 	if err != nil {
 		return err
@@ -386,5 +389,5 @@ func recordSuite(b bd.Bead, wt, head string, dbPassed bool) error {
 	if err != nil {
 		return err
 	}
-	return bd.RecordSuite(b.ID, tree, dbPassed)
+	return bd.RecordSuite(b.ID, bd.SuiteKey(cp, tree), dbPassed)
 }

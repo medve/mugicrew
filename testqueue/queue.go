@@ -69,10 +69,11 @@ func (r Request) id() string {
 }
 
 type Result struct {
-	CorpusDB bool   `json:"corpus_db,omitempty"`
-	Exit     int    `json:"exit"` // -1 means the test could not complete
-	Log      string `json:"log"`
-	Error    string `json:"error,omitempty"`
+	Services *contract.ServiceProgress `json:"services,omitempty"`
+	CorpusDB bool                      `json:"corpus_db,omitempty"`
+	Exit     int                       `json:"exit"` // -1 means the test could not complete
+	Log      string                    `json:"log"`
+	Error    string                    `json:"error,omitempty"`
 }
 
 type Rejection struct {
@@ -197,6 +198,7 @@ func (q Queue) CheckResults(entries []Entry, r Request) map[string]contract.Chec
 		}
 		_, valid := q.HistoryEntry(e)
 		var unmapped []string
+		alternate := false
 		passed := valid && e.Result.Exit == 0 && e.Result.Error == ""
 		if passed {
 			if slices.Equal(e.Argv, []string{"make", "test-db"}) {
@@ -211,17 +213,34 @@ func (q Queue) CheckResults(entries []Entry, r Request) map[string]contract.Chec
 			}
 			if e.Argv[0] == "tools/dev-helpers/test-run.sh" {
 				summary := HelperSummary(e.Result.Log)
-				passed = summary != "" && !strings.HasPrefix(summary, "test-run: pass=0 ") && strings.Contains(summary, " fail=0 error=0 ")
+				passed = summary != "" && strings.Contains(summary, " fail=0 error=0 ")
+				empty := strings.HasPrefix(summary, "test-run: pass=0 ")
 				if passed && strings.Fields(summary)[4] != "skip=0" {
 					unmapped = unmappedSources(e.Argv, e.Result.Log)
 					passed = !slices.Contains(e.Argv, "--full") && strings.Fields(summary)[4] == fmt.Sprintf("skip=%d", len(unmapped))
+					if empty {
+						passed = passed && len(unmapped) == len(e.Argv)-3 && !slices.Contains(e.Argv, "--base")
+					}
+				}
+				if empty && len(unmapped) == 0 {
+					passed = false
 				}
 				if slices.Contains(e.Argv, "--base") {
 					passed = passed && strings.Contains(summary, " base-green=0 base-unproven=0 ") && !strings.Contains(summary, " base-red=0 ")
 				}
+				// A skip never proves a pass. Only identified unmapped inputs
+				// can be covered separately by file-specific evidence.
+				if passed && len(unmapped) > 0 {
+					alternate = true
+					passed = false
+				}
 			}
 		}
-		out[key] = contract.CheckReceipt{ID: e.ID, Attempt: e.Attempt, Passed: passed, Unmapped: unmapped}
+		var services *contract.ServiceProgress
+		if valid && e.Result.Exit > 0 && e.Result.Error == "" {
+			services = e.Result.Services
+		}
+		out[key] = contract.CheckReceipt{Services: services, ID: e.ID, Attempt: e.Attempt, Passed: passed, Unmapped: unmapped, Alternate: alternate}
 	}
 	return out
 }

@@ -140,7 +140,12 @@ func run(path, log string, verifyRuntime func(string) error, metrics *runMetrics
 	}
 	defer out.Close()
 	if err := readJSON(path, &e); err == nil {
+		finish := observeServices(e)
 		result.Exit, err = runCommand(e, path, out, verifyRuntime, metrics)
+		if progress := finish(); err == nil && result.Exit > 0 && progress != nil {
+			result.Services = progress
+			fmt.Fprintf(out, "\nService exits before failure: %v. Failed or unrun: %v. Full gate pending.\n", progress.Completed, progress.Remaining)
+		}
 		if err == nil {
 			result.CorpusDB = result.Exit == 0 && fullCorpusDB(e.Request)
 			return e, result

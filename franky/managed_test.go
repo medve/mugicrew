@@ -55,20 +55,49 @@ func TestPlanCutAndCombined(t *testing.T) {
 	add("apps/service/work_test.go")
 	add("scripts/ci/alpha.bats")
 	mixed := check(false, plan)
-	if len(mixed.commands) != 3 || !slices.Equal(mixed.commands[0], []string{"env", "GOFLAGS=-json", "pnpm", "nx", "run", "service:test", "--outputStyle=static", "--skip-nx-cache"}) || !slices.Equal(mixed.commands[1], []string{"scripts/ci/bin/test-shell", "scripts/ci/alpha.bats"}) || slices.Contains(mixed.commands[2], "apps/service/work_test.go") {
+	if len(mixed.commands) != 2 || !slices.Equal(mixed.commands[0], []string{"scripts/ci/bin/test-shell", "scripts/ci/alpha.bats"}) || !slices.Contains(mixed.commands[1], "apps/service/work_test.go") {
 		t.Fatal(mixed)
 	}
 	run("branch", "-f", "checkpoint/cp", head())
 	run("update-ref", git.CutRef("job"), head())
 	add("apps/service/fix_test.go")
-	if v := check(false, plan); v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], mixed.commands[0]) {
+	if v := check(false, plan); v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], []string{"tools/dev-helpers/test-run.sh", ".", "--files", "apps/service/fix_test.go"}) {
 		t.Fatal(v)
 	}
 	run("update-ref", "-d", git.CutRef("job"))
-	if !slices.Contains(check(false, plan).commands[2], "old.ts") {
+	if !slices.Contains(check(false, plan).commands[1], "old.ts") {
 		t.Fatal("unknown cut lost scope")
 	}
+	add("apps/db/src/V1.sql")
+	mixed = check(false, plan)
+	if mixed.combined || len(mixed.commands) != 2 || !slices.Contains(mixed.commands[1], "apps/db/src/V1.sql") {
+		t.Fatal(mixed)
+	}
+	full = check(true, plan)
+	if len(full.commands) != 3 || !slices.Contains(full.commands[1], "apps/db/src/V1.sql") || slices.Contains(full.commands[2], "apps/db/src/V1.sql") || !slices.Contains(full.commands[2], "--full") {
+		t.Fatal(full)
+	}
+	helper := filepath.Join(dir, "tools/dev-helpers/test-run.sh")
+	projecttest.WriteFile(t, helper, "#!/bin/sh\ncase \"$*\" in *sql*) exit 3;; *'--full --dry-run') echo \"$MAPPED\";; *) exit 4;; esac\n")
+	if err := os.Chmod(helper, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, mapped := range []string{"", "dry-run:   test module:one"} {
+		t.Setenv("MAPPED", mapped)
+		if ok, err := hasModuleSuite(repo, base); err != nil || ok != (mapped != "") {
+			t.Fatal("unexpected mapper preview", ok, err)
+		}
+	}
 	run("remote", "set-url", "origin", "https://gitlab.com/caselaw-group/caselaw-corpus.git")
+	bin := t.TempDir()
+	for tool, script := range map[string]string{"python3": "[ \"$3\" = --base ] || exit 7; printf '%s\\n' schema connect", "go": "printf '%s\\n' \"$PWD/${@: -1}\" | sed 's|/\\./|/|;s|/integration$||'"} {
+		f := filepath.Join(bin, tool)
+		projecttest.WriteFile(t, f, "#!/bin/bash\n"+script+"\n")
+		if err := os.Chmod(f, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	add("apps/caselaw-corpus-api-db/src/V1.sql")
 	run("branch", "-f", "checkpoint/cp", head())
 	run("update-ref", git.CutRef("job"), head())
@@ -76,7 +105,7 @@ func TestPlanCutAndCombined(t *testing.T) {
 	add("apps/connect-corpus-image/connect/pacerprep/testdata/fix.html")
 	plan = []bd.PlannedCheck{{Method: "pacerprep"}, {Method: "pacerexec"}, {Method: "pacerprep"}}
 	v = check(false, plan)
-	if !v.database || v.combined || len(v.commands) != 2 || !slices.Equal(v.commands[0], connectCommand()) || !strings.HasSuffix(strings.Join(v.commands[1], " "), "--run pacerexec --run pacerprep") || slices.Contains(v.commands[1], "pgtap") {
+	if !v.database || v.combined || len(v.commands) != 2 || !slices.Equal(v.commands[0], connectCommand()) || !strings.HasSuffix(strings.Join(v.commands[1], " "), "--run pacerprep") || slices.Contains(v.commands[1], "pacerexec") || slices.Contains(v.commands[1], "pgtap") {
 		t.Fatal(v)
 	}
 	add("apps/caselaw-corpus-api-db/src/V2.sql")
@@ -87,7 +116,23 @@ func TestPlanCutAndCombined(t *testing.T) {
 	if !full.combined || len(full.commands) != 2 || !slices.Equal(full.commands[1], []string{"make", "test-db"}) {
 		t.Fatal(full)
 	}
+	run("remote", "set-url", "origin", "https://gitlab.com/caselaw-group/caselaw-infra-repos.git")
+	infra := []bd.PlannedCheck{{Method: "project-files"}, {Method: "project-regression", Evidence: "`make all` in workspace"}, {Method: "ci"}, {Method: "deployed"}}
+	v = check(false, infra)
+	if !v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], []string{"env", "CASELAW_CI_ROOT=" + filepath.Join(filepath.Dir(dir), "caselaw-ci"), "make", "all"}) {
+		t.Fatal(v)
+	}
+	infra[1].Evidence = "make all reports fmt, validate and every root test passing"
+	if plain := check(false, infra); len(plain.commands) != 1 || !slices.Equal(plain.commands[0], v.commands[0]) {
+		t.Fatal(plain)
+	}
+	for _, bad := range [][]bd.PlannedCheck{infra[:1], {{Method: "project-regression", Evidence: "make apply"}}, {{Method: "project-regression", Evidence: "make allow"}}, plan} {
+		if _, err := commandsFor(repo, b, head(), bad, false); err == nil {
+			t.Fatal("unexpected infra plan", bad)
+		}
+	}
 }
+
 func TestDiagnosticScope(t *testing.T) {
 	cmd := strings.Fields("tools/dev-helpers/test-run.sh . --files one.ts two.ts --base pinned")
 	v := verification{commands: [][]string{cmd, {"scripts/ci/bin/test-shell", "a.bats", "b.bats"}, {"make", "test-db"}}}
@@ -127,6 +172,19 @@ func TestRequiredReceipt(t *testing.T) {
 	if err := v.next(report, receipt); err != nil {
 		t.Fatal(err)
 	}
+	receipt.Results[contract.CommandKey(cmd)] = contract.CheckReceipt{ID: "mixed", Alternate: true, Unmapped: []string{"fix.go", "wallet.hurl"}}
+	if err := v.next(report, receipt); err == nil || !strings.Contains(err.Error(), "wallet.hurl") {
+		t.Fatal("missing Hurl verification accepted", err)
+	}
+	queued := report
+	queued.Status = "queue-test"
+	if err := v.next(queued, receipt); err == nil || !strings.Contains(err.Error(), "2 unmapped files in receipt mixed") {
+		t.Fatal("missing instructions for exhausted plan", err)
+	}
+	report.Checks = append(report.Checks, buildCheck{Name: "wallet.hurl", Status: "passed", Evidence: "Hurl run on disposable database"})
+	if err := v.next(report, receipt); err != nil {
+		t.Fatal(err)
+	}
 	receipt.Results[contract.CommandKey(cmd)] = contract.CheckReceipt{Attempt: 1}
 	if err := v.next(report, receipt); err == nil || errors.As(err, &yield) {
 		t.Fatal("failed check repeated or credited")
@@ -163,5 +221,71 @@ func TestSchemaBatchSharesOneBootstrap(t *testing.T) {
 		if err != nil || string(out) != "bootstrap --up api-db --run pgtap --run pacerprep --run pacerexec ["+want+"]\n" {
 			t.Fatal(string(out), err)
 		}
+	}
+}
+
+func TestFailedServiceDoesNotReplaySQLOrPassFullGate(t *testing.T) {
+	full := []string{"make", "test-db"}
+	v := verification{commands: [][]string{full}, combined: true, database: true}
+	report := buildResult{Status: "queue-test", Head: "tree", Check: "@plan", Attempt: 2}
+	r := &contract.LocalTestReceipt{Head: "tree", Results: map[string]contract.CheckReceipt{
+		contract.CommandKey(full): {Attempt: 1, Services: &contract.ServiceProgress{Completed: []string{"pgtap", "historylock", "pacerexec", "reviewcopy"}, Remaining: []string{"pacerprep", "prodshape"}}},
+	}}
+	var y *contract.LocalTestYield
+	if !errors.As(v.next(report, r), &y) || y.Attempt != 1 || !slices.Equal(y.Argv[6:], []string{"--run", "pacerprep", "--run", "prodshape"}) {
+		t.Fatal(y)
+	}
+	r.Results[contract.CommandKey(y.Argv)] = contract.CheckReceipt{Passed: true}
+	report.Status = "verified"
+	if err := v.next(report, r); err == nil || errors.As(err, &y) {
+		t.Fatal("diagnostic accepted or automatically replayed", err)
+	}
+	report.Head = "other"
+	if !errors.As(v.next(report, r), &y) || y.Argv[5] != "other" || !slices.Equal(y.Argv[6:], []string{"--run", "pacerprep", "--run", "prodshape"}) {
+		t.Fatal("repaired head did not focus first", y)
+	}
+	fresh := &contract.LocalTestReceipt{Head: "other", Argv: y.Argv, Results: map[string]contract.CheckReceipt{contract.CommandKey(y.Argv): {Passed: true}}}
+	if !errors.As(v.next(report, fresh), &y) || !slices.Equal(y.Argv, full) {
+		t.Fatal("repaired head missing full proof", y)
+	}
+}
+
+func TestManagedAlternateReceiptGuidance(t *testing.T) {
+	cmd := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "delivery.go"}
+	ctx := queuedVerificationCtx{receipt: contract.LocalTestReceipt{ID: "r", Argv: cmd, Results: map[string]contract.CheckReceipt{
+		contract.CommandKey(cmd): {ID: "r", Alternate: true, Unmapped: []string{"delivery.go"}},
+	}}}
+	if p := withLocalVerification(ctx, "", true); !strings.Contains(p, `Names: ["delivery.go"]`) {
+		t.Fatal(p)
+	}
+	ctx.receipt.ID = "other"
+	if p := withLocalVerification(ctx, "", true); strings.Contains(p, "Separate proof required") {
+		t.Fatal(p)
+	}
+}
+
+func TestProjectReceiptNextAction(t *testing.T) {
+	dir := t.TempDir()
+	files := []string{"apps/caselaw-platform-api-db-e2e/src/wallet.sql"}
+	if !needsPlatformNx(dir, files) || needsPlatformNx(dir, []string{"apps/worker/test.go"}) {
+		t.Fatal("wrong preparation scope")
+	}
+	projecttest.WriteFile(t, filepath.Join(dir, "node_modules/.bin/nx"), "fixture")
+	if needsPlatformNx(dir, files) {
+		t.Fatal("reinstall on prepared checkout")
+	}
+	v := verification{commands: [][]string{{"test"}}}
+	r := &contract.LocalTestReceipt{Results: map[string]contract.CheckReceipt{}}
+	if !strings.Contains(v.receiptGuidance(r), "attempt 1") {
+		t.Fatal("lost pending command")
+	}
+	key := contract.CommandKey(v.commands[0])
+	r.Results[key] = contract.CheckReceipt{Attempt: 1}
+	if !strings.Contains(v.receiptGuidance(r), "attempt 2") {
+		t.Fatal("lost environment retry")
+	}
+	r.Results[key] = contract.CheckReceipt{Alternate: true}
+	if !strings.Contains(v.receiptGuidance(r), "QUEUE COMPLETE") {
+		t.Fatal("queued skipped files again")
 	}
 }

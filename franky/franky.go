@@ -24,6 +24,7 @@ import (
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/session"
+	"jayulabs.org/mugicrew/zoro"
 )
 
 // Franky is the concrete build/critique/conflict crewmate. It carries no state;
@@ -309,32 +310,62 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	prompt := implementPrompt(promptArgs{Combined: bd.CombinedOwner(bead), BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, Replace: base != "" && replace, SpecID: specID, Surgeries: surgeries})
 	var spec bd.Bead
 	if specID != "" {
-		spec, err = bd.Show(specID)
+		spec, err = bd.VerificationSpec(specID)
 		if err != nil {
 			return err
 		}
 	}
-	plan, err := bd.EffectivePlan(spec)
-	if err != nil {
-		return err
-	}
-	if enabled, _ := localVerification(ctx); enabled {
-		if spec.Metadata[bd.ReviewedPlan] != nil {
+	managed := false
+	if enabled, _ := localVerification(ctx); enabled && specID != "" {
+		cp, err := bd.Show(bead.Parent)
+		if err != nil {
+			return err
+		}
+		if bd.NativeContext(spec) && (spec.Metadata[bd.ReviewedPlan] == nil || cp.Metadata[bd.Adoption] != nil || strings.Contains(spec.Description, "\nAMENDMENT (")) {
+			repo, err := effortRepo(bead.ID)
+			if err != nil {
+				return err
+			}
+			base, err := repo.MergeBase(repo.Mainline(), "HEAD")
+			if err != nil {
+				return err
+			}
+			adopted := bd.Adopted(cp, spec, base)
+			full := true
+			if bd.ContextOf(spec) == "caselaw-project" && (!adopted || strings.Contains(string(cp.Metadata[bd.Adoption]), "project-full")) {
+				full, err = hasModuleSuite(repo, base)
+				if err != nil {
+					return err
+				}
+			}
+			if !adopted || !full {
+				cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo, full)
+				if err != nil {
+					return err
+				}
+				if !bd.Adopted(cp, spec, base) {
+					return fmt.Errorf("verification plan changed during adoption")
+				}
+			}
+		}
+		managed = cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil
+		if managed {
+			_, plan, err := bd.CheckpointPlan(cp, spec)
+			if err != nil {
+				return err
+			}
 			prompt += managedPrompt(plan)
-		} else {
-			if len(plan) > 0 {
-				prompt += planPrompt(plan)
-			}
-			if cp, err := bd.Show(bead.Parent); err == nil && cp.HasLabel(bd.DeferredCorpus) {
-				prompt += "\nCombined Corpus verification requires a successful native make test-db receipt.\n"
-			}
-			if next := coverageSuccessor(bead); next != "" && len(plan) > 0 {
-				prompt += "\nIntermediate Build. Keep mandatory per-change checks. Defer outstanding full coverage to " + next + " with full_suite status deferred and evidence.\n"
+			if _, r := localVerification(ctx); r != nil && bd.ContextOf(spec) == "caselaw-project" {
+				if repo, err := effortRepo(bead.ID); err == nil {
+					if v, err := commandsFor(repo, bead, r.Head, plan, bd.CombinedOwner(bead)); err == nil {
+						prompt += v.receiptGuidance(r)
+					}
+				}
 			}
 		}
 	}
 	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)
-	prompt = withLocalVerification(ctx, prompt, spec.Metadata[bd.ReviewedPlan] != nil)
+	prompt = withLocalVerification(ctx, prompt, managed)
 	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err

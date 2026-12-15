@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -41,17 +40,6 @@ const (
 	corpusRepo  = "caselaw-group/caselaw-corpus"
 )
 
-const mixedConnectAdvice = `The cumulative diff is mixed. Do not submit @affected or corpus-connect. For the connect module only, use queue-test with "command":["bash","scripts/test-corpus-go.sh","connect"]. Verify affected services, other changes and required final gates separately.`
-
-func onlyConnect(paths []string) bool {
-	for _, p := range paths {
-		if !corpusConnectPath(p) {
-			return false
-		}
-	}
-	return true
-}
-
 func connectCommand() []string { return []string{"bash", "scripts/test-corpus-go.sh", "connect"} }
 
 func corpusConnectPath(p string) bool {
@@ -61,77 +49,6 @@ func corpusConnectPath(p string) bool {
 func corpusDBPath(p string) bool {
 	return strings.HasPrefix(p, "apps/caselaw-corpus-api-db/") || strings.HasPrefix(p, "apps/caselaw-corpus-api-db-e2e/")
 }
-
-// plannedCommand translates a reviewed method into argv for a pinned effort head.
-func plannedCommand(repo git.Repo, method, head string) ([]string, error) {
-	project, err := repo.ForgeProject()
-	if err != nil || project.Host != "gitlab.com" {
-		return nil, fmt.Errorf("unknown verification repository")
-	}
-	// Existing Specs need no migration. Never infer a full gate or a regression base.
-	if method == "@affected" {
-		switch project.Path() {
-		case projectRepo:
-			method = "project-files"
-		case corpusRepo:
-			method = "corpus-connect"
-		}
-	}
-	var repository string
-	switch method {
-	case "project-files", "project-regression":
-		repository = projectRepo
-	case "corpus-connect", "corpus-db":
-		repository = corpusRepo
-	default:
-		return nil, fmt.Errorf("unsupported verification method %q", method)
-	}
-	if project.Path() != repository {
-		return nil, fmt.Errorf("verification method %q requires gitlab.com/%s", method, repository)
-	}
-	current, err := repo.Head("HEAD")
-	if err != nil || current != head || head == "" {
-		return nil, fmt.Errorf("verification requires the pinned commit at HEAD")
-	}
-	base, err := repo.MergeBase(repo.Mainline(), head)
-	if err != nil || base == head {
-		return nil, fmt.Errorf("verification requires changes relative to the mainline merge base")
-	}
-
-	paths, live, err := plannedPaths(repo, base, head)
-	if err != nil {
-		return nil, err
-	}
-	switch method {
-	case "project-files", "project-regression":
-		args := append([]string{"tools/dev-helpers/test-run.sh", ".", "--files"}, live...)
-		if method == "project-regression" {
-			args = append(args, "--base", base)
-		}
-		return args, nil
-	case "corpus-connect":
-		if !onlyConnect(paths) {
-			if slices.ContainsFunc(paths, corpusConnectPath) {
-				return nil, fmt.Errorf("%s", mixedConnectAdvice)
-			}
-			return nil, fmt.Errorf("corpus-connect requires connect Go changes")
-		}
-		return connectCommand(), nil
-	case "corpus-db":
-		for _, p := range live {
-			if corpusDBPath(p) && strings.HasSuffix(p, ".sql") {
-				makefile, err := selectionGit(repo, "show", head+":Makefile")
-				if err != nil || !corpusDBTarget.MatchString(makefile) {
-					return nil, fmt.Errorf("corpus-db requires a Makefile test-db target")
-				}
-				return []string{"make", "test-db"}, nil
-			}
-		}
-	}
-	return nil, fmt.Errorf("corpus-db requires changed Corpus database SQL")
-}
-
-var corpusDBTarget = regexp.MustCompile(`(?m)^test-db:[^\n]*\n\t\S`)
 
 func plannedPaths(repo git.Repo, base, head string) (paths, live []string, err error) {
 	// NUL delimiters preserve literal paths. Disabling rename detection retains

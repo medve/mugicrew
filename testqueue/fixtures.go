@@ -1,15 +1,18 @@
 package testqueue
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"jayulabs.org/mugicrew/contract"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -167,4 +170,57 @@ func (q Queue) recoverFixtures(closed func(string) bool, call dockerCall) {
 		stopFixtures(ctx, e, marker, call)
 		lock.Close()
 	}
+}
+
+// Follow just this checkout's one-off exits. A stream avoids Docker's small
+// event replay window during long suites. Nothing here authorizes a pass.
+func observeServices(e Entry) func() *contract.ServiceProgress {
+	none := func() *contract.ServiceProgress { return nil }
+	if !fullCorpusDB(e.Request) {
+		return none
+	}
+	dir := filepath.Join(e.Dir, "apps", "caselaw-corpus-api-db-e2e")
+	project := fixtureProjects(e)[dir]
+	if project == "" {
+		return none
+	}
+	const recipe = "--up api-db --run pgtap --run historylock --run pacerexec --run reviewcopy --run pacerprep --run prodshape"
+	if !strings.Contains(localFile(e.Dir, "Makefile"), "e2e-compose-test.sh "+recipe+"\n") {
+		return none
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, "docker", "--host", "unix:///var/run/docker.sock", "events", "--since", time.Now().UTC().Format(time.RFC3339Nano),
+		"--filter", "type=container", "--filter", "event=die", "--filter", "label=com.docker.compose.project="+project,
+		"--filter", "label=com.docker.compose.project.working_dir="+dir, "--filter", "label=com.docker.compose.oneoff=True",
+		"--format", `{{index .Actor.Attributes "com.docker.compose.service"}} {{index .Actor.Attributes "exitCode"}}`)
+	var events bytes.Buffer
+	cmd.Stdout = &events
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return none
+	}
+	return func() *contract.ServiceProgress {
+		cancel()
+		_ = cmd.Wait()
+		return serviceExits(events.String())
+	}
+}
+
+func serviceExits(raw string) *contract.ServiceProgress {
+	order := []string{"pgtap", "historylock", "pacerexec", "reviewcopy", "pacerprep", "prodshape"}
+	lines := strings.Split(strings.TrimSpace(raw), "\n")
+	for i, line := range lines {
+		name, code, _ := strings.Cut(line, " ")
+		exit, err := strconv.ParseUint(code, 10, 8)
+		if err != nil || i >= len(order) || name != order[i] {
+			return nil
+		}
+		if exit != 0 {
+			if i+1 != len(lines) {
+				return nil
+			}
+			return &contract.ServiceProgress{Completed: order[:i], Remaining: order[i:]}
+		}
+	}
+	return nil
 }

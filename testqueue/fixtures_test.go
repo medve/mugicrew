@@ -138,3 +138,16 @@ func TestFixtureProjectBoundaries(t *testing.T) {
 		t.Fatal("ordinary checkout")
 	}
 }
+
+func TestServiceExits(t *testing.T) {
+	const before = "pgtap 0\nhistorylock 0\npacerexec 0\nreviewcopy 0\n"
+	got := serviceExits(before + "pacerprep 2\n")
+	if got == nil || strings.Join(got.Completed, " ") != "pgtap historylock pacerexec reviewcopy" || strings.Join(got.Remaining, " ") != "pacerprep prodshape" {
+		t.Fatal(got)
+	}
+	for _, invalid := range []string{"", "pacerprep 2", before, before + "pacerprep 0\nprodshape 0", before + "pacerprep 2\nprodshape 0", before + "unknown 1", "pgtap 0\npgtap 1", before + "pacerprep invalid"} {
+		if v := serviceExits(invalid); v != nil {
+			t.Fatal(invalid, v)
+		}
+	}
+}
