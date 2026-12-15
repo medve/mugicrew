@@ -331,7 +331,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 				return err
 			}
 			if !bd.Adopted(cp, spec, base) {
-				cp, err = zoro.Adopt(ctx, bead, cp, spec, base)
+				cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo)
 				if err != nil {
 					return err
 				}

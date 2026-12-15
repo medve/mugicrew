@@ -202,11 +202,22 @@ func SetLandLockTimeout(d time.Duration) (restore func()) {
 // can't be timed out without a signal; a waiter can lose to a newcomer, which only
 // costs it time.
 func withLandLock(fn func() (string, error)) (string, error) {
+	return withCommonLock("land", landLockTimeout, fn)
+}
+
+// WithPlanLock serializes the initial proposal and review for one checkpoint.
+// Other checkpoints and land operations remain independent.
+func WithPlanLock(id string, fn func() error) error {
+	_, err := withCommonLock(fmt.Sprintf("plan-%x", id), 10*time.Minute, func() (string, error) { return "", fn() })
+	return err
+}
+
+func withCommonLock(name string, timeout time.Duration, fn func() (string, error)) (string, error) {
 	dir, err := CommonDir()
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "mugicrew", "land.lock")
+	path := filepath.Join(dir, "mugicrew", name+".lock")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return "", err
 	}
@@ -215,17 +226,17 @@ func withLandLock(fn func() (string, error)) (string, error) {
 		return "", err
 	}
 	defer f.Close()
-	deadline := time.Now().Add(landLockTimeout)
+	deadline := time.Now().Add(timeout)
 	for {
 		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 		if err == nil {
 			break
 		}
 		if err != syscall.EWOULDBLOCK && err != syscall.EINTR {
-			return "", fmt.Errorf("git: land lock %s: %w", path, err)
+			return "", fmt.Errorf("git: %s lock %s: %w", name, path, err)
 		}
 		if time.Now().After(deadline) {
-			return "", fmt.Errorf("git: land lock %s still held after %s", path, landLockTimeout)
+			return "", fmt.Errorf("git: %s lock %s still held after %s", name, path, timeout)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

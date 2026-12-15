@@ -1517,15 +1517,26 @@ func TestProposedCorrectionNeedsNewReviewer(t *testing.T) {
 func TestAdoptPublishedSpec(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	if err := exec.Command("git", "init", "-q").Run(); err != nil {
+	if err := exec.Command("git", "init", "-qb", "main").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base").Run(); err != nil {
+		t.Fatal(err)
+	}
+	repo := git.Repo(dir)
+	base, err := repo.MergeBase(repo.Mainline(), "HEAD")
+	if err != nil {
 		t.Fatal(err)
 	}
 	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Observe the changed field", Labels: []string{"context:caselaw-project"}}
 	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: spec.ID}
 	b := bd.Bead{ID: "ws-b", Parent: cp.ID, Kind: contract.KindBuild, Status: "open"}
 	f := bdtest.New(t, spec, cp, bdtest.Claimed(b))
-	const rows = "Acceptance IDs: AC1\nVerify AC1 | project-files | field visible"
-	a := bd.AdoptedPlan{Rows: rows, Base: "base"}
+	const rows = "Acceptance IDs: AC1\n  \r\n  Verify AC1 | project-files | field visible"
+	if _, err := bd.AdoptionRows(spec, rows+"\nAdditional checks pending"); err == nil {
+		t.Fatal("silently dropped a condition")
+	}
+	a := bd.AdoptedPlan{Rows: rows, Base: base}
 	h := &recordingHarness{}
 	h.lay = func() {
 		h.out = rows
@@ -1533,7 +1544,7 @@ func TestAdoptPublishedSpec(t *testing.T) {
 			h.out = "wrong"
 		}
 	}
-	if _, err := Adopt(stubCtx{h}, b, cp, spec, "base"); err == nil || f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
+	if _, err := Adopt(stubCtx{h}, b, cp, spec, base, repo); err == nil || f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
 		t.Fatal("unbound approval")
 	}
 	h.lay = func() {
@@ -1542,9 +1553,26 @@ func TestAdoptPublishedSpec(t *testing.T) {
 			h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, spec)
 		}
 	}
-	got, err := Adopt(stubCtx{h}, b, cp, spec, "base")
-	if err != nil || len(h.invs) != 4 || !h.invs[2].ReadOnly || !h.invs[3].ReadOnly {
-		t.Fatal(err, h.invs)
+	done := make(chan error, 3)
+	for i := range 3 {
+		go func() {
+			child := b
+			child.ID = fmt.Sprintf("ws-child-%d", i)
+			got, err := Adopt(stubCtx{h}, child, cp, spec, base, repo)
+			if err == nil && !bd.Adopted(got, spec, base) {
+				err = errors.New("sibling missed reviewed plan")
+			}
+			done <- err
+		}()
+	}
+	for range 3 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	got := f.Bead(cp.ID)
+	if len(h.invs) != 4 || !h.invs[2].ReadOnly || !h.invs[3].ReadOnly || strings.Contains(h.invs[2].Prompt, "corpus-db") {
+		t.Fatal("expected one scoped proposal and one independent review", len(h.invs))
 	}
 	if f.Bead(spec.ID).Description != spec.Description || got.Metadata[bd.Adoption] == nil {
 		t.Fatal(got)
@@ -1553,7 +1581,7 @@ func TestAdoptPublishedSpec(t *testing.T) {
 	if err != nil || len(ids) != 1 || len(plan) != 1 {
 		t.Fatal(ids, plan, err)
 	}
-	if !got.HasLabel(bd.DeferredSuite) || !bd.Adopted(got, spec, "base") || bd.Adopted(got, spec, "new") || bd.SuiteKey(got, "tree") == "tree" {
+	if !got.HasLabel(bd.DeferredSuite) || !bd.Adopted(got, spec, base) || bd.Adopted(got, spec, "new") || bd.SuiteKey(got, "tree") == "tree" {
 		t.Fatal("adoption lacked a scoped gate")
 	}
 	if err := bd.AddComment(spec.ID, "AMENDMENT (pivot): require an integration"); err != nil {

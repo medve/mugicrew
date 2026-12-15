@@ -230,9 +230,10 @@ func AdoptionRows(s Bead, rows string) ([]PlannedCheck, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, line := range strings.Split(rows, "\n") {
-		if !strings.HasPrefix(line, "Verify ") && !strings.HasPrefix(line, "Acceptance IDs:") {
-			return nil, fmt.Errorf("invalid adoption row for %s", s.ID)
+	for i, line := range strings.Split(rows, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "Verify ") && !strings.HasPrefix(line, "Acceptance IDs:") {
+			return nil, fmt.Errorf("invalid adoption row %d for %s: expected Acceptance IDs or Verify", i+1, s.ID)
 		}
 	}
 	names, err := AcceptanceIDs(rows)
