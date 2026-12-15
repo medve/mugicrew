@@ -731,6 +731,7 @@ func (l *Loop) tick() error {
 	}
 	gone := func(b bd.Bead) bool { return retired[b.ID] }
 	ready, open = slices.DeleteFunc(ready, gone), slices.DeleteFunc(open, gone)
+	l.sprint.bind(open)
 	tests, err := l.pollTests(open, retired)
 	if err != nil {
 		slog.Error("test_queue.poll_failed", "error", err)
@@ -746,10 +747,7 @@ func (l *Loop) tick() error {
 	orphaned := Orphans(inProgress)
 	inflight := CountInflight(inProgress, orphaned)
 	l.sweep(open, inflight)
-	if len(l.sprint.order) > 0 {
-		l.sprint.reorder(cands, func(b bd.Bead) int { return 0 })
-	}
-	cands = byEffectivePriority(cands, open)
+	cands = l.sprint.byEffectivePriority(cands, open)
 	cands = slices.DeleteFunc(cands, func(b bd.Bead) bool {
 		return tests[b.ID] != ""
 	})
@@ -1508,7 +1506,7 @@ func countAFK(inProgress []bd.Bead, orphaned map[string]bool, wantOrphaned bool)
 // priority), both ascending, so bd ready's order (then readmits') breaks full
 // ties (ADR 0410 §5). Effective priority is derived over open, the beads the
 // tick already read; a chain that loops or leaves open just stops the walk.
-func byEffectivePriority(cands, open []bd.Bead) []bd.Bead {
+func (s *sprintPoll) byEffectivePriority(cands, open []bd.Bead) []bd.Bead {
 	byID := make(map[string]bd.Bead, len(open))
 	for _, b := range open {
 		byID[b.ID] = b
@@ -1518,8 +1516,9 @@ func byEffectivePriority(cands, open []bd.Bead) []bd.Bead {
 	for _, b := range cands {
 		eff[b.ID], _ = bd.EffectivePriority(b, lookup)
 	}
+	native := func(b bd.Bead) int { return eff[b.ID] }
 	return slices.SortedStableFunc(slices.Values(cands), func(a, b bd.Bead) int {
-		return cmp.Or(cmp.Compare(eff[a.ID], eff[b.ID]), cmp.Compare(a.Priority, b.Priority))
+		return cmp.Or(s.compare(a, b, native), cmp.Compare(a.Priority, b.Priority))
 	})
 }
 

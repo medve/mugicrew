@@ -179,27 +179,43 @@ func printBoard(w io.Writer, asJSON bool) error {
 		return json.NewEncoder(w).Encode(b)
 	}
 	fmt.Fprintf(w, "Sprint %s · %s · age %s · Jira error %q · MR read failed %t\n", b.Project, b.At.UTC().Format(time.RFC3339), time.Since(b.At).Round(time.Minute), b.Error, b.MRError)
+	if b.GraphError {
+		fmt.Fprintln(w, "Sprint links incomplete. Native priorities apply.")
+	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "TICKET\tPRIORITY\tJIRA\tSTAGE\tCAUSE\tAGE\tNEXT\tASSESSMENT")
+	fmt.Fprintln(tw, "TICKET\tPRIORITY\tBLOCKS\tDEPTH\tBOOST\tJIRA\tSTAGE\tCAUSE\tAGE\tNEXT\tASSESSMENT")
 	ids := slices.Sorted(maps.Keys(b.Stages))
 	for _, t := range b.Tickets {
 		next := ""
+		priority, depth, boost := t.Priority, fmt.Sprint(t.Depth), "-"
+		if t.Inherited != "" {
+			priority += " → " + t.Inherited
+		}
+		if t.Cycle {
+			depth = "cycle"
+		}
+		if t.Boost > 0 {
+			boost = fmt.Sprintf("P%d", t.Boost)
+		}
+		if t.Idle != "" {
+			next = "IDLE " + t.Idle
+		}
 		if len(t.BlocksOn) > 0 {
 			next = "depends on " + strings.Join(t.BlocksOn, ",")
 		}
 		if t.Return != "" {
 			next += " verify QA return " + t.Return + " " + t.QAAction
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t\t\t\t%s\n", t.Key, t.Priority, t.Status, next)
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t\t\t\t%s\n", t.Key, priority, t.BlockedCount, depth, boost, t.Status, next)
 		for _, id := range ids {
 			ob := b.Stages[id]
 			if ob.Ticket != t.Key {
 				continue
 			}
-			fmt.Fprintf(tw, "\t\t\t%s\t%s\t%s\t%s\t%s\n", id+" "+ob.Kind, ob.Cause, time.Since(ob.Since).Round(time.Minute), ob.Next, ob.Assessment)
+			fmt.Fprintf(tw, "\t\t\t\t\t\t%s\t%s\t%s\t%s\t%s\n", id+" "+ob.Kind, ob.Cause, time.Since(ob.Since).Round(time.Minute), ob.Next, ob.Assessment)
 		}
 		for _, m := range t.MRs {
-			fmt.Fprintf(tw, "\t\t\t%s\n", m)
+			fmt.Fprintf(tw, "\t\t\t\t\t\t%s\n", m)
 		}
 	}
 	return tw.Flush()

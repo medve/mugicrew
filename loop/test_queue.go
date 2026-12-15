@@ -73,7 +73,7 @@ func (l *Loop) pollTests(open []bd.Bead, retired map[string]bool) (map[string]te
 			return 0, false
 		}
 		p, _ := bd.EffectivePriority(b, lookup)
-		return p, true
+		return l.sprint.priority(b.ID, p), true
 	}, executable, func(e testqueue.Entry) testqueue.Rejection {
 		return staleTestCheckout(e, byID[e.Owner])
 	})

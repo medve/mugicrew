@@ -14,7 +14,7 @@ import (
 
 func TestSprintRankingAndFallback(t *testing.T) {
 	ts := []jira.SprintTicket{{Key: "EX-1", Priority: "Critical", BlocksOn: []string{"EX-3"}}, {Key: "EX-2", Priority: "High", Bug: true}, {Key: "EX-3", Priority: "Medium", BlocksOn: []string{"EX-4"}}, {Key: "EX-4", Priority: "Low"}, {Key: "EX-5", Status: "On Hold", Priority: "Critical"}}
-	ranks := rankTickets(ts)
+	ranks := rankTickets(ts, nil)
 	if ranks["EX-4"] >= ranks["EX-2"] || ranks["EX-1"] != 0 || ranks["EX-5"] != 0 {
 		t.Fatal(ranks)
 	}
@@ -25,6 +25,7 @@ func TestSprintRankingAndFallback(t *testing.T) {
 		t.Fatal("native urgency lost")
 	}
 	s.board.Error = "unavailable"
+	s.bind(bs)
 	s.reorder(bs, func(b bd.Bead) int { return 0 })
 	if bs[0].ID != "EX-2" {
 		t.Fatal("stale order applied")
@@ -124,5 +125,118 @@ func TestNearestInitiativeOwnsStage(t *testing.T) {
 	stage := bd.Bead{ID: "build", Parent: inner.ID, Title: "EX-2 dependency"}
 	if got := TicketOf(stage, map[string]bd.Bead{outer.ID: outer, inner.ID: inner}); got != "EX-1" {
 		t.Fatal(got)
+	}
+}
+
+func TestSprintDependencyGraph(t *testing.T) {
+	owned := []jira.SprintTicket{
+		{Key: "EX-1", Priority: "Low"},
+		{Key: "EX-2", Priority: "Medium", BlocksOn: []string{"EX-6"}},
+		{Key: "EX-3", Priority: "High", Status: "On Hold"},
+	}
+	peers := []jira.SprintTicket{
+		{Key: "EX-4", Priority: "Medium", BlocksOn: []string{"EX-1", "EX-1"}},
+		{Key: "EX-5", Priority: "Medium", BlocksOn: []string{"EX-1"}},
+		{Key: "EX-6", Priority: "Critical", BlocksOn: []string{"EX-4", "EX-5", "EX-1"}},
+		{Key: "EX-7", Priority: "Critical", BlocksOn: []string{"EX-3"}},
+	}
+	ranks := rankTickets(owned, peers)
+	if len(ranks) != 1 || ranks["EX-1"] == 0 {
+		t.Fatal(ranks)
+	}
+	for _, x := range owned {
+		if x.Key == "EX-1" {
+			if x.Depth != 3 || x.BlockedCount != 4 || x.Inherited != "Critical" || x.Boost != 1 || x.Cycle {
+				t.Fatal(x)
+			}
+		} else if x.Boost != 0 {
+			t.Fatal("boosted held work", x)
+		}
+	}
+	owned = []jira.SprintTicket{{Key: "EX-1", BlocksOn: []string{"EX-4"}}}
+	if len(rankTickets(owned, peers)) != 0 || !owned[0].Cycle || owned[0].BlockedCount != 3 || owned[0].Boost != 0 {
+		t.Fatal(owned)
+	}
+}
+
+func TestSprintPromotionAcrossDispatchPaths(t *testing.T) {
+	s := sprintPoll{board: SprintBoard{At: time.Now(), Tickets: []jira.SprintTicket{{Key: "EX-2", Boost: 1}}}}
+	root := bd.Bead{ID: "ini", Kind: contract.KindInitiative, Priority: 3, ExternalRef: "jira-EX-2"}
+	low := bd.Bead{ID: "new", Parent: root.ID, Priority: 3, Created: time.Now()}
+	ordinary := bd.Bead{ID: "mid", Priority: 2}
+	urgent := bd.Bead{ID: "urgent", Priority: 0}
+	all := []bd.Bead{ordinary, low, urgent, root}
+	native := func(b bd.Bead) int { return b.Priority }
+	s.bind(all)
+	got := s.byEffectivePriority(all[:3], all)
+	if got[0].ID != urgent.ID || got[1].ID != low.ID || s.priority(low.ID, 3) != 1 || s.priority(low.ID, 0) != 0 {
+		t.Fatal(got)
+	}
+	if selected := s.mergeByUrgency([]bd.Bead{ordinary}, []bd.Bead{low}, native); !selected[0].policy {
+		t.Fatal(selected)
+	}
+	if selected := s.mergeByUrgency([]bd.Bead{low}, []bd.Bead{ordinary}, native); selected[0].policy {
+		t.Fatal(selected)
+	}
+	s.board.GraphError = true
+	s.bind(all)
+	if s.priority(low.ID, 3) != 3 || s.byEffectivePriority(all[:3], all)[1].ID != ordinary.ID {
+		t.Fatal("incomplete graph changed priority")
+	}
+	s.board.GraphError = false
+	s.board.At = time.Now().Add(-11 * time.Minute)
+	s.bind(all)
+	if s.priority(low.ID, 3) != 3 || low.Priority != 3 {
+		t.Fatal("stale boost")
+	}
+}
+
+func TestSprintIdleEvidence(t *testing.T) {
+	tests := []struct {
+		name  string
+		stage Stage
+		idle  bool
+	}{
+		{"live", Stage{Status: StatusRunning}, false},
+		{"queue", Stage{Status: StatusResourceWait}, false},
+		{"decision", Stage{Status: StatusAwaitingHumanDecision, Cause: "decision-record-open"}, false},
+		{"claim", Stage{Status: StatusAwaitingHumanDecision, Cause: "claim-at-rest"}, true},
+		{"exited", Stage{Status: StatusAwaitingHumanDecision, Cause: "autolaunched-session-ended-open"}, true},
+		{"failure", Stage{Status: StatusOperationalFailure}, true},
+		{"frontier", Stage{Status: StatusAwaitingPrerequisite, Cause: "off-ready-frontier"}, true},
+		{"internal", Stage{Status: StatusAwaitingPrerequisite, Holders: []string{"a"}}, true},
+		{"external", Stage{Status: StatusAwaitingPrerequisite, Holders: []string{"b"}}, false},
+		{"manual", Stage{Status: StatusManualHold}, false},
+	}
+	open := map[string]bd.Bead{"a": {ID: "a", ExternalRef: "jira-EX-1"}, "b": {ID: "b", ExternalRef: "jira-EX-2"}}
+	b := SprintBoard{Tickets: []jira.SprintTicket{{Key: "EX-1", Status: "In Progress"}}, Stages: map[string]Observation{"a": {Ticket: "EX-1"}, "sibling": {Ticket: "EX-1"}}}
+	for _, tt := range tests {
+		b.findIdle([]StageRow{{ID: "a", Stage: tt.stage}, {ID: "sibling", Stage: Stage{Status: StatusOperationalFailure}}}, open, SprintBoard{})
+		if (b.Tickets[0].Idle != "") != tt.idle {
+			t.Fatal(tt.name, b.Tickets)
+		}
+	}
+	b.Tickets = append(b.Tickets, jira.SprintTicket{Status: "On Hold"}, jira.SprintTicket{Status: "In Progress", BlocksOn: []string{"EX-2"}}, jira.SprintTicket{Status: "In Progress", MRWait: true})
+	b.findIdle(nil, open, SprintBoard{})
+	if b.Tickets[0].Idle != "no-stage" || b.Tickets[1].Idle+b.Tickets[2].Idle+b.Tickets[3].Idle != "" {
+		t.Fatal(b.Tickets)
+	}
+	b.MRError = true
+	b.findIdle(nil, open, SprintBoard{})
+	if b.Tickets[0].Idle != "" {
+		t.Fatal("unconfirmed idle")
+	}
+}
+
+func TestSprintHolderKindIsNotActivity(t *testing.T) {
+	for _, kind := range []contract.Kind{contract.KindSignal, contract.KindErrand} {
+		for _, ref := range []string{"jira-EX-1", ""} {
+			h := bd.Bead{ID: "holder", Kind: kind, ExternalRef: ref, Status: "open"}
+			b := SprintBoard{Tickets: []jira.SprintTicket{{Key: "EX-1", Status: "In Progress"}}, Stages: map[string]Observation{"child": {Ticket: "EX-1"}}}
+			b.findIdle([]StageRow{{ID: "child", Stage: waitOf([]bd.Bead{h})}}, map[string]bd.Bead{h.ID: h}, SprintBoard{})
+			if b.Tickets[0].Idle == "" {
+				t.Fatal("failed or unowned holder hid idle work", kind, ref)
+			}
+		}
 	}
 }

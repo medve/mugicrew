@@ -193,11 +193,11 @@ type shareSlot struct {
 // order by effective priority, then age (oldest first), so a P0 Signal is not starved
 // by a P2 build for the one slot. Each list keeps its own order; on a full tie the AFK
 // pick goes first, as before the policy existed. Pure.
-func mergeByUrgency(afk, pol []bd.Bead, eff func(bd.Bead) int) []shareSlot {
+func (s *sprintPoll) mergeByUrgency(afk, pol []bd.Bead, eff func(bd.Bead) int) []shareSlot {
 	out := make([]shareSlot, 0, len(afk)+len(pol))
 	i, j := 0, 0
 	for i < len(afk) || j < len(pol) {
-		takePolicy := i == len(afk) || (j < len(pol) && cmp.Or(cmp.Compare(eff(pol[j]), eff(afk[i])), pol[j].Created.Compare(afk[i].Created)) < 0)
+		takePolicy := i == len(afk) || (j < len(pol) && cmp.Or(s.compare(pol[j], afk[i], eff), pol[j].Created.Compare(afk[i].Created)) < 0)
 		if takePolicy {
 			out = append(out, shareSlot{b: pol[j], policy: true})
 			j++
@@ -231,7 +231,7 @@ func (l *Loop) dispatchShared(ready, open, picked []bd.Bead, inflight int) {
 	}
 	shared := Pool(".") - inflight - env.Working // the slots the AFK dispatch sees free
 	noTmux := false
-	for _, s := range mergeByUrgency(picked, eligible, env.priorityOf) {
+	for _, s := range l.sprint.mergeByUrgency(picked, eligible, env.priorityOf) {
 		if l.leaving() {
 			break
 		}
