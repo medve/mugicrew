@@ -110,7 +110,7 @@ func TestProjectBaseOrder(t *testing.T) {
 	projecttest.WriteFile(t, log, "fail  "+src+"b.sql  1s  fixture\ntest-run: pass=1 fail=1 error=0 skip=0")
 	for _, cmd := range []string{helper + base + " " + files, helper + files + " " + base, strings.Replace(helper, " . ", " /tmp/work ", 1) + base + " " + files} {
 		a := strings.Fields(cmd)
-		if !platformFiles(a, ".") || !slices.Equal(FailedFiles(a, "/tmp/work", log), strings.Fields(strings.ReplaceAll(cmd, src+"a.sql ", ""))) {
+		if !platformFiles(a, "/tmp/work") || !slices.Equal(FailedFiles(a, "/tmp/work", log), strings.Fields(strings.ReplaceAll(cmd, src+"a.sql ", ""))) {
 			t.Fatal(cmd)
 		}
 	}
