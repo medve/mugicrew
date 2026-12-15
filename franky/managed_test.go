@@ -156,6 +156,19 @@ func TestRequiredReceipt(t *testing.T) {
 	if err := v.next(report, receipt); err != nil {
 		t.Fatal(err)
 	}
+	receipt.Results[contract.CommandKey(cmd)] = contract.CheckReceipt{ID: "mixed", Alternate: true, Unmapped: []string{"fix.go", "wallet.hurl"}}
+	if err := v.next(report, receipt); err == nil || !strings.Contains(err.Error(), "wallet.hurl") {
+		t.Fatal("missing Hurl verification accepted", err)
+	}
+	queued := report
+	queued.Status = "queue-test"
+	if err := v.next(queued, receipt); err == nil || !strings.Contains(err.Error(), "2 unmapped files in receipt mixed") {
+		t.Fatal("missing instructions for exhausted plan", err)
+	}
+	report.Checks = append(report.Checks, buildCheck{Name: "wallet.hurl", Status: "passed", Evidence: "Hurl run on disposable database"})
+	if err := v.next(report, receipt); err != nil {
+		t.Fatal(err)
+	}
 	receipt.Results[contract.CommandKey(cmd)] = contract.CheckReceipt{Attempt: 1}
 	if err := v.next(report, receipt); err == nil || errors.As(err, &yield) {
 		t.Fatal("failed check repeated or credited")

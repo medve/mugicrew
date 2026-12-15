@@ -404,6 +404,14 @@ func unmappedSources(argv []string, log string) []string {
 		case "no runner for this file type":
 			switch filepath.Ext(fields[1]) {
 			case ".go", ".md", ".json", ".yaml", ".yml", ".txt", ".dockerignore", "":
+			case ".allowlist":
+				if !strings.HasPrefix(fields[1], ".caselaw/read-surface/") {
+					return
+				}
+			case ".hurl":
+				if !strings.HasPrefix(fields[1], "apps/caselaw-platform-api-e2e/src/") {
+					return
+				}
 			case ".sql":
 				if !strings.HasPrefix(fields[1], "clusters/") {
 					return

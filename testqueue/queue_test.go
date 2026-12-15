@@ -585,6 +585,25 @@ func TestCheckResultsRejectIncompleteAndSuperseded(t *testing.T) {
 			t.Fatal(c)
 		}
 	}
+	mixedFiles := r
+	const acl = ".caselaw/read-surface/platform.allowlist"
+	const hurl = "apps/caselaw-platform-api-e2e/src/wallet.hurl"
+	mixedFiles.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", acl, hurl, "wallet.sql"}
+	const skips = "skip  " + acl + "  0s  -  # no runner for this file type\nskip  " + hurl + "  0s  -  # no runner for this file type\n"
+	for _, c := range q.CheckResults([]Entry{entry(mixedFiles, skips+"test-run: pass=1 fail=0 error=0 skip=2")}, mixedFiles) {
+		if c.Passed || !c.Alternate || len(c.Unmapped) != 2 || c.Unmapped[0] != acl || c.Unmapped[1] != hurl {
+			t.Fatal(c)
+		}
+	}
+	for _, file := range []string{"unrelated.hurl", "elsewhere.allowlist"} {
+		unsupported := r
+		unsupported.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", file}
+		for _, c := range q.CheckResults([]Entry{entry(unsupported, "skip  "+file+"  0s  -  # no runner for this file type\ntest-run: pass=0 fail=0 error=0 skip=1")}, unsupported) {
+			if c.Passed || c.Alternate {
+				t.Fatal(c)
+			}
+		}
+	}
 	passed := entry(r, success)
 	check(true, passed)
 	other := r

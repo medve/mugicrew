@@ -331,11 +331,15 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 			return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: diag, Attempt: attempt}}
 		}
 	}
+	var unmatched *contract.CheckReceipt
 	for _, argv := range v.commands {
 		attempt := 1
 		if r != nil && r.Head == report.Head {
 			if result, ok := r.Results[contract.CommandKey(argv)]; ok {
 				if result.Passed || result.Alternate {
+					if result.Alternate && len(result.Unmapped) > 0 {
+						unmatched = &result
+					}
 					if report.Status == "verified" {
 						for _, file := range result.Unmapped {
 							if !slices.ContainsFunc(report.Checks, func(c buildCheck) bool { return c.Name == file && c.Status == "passed" && shortEvidence(c.Evidence) }) {
@@ -354,6 +358,9 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 		return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: argv, Attempt: attempt}}
 	}
 	if report.Status == "queue-test" {
+		if unmatched != nil {
+			return invalidResult(fmt.Sprintf("planned checks exhausted; do not request @plan again. Provide separate checks named by exact path for %d unmapped files in receipt %s. Cite executed checks for Go and Hurl. If blocked, return hold with detail naming the missing proof", len(unmatched.Unmapped), unmatched.ID))
+		}
 		return invalidResult("planned checks already covered or no local command applies; use the recorded results")
 	}
 	return nil
