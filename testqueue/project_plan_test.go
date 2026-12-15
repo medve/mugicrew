@@ -76,8 +76,9 @@ esac
 
 func TestProjectRepairPreservesCompletedAndUnmapped(t *testing.T) {
 	q := AtCommon(t.TempDir())
+	root := q.Dir
 	entry := func(files, tests, log string, exit int) Entry {
-		r := Request{Owner: "stage", Root: q.Dir, Dir: q.Dir, Head: strings.Repeat("a", 40), Runtime: "fixture", Attempt: 1, Argv: append([]string{projectHelper, ".", "--files"}, strings.Fields(files)...)}
+		r := Request{Owner: "stage", Root: root, Dir: root, Head: strings.Repeat("a", 40), Runtime: "fixture", Attempt: 1, Argv: append([]string{projectHelper, ".", "--files"}, strings.Fields(files)...)}
 		path := q.path(r.id(), "output.log")
 		projecttest.WriteFile(t, path, log)
 		return Entry{Request: r, ID: r.id(), Status: Done, Plan: &ProjectPlan{Tests: strings.Fields(tests)}, Result: &Result{Log: path, Exit: exit}}
@@ -89,6 +90,8 @@ func TestProjectRepairPreservesCompletedAndUnmapped(t *testing.T) {
 		return q.CheckResults(append([]Entry{first}, entries...), first.Request)[key]
 	}
 	c := result()
+	// The narrower repair runs after the effort worktree was recreated.
+	root = t.TempDir()
 	fixed := entry("b", "b", "pass  b  1s  log\ntest-run: pass=1 fail=0 error=0 skip=0", 0)
 	if !slices.Equal(c.Remaining, fixed.Argv) || !slices.Equal(c.Completed, []string{"a"}) || c.Alternate || c.Passed {
 		t.Fatal(c)
@@ -170,5 +173,87 @@ func TestFreshCheckoutCannotSilentlyReplaySameRevision(t *testing.T) {
 	}
 	if e, err = q.Latest(r.Owner); err != nil || e.Status != Queued {
 		t.Fatal(e, err)
+	}
+}
+
+func TestRelocatedEvidence(t *testing.T) {
+	q := AtCommon(t.TempDir())
+	old := Request{Owner: "build", Head: strings.Repeat("b", 40), Runtime: "fixture", Root: "/old", Dir: "/old/project", Attempt: 3, Argv: []string{"scripts/ci/bin/test-shell", "proof.bats"}}
+	current := old
+	current.Root, current.Dir, current.Attempt = "/new", "/new/project", 1
+	record := func(r Request, exit int) Entry {
+		log := q.path(r.id(), "output.log")
+		projecttest.WriteFile(t, log, "1..1\nok 1 sample\n")
+		return Entry{ID: r.id(), Request: r, Status: Done, Result: &Result{Log: log, Exit: exit}}
+	}
+	pass := record(old, 0)
+	key := contract.CommandKey(old.Argv)
+	read := func(scope Request, entries ...Entry) contract.CheckReceipt {
+		return q.CheckResults(entries, scope)[key]
+	}
+	if got := read(current, pass); !got.Passed || got.ID != pass.ID {
+		t.Fatal(got)
+	}
+	for _, change := range []func(*Request){
+		func(r *Request) { r.Owner = "sibling" },
+		func(r *Request) { r.Head = strings.Repeat("c", 40) },
+		func(r *Request) { r.Runtime = "different" },
+		func(r *Request) { r.Dir = r.Root + "/different" },
+	} {
+		other := current
+		change(&other)
+		if read(other, pass).ID != "" {
+			t.Fatal(other)
+		}
+	}
+	duplicate := record(current, -1)
+	duplicate.Result.Log = q.path(duplicate.ID, "rejected.log")
+	duplicate.Result.Error = "No test ran. Request " + pass.ID + " already ran on this revision in another checkout."
+	if got := read(current, pass, duplicate); !got.Passed || got.ID != pass.ID {
+		t.Fatal(got)
+	}
+	failed := record(current, 1)
+	if got := read(current, pass, failed); got.Passed || got.ID != failed.ID {
+		t.Fatal(got)
+	}
+	if err := os.Remove(pass.Result.Log); err != nil {
+		t.Fatal(err)
+	}
+	if read(current, pass).Passed {
+		t.Fatal("restored missing proof")
+	}
+	for _, argv := range [][]string{ProjectSetup(), {"bash", "-c", "true"}, {"scripts/ci/bin/test-shell", "/old/project/test.bats"}} {
+		old.Argv = argv
+		if len(q.CheckResults([]Entry{record(old, 0)}, current)) != 0 {
+			t.Fatalf("carried over %q", argv)
+		}
+	}
+}
+
+func TestFreshCheckoutCanRepairOrInstallWithoutDuplicateRejection(t *testing.T) {
+	for _, argv := range [][]string{ProjectSetup(), {"make", "test-api"}} {
+		q := AtCommon(t.TempDir())
+		r := Request{Owner: "build", Dir: q.Dir, Root: q.Dir, Runtime: "fixture", Head: strings.Repeat("b", 40), Argv: argv, Attempt: 1}
+		id, err := q.Submit(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exit := 0
+		if argv[0] == "make" {
+			exit = 1
+			r.Attempt++
+			r.RetryReason = id + ": restored missing runtime dependencies"
+		}
+		if err := writeJSON(q.path(id, "result.json"), Result{Exit: exit, Log: q.path(id, "output.log")}); err != nil {
+			t.Fatal(err)
+		}
+		r.Root = t.TempDir()
+		r.Dir = r.Root
+		if _, err := q.Submit(r); err != nil {
+			t.Fatal(err)
+		}
+		if e, err := q.Latest(r.Owner); err != nil || e.Status != Queued {
+			t.Fatal(e, err)
+		}
 	}
 }

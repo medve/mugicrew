@@ -221,8 +221,8 @@ func FailedFiles(argv []string, dir, log string) []string {
 }
 
 // Project keeps test IDs separate from unmapped source inputs. A verified
-// test can be reused only within the same owner, checkout, runtime and HEAD.
-func projectReceipt(e Entry, previous contract.CheckReceipt) contract.CheckReceipt {
+// test can be reused only within the same owner, repository, runtime and HEAD.
+func projectReceipt(e Entry, previous contract.CheckReceipt, moved bool) contract.CheckReceipt {
 	c := contract.CheckReceipt{ID: e.ID, Attempt: e.Attempt}
 	full, base := slices.Contains(e.Argv, "--full"), slices.Contains(e.Argv, "--base")
 	start, end, _ := projectFiles(e.Argv, e.Dir)
@@ -235,11 +235,13 @@ func projectReceipt(e Entry, previous contract.CheckReceipt) contract.CheckRecei
 		return c
 	}
 	r, ok := readProjectReport(e.Argv, e.Result.Log)
-	if !ok || full && r.skip > 0 {
+	// Legacy receipts predate saved previews. A relocated result still
+	// needs a complete set of named pass rows, even for those receipts.
+	if !ok || full && r.skip > 0 || (moved || e.Plan != nil) && r.pass != len(r.completed) {
 		return c
 	}
 	if p := e.Plan; p != nil {
-		if !slices.Equal(r.unmapped, p.Unmapped) || !slices.Equal(r.selected, p.Tests) || r.pass != len(r.completed) {
+		if !slices.Equal(r.unmapped, p.Unmapped) || !slices.Equal(r.selected, p.Tests) {
 			return c
 		}
 		if e.Result.Exit == 1 && r.pass > 0 && !base && !full && start == 3 {

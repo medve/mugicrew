@@ -315,6 +315,12 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 }
 
 func TestReviewedPlanControlsQueueAndIntegration(t *testing.T) {
+	for _, mode := range []string{"retained", "recreated", "changed-runtime"} {
+		t.Run(mode, func(t *testing.T) { testReviewedPlanResume(t, mode) })
+	}
+}
+
+func testReviewedPlanResume(t *testing.T, mode string) {
 	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Acceptance IDs: A B\nVerify A B | project-files | passed"}
 	spec.Metadata = bd.Meta{bd.ReviewedPlan: []byte(fmt.Sprintf("%q", "base/"+bd.PlanDigest(spec, "base")))}
 	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: spec.ID}
@@ -347,6 +353,9 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 			retry = true
 			return contract.Result{Output: "incomplete report"}, nil
 		}
+		if strings.Contains(prompt, "AUTOMATIC QUEUE COMPLETE") != (mode != "changed-runtime") {
+			t.Fatalf("wrong verification guidance after %s", mode)
+		}
 		return buildAttestation(head, "passed"), nil
 	}}
 	out, err := runNativeBuildIn(t, ctx, graph, worker, nil)
@@ -374,7 +383,21 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 	if err == nil || !graph.Bead(nativeBuildID).HasLabel(bd.VerificationRetryUsedLabel) {
 		t.Fatal("expected a bounded result retry", err)
 	}
+	if mode != "retained" {
+		if err := git.RemoveWorktree(e.Root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if mode == "changed-runtime" {
+		worker.runtime = "other-runtime"
+	}
 	out, err = runNativeBuildIn(t, ctx, graph, worker, nil)
+	if mode == "changed-runtime" {
+		if err == nil && !out.TestWait || !graph.Bead(nativeBuildID).Open() {
+			t.Fatal("another runtime used the original evidence", out, err)
+		}
+		return
+	}
 	if err != nil || out.TestWait || graph.Bead(nativeBuildID).Open() {
 		t.Fatal(out, err)
 	}

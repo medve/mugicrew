@@ -64,6 +64,36 @@ func (r Request) validate() error {
 	return nil
 }
 
+// SameScope identifies the same effort repository within this workspace.
+// The physical path still belongs to the request ID and worker checks.
+func (r Request) SameScope(other Request) bool {
+	if r.Owner != other.Owner || r.Head != other.Head || r.Runtime != other.Runtime {
+		return false
+	}
+	rel, err := filepath.Rel(r.Root, r.Dir)
+	return err == nil && filepath.IsLocal(rel) && filepath.Join(other.Root, rel) == other.Dir
+}
+
+// ProjectSetup produces files in one worktree. Only the checks using those
+// files can survive its removal.
+func ProjectSetup() []string { return []string{"pnpm", "install", "--frozen-lockfile"} }
+
+// Only native check runners have portable evidence. Explicit shell commands
+// and paths into the removed worktree stay in diagnostic history.
+func (e Entry) portable() bool {
+	a := e.Argv
+	if len(a) < 2 || slices.ContainsFunc(a, func(arg string) bool { return strings.Contains(arg, e.Root) }) {
+		return false
+	}
+	return a[0] == projectHelper && a[1] == "." ||
+		a[0] == "scripts/ci/bin/test-shell" || StackName(a) != "" ||
+		slices.Equal(a, []string{"bash", "scripts/test-corpus-go.sh", "connect"}) ||
+		len(a) >= 8 && a[0] == "bash" && a[1] == "-ec" && a[2] == SchemaBatch ||
+		len(a) == 2 && a[0] == "make" && (a[1] == "test-db" || a[1] == "test-api") ||
+		slices.Equal(a, []string{"make", "-j", "check"}) ||
+		len(a) == 4 && a[0] == "env" && strings.HasPrefix(a[1], "CASELAW_CI_ROOT=") && a[2] == "make" && a[3] == "all"
+}
+
 func (r Request) id() string {
 	r.RetryReason = "" // Metadata must not create a second attempt.
 	data, _ := json.Marshal(r)
@@ -132,7 +162,6 @@ func (q Queue) submit(r Request, rejection Rejection, plan *ProjectPlan) (string
 		}
 		newerReceipt := false
 		var prior Entry
-		var elsewhere string
 		for i := len(entries) - 1; i >= 0; i-- {
 			entry := entries[i]
 			if entry.Owner != r.Owner {
@@ -149,25 +178,22 @@ func (q Queue) submit(r Request, rejection Rejection, plan *ProjectPlan) (string
 			if entry.Status != Done {
 				return errors.New("stage already has a pending test request")
 			}
-			if entry.Head == r.Head && entry.Runtime == r.Runtime && slices.Equal(entry.Argv, r.Argv) {
-				if entry.Root == r.Root && entry.Dir == r.Dir {
-					if entry.Attempt > prior.Attempt {
-						prior = entry
-					}
-				} else if entry.Result.Exit >= 0 && elsewhere == "" {
-					elsewhere = entry.ID
+			if entry.Request.SameScope(r) && slices.Equal(entry.Argv, r.Argv) {
+				if entry.Root != r.Root && slices.Equal(r.Argv, ProjectSetup()) {
+					continue
+				}
+				if prior.ID == "" || entry.Root == prior.Root && entry.Attempt > prior.Attempt {
+					prior = entry
 				}
 			}
 			newerReceipt = true
 		}
-		// Another checkout invalidates proof without justifying a silent replay.
-		if prior.ID == "" && elsewhere != "" && rejection.Cause == "" {
-			rejection = Rejection{"unchanged_check", fmt.Sprintf("Request %s already ran on this revision in another checkout. Inspect it and explain why a fresh run is needed before retrying this receipt.", elsewhere)}
-		}
-		if prior.ID != "" && rejection.Cause == "" {
-			if r.Attempt != prior.Attempt+1 || !contract.RetryExplained(prior.ID, r.RetryReason) {
+		if prior.ID != "" && rejection.Cause == "" &&
+			(r.Attempt != prior.Attempt+1 || !contract.RetryExplained(prior.ID, r.RetryReason)) {
+			if prior.Root == r.Root {
 				return errors.New("unchanged test requires the next attempt and a repair detail naming the previous receipt")
 			}
+			rejection = Rejection{"unchanged_check", fmt.Sprintf("Request %s already ran on this revision in another checkout. Reuse its result or explain the repair before retrying.", prior.ID)}
 		}
 		if err := os.MkdirAll(q.path(id, ""), 0700); err != nil {
 			return err
@@ -207,30 +233,44 @@ func (q Queue) Latest(owner string) (Entry, error) {
 	return Entry{}, err
 }
 
-// CheckResults is private dispatch input. A result from another worker,
-// runtime, checkout, revision or command cannot complete this stage.
+// CheckResults indexes evidence by exact argv, including filters and base.
+// A new worktree can reuse checks on the same clean committed effort.
 func (q Queue) CheckResults(entries []Entry, r Request) map[string]contract.CheckReceipt {
 	out := map[string]contract.CheckReceipt{}
 	var pending []string
 	positions := map[string]int{}
 	for pos, e := range entries {
-		if e.Owner != r.Owner || e.Head != r.Head || e.Runtime != r.Runtime || e.Root != r.Root || e.Dir != r.Dir {
+		if !e.Request.SameScope(r) {
+			continue
+		}
+		moved := e.Root != r.Root
+		if moved && !e.portable() {
 			continue
 		}
 		key := contract.CommandKey(e.Argv)
-		if prev, ok := out[key]; ok && prev.Attempt > e.Attempt {
+		prev := out[key]
+		// Attempts on older controllers restarted at 1 after a move.
+		if prev.Attempt > e.Attempt && entries[positions[key]].Root == e.Root {
 			continue
 		}
 		_, valid := q.HistoryEntry(e)
+		if valid && e.Result.Exit == -1 && e.Result.Log == q.path(e.ID, "rejected.log") &&
+			strings.HasPrefix(e.Result.Error, "No test ran. Request ") && (prev.Passed || prev.Alternate || len(prev.Remaining) > 0) {
+			continue // A duplicate never ran and cannot supersede the original proof.
+		}
+		positions[key] = pos
+		if valid && moved {
+			info, err := os.Lstat(e.Result.Log)
+			valid = err == nil && info.Mode().IsRegular()
+		}
 		if valid && (e.Plan != nil || e.Argv[0] == projectHelper) {
-			out[key] = projectReceipt(e, out[key])
-			positions[key] = pos
+			out[key] = projectReceipt(e, prev, moved)
 			if len(out[key].Remaining) > 0 {
 				pending = append(pending, key)
 			}
 			continue
 		}
-		passed := valid && e.Result.Exit == 0 && e.Result.Error == ""
+		passed := valid && e.Result.Exit == 0 && e.Result.Error == "" && filepath.Base(e.Result.Log) == "output.log"
 		if passed {
 			if slices.Equal(e.Argv, []string{"make", "test-db"}) {
 				passed = e.Result.CorpusDB

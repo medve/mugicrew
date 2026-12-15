@@ -11,6 +11,7 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/session"
 	"jayulabs.org/mugicrew/testqueue"
 )
@@ -25,7 +26,7 @@ func WithTestQueue(ctx contract.Ctx, common string) contract.Ctx {
 	return verificationContext{ctx, testqueue.AtCommon(common)}
 }
 
-func verificationInput(b bd.Bead, q testqueue.Queue) (in intent, wt string, teardown func(), err error) {
+func verificationInput(b bd.Bead, q testqueue.Queue, d route.Destination) (in intent, wt string, teardown func(), err error) {
 	in.TestEnabled = q.Dir != ""
 	if !in.TestEnabled {
 		// Run-now must respect a checkout retained by the loop for a test.
@@ -53,19 +54,48 @@ func verificationInput(b bd.Bead, q testqueue.Queue) (in intent, wt string, tear
 			return in, wt, teardown, err
 		}
 	}
-	var resumed string
-	matches := !session.BuildKind(b.Kind)
-	if wt != "" && !matches {
-		dir, verifyErr := session.VerificationRepo(b, wt, e.Head)
-		matches = verifyErr == nil && dir == e.Dir
+	if wt == "" && session.BuildKind(b.Kind) {
+		wt, teardown, err = session.ResumeLimitedBuildTree(b)
 	}
-	if e.ID != "" && matches {
-		resumed = e.ID
+	if wt == "" && err == nil {
+		wt, teardown, err = session.CutTree(b.ID, d)
+	}
+	if err != nil {
+		return in, wt, teardown, err
+	}
+
+	// A hold can release the original worktree. Bind proof to the checkout
+	// that will actually run, keeping the saved request and its log intact.
+	var resumed string
+	scope := e.Request
+	matches := e.ID != ""
+	if matches && session.BuildKind(b.Kind) {
+		dir, verifyErr := session.VerificationRepo(b, wt, e.Head)
+		scope.Root, scope.Dir = wt, dir
+		matches = verifyErr == nil && e.Request.SameScope(scope)
+	}
+	var results map[string]contract.CheckReceipt
+	if matches {
+		results = q.CheckResults(entries, scope)
+		// Older controllers sometimes left a duplicate rejection last.
+		// Show the receipt that actually supplied the evidence.
+		for _, saved := range slices.Backward(entries) {
+			if !saved.Request.SameScope(scope) || results[contract.CommandKey(saved.Argv)].ID != saved.ID {
+				continue
+			}
+			if _, valid := q.HistoryEntry(saved); valid {
+				e, resumed = saved, saved.ID
+			}
+			break
+		}
+	}
+	if resumed != "" {
+		in.TestRuntime = e.Runtime
 		in.TestReceipt = &contract.LocalTestReceipt{
 			ID: e.ID, Head: e.Head, Argv: e.Argv, Attempt: e.Attempt,
 			Exit: e.Result.Exit, Log: e.Result.Log, Error: e.Result.Error,
 		}
-		in.TestReceipt.Results = q.CheckResults(entries, e.Request)
+		in.TestReceipt.Results = results
 		in.TestReceipt.CorpusDB = in.TestReceipt.Results[contract.CommandKey([]string{"make", "test-db"})].Passed
 		if testqueue.SuiteLabel(e.Argv) == "test-run.sh" {
 			in.TestReceipt.Summary = testqueue.HelperSummary(e.Result.Log)

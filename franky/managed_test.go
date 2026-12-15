@@ -335,3 +335,24 @@ func TestStaleDiagnosticDoesNotBlockRepair(t *testing.T) {
 		t.Fatal(y)
 	}
 }
+
+func TestFreshCheckoutOnlyInstallsForOutstandingProjectWork(t *testing.T) {
+	args := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "wallet.sql", "--base", "base"}
+	v := verification{commands: [][]string{args}, needsNx: true}
+	report := buildResult{Head: "same", Status: "verified"}
+	r := &contract.LocalTestReceipt{Head: report.Head, Results: map[string]contract.CheckReceipt{
+		contract.CommandKey(args): {Passed: true},
+	}}
+	if err := v.next(report, r); err != nil || !strings.Contains(v.receiptGuidance(r), "QUEUE COMPLETE") {
+		t.Fatal("an already verified helper should not require installation", err)
+	}
+	args[len(args)-1] = "other-base"
+	var y *contract.LocalTestYield
+	if !errors.As(v.next(report, r), &y) || y.Argv[0] != "pnpm" {
+		t.Fatal("changed base needs a new test and its dependencies", y)
+	}
+	v.needsNx = false
+	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, args) {
+		t.Fatal("prepared checkout must run the missing scope", y)
+	}
+}
