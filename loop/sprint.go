@@ -20,29 +20,36 @@ import (
 )
 
 type SprintBoard struct {
-	Project    string
-	At         time.Time
-	Error      string
-	MRError    bool
-	GraphError bool
-	peers      []jira.SprintTicket
-	Tickets    []jira.SprintTicket
-	Stages     map[string]Observation
-	Recovery   map[string]Recovery `json:",omitempty"`
+	Tracked      []jira.SprintTicket  `json:",omitempty"`
+	Pending      []Change             `json:",omitempty"`
+	Gaps         []string             `json:",omitempty"`
+	StaleWatches []WatchGap           `json:",omitempty"`
+	Watches      map[string]time.Time `json:",omitempty"`
+	handled      []string
+	Project      string
+	At           time.Time
+	Error        string
+	MRError      bool
+	GraphError   bool
+	peers        []jira.SprintTicket
+	Tickets      []jira.SprintTicket
+	Stages       map[string]Observation
+	Recovery     map[string]Recovery `json:",omitempty"`
 }
 type Observation struct {
 	Ticket, Kind, Cause, Next, Episode, Assessment string
 	Since                                          time.Time
 }
 type sprintPoll struct {
-	board    SprintBoard
-	due      time.Time
-	pending  chan SprintBoard
-	advice   chan assessment
-	order    map[string]int
-	boost    map[string]int
-	command  []string
-	checking chan recoveryResult
+	board     SprintBoard
+	followups string
+	due       time.Time
+	pending   chan SprintBoard
+	advice    chan assessment
+	order     map[string]int
+	boost     map[string]int
+	command   []string
+	checking  chan recoveryResult
 }
 
 func boardFile(common string) string { return filepath.Join(common, "mugicrew", "sprint-board.json") }
@@ -245,7 +252,7 @@ func (s *sprintPoll) reorder(bs []bd.Bead, priority func(bd.Bead) int) {
 	slices.SortStableFunc(bs, func(a, b bd.Bead) int { return s.compare(a, b, priority) })
 }
 
-func pollJira(prev SprintBoard) SprintBoard {
+func pollJira(prev SprintBoard, keys []string, gap bool) SprintBoard {
 	b := SprintBoard{Project: prev.Project, At: time.Now().UTC()}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
@@ -258,6 +265,33 @@ func pollJira(prev SprintBoard) SprintBoard {
 	b.MRError = jira.ReadMRs(ctx, ts) != nil
 	b.peers, err = jira.ReadPeers(ctx, b.Project, prev.peers, prev.At, ts)
 	b.GraphError = err != nil
+	if gap {
+		b.Gaps = append(b.Gaps, "follow-up file")
+	}
+	var self string
+	for _, t := range slices.Concat(ts, prev.Tickets) {
+		if t.Revision.Assignment != "" {
+			self = t.Revision.Assignment
+			break
+		}
+	}
+	keys = slices.DeleteFunc(keys, func(k string) bool {
+		return slices.ContainsFunc(ts, func(t jira.SprintTicket) bool { return t.Key == k })
+	})
+	if self == "" && len(keys) > 0 {
+		b.Gaps = append(b.Gaps, "Jira mention identity unavailable")
+	}
+	b.Tracked, err = jira.ReadTracked(ctx, b.Project, keys, prev.Tracked, prev.At, self)
+	if err != nil {
+		b.Gaps = append(b.Gaps, "tracked Jira issues")
+		for _, t := range slices.Concat(prev.Tracked, prev.Tickets) {
+			if slices.Contains(keys, t.Key) {
+				t.Revision.Gap = true
+				b.Tracked = append(b.Tracked, t)
+			}
+		}
+	}
+	b.changes(prev)
 	return b
 }
 func (l *Loop) sweep(open []bd.Bead, inflight int) {
@@ -265,14 +299,16 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 	if s.board.Project == "" {
 		var c struct {
 			Sprint struct {
-				Project  string
-				Recovery []string
+				Project   string
+				Followups string
+				Recovery  []string
 			}
 		}
 		if cfglayer.Decode(cfglayer.LocalPath("."), &c) != cfglayer.Set || !jira.ProjectKey.MatchString(c.Sprint.Project) {
 			return
 		}
 		s.command = c.Sprint.Recovery
+		s.followups = c.Sprint.Followups
 		b, err := ReadBoard(l.CommonDir)
 		if err == nil && b.Project == c.Sprint.Project {
 			s.board = b
@@ -308,7 +344,8 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 		}
 		s.due = time.Now().Add(5 * time.Minute)
 		s.pending = make(chan SprintBoard, 1)
-		go func(ch chan SprintBoard, b SprintBoard) { ch <- pollJira(b) }(s.pending, s.board)
+		keys, gap := trackedKeys(s.board, open, s.followups)
+		go func(ch chan SprintBoard, b SprintBoard) { ch <- pollJira(b, keys, gap) }(s.pending, s.board)
 		return
 	}
 	var b SprintBoard
@@ -322,7 +359,13 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 	if err != nil {
 		b.Error = "stages-read-incomplete"
 	}
+	byID := map[string]bd.Bead{}
+	for _, x := range open {
+		byID[x.ID] = x
+	}
+	b.checkWatches(l.CommonDir, byID, s.board)
 	if b.Error != "" {
+		s.board.Watches, s.board.StaleWatches = b.Watches, b.StaleWatches
 		slog.Warn("sprint.unavailable", "cause", b.Error)
 		s.board.Error = b.Error
 		s.order, s.boost = nil, nil
@@ -330,10 +373,6 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 			slog.Warn("sprint.save_failed")
 		}
 		return
-	}
-	byID := map[string]bd.Bead{}
-	for _, x := range open {
-		byID[x.ID] = x
 	}
 	progress := map[string]int{}
 	b.Stages = map[string]Observation{}
@@ -364,6 +403,8 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 		slog.Warn("sprint.graph_unavailable")
 	}
 	b.findIdle(rows, byID, s.board)
+
+	b.route(l.CommonDir, open)
 	for i, t := range b.Tickets {
 		var old jira.SprintTicket
 		for _, previous := range s.board.Tickets {
@@ -407,6 +448,9 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 	if err := s.board.save(l.CommonDir); err != nil {
 		slog.Warn("sprint.save_failed")
 		return
+	}
+	for _, id := range b.handled {
+		_ = os.Remove(receipt(l.CommonDir, id))
 	}
 	if len(s.command) > 0 && !l.leaving() && s.checking == nil && s.advice == nil && l.startRecovery(open) {
 		return

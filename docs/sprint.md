@@ -40,3 +40,31 @@ A stopped Build can return to normal dispatch once after a changed checkpoint, s
 New Chart-authored Specs require a plain line such as `Acceptance IDs: AC1 AC2`. Map each ID to its source, cheapest credible check and evidence location. A single check or browser walkthrough can cover multiple criteria. Record affected Figma states, screenshots, documentation and both sides of service contracts as applicable.
 
 Only an intermediate Build with an open hard-dependent Build in the same Checkpoint and a Spec manifest may declare `full_suite.status` as `deferred`. Mandatory per-change checks remain mandatory. Parallel siblings, final Builds and conflicts cannot defer. A passing local suite must cover the integrated Git tree before a protected review can pass. Changes to that tree invalidate the receipt. Review verifies scope and environment and records one reference per criterion at the pinned commit. A missing result goes back as a Critique. Approval stays unified. CI-only and deployed checks remain separate requirements.
+
+## Changes and requests
+
+The sprint poll compares descriptions (including inline acceptance criteria),
+links, parents, assignees, statuses and comment revisions. It stores fingerprints
+and comment references without message bodies. The first poll includes comments
+from the last day. Later polls keep each observed edit pending until acknowledged.
+The mention flag comes from Jira's structured user mention. Review every changed
+comment for requests, including untagged questions. Check a reported coverage gap
+before concluding there were no changes.
+
+Open initiatives with Jira references and an optional local checklist extend
+read-only observation beyond the assigned sprint. Set `followups` under
+`[sprint]` to the path of a Markdown file with unchecked `- [ ] EX-123` rows.
+These additional reads never admit tickets to dispatch or QA. Only assigned
+sprint tickets get automatic owner notes. A unique initiative
+for the ticket or Jira parent gets a reference to the change. Holds stay in place.
+Ambiguous owners and missing owners require inspection on `ps --board`.
+
+After confirming the outcome, run `mugicrew ack-change <id> <reference>`.
+Use a reference such as `bead:ex-123.4`, `jira:12345`, `chat:12345`,
+`ci:12345`, `mr:repo/123` or `review:12345`. The next complete poll
+records the receipt and clears just that revision. A receipt records the
+reviewer's confirmation. It does not verify the referenced system.
+
+The board also flags open MR Watches without a confirmed MR read for 15
+minutes. Check both the Landing and the Watch before acting. A successful
+read confirms contact with the forge, not a successful pipeline.
