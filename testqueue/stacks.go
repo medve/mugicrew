@@ -41,7 +41,7 @@ cleanup() {
   rm -rf "$work"
 }
 trap cleanup EXIT
-git -C "$1" archive "$2" | tar -x -C "$work"
+git -C "$1" archive "$2" | tar -xp -C "$work"
 echo "Corpus $2 project $COMPOSE_PROJECT_NAME"
 JWT_SECRET=$(openssl rand -hex 32)
 export JWT_SECRET

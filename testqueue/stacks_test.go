@@ -20,7 +20,11 @@ func TestQueuedStacks(t *testing.T) {
 	write("apps/caselaw-corpus-api-e2e/search-local.sh", `
 echo "$1 $COMPOSE_PROJECT_NAME" >> "$TRACE"
 echo "private-output" >&2
-if [[ "$1" == up && $MODE == fail ]]; then exit 1; fi`)
+if [[ "$1" == up ]]; then
+  test -n "$(find "$HOST_PROJECT_PATH" -name bootstrap.sql -perm -004)"
+  if [[ $MODE == fail ]]; then exit 1; fi
+fi`)
+	write("apps/bootstrap.sql", "")
 	write("bin/docker", `
 case "$*" in
   inspect*) echo exited:0 ;;
@@ -67,7 +71,8 @@ if [[ $MODE != skip ]]; then echo "upgrade_in_place=ok post_checks=2 old_client=
 			trace := filepath.Join(t.TempDir(), "trace")
 			t.Setenv("TRACE", trace)
 			t.Setenv("MODE", mode)
-			cmd := exec.Command(argv[0], argv[1:]...)
+			args := append([]string{"-c", `umask 077; exec "$@"`, "private-worker"}, argv...)
+			cmd := exec.Command("bash", args...)
 			cmd.Dir = dir
 			out, err := cmd.CombinedOutput()
 			if (err == nil) != (mode == "pass") || strings.Contains(string(out), "private-output") {
