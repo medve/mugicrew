@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"jayulabs.org/mugicrew/jira"
 	"log/slog"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -17,6 +19,7 @@ import (
 
 type assessment struct {
 	ID, Episode string
+	Recovery    bool
 	Answer      advice
 	Limit       *contract.LimitError
 }
@@ -54,6 +57,9 @@ func (l *Loop) startAdvice(rows []StageRow, byID map[string]bd.Bead, ranks map[s
 	for _, row := range rows {
 		ob := s.board.Stages[row.ID]
 		k := assessmentKind(row)
+		if len(s.command) > 0 && k == contract.KindCheckup && slices.ContainsFunc(s.board.Tickets, func(t jira.SprintTicket) bool { return t.Key == ob.Ticket && t.Status == "In Progress" }) {
+			continue
+		}
 		if k == "" || ob.Assessment != "" || ranks[ob.Ticket] == 0 || l.leaving() {
 			continue
 		}
@@ -81,45 +87,53 @@ func (l *Loop) startAdvice(rows []StageRow, byID map[string]bd.Bead, ranks map[s
 		if s.board.save(l.CommonDir) != nil {
 			return
 		}
-		s.advice = make(chan assessment, 1)
-		l.running.Add(1)
-		go func(ch chan assessment) {
-			defer func() {
-				l.running.Add(-1)
-				select {
-				case l.notify <- struct{}{}:
-				default:
-				}
-			}()
-			a := assessment{ID: x.ID, Episode: ob.Episode}
-			done := make(chan struct{})
-			inv.OnStart = func(pid int) {
-				go func() {
-					select {
-					case <-done:
-						return
-					case <-time.After(4 * time.Minute):
-					case <-l.gen.Load().force:
-					}
-					if pid > 1 {
-						_ = syscall.Kill(-pid, syscall.SIGTERM)
-					}
-				}()
-			}
-			res, err := ctx.Harness().Run(ctx, inv)
-			close(done)
-			if err != nil {
-				errors.As(err, &a.Limit)
-			} else if res.Exit == 0 && !res.Summary.IsError && res.Signal == "" {
-				var result advice
-				if json.Unmarshal([]byte(res.Output), &result) == nil {
-					a.Answer = result
-				}
-			}
-			ch <- a
-		}(s.advice)
+		l.runAssessment(ctx, inv, assessment{ID: x.ID, Episode: ob.Episode})
 		return
 	}
+}
+
+// Wake the drain even when a background delivery check is the last running task.
+func (l *Loop) sprintTaskDone() {
+	l.running.Add(-1)
+	select {
+	case l.notify <- struct{}{}:
+	default:
+	}
+}
+
+func (l *Loop) runAssessment(ctx contract.Ctx, inv contract.Invocation, a assessment) {
+	s := &l.sprint
+	s.advice = make(chan assessment, 1)
+	l.running.Add(1)
+	go func(ch chan assessment) {
+		defer l.sprintTaskDone()
+
+		done := make(chan struct{})
+		inv.OnStart = func(pid int) {
+			go func() {
+				select {
+				case <-done:
+					return
+				case <-time.After(4 * time.Minute):
+				case <-l.gen.Load().force:
+				}
+				if pid > 1 {
+					_ = syscall.Kill(-pid, syscall.SIGTERM)
+				}
+			}()
+		}
+		res, err := ctx.Harness().Run(ctx, inv)
+		close(done)
+		if err != nil {
+			errors.As(err, &a.Limit)
+		} else if res.Exit == 0 && !res.Summary.IsError && res.Signal == "" {
+			var result advice
+			if json.Unmarshal([]byte(res.Output), &result) == nil {
+				a.Answer = result
+			}
+		}
+		ch <- a
+	}(s.advice)
 }
 func (l *Loop) finishAdvice(a assessment) {
 	s := &l.sprint
@@ -127,6 +141,10 @@ func (l *Loop) finishAdvice(a assessment) {
 		l.mu.Lock()
 		l.holdLocked(a.Limit.Limit)
 		l.mu.Unlock()
+	}
+	if a.Recovery {
+		l.finishRecoveryAdvice(a)
+		return
 	}
 	ob, ok := s.board.Stages[a.ID]
 	if !ok || ob.Episode != a.Episode {

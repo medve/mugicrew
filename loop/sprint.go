@@ -28,18 +28,21 @@ type SprintBoard struct {
 	peers      []jira.SprintTicket
 	Tickets    []jira.SprintTicket
 	Stages     map[string]Observation
+	Recovery   map[string]Recovery `json:",omitempty"`
 }
 type Observation struct {
 	Ticket, Kind, Cause, Next, Episode, Assessment string
 	Since                                          time.Time
 }
 type sprintPoll struct {
-	board   SprintBoard
-	due     time.Time
-	pending chan SprintBoard
-	advice  chan assessment
-	order   map[string]int
-	boost   map[string]int
+	board    SprintBoard
+	due      time.Time
+	pending  chan SprintBoard
+	advice   chan assessment
+	order    map[string]int
+	boost    map[string]int
+	command  []string
+	checking chan recoveryResult
 }
 
 func boardFile(common string) string { return filepath.Join(common, "mugicrew", "sprint-board.json") }
@@ -260,13 +263,25 @@ func pollJira(prev SprintBoard) SprintBoard {
 func (l *Loop) sweep(open []bd.Bead, inflight int) {
 	s := &l.sprint
 	if s.board.Project == "" {
-		var c struct{ Sprint struct{ Project string } }
+		var c struct {
+			Sprint struct {
+				Project  string
+				Recovery []string
+			}
+		}
 		if cfglayer.Decode(cfglayer.LocalPath("."), &c) != cfglayer.Set || !jira.ProjectKey.MatchString(c.Sprint.Project) {
 			return
 		}
+		s.command = c.Sprint.Recovery
 		b, err := ReadBoard(l.CommonDir)
 		if err == nil && b.Project == c.Sprint.Project {
 			s.board = b
+			for key, r := range b.Recovery {
+				if r.Result == "diagnosing" {
+					r.Result = "diagnosis-interrupted"
+					s.board.Recovery[key] = r
+				}
+			}
 		} else {
 			s.board.Project = c.Sprint.Project
 		}
@@ -276,6 +291,14 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 		case a := <-s.advice:
 			s.advice = nil
 			l.finishAdvice(a)
+		default:
+		}
+	}
+	if s.checking != nil {
+		select {
+		case result := <-s.checking:
+			s.checking = nil
+			l.finishRecovery(result, open, inflight)
 		default:
 		}
 	}
@@ -368,10 +391,14 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 				action, err := qaRoute(t, open)
 				if err == nil && action == "verification-signal" {
 					t.QAAction = action
+					t.Idle = "" // the just-filed Signal appears in the next live graph
 				}
 			}
 			b.Tickets[i] = t
 		}
+	}
+	if len(s.command) > 0 {
+		b.observeRecovery(s.board, byID)
 	}
 	s.board = b
 	s.bind(open)
@@ -379,8 +406,11 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 		slog.Warn("sprint.save_failed")
 		return
 	}
+	if len(s.command) > 0 && !l.leaving() && s.checking == nil && s.advice == nil && l.startRecovery(open) {
+		return
+	}
 	sessions, err := readSessions()
-	if err == nil && !l.leaving() && !l.limitHeld() && s.advice == nil && newProgressionEnv(ProgressionSetting("."), open, sessions, false, inflight).Free > 0 {
+	if err == nil && !l.leaving() && !l.limitHeld() && s.advice == nil && s.checking == nil && newProgressionEnv(ProgressionSetting("."), open, sessions, false, inflight).Free > 0 {
 		l.startAdvice(rows, byID, ranks)
 	}
 }
@@ -436,6 +466,10 @@ func (b *SprintBoard) findIdle(rows []StageRow, open map[string]bd.Bead, old Spr
 			continue
 		}
 		switch r.Status {
+		case StatusReadyNotDispatched:
+			if r.Cause == "loop-candidate" || strings.HasPrefix(r.Cause, "human-launch-only") {
+				explained[key] = true
+			}
 		case StatusRunning, StatusResourceWait, StatusManualHold, StatusAwaitingExternalOwner:
 			explained[key] = true
 		case StatusAwaitingHumanDecision:

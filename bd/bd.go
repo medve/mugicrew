@@ -370,7 +370,7 @@ func CarrierOf(ref string) (b Bead, ok bool, err error) {
 // external ref ref exactly (case-sensitive, as bd matches). Not CarrierOf, which
 // skips closed beads; Enforce external ID's uniqueness spans closed Initiatives too.
 func InitiativesByRef(ref string) ([]Bead, error) {
-	beads, err := core.List(Query{ExternalRef: ref, All: true})
+	beads, err := HistoryByRef(ref)
 	if err != nil {
 		return nil, err
 	}
@@ -1426,4 +1426,9 @@ func ErrandChildren(specID string) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// HistoryByRef includes closed and deferred carriers for idempotent sprint intake.
+func HistoryByRef(ref string) ([]Bead, error) {
+	return core.List(Query{ExternalRef: ref, All: true})
 }
