@@ -3618,3 +3618,18 @@ func TestCombinedVerificationHasOneOwner(t *testing.T) {
 		t.Fatal(reviews, err)
 	}
 }
+
+func TestDrainedLegacyCheckpointAdoptsBeforeReview(t *testing.T) {
+	cp := openCheckpoint()
+	cp.Labels = []string{"context:caselaw-corpus"}
+	cp.CausedBy = "ws-s"
+	spec := bd.Bead{ID: cp.CausedBy, Kind: contract.KindSpec, Status: "closed", Labels: cp.Labels}
+	seedJinbe(t, &jinbeSeamRec{head: "tree"}, cp, spec, bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID, Status: "closed"})
+	if err := spawnReviewIfDue(cp); err != nil {
+		t.Fatal(err)
+	}
+	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindCritique)
+	if err != nil || len(kids) != 1 || !bd.CombinedOwner(kids[0]) {
+		t.Fatal(kids, err)
+	}
+}

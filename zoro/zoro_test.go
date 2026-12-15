@@ -1553,6 +1553,15 @@ func TestAdoptPublishedSpec(t *testing.T) {
 	if err != nil || len(ids) != 1 || len(plan) != 1 {
 		t.Fatal(ids, plan, err)
 	}
+	if !got.HasLabel(bd.DeferredSuite) || !bd.Adopted(got, spec, "base") || bd.Adopted(got, spec, "new") || bd.SuiteKey(got, "tree") == "tree" {
+		t.Fatal("adoption lacked a scoped gate")
+	}
+	if err := bd.AddComment(spec.ID, "AMENDMENT (pivot): require an integration"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := bd.AcceptanceFor(got, spec.ID); err == nil {
+		t.Fatal("missed amendment")
+	}
 	spec.Description += "changed"
 	if _, _, err := bd.CheckpointPlan(got, spec); err == nil {
 		t.Fatal("accepted stale source")

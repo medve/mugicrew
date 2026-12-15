@@ -192,7 +192,11 @@ func TestFailedServiceDoesNotReplaySQLOrPassFullGate(t *testing.T) {
 		t.Fatal("diagnostic accepted or automatically replayed", err)
 	}
 	report.Head = "other"
-	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, full) {
-		t.Fatal("stale diagnostic", y)
+	if !errors.As(v.next(report, r), &y) || y.Argv[5] != "other" || !slices.Equal(y.Argv[6:], []string{"--run", "pacerprep", "--run", "prodshape"}) {
+		t.Fatal("repaired head did not focus first", y)
+	}
+	fresh := &contract.LocalTestReceipt{Head: "other", Argv: y.Argv, Results: map[string]contract.CheckReceipt{contract.CommandKey(y.Argv): {Passed: true}}}
+	if !errors.As(v.next(report, fresh), &y) || !slices.Equal(y.Argv, full) {
+		t.Fatal("repaired head missing full proof", y)
 	}
 }

@@ -180,6 +180,51 @@ func NativeContext(b Bead) bool {
 	return name == "caselaw-project" || name == "caselaw-corpus"
 }
 
+// AMENDMENT comments are part of the effective source, in creation order.
+func VerificationSpec(id string) (Bead, error) {
+	s, err := Show(id)
+	if err != nil || !NativeContext(s) {
+		return s, err
+	}
+	comments, err := Comments(id)
+	if err != nil {
+		return s, err
+	}
+	for _, c := range comments {
+		if strings.HasPrefix(c.Text, "AMENDMENT (") {
+			s.Description += "\n" + c.Text
+		}
+	}
+	return s, nil
+}
+
+// A bare Review that predates rollout hands back to the same Checkpoint
+// as a drained Build. Already approved or non-native work stays untouched.
+func NeedsAdoption(cp Bead, specID string) (bool, error) {
+	if specID == "" || !NativeContext(cp) || cp.Metadata[Adoption] != nil {
+		return false, nil
+	}
+	s, err := VerificationSpec(specID)
+	if err != nil {
+		return false, err
+	}
+	return NativeContext(s) && (s.Metadata[ReviewedPlan] == nil || strings.Contains(s.Description, "\nAMENDMENT (")), nil
+}
+
+func Adopted(cp, s Bead, base string) bool {
+	var a AdoptedPlan
+	return json.Unmarshal(cp.Metadata[Adoption], &a) == nil && a.Base == base && a.Digest == a.DigestFor(cp.ID, s)
+}
+
+// Bind completed combined evidence to both the Git tree and the adopted plan.
+func SuiteKey(cp Bead, tree string) string {
+	var a AdoptedPlan
+	if json.Unmarshal(cp.Metadata[Adoption], &a) != nil {
+		return tree
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(tree+"/"+a.Digest)))
+}
+
 func AdoptionRows(s Bead, rows string) ([]PlannedCheck, error) {
 	ids, err := AcceptanceIDs(s.Description)
 	if err != nil {
@@ -219,7 +264,7 @@ func AcceptanceFor(cp Bead, id string) ([]string, []PlannedCheck, error) {
 	if id == "" {
 		return nil, nil, nil
 	}
-	s, err := Show(id)
+	s, err := VerificationSpec(id)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -272,7 +317,24 @@ func CheckCombinedTree(cp Bead, repo git.Repo, pin string) error {
 	if err != nil {
 		return err
 	}
-	return combinedProof(cp, kids, tree, pin)
+	if cp.Metadata[Adoption] != nil {
+		id, _, err := SpecOf(cp.ID)
+		if err != nil {
+			return err
+		}
+		s, err := VerificationSpec(id)
+		if err != nil {
+			return err
+		}
+		base, err := repo.MergeBase(repo.Mainline(), pin)
+		if err != nil {
+			return err
+		}
+		if !Adopted(cp, s, base) {
+			return fmt.Errorf("%w: stale adopted scope on %s", ErrMissingSuite, cp.ID)
+		}
+	}
+	return combinedProof(cp, kids, SuiteKey(cp, tree), pin)
 }
 
 var ErrMissingSuite = errors.New("combined local suite missing")

@@ -199,6 +199,14 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	} else if report.FullSuite.Status == "deferred" {
 		return retryBuild(fresh, "invalid-verification-result", "deferred checks require a reviewed plan")
 	}
+	if managed != nil && len(report.Checks) > 0 {
+		if err := bd.SetMetadataUnder(fresh.ID, "verification_checks", struct {
+			Head   string
+			Checks []buildCheck
+		}{report.Head, report.Checks}, bd.UnderClaim(fresh.ID)); err != nil {
+			return err
+		}
+	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
 		if (errors.Is(err, git.ErrVerificationStale) || errors.Is(err, git.ErrContended)) && !bd.Paused(fresh) {
 			return retryBuild(fresh, "checkpoint-moved", err.Error())
@@ -206,7 +214,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		return holdBuild(fresh, "integration", "verified-integration", fmt.Sprintf("verified integration failed: %v", err))
 	}
 	if (managed != nil || parent.HasLabel(bd.DeferredSuite) || dbPassed) && report.FullSuite.Status == "passed" {
-		if err := recordSuite(fresh, wt, report.Head, dbPassed); err != nil {
+		if err := recordSuite(fresh, parent, wt, report.Head, dbPassed); err != nil {
 			return err
 		}
 	}
@@ -372,7 +380,7 @@ func deferUnpublishedConflict(fresh bd.Bead, line string) (bool, error) {
 	return true, fmt.Errorf("Conflict %s: its rewrite is not on the Checkpoint; the integrate backstop settles the refusal or publication, and it closes only on a verified result", fresh.ID)
 }
 
-func recordSuite(b bd.Bead, wt, head string, dbPassed bool) error {
+func recordSuite(b, cp bd.Bead, wt, head string, dbPassed bool) error {
 	repo, err := session.BuildRepo(b, wt)
 	if err != nil {
 		return err
@@ -381,5 +389,5 @@ func recordSuite(b bd.Bead, wt, head string, dbPassed bool) error {
 	if err != nil {
 		return err
 	}
-	return bd.RecordSuite(b.ID, tree, dbPassed)
+	return bd.RecordSuite(b.ID, bd.SuiteKey(cp, tree), dbPassed)
 }

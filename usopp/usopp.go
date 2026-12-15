@@ -129,9 +129,24 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 	if err != nil {
 		return err
 	}
-	cp, err := bd.Show(bead.Parent)
-	if err != nil {
+	var cp bd.Bead
+	if len(declaredRepos(".")) > 0 {
+		cp, err = bd.Show(bead.Parent)
+		if err != nil {
+			return err
+		}
+	}
+	if needed, err := bd.NeedsAdoption(cp, specID); err != nil {
 		return err
+	} else if needed {
+		repo := contexts.RepoOf(cp)
+		base, err := repo.MergeBase(repo.Mainline(), pin)
+		if err != nil {
+			return err
+		}
+		if base != pin {
+			return bd.CloseOnPublish(ctx, bead.ID, "superseded: checkpoint needs reviewed local verification before review", nil)
+		}
 	}
 	ids, checks, err := bd.AcceptanceFor(cp, specID)
 	if err != nil {
@@ -148,7 +163,7 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 	}
 	prompt := contract.WithDecisionSources(reviewPrompt(args), bead.DecisionSourceIDs(specID)...)
 	if len(ids) > 0 {
-		prompt += "\nFor a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{\"AC1\":\"<reference and observed outcome>\"}}. Include exactly these IDs: " + strings.Join(ids, " ") + ". Use not-applicable followed by the repository reason only when no suite applies and none was deferred. Check the combined tree against the verified tree, commands, scope and environment. File a blocking Critique for any missing local coverage or missing criterion. Never run a full suite during Review."
+		prompt += "\nFor a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{\"AC1\":\"<reference and observed outcome>\"}}. Include exactly these IDs: " + strings.Join(ids, " ") + ". Use not-applicable followed by the repository reason only when no suite applies and none was deferred. Check the combined tree against the verified tree, commands, scope and environment. File a blocking Critique for any missing local coverage or missing criterion. Read verification_checks metadata on the delivering efforts for each unmapped source. Reject inspection-only evidence for required tests. Never run a full suite during Review."
 	} else if string(bead.Metadata["deferred_suite"]) == "true" {
 		prompt += "\nVerify the combined suite receipt and file a blocking Critique for missing coverage. Never run a full suite during Review. For a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{}}.\n"
 	}

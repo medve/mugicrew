@@ -310,7 +310,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	prompt := implementPrompt(promptArgs{Combined: bd.CombinedOwner(bead), BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, Replace: base != "" && replace, SpecID: specID, Surgeries: surgeries})
 	var spec bd.Bead
 	if specID != "" {
-		spec, err = bd.Show(specID)
+		spec, err = bd.VerificationSpec(specID)
 		if err != nil {
 			return err
 		}
@@ -321,7 +321,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		if err != nil {
 			return err
 		}
-		if bd.NativeContext(spec) && spec.Metadata[bd.ReviewedPlan] == nil && cp.Metadata[bd.Adoption] == nil {
+		if bd.NativeContext(spec) && (spec.Metadata[bd.ReviewedPlan] == nil || cp.Metadata[bd.Adoption] != nil || strings.Contains(spec.Description, "\nAMENDMENT (")) {
 			repo, err := effortRepo(bead.ID)
 			if err != nil {
 				return err
@@ -330,9 +330,14 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 			if err != nil {
 				return err
 			}
-			cp, err = zoro.Adopt(ctx, bead, cp, spec, base)
-			if err != nil {
-				return err
+			if !bd.Adopted(cp, spec, base) {
+				cp, err = zoro.Adopt(ctx, bead, cp, spec, base)
+				if err != nil {
+					return err
+				}
+				if !bd.Adopted(cp, spec, base) {
+					return fmt.Errorf("verification plan changed during adoption")
+				}
 			}
 		}
 		managed = cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil

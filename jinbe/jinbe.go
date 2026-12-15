@@ -2539,11 +2539,11 @@ func spawnReviewIfDue(cp bd.Bead) error {
 			return err
 		}
 		if found {
-			s, err := bd.Show(id)
+			needed, err := bd.NeedsAdoption(cp, id)
 			if err != nil {
 				return err
 			}
-			if s.Metadata[bd.ReviewedPlan] == nil && bd.NativeContext(s) {
+			if needed {
 				pin, err := head("refs/heads/" + checkpointBranch(cp.ID))
 				if err != nil {
 					return err

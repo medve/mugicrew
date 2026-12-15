@@ -84,7 +84,7 @@ Prepare the verification portion of the Spec template for remaining work. Return
 	// Only the compare and write hold the lock. Concurrent siblings reuse
 	// the first accepted proposal, including its original evidence.
 	err = bd.WithLandLock(func(lock bd.Serializer) error {
-		fresh, err := bd.Show(s.ID)
+		fresh, err := bd.VerificationSpec(s.ID)
 		if err != nil {
 			return err
 		}
@@ -98,8 +98,16 @@ Prepare the verification portion of the Spec template for remaining work. Return
 		if !current.Open() || bd.Paused(current) {
 			return fmt.Errorf("checkpoint %s no longer active", cp.ID)
 		}
-		if current.Metadata[bd.Adoption] != nil {
+		if bd.Adopted(current, fresh, base) {
 			return nil
+		}
+		if string(current.Metadata[bd.Adoption]) != string(cp.Metadata[bd.Adoption]) {
+			return fmt.Errorf("concurrent plan update on %s", cp.ID)
+		}
+		// A no-op Critique may close itself without returning a build result.
+		// Establish the obligation before the first such session can start.
+		if err := bd.MarkDeferred(cp.ID, false); err != nil {
+			return err
 		}
 		return bd.SetMetadataUnder(cp.ID, bd.Adoption, a, lock)
 	})

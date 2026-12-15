@@ -114,6 +114,10 @@ func touchesService(repo git.Repo, paths []string, service string) bool {
 		if dir == p {
 			dir = path.Dir(p)
 		}
+		// Tests of an imported package are not linked into the consumer.
+		if strings.HasSuffix(p, "_test.go") && dir != path.Join(root, pkg) {
+			continue
+		}
 		if slices.Contains(dirs, filepath.Join(string(repo), dir)) {
 			return true
 		}
@@ -255,6 +259,36 @@ func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, 
 }
 
 func (v verification) next(report buildResult, r *contract.LocalTestReceipt) error {
+	// Use previous failure locations as hints after a repair. Neither a changed
+	// head nor a successful diagnostic carries a full proof.
+	if r != nil && v.database && v.combined {
+		gate := r.Results[contract.CommandKey([]string{"make", "test-db"})]
+		if failed := gate.Services; failed != nil && len(failed.Completed) > 0 && len(failed.Remaining) > 0 {
+			diag := []string{"bash", "-ec", schemaBatch, "schema", "-", report.Head}
+			for _, name := range failed.Remaining {
+				diag = append(diag, "--run", name)
+			}
+			prev, ok := r.Results[contract.CommandKey(diag)]
+			if r.Head != report.Head || !ok || !prev.Passed {
+				if r.Head != report.Head || !ok || report.Status == "queue-test" && report.Attempt == prev.Attempt+1 {
+					return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: diag, Attempt: prev.Attempt + 1}}
+				}
+				return invalidResult("repair the failed service and request @plan for the remaining services")
+			}
+		}
+		if len(r.Argv) > 6 && r.Argv[2] == schemaBatch && r.Exit != 0 && r.Argv[4] == "-" {
+			diag := slices.Clone(r.Argv)
+			diag[5] = report.Head
+			attempt := 1
+			if report.Head == r.Head {
+				attempt = r.Attempt + 1
+				if report.Status != "queue-test" || report.Attempt != attempt {
+					return invalidResult("service diagnostic failed; repair first")
+				}
+			}
+			return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: diag, Attempt: attempt}}
+		}
+	}
 	for _, argv := range v.commands {
 		attempt := 1
 		if r != nil && r.Head == report.Head {
@@ -268,18 +302,6 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 						}
 					}
 					continue
-				}
-				if result.Services != nil && len(result.Services.Completed) > 0 && len(result.Services.Remaining) > 0 {
-					diag := []string{"bash", "-ec", schemaBatch, "schema", "-", report.Head}
-					for _, service := range result.Services.Remaining {
-						diag = append(diag, "--run", service)
-					}
-					if prev, ok := r.Results[contract.CommandKey(diag)]; !ok || !prev.Passed {
-						if report.Status != "queue-test" || ok && report.Attempt != prev.Attempt+1 {
-							return invalidResult("repair the failed service and request @plan for the remaining services")
-						}
-						return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: diag, Attempt: prev.Attempt + 1}}
-					}
 				}
 				if report.Status != "queue-test" || report.Attempt != result.Attempt+1 {
 					return invalidResult(fmt.Sprintf("required check %s failed or lacked proof; repair first, then request @plan attempt %d for an environment retry", result.ID, result.Attempt+1))
@@ -347,7 +369,7 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 	if specID == "" || b.Kind == contract.KindConflict {
 		return nil, nil
 	}
-	spec, err := bd.Show(specID)
+	spec, err := bd.VerificationSpec(specID)
 	if err != nil {
 		return nil, err
 	}
@@ -360,6 +382,19 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 			return nil, fmt.Errorf("missing reviewed plan for %s", cp.ID)
 		}
 		return nil, nil
+	}
+	if cp.Metadata[bd.Adoption] != nil {
+		repo, err := effortRepo(b.ID)
+		if err != nil {
+			return nil, err
+		}
+		base, err := repo.MergeBase(repo.Mainline(), report.Head)
+		if err != nil {
+			return nil, err
+		}
+		if !bd.Adopted(cp, spec, base) {
+			return nil, invalidResult("verification base or source changed; review the current plan")
+		}
 	}
 	_, plan, err := bd.CheckpointPlan(cp, spec)
 	if err != nil {
