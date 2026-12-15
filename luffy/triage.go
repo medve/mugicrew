@@ -790,6 +790,11 @@ func SeedSpec(sig bd.Bead, title, body, context string) error {
 	if err := refuseBesideReroute(sig.ID, "reconcile --spec", "fast-lane it"); err != nil {
 		return err
 	}
+	if strings.HasPrefix(context, "caselaw-") || strings.Contains(body, "Acceptance IDs:") {
+		if _, err := bd.ParsePlan(body, true); err != nil {
+			return fmt.Errorf("fast-lane verification plan: %w", err)
+		}
+	}
 	spec := specFastLaneSuccessor(sig, title, body)
 	spec.Context = context
 	if spec.Parent, err = bd.InitiativeOf(sig); err != nil {

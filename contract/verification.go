@@ -1,5 +1,22 @@
 package contract
 
+import (
+	"crypto/sha256"
+	"fmt"
+	"strings"
+)
+
+type CheckReceipt struct {
+	ID       string
+	Attempt  int
+	Passed   bool
+	Unmapped []string // Require separate evidence for each unmatched source file.
+}
+
+func CommandKey(argv []string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(argv, "\x00"))))
+}
+
 // LocalTest is a worker's request to run verification on its committed effort.
 type LocalTest struct {
 	Head    string
@@ -13,6 +30,7 @@ type LocalTestYield struct{ LocalTest }
 func (*LocalTestYield) Error() string { return "waiting for local verification" }
 
 type LocalTestReceipt struct {
+	Results       map[string]CheckReceipt
 	CorpusDB      bool // Successful native unfiltered gate on this effort HEAD.
 	Summary       string
 	FailedCommand []string

@@ -292,6 +292,24 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 	if err != nil {
 		return err
 	}
+	closeSpec := func(reason string) error {
+		return bd.CloseOnPublish(ctx, spec.ID, reason, nil)
+	}
+	if spec.Open() && (strings.HasPrefix(bd.ContextOf(spec), "caselaw-") || strings.Contains(spec.Description, "Acceptance IDs:") || spec.Metadata[bd.ReviewedPlan] != nil) {
+		if err := reviewPlan(ctx, spec, base); err != nil {
+			return err
+		}
+		closeSpec = func(reason string) error {
+			current, err := bd.Show(spec.ID)
+			if err != nil {
+				return err
+			}
+			if !current.Open() || !bd.Reviewed(current, base) || current.Description != spec.Description {
+				return fmt.Errorf("verification plan changed during slicing %s", spec.ID)
+			}
+			return bd.CloseOnPublish(ctx, spec.ID, reason, nil)
+		}
+	}
 	succ := checkpointSuccessor(spec)
 	succ.Serializer = bd.UnderClaim(spec.ID)
 	if succ.Parent, err = bd.InitiativeOf(spec); err != nil {
@@ -330,7 +348,7 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 			if builds != 0 || errands != 0 || !complete {
 				return fmt.Errorf("reconcileSpec: cannot verify adoption-only slice for spec %s; leaving it open", spec.ID)
 			}
-			return bd.CloseOnPublish(ctx, spec.ID, bd.SlicedReason+" "+checkpointID, nil)
+			return closeSpec(bd.SlicedReason + " " + checkpointID)
 		}
 		// A failed publish (effort.fail / Chopper recover) may have deleted the
 		// Draft Errands: re-count, and re-slice when none remain (FR19). The fork's
@@ -357,7 +375,7 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 				return fmt.Errorf("reconcileSpec: slicing laid neither a Build nor an Errand for spec %s; leaving it open", spec.ID)
 			}
 		}
-		return bd.CloseOnPublish(ctx, spec.ID, bd.SlicedReason+" "+checkpointID, nil)
+		return closeSpec(bd.SlicedReason + " " + checkpointID)
 	}
 	if r := repoOf(spec); r != "" {
 		if err = stampCut(spec, checkpointID, r, checkpointBranch(checkpointID)); err == nil {
@@ -442,7 +460,7 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 			if err := eventlog.RecordCarry(spec, checkpointID, moved, skipped, err); err != nil {
 				return err
 			}
-			return bd.CloseOnPublish(ctx, spec.ID, bd.SlicedReason+" "+checkpointID, nil)
+			return closeSpec(bd.SlicedReason + " " + checkpointID)
 		}
 		if errands > 0 || adoptedOnly {
 			// Errand-only: nothing lands, so the Checkpoint closes empty and its branch
@@ -470,7 +488,7 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 			if out, ok := branchOutcome(repoOf(spec), checkpointBranch(checkpointID)); ok {
 				eventlog.RecordBranches([]bd.BranchOutcome{out}, "checkpoint", checkpointID, "spec", spec.ID)
 			}
-			return bd.CloseOnPublish(ctx, spec.ID, bd.SlicedReason+" "+checkpointID, nil)
+			return closeSpec(bd.SlicedReason + " " + checkpointID)
 		}
 	}
 	return nil

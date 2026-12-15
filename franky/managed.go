@@ -1,0 +1,316 @@
+package franky
+
+import (
+	"encoding/json"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+
+	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/testqueue"
+)
+
+// The cut follows this effort through retries. Never use HEAD^ or the
+// previous worker's diff. An unknown or rewritten cut costs a larger check.
+func effortBase(repo git.Repo, b bd.Bead, base, head string) string {
+	cut, err := repo.Head(git.CutRef(b.ID))
+	if err != nil || cut == head || !repo.IsAncestor(base, cut) || !repo.IsAncestor(cut, head) || !repo.IsAncestor(cut, git.BranchName("checkpoint", b.Parent)) {
+		return base
+	}
+	return cut
+}
+
+type verification struct {
+	commands [][]string
+	combined bool
+	database bool
+}
+
+// One invocation of the owning Compose runner migrates once and shares
+// the isolated stack with every selected service until its cleanup trap.
+const schemaBatch = `set -eu
+unset HOST_PROJECT_PATH PGTAP_FILES PGTAP_TEST_PATHS
+if [ "$1" != - ]; then
+ scope=$(python3 scripts/pgtap_scope/scope.py --base "$1" --head "$2")
+ test -n "$scope"
+ if [ "$scope" != ALL ]; then
+   export PGTAP_FILES="$(printf '%s' "$scope" | tr '\n' ' ')"
+ fi
+fi
+shift 2
+for arg do if [ "$arg" = prodshape ]; then python3 scripts/prod_shape/extract.py; fi; done
+cd apps/caselaw-corpus-api-db-e2e
+exec bash ../../scripts/local/e2e-compose-test.sh --up api-db "$@"`
+
+// The Project mapper has no Go or Bats runner. Use the owning Nx target
+// and CI's file runner for those inputs, never the entire workspace.
+func projectInputs(repo git.Repo, head string, files []string) ([][]string, []string, error) {
+	var commands [][]string
+	var mapped, bats []string
+	seen := map[string]bool{}
+	for _, file := range files {
+		switch path.Ext(file) {
+		case ".bats":
+			bats = append(bats, file)
+		case ".go":
+			dir := path.Dir(file)
+			for {
+				if seen[dir] {
+					break
+				}
+				raw, err := selectionGit(repo, "show", head+":"+path.Join(dir, "project.json"))
+				if err == nil {
+					var p struct {
+						Name    string
+						Targets map[string]json.RawMessage
+					}
+					if json.Unmarshal([]byte(raw), &p) != nil || !previewPath.MatchString(p.Name) || strings.Contains(p.Name, "/") || p.Targets["test"] == nil {
+						return nil, nil, fmt.Errorf("missing Nx test target for %s", file)
+					}
+					commands = append(commands, []string{"env", "GOFLAGS=-json", "pnpm", "nx", "run", p.Name + ":test", "--outputStyle=static", "--skip-nx-cache"})
+					seen[dir] = true
+					break
+				}
+				if dir == "." {
+					return nil, nil, fmt.Errorf("no owning Nx project for %s", file)
+				}
+				dir = path.Dir(dir)
+			}
+		default:
+			mapped = append(mapped, file)
+		}
+	}
+	if len(bats) > 0 {
+		commands = append(commands, append([]string{"scripts/ci/bin/test-shell"}, bats...))
+	}
+	return commands, mapped, nil
+}
+
+func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, final bool) (verification, error) {
+	var v verification
+	project, err := repo.ForgeProject()
+	if err != nil || project.Host != "gitlab.com" || (project.Path() != projectRepo && project.Path() != corpusRepo) {
+		return v, fmt.Errorf("unsupported verification repository")
+	}
+	if current, err := repo.Head("HEAD"); err != nil || current != head {
+		return v, fmt.Errorf("verification requires committed HEAD")
+	}
+	base, err := repo.MergeBase(repo.Mainline(), head)
+	if err != nil {
+		return v, err
+	}
+	from := base
+	if !final {
+		from = effortBase(repo, b, base, head)
+	}
+	paths, live, err := plannedPaths(repo, from, head)
+	if err != nil {
+		return v, err
+	}
+	methods := map[string]bool{}
+	for _, row := range plan {
+		switch row.Method {
+		case "manual", "ci", "deployed":
+			continue
+		}
+		if strings.HasPrefix(row.Method, "project-") != (project.Path() == projectRepo) {
+			return v, fmt.Errorf("verification method %s does not match checkout", row.Method)
+		}
+		methods[row.Method] = true
+	}
+	v.combined = final || from == base
+	if project.Path() == projectRepo {
+		if len(methods) == 0 {
+			return v, nil
+		}
+		v.commands, live, err = projectInputs(repo, head, live)
+		if err != nil {
+			return v, err
+		}
+		if len(live) == 0 {
+			if methods["project-regression"] || methods["project-full"] {
+				v.combined = false
+				if final {
+					return v, fmt.Errorf("no inputs for the planned Project helper gate")
+				}
+			}
+			return v, nil
+		}
+		args := append([]string{"tools/dev-helpers/test-run.sh", ".", "--files"}, live...)
+		if methods["project-regression"] {
+			if final {
+				args = append(args, "--base", base)
+			} else {
+				v.combined = false
+			}
+		}
+		v.commands = append(v.commands, args)
+		if methods["project-full"] {
+			if slices.ContainsFunc(paths, func(p string) bool { return strings.HasSuffix(p, ".sql") }) {
+				return v, fmt.Errorf("project-full cannot include SQL")
+			}
+			if final {
+				v.commands = append(v.commands, append(append([]string{"tools/dev-helpers/test-run.sh", ".", "--files"}, live...), "--full"))
+			} else {
+				v.combined = false
+			}
+		}
+		return v, nil
+	}
+	sql := func(p string) bool { return corpusDBPath(p) && strings.HasSuffix(p, ".sql") }
+	all, err := repo.PathsBetween(base, head)
+	if err != nil {
+		return v, err
+	}
+	// Every local Corpus method runs the same named target regardless of
+	// slice size. Reuse an exact-tree pass when no combined gate remains.
+	v.combined = true
+	v.database = methods["corpus-db"] || slices.ContainsFunc(all, sql)
+	if methods["corpus-connect"] || slices.ContainsFunc(all, corpusConnectPath) {
+		if final || slices.ContainsFunc(paths, func(p string) bool { return strings.HasPrefix(p, "apps/connect-corpus-image/connect/") }) {
+			v.commands = append(v.commands, connectCommand())
+		} else {
+			v.combined = false
+		}
+	}
+	if final && v.database {
+		v.commands = append(v.commands, []string{"make", "test-db"})
+	} else {
+		if v.database {
+			v.combined = false
+		}
+		scope := "-"
+		var runs []string
+		if slices.ContainsFunc(paths, sql) {
+			scope = from
+			runs = append(runs, "--run", "pgtap")
+		}
+		for _, service := range []string{"historylock", "pacerexec", "reviewcopy", "pacerprep", "prodshape"} {
+			if !methods[service] {
+				continue
+			}
+			if final || slices.ContainsFunc(paths, func(p string) bool {
+				return strings.HasPrefix(p, "apps/") || strings.HasPrefix(p, "scripts/") || p == "Makefile"
+			}) {
+				runs = append(runs, "--run", service)
+			} else {
+				v.combined = false
+			}
+		}
+		if len(runs) > 0 {
+			v.commands = append(v.commands, append([]string{"bash", "-ec", schemaBatch, "schema", scope, head}, runs...))
+		}
+	}
+	if methods["corpus-api"] {
+		if final {
+			v.commands = append(v.commands, []string{"make", "test-api"})
+		} else {
+			v.combined = false
+		}
+	}
+	return v, nil
+}
+
+func (v verification) next(report buildResult, r *contract.LocalTestReceipt) error {
+	for _, argv := range v.commands {
+		attempt := 1
+		if r != nil && r.Head == report.Head {
+			if result, ok := r.Results[contract.CommandKey(argv)]; ok {
+				if result.Passed {
+					if report.Status == "verified" {
+						for _, file := range result.Unmapped {
+							if !slices.ContainsFunc(report.Checks, func(c buildCheck) bool { return c.Name == file && c.Status == "passed" && shortEvidence(c.Evidence) }) {
+								return invalidResult("missing separate verification for unmapped file " + file)
+							}
+						}
+					}
+					continue
+				}
+				if report.Status != "queue-test" || report.Attempt != result.Attempt+1 {
+					return invalidResult(fmt.Sprintf("required check %s failed or lacked proof; repair first, then request @plan attempt %d for an environment retry", result.ID, result.Attempt+1))
+				}
+				attempt = report.Attempt
+			}
+		}
+		return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: argv, Attempt: attempt}}
+	}
+	if report.Status == "queue-test" {
+		return invalidResult("planned checks already covered or no local command applies; use the recorded results")
+	}
+	return nil
+}
+
+func managedPrompt(plan []bd.PlannedCheck) string {
+	var out strings.Builder
+	out.WriteString(`
+Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Extra focused commands and @failed are for diagnostics. Broad requests resolve to the next planned check. Do not launch a broad suite yourself. Read each result and address failures. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
+`)
+	for _, row := range plan {
+		fmt.Fprintf(&out, "%s %s — %s\n", row.ID, row.Method, row.Evidence)
+	}
+	return out.String()
+}
+
+func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult) (*verification, error) {
+	if specID == "" || b.Kind == contract.KindConflict {
+		return nil, nil
+	}
+	spec, err := bd.Show(specID)
+	if err != nil {
+		return nil, err
+	}
+	if spec.Metadata[bd.ReviewedPlan] == nil {
+		return nil, nil
+	}
+	plan, err := bd.EffectivePlan(spec)
+	if err != nil {
+		return nil, err
+	}
+	local := slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
+		return c.Method != "manual" && c.Method != "ci" && c.Method != "deployed"
+	})
+	if !local && bd.ContextOf(spec) != "caselaw-corpus" {
+		return nil, nil
+	}
+	repo, err := effortRepo(b.ID)
+	if err != nil {
+		return nil, err
+	}
+	final := bd.CombinedOwner(b)
+	if !final {
+		base, err := repo.MergeBase(repo.Mainline(), report.Head)
+		if err != nil {
+			return nil, err
+		}
+		if cut, err := repo.Head(git.CutRef(b.ID)); err == nil && cut == base {
+			kids, err := bd.ListChildren(b.Parent)
+			if err != nil {
+				return nil, err
+			}
+			final = !slices.ContainsFunc(kids, func(k bd.Bead) bool {
+				return k.ID != b.ID && k.Open() && (k.Kind == contract.KindBuild || k.Kind == contract.KindCritique || k.Kind == contract.KindConflict)
+			})
+		}
+	}
+	v, err := commandsFor(repo, b, report.Head, plan, final)
+	if err != nil {
+		return nil, err
+	}
+	if len(v.commands) == 0 && v.combined {
+		return nil, nil
+	}
+	enabled, receipt := localVerification(ctx)
+	if !enabled {
+		return nil, fmt.Errorf("reviewed local checks require the native queue")
+	}
+	if report.Status == "queue-test" && (report.Check == "@failed" || testqueue.Focused(string(repo), report.Command)) {
+		if receipt != nil && receipt.Head == report.Head && receipt.Results[contract.CommandKey(report.Command)].Passed {
+			return nil, invalidResult("reuse the completed check on this revision")
+		}
+		return &v, nil
+	}
+	return &v, v.next(report, receipt)
+}

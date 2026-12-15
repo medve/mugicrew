@@ -15,7 +15,7 @@ func localVerification(ctx contract.Ctx) (bool, *contract.LocalTestReceipt) {
 	return false, nil
 }
 
-func withLocalVerification(ctx contract.Ctx, prompt string) string {
+func withLocalVerification(ctx contract.Ctx, prompt string, managed bool) string {
 	enabled, receipt := localVerification(ctx)
 	var history []contract.LocalTestHistoryEntry
 	if source, ok := ctx.(contract.LocalVerificationHistory); ok {
@@ -26,7 +26,7 @@ func withLocalVerification(ctx contract.Ctx, prompt string) string {
 	}
 	var out strings.Builder
 	out.WriteString(prompt)
-	if enabled {
+	if enabled && !managed {
 		out.WriteString(`
 
 ## Native local verification queue

@@ -1,12 +1,14 @@
 package bd
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -81,55 +83,99 @@ type PlannedCheck struct {
 	ID, Method, Evidence string
 }
 
-// VerificationPlan reads optional verification rows for declared acceptance IDs.
-// Invalid rows are ignored. Identical duplicates collapse and conflicting rows
-// for an ID leave that ID on the existing verification workflow.
-func VerificationPlan(body string) []PlannedCheck {
+// Legacy published Specs can have a partial plan. New ones must cover
+// every ID. A shared row expands to one obligation per criterion.
+func ParsePlan(body string, required bool) ([]PlannedCheck, error) {
 	ids, err := AcceptanceIDs(body)
-	if err != nil || len(ids) == 0 {
-		return nil
+	if err != nil {
+		return nil, err
 	}
-	return verificationPlan(body, ids)
-}
-
-func verificationPlan(body string, ids []string) []PlannedCheck {
-	checks := make(map[string]PlannedCheck, len(ids))
-	for _, id := range ids {
-		checks[id] = PlannedCheck{}
+	if required && len(ids) == 0 {
+		return nil, errors.New("missing Acceptance IDs")
 	}
+	var plan []PlannedCheck
+	seen := map[string]string{}
 	for _, line := range strings.Split(body, "\n") {
 		raw, ok := strings.CutPrefix(strings.TrimSpace(line), "Verify ")
 		if !ok {
 			continue
 		}
 		parts := strings.SplitN(raw, "|", 3)
-		if len(parts) != 3 {
+		if !required && (len(parts) != 3 || strings.TrimSpace(parts[2]) == "") {
 			continue
 		}
-		check := PlannedCheck{strings.TrimSpace(parts[0]), strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])}
-		prior, declared := checks[check.ID]
-		if !declared || check.Evidence == "" {
-			continue
+		if len(parts) != 3 || strings.TrimSpace(parts[2]) == "" {
+			return nil, fmt.Errorf("expected Verify <IDs> | method | outcome, got %q", line)
 		}
-		switch check.Method {
-		case "project-files", "project-regression", "corpus-connect", "corpus-db", "manual", "ci", "deployed":
-			if prior == (PlannedCheck{}) || prior == check {
-				checks[check.ID] = check
-			} else {
-				checks[check.ID] = PlannedCheck{ID: check.ID}
+		method, proof := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
+		switch method {
+		case "project-files", "project-regression", "project-full", "corpus-connect", "corpus-db", "corpus-api", "pacerprep", "pacerexec", "historylock", "reviewcopy", "prodshape", "manual", "ci", "deployed":
+		default:
+			if !required {
+				continue
+			}
+			return nil, fmt.Errorf("unknown verification method %q", method)
+		}
+		names := strings.Fields(strings.ReplaceAll(parts[0], ",", " "))
+		if len(names) == 0 {
+			if !required {
+				continue
+			}
+			return nil, errors.New("empty Verify IDs")
+		}
+		for _, id := range names {
+			if !slices.Contains(ids, id) {
+				if !required {
+					continue
+				}
+				return nil, fmt.Errorf("undeclared Verify ID %q", id)
+			}
+			key := id + "/" + method
+			if prev, ok := seen[key]; ok {
+				if prev != proof {
+					if !required {
+						plan = slices.DeleteFunc(plan, func(c PlannedCheck) bool { return c.ID == id && c.Method == method })
+						continue
+					}
+					return nil, fmt.Errorf("conflicting outcomes for %s", key)
+				}
+				continue
+			}
+			seen[key] = proof
+			plan = append(plan, PlannedCheck{id, method, proof})
+		}
+	}
+	if required {
+		for _, id := range ids {
+			if !slices.ContainsFunc(plan, func(c PlannedCheck) bool { return c.ID == id }) {
+				return nil, fmt.Errorf("missing Verify row for %s", id)
 			}
 		}
 	}
-	var plan []PlannedCheck
-	for _, id := range ids {
-		if check := checks[id]; check.Method != "" {
-			plan = append(plan, check)
-		}
-	}
-	return plan
+	return plan, nil
 }
 
-// SpecAcceptancePlan reads the IDs and optional check plan from the same Spec.
+const ReviewedPlan = "verification_review_v1"
+
+func PlanDigest(b Bead, base string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{b.ID, ContextOf(b), RepoStampOf(b), base, b.Title, b.Description}, "\x00"))))
+}
+
+func Reviewed(b Bead, base string) bool {
+	return string(b.Metadata[ReviewedPlan]) == fmt.Sprintf("%q", base+"/"+PlanDigest(b, base))
+}
+
+func EffectivePlan(b Bead) ([]PlannedCheck, error) {
+	var review string
+	raw := b.Metadata[ReviewedPlan]
+	if raw != nil {
+		if json.Unmarshal(raw, &review) != nil || !Reviewed(b, strings.SplitN(review, "/", 2)[0]) {
+			return nil, errors.New("Spec changed since verification review")
+		}
+	}
+	return ParsePlan(b.Description, raw != nil)
+}
+
 func SpecAcceptancePlan(id string) ([]string, []PlannedCheck, error) {
 	if id == "" {
 		return nil, nil, nil
@@ -142,7 +188,8 @@ func SpecAcceptancePlan(id string) ([]string, []PlannedCheck, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	return ids, verificationPlan(b.Description, ids), nil
+	plan, err := EffectivePlan(b)
+	return ids, plan, err
 }
 
 const ReceiptPrefix = "Acceptance proof: "

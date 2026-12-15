@@ -307,36 +307,34 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		_, replace = git.ParseTip(bead.Description)
 	}
 	prompt := implementPrompt(promptArgs{Combined: bd.CombinedOwner(bead), BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, Replace: base != "" && replace, SpecID: specID, Surgeries: surgeries})
-	ids, plan, _ := bd.SpecAcceptancePlan(specID)
+	var spec bd.Bead
+	if specID != "" {
+		spec, err = bd.Show(specID)
+		if err != nil {
+			return err
+		}
+	}
+	plan, err := bd.EffectivePlan(spec)
+	if err != nil {
+		return err
+	}
 	if enabled, _ := localVerification(ctx); enabled {
-		cut := corpusRepair(bead, "")
-		if cut != "" {
-			prompt += "\nIntermediate Corpus repair. Compare all committed edits since " + cut + ". If only connect Go changed, queue \"check\":\"@affected\" and run the affected integration services. Include passed checks named connect and integration with commands and outcomes. Keep all mandatory per-change gates. Defer only the repeated full database gate to the combined Checkpoint with full_suite status deferred and evidence naming make test-db. If scope changes or no other repair remains, verify cumulative scope.\n"
+		if spec.Metadata[bd.ReviewedPlan] != nil {
+			prompt += managedPrompt(plan)
 		} else {
+			if len(plan) > 0 {
+				prompt += planPrompt(plan)
+			}
 			if cp, err := bd.Show(bead.Parent); err == nil && cp.HasLabel(bd.DeferredCorpus) {
-				prompt += "\nCombined Corpus verification required. Cover cumulative scope, including outstanding commands. Queue exactly [\"make\",\"test-db\"] on the final revision unless a successful native receipt already covers it. Do not defer.\n"
+				prompt += "\nCombined Corpus verification requires a successful native make test-db receipt.\n"
 			}
-		}
-		if len(plan) > 0 {
-			prompt += planPrompt(plan)
-		}
-		if cut == "" {
-			prompt += verificationSelection(bead.ID)
-			if len(plan) == 0 {
-				prompt += "\nFor a committed CaseLaw Project diff, queue-test with \"check\":\"@affected\" runs test-run.sh --files. Keep regression proof and final gates separate. Use explicit focused commands for other scopes.\n"
+			if next := coverageSuccessor(bead); next != "" && len(plan) > 0 {
+				prompt += "\nIntermediate Build. Keep mandatory per-change checks. Defer outstanding full coverage to " + next + " with full_suite status deferred and evidence.\n"
 			}
-		}
-	}
-	if bead.Kind == contract.KindCritique {
-		prompt += "\nRepair the reported failure first. Check the last failing step and earlier receipts before queuing. A Critique alone does not require repeating every suite. Verify the affected scope and all outstanding mandatory gates on the final revision.\n"
-	}
-	if len(ids) > 0 {
-		if next := coverageSuccessor(bead); next != "" {
-			prompt += "\nIntermediate Build only. Run focused tests and every mandatory per-change check. For full local coverage that can safely wait, return full_suite with status deferred and evidence naming the outstanding commands and successor " + next + ". Never defer required per-change checks. The final Build must cover the entire Checkpoint."
 		}
 	}
 	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)
-	prompt = withLocalVerification(ctx, prompt)
+	prompt = withLocalVerification(ctx, prompt, spec.Metadata[bd.ReviewedPlan] != nil)
 	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
@@ -359,7 +357,7 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 	}
 	prompt := conflictPrompt(promptArgs{BeadID: bead.ID, Base: base, SpecID: specID, Surgeries: surgeries})
 	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)
-	prompt = withLocalVerification(ctx, prompt)
+	prompt = withLocalVerification(ctx, prompt, false)
 	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
@@ -394,7 +392,7 @@ func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string, star
 		if fresh.Kind != started.Kind || fresh.Parent != started.Parent {
 			return fmt.Errorf("Build %s changed kind or Checkpoint while running", fresh.ID)
 		}
-		return completeBuild(ctx, started, fresh, line, res)
+		return completeBuild(ctx, started, fresh, line, res, specID)
 	}
 	return finish(fresh)
 }

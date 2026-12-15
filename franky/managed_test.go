@@ -1,0 +1,149 @@
+package franky
+
+import (
+	"errors"
+	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/internal/projecttest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestPlanCutAndCombined(t *testing.T) {
+	dir := t.TempDir()
+	repo := git.Repo(dir)
+	b := bd.Bead{ID: "job", Parent: "cp", Kind: contract.KindCritique}
+	run := func(args ...string) { projecttest.Git(t, dir, args...) }
+	add := func(file string) {
+		projecttest.WriteFile(t, filepath.Join(dir, file), "change")
+		projecttest.Commit(t, dir)
+	}
+	head := func() string { sha, _ := repo.Head("HEAD"); return sha }
+	run("init", "-b", "main", "--template=")
+	run("remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
+	add("readme")
+	base := head()
+	run("checkout", "-b", "checkpoint/cp")
+	add("old.ts")
+	run("update-ref", git.CutRef("job"), head())
+	run("checkout", "-b", "effort/job")
+	add("fix.ts")
+	add("fix.spec.ts")
+	plan := []bd.PlannedCheck{{Method: "project-regression"}, {Method: "project-files"}, {Method: "project-full"}}
+	check := func(final bool, plan []bd.PlannedCheck) verification {
+		v, err := commandsFor(repo, b, head(), plan, final)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	v := check(false, plan)
+	if v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], []string{"tools/dev-helpers/test-run.sh", ".", "--files", "fix.spec.ts", "fix.ts"}) {
+		t.Fatal(v)
+	}
+	full := check(true, plan)
+	if !full.combined || len(full.commands) != 2 || !slices.Contains(full.commands[0], base) || !slices.Contains(full.commands[0], "old.ts") || !slices.Contains(full.commands[1], "--full") {
+		t.Fatal(full)
+	}
+	projecttest.WriteFile(t, filepath.Join(dir, "apps/service/project.json"), `{"name":"service","targets":{"test":{}}}`)
+	add("apps/service/work.go")
+	add("apps/service/work_test.go")
+	add("scripts/ci/alpha.bats")
+	mixed := check(false, plan)
+	if len(mixed.commands) != 3 || !slices.Equal(mixed.commands[0], []string{"env", "GOFLAGS=-json", "pnpm", "nx", "run", "service:test", "--outputStyle=static", "--skip-nx-cache"}) || !slices.Equal(mixed.commands[1], []string{"scripts/ci/bin/test-shell", "scripts/ci/alpha.bats"}) || slices.Contains(mixed.commands[2], "apps/service/work_test.go") {
+		t.Fatal(mixed)
+	}
+	run("branch", "-f", "checkpoint/cp", head())
+	run("update-ref", git.CutRef("job"), head())
+	add("apps/service/fix_test.go")
+	if v := check(false, plan); v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], mixed.commands[0]) {
+		t.Fatal(v)
+	}
+	run("update-ref", "-d", git.CutRef("job"))
+	if !slices.Contains(check(false, plan).commands[2], "old.ts") {
+		t.Fatal("unknown cut lost scope")
+	}
+	run("remote", "set-url", "origin", "https://gitlab.com/caselaw-group/caselaw-corpus.git")
+	add("apps/caselaw-corpus-api-db/src/V1.sql")
+	run("branch", "-f", "checkpoint/cp", head())
+	run("update-ref", git.CutRef("job"), head())
+	add("apps/connect-corpus-image/connect/pacerprep/fix.go")
+	add("apps/connect-corpus-image/connect/pacerprep/testdata/fix.html")
+	plan = []bd.PlannedCheck{{Method: "pacerprep"}, {Method: "pacerexec"}, {Method: "pacerprep"}}
+	v = check(false, plan)
+	if !v.database || v.combined || len(v.commands) != 2 || !slices.Equal(v.commands[0], connectCommand()) || !strings.HasSuffix(strings.Join(v.commands[1], " "), "--run pacerexec --run pacerprep") || slices.Contains(v.commands[1], "pgtap") {
+		t.Fatal(v)
+	}
+	add("apps/caselaw-corpus-api-db/src/V2.sql")
+	if v = check(false, plan); len(v.commands) != 2 || !slices.Contains(v.commands[1], "pgtap") {
+		t.Fatal(v)
+	}
+	full = check(true, plan)
+	if !full.combined || len(full.commands) != 2 || !slices.Equal(full.commands[1], []string{"make", "test-db"}) {
+		t.Fatal(full)
+	}
+}
+func TestRequiredReceipt(t *testing.T) {
+	cmd := connectCommand()
+	v := verification{commands: [][]string{cmd}}
+	report := buildResult{Head: "new", Status: "verified"}
+	receipt := &contract.LocalTestReceipt{Head: "old", Results: map[string]contract.CheckReceipt{contract.CommandKey(cmd): {Passed: true}}}
+	var yield *contract.LocalTestYield
+	if !errors.As(v.next(report, receipt), &yield) {
+		t.Fatal("accepted stale result")
+	}
+	receipt.Head = "new"
+	if err := v.next(report, receipt); err != nil {
+		t.Fatal(err)
+	}
+	receipt.Results[contract.CommandKey(cmd)] = contract.CheckReceipt{Passed: true, Unmapped: []string{"fix.go"}}
+	if err := v.next(report, receipt); err == nil || errors.As(err, &yield) {
+		t.Fatal("unmapped file credited or repeated")
+	}
+	report.Checks = []buildCheck{{Name: "fix.go", Status: "passed", Evidence: "go test ./... log"}}
+	if err := v.next(report, receipt); err != nil {
+		t.Fatal(err)
+	}
+	receipt.Results[contract.CommandKey(cmd)] = contract.CheckReceipt{Attempt: 1}
+	if err := v.next(report, receipt); err == nil || errors.As(err, &yield) {
+		t.Fatal("failed check repeated or credited")
+	}
+}
+
+func TestSchemaBatchSharesOneBootstrap(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "bin")
+	wrapper := filepath.Join(bin, "python3")
+	projecttest.WriteFile(t, wrapper, "#!/bin/sh\n[ \"$1\" = scripts/pgtap_scope/scope.py ] || exit 7\nprintf '%s' \"$SCOPE\"\n")
+	if err := os.Chmod(wrapper, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "apps/caselaw-corpus-api-db-e2e"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.WriteFile(t, filepath.Join(root, "scripts/local/e2e-compose-test.sh"), "printf 'bootstrap %s [%s]\\n' \"$*\" \"${PGTAP_FILES-unfiltered}\"\n")
+	for _, scope := range []string{"a.sql\nb.sql", "ALL", ""} {
+		cmd := exec.Command("bash", "-ec", schemaBatch, "schema", "base", "head", "--run", "pgtap", "--run", "pacerprep", "--run", "pacerexec")
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "SCOPE="+scope, "PGTAP_FILES=stale.sql")
+		out, err := cmd.CombinedOutput()
+		if scope == "" {
+			if err == nil || len(out) != 0 {
+				t.Fatal("empty scope widened")
+			}
+			continue
+		}
+		want := "a.sql b.sql"
+		if scope == "ALL" {
+			want = "unfiltered"
+		}
+		if err != nil || string(out) != "bootstrap --up api-db --run pgtap --run pacerprep --run pacerexec ["+want+"]\n" {
+			t.Fatal(string(out), err)
+		}
+	}
+}

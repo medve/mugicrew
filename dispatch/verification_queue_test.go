@@ -15,6 +15,7 @@ import (
 	"jayulabs.org/mugicrew/bd/bdtest"
 	"jayulabs.org/mugicrew/codex"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/testqueue"
 )
 
@@ -297,5 +298,65 @@ func TestPlannedCheckUsesQueueAndReturnsFocusedFailure(t *testing.T) {
 	}
 	if graph.Bead(nativeBuildID).Status != "open" {
 		t.Fatal("focused check published as final verification")
+	}
+}
+
+func TestReviewedPlanControlsQueueAndIntegration(t *testing.T) {
+	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Acceptance IDs: A B\nVerify A B | project-files | passed"}
+	spec.Metadata = bd.Meta{bd.ReviewedPlan: []byte(fmt.Sprintf("%q", "base/"+bd.PlanDigest(spec, "base")))}
+	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: spec.ID}
+	dir, graph := planNativeBuild(t, cp, spec)
+	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
+	const helper = "tools/dev-helpers/test-run.sh"
+	projecttest.WriteFile(t, helper, "#!/bin/sh\necho 'test-run: pass=1 fail=0 error=0 skip=0'\n")
+	if err := os.Chmod(helper, 0755); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.Commit(t, dir)
+	projecttest.Git(t, dir, "branch", "-f", nativeCP, "HEAD")
+	common := filepath.Join(dir, ".git")
+	ctx := WithTestQueue(nil, common)
+	q := testqueue.AtCommon(common)
+	var head, prompt string
+	worker := nativeBuildWorker{prompt: &prompt, runtime: "fixture-runtime", run: func() (contract.Result, error) {
+		if head == "" {
+			projecttest.WriteFile(t, "new.spec.ts", "fixture")
+			projecttest.Commit(t, ".")
+			head = readHead(t, ".", "HEAD")
+			return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"command":["make","test-db"],"attempt":1}`, head)}, nil
+		}
+		return buildAttestation(head, "passed"), nil
+	}}
+	out, err := runNativeBuildIn(t, ctx, graph, worker, nil)
+	if err != nil || !out.TestWait {
+		t.Fatal(out, err)
+	}
+	e, err := q.Latest(nativeBuildID)
+	if err != nil || !slices.Equal(e.Argv, []string{helper, ".", "--files", "new.spec.ts"}) {
+		t.Fatal(e, err)
+	}
+	exe, _ := os.Executable()
+	if err := q.Poll(testqueue.Limits{Heavy: 1, Light: 1}, func(testqueue.Entry) (int, bool) { return 1, true }, exe); err != nil {
+		t.Fatal(err)
+	}
+	for until := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond * 20) {
+		e, err = q.Latest(nativeBuildID)
+		if err != nil || time.Now().After(until) {
+			t.Fatal(e, err)
+		}
+		if e.Result != nil {
+			break
+		}
+	}
+	out, err = runNativeBuildIn(t, ctx, graph, worker, nil)
+	if err != nil || out.TestWait || graph.Bead(nativeBuildID).Open() {
+		t.Fatal(out, err)
+	}
+	entries, _ := q.Entries()
+	if len(entries) != 1 {
+		t.Fatal("duplicated shared check")
+	}
+	if err := bd.CheckCombinedTree(graph.Bead(cp.ID), git.Repo(dir), nativeCP); err != nil {
+		t.Fatal(err)
 	}
 }

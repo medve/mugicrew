@@ -58,7 +58,7 @@ func validBuildCheck(check *buildCheck) bool {
 // completeBuild leaves holds with the original effort and hands off a successful
 // close only after publishing the verified Git tree. Run-now can repair existing
 // retryable pauses, but a pause added while the worker ran always takes priority.
-func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res contract.Result) error {
+func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res contract.Result, specID string) error {
 	line = buildResultLine(res.Output, line)
 	for _, cause := range bd.PausedCauses(fresh) {
 		if cause == bd.PausedManual || cause == bd.PausedAbandoned || !bd.PausedBy(started, cause) {
@@ -72,6 +72,14 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		return errors.New("Build provider did not finish successfully")
 	}
 	report, err := parseBuildResult(line)
+	var managed *verification
+	if err == nil && (report.Status == "verified" || report.Status == "queue-test") {
+		managed, err = enforcePlan(ctx, fresh, specID, report)
+		var yield *contract.LocalTestYield
+		if errors.As(err, &yield) {
+			return yield
+		}
+	}
 	if err == nil && report.Status == "queue-test" {
 		enabled, receipt := localVerification(ctx)
 		if enabled && report.Check == "@failed" {
@@ -177,25 +185,22 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	if bd.CombinedOwner(fresh) && (report.FullSuite.Status != "passed" || (parent.HasLabel(bd.DeferredCorpus) && !dbPassed)) {
 		return retryBuild(fresh, "invalid-verification-result", "combined verification requires a passing full suite and any outstanding native database gate")
 	}
-	if report.FullSuite.Status == "deferred" {
-		corpus := corpusRepair(fresh, report.Head) != "" && !dbPassed
-		if corpus {
-			if !focusedPassed(report, receipt) {
-				return retryBuild(fresh, "invalid-verification-result", "deferral needs a successful current queue receipt and passed connect and integration checks")
+	if managed != nil {
+		if managed.combined {
+			if report.FullSuite.Status != "passed" || (managed.database && !dbPassed) {
+				return retryBuild(fresh, "invalid-verification-result", "combined verification must pass")
 			}
 		} else {
-			spec, _, err := bd.SpecOf(parent.ID)
-			if err != nil {
-				return err
-			}
-			if coverageOwner(fresh, spec) == "" {
-				return retryBuild(fresh, "invalid-verification-result", "no eligible successor, verify cumulative scope")
-			}
+			report.FullSuite.Status = "deferred"
 		}
-		if report.NoChange != nil {
-			return retryBuild(fresh, "invalid-verification-result", "no-change cannot defer coverage")
+		if err := bd.MarkDeferred(parent.ID, managed.database); err != nil {
+			return err
 		}
-		if err := bd.MarkDeferred(parent.ID, corpus); err != nil {
+	} else if report.FullSuite.Status == "deferred" {
+		if report.NoChange != nil || coverageOwner(fresh, specID) == "" {
+			return retryBuild(fresh, "invalid-verification-result", "no eligible successor, verify cumulative scope")
+		}
+		if err := bd.MarkDeferred(parent.ID, false); err != nil {
 			return err
 		}
 	}
@@ -205,7 +210,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		}
 		return holdBuild(fresh, "integration", "verified-integration", fmt.Sprintf("verified integration failed: %v", err))
 	}
-	if (parent.HasLabel(bd.DeferredSuite) || dbPassed) && report.FullSuite.Status == "passed" {
+	if (managed != nil || parent.HasLabel(bd.DeferredSuite) || dbPassed) && report.FullSuite.Status == "passed" {
 		if err := recordSuite(fresh, wt, report.Head, dbPassed); err != nil {
 			return err
 		}
@@ -282,17 +287,7 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 			return err
 		}
 	}
-	if report.FullSuite.Status == "passed" {
-		parent, err := bd.Show(fresh.Parent)
-		if err != nil {
-			return err
-		}
-		if parent.HasLabel(bd.DeferredSuite) {
-			if err := recordSuite(fresh, wt, report.Head, false); err != nil {
-				return err
-			}
-		}
-	}
+	// Rewritten trees need native verification before re-review.
 	return finish(fresh)
 }
 
