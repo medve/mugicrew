@@ -323,7 +323,7 @@ func TestReviewedPlanControlsQueueAndIntegration(t *testing.T) {
 			projecttest.WriteFile(t, "new.spec.ts", "fixture")
 			projecttest.Commit(t, ".")
 			head = readHead(t, ".", "HEAD")
-			return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"command":["make","test-db"],"attempt":1}`, head)}, nil
+			return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"command":["unknown-light-check"],"attempt":1}`, head)}, nil
 		}
 		return buildAttestation(head, "passed"), nil
 	}}

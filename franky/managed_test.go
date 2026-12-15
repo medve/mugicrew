@@ -88,6 +88,24 @@ func TestPlanCutAndCombined(t *testing.T) {
 		t.Fatal(full)
 	}
 }
+func TestDiagnosticScope(t *testing.T) {
+	cmd := strings.Fields("tools/dev-helpers/test-run.sh . --files one.ts two.ts --base pinned")
+	v := verification{commands: [][]string{cmd, {"scripts/ci/bin/test-shell", "a.bats", "b.bats"}, {"make", "test-db"}}}
+	for _, line := range []string{"tools/dev-helpers/test-run.sh . --files two.ts", "scripts/ci/bin/test-shell a.bats"} {
+		if !v.diagnostic(strings.Fields(line)) {
+			t.Fatal(line)
+		}
+	}
+	for _, line := range []string{"custom-light", "make test-db", "tools/dev-helpers/test-run.sh . --files unknown.ts", "tools/dev-helpers/test-run.sh . --files --full", "tools/dev-helpers/test-run.sh . --files pinned", "scripts/ci/bin/test-shell other.bats"} {
+		if v.diagnostic(strings.Fields(line)) {
+			t.Fatal(line)
+		}
+	}
+	if noLocalChecks(buildResult{Status: "queue-test", Command: []string{"custom-light"}}) == nil {
+		t.Fatal("reviewed empty plan leaked a command")
+	}
+}
+
 func TestRequiredReceipt(t *testing.T) {
 	cmd := connectCommand()
 	v := verification{commands: [][]string{cmd}}

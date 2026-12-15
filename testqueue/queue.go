@@ -148,8 +148,8 @@ func (q Queue) submit(r Request, rejection Rejection) (string, error) {
 		if err := os.MkdirAll(q.path(id, ""), 0700); err != nil {
 			return err
 		}
-		class, reason := classify(r)
-		entry := Entry{ID: id, Request: r, Class: class, ClassifierVersion: 7, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
+		entry := Entry{ID: id, Request: r}
+		entry.classify()
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
 		}
@@ -264,6 +264,40 @@ func (q Queue) PollWithAdmission(limits Limits, priority func(Entry) (int, bool)
 		if err != nil {
 			return err
 		}
+		// Upgrade waiting requests under the admission lock. A running
+		// supervisor owns its original class and fixture until it exits.
+		updated := false
+		for i := range entries {
+			e := &entries[i]
+			if e.Status != Queued || e.ClassifierVersion >= classifierVersion {
+				continue
+			}
+			file := q.path(e.ID, "request.json")
+			var saved Entry
+			if err := readJSON(file, &saved); err != nil {
+				return err
+			}
+			if saved.ID != e.ID || saved.Request.id() != e.ID || e.Request.id() != e.ID {
+				return errors.New("pending request identity mismatch")
+			}
+			info, err := os.Stat(file)
+			if err != nil {
+				return err
+			}
+			e.classify()
+			if err := writeJSON(file, *e); err != nil {
+				return err
+			}
+			if err := os.Chtimes(file, info.ModTime(), info.ModTime()); err != nil {
+				return err
+			}
+			updated = true
+		}
+		if updated {
+			if err := writeJSON(filepath.Join(q.Dir, "queue.json"), entries); err != nil {
+				return err
+			}
+		}
 		free := map[Class]int{Heavy: limits.Heavy, Light: limits.Light}
 		type candidate struct {
 			Entry
@@ -279,7 +313,7 @@ func (q Queue) PollWithAdmission(limits Limits, priority func(Entry) (int, bool)
 				active = append(active, entry)
 			case Queued:
 				if p, ok := priority(entry); ok {
-					// The immutable request file dates from submission, even
+					// The request mtime dates from submission, even
 					// across restarts. Age one level per full hour, up to
 					// P0, so FIFO eventually wins against fresh arrivals.
 					if info, err := os.Stat(q.path(entry.ID, "request.json")); err == nil && p > 0 {

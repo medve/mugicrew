@@ -78,7 +78,7 @@ type emptyProjects struct {
 // Record only empty namespaces, including stopped containers in the check.
 func armFixtures(e Entry, dir string, call dockerCall) func() {
 	projects := fixtureProjects(e)
-	if len(projects) == 0 || (e.Class == Light && e.ClassificationReason != platformSQL && e.ClassificationReason != "corpus_fixture") {
+	if len(projects) == 0 {
 		return func() {}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)

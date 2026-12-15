@@ -10,7 +10,6 @@ import (
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
-	"jayulabs.org/mugicrew/testqueue"
 )
 
 // The cut follows this effort through retries. Never use HEAD^ or the
@@ -246,12 +245,49 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 func managedPrompt(plan []bd.PlannedCheck) string {
 	var out strings.Builder
 	out.WriteString(`
-Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Extra focused commands and @failed are for diagnostics. Broad requests resolve to the next planned check. Do not launch a broad suite yourself. Read each result and address failures. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
+Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed after a repair or submit a subset of files from a planned Project or Bats command for diagnostics. Other requests resolve to the next planned check. Do not launch a broad suite yourself. Read each result and address failures. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
 `)
 	for _, row := range plan {
 		fmt.Fprintf(&out, "%s %s — %s\n", row.ID, row.Method, row.Evidence)
 	}
 	return out.String()
+}
+
+func noLocalChecks(report buildResult) error {
+	if report.Status == "queue-test" {
+		return invalidResult("no local command applies to this reviewed plan")
+	}
+	return nil
+}
+
+// Only a subset of an actual planned file list can be a diagnostic.
+// A resource classification is never permission to execute a command.
+func (v verification) diagnostic(argv []string) bool {
+	for _, cmd := range v.commands {
+		var prefix int
+		switch cmd[0] {
+		case "tools/dev-helpers/test-run.sh":
+			prefix = 3
+		case "scripts/ci/bin/test-shell":
+			prefix = 1
+		default:
+			continue
+		}
+		if len(argv) <= prefix || len(argv) >= len(cmd) || !slices.Equal(argv[:prefix], cmd[:prefix]) {
+			continue
+		}
+		files := cmd[prefix:]
+		if i := slices.IndexFunc(files, func(s string) bool { return strings.HasPrefix(s, "--") }); i >= 0 {
+			files = files[:i]
+		}
+		if len(argv)-prefix >= len(files) {
+			continue
+		}
+		if !slices.ContainsFunc(argv[prefix:], func(s string) bool { return !slices.Contains(files, s) }) {
+			return true
+		}
+	}
+	return false
 }
 
 func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult) (*verification, error) {
@@ -273,7 +309,7 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 		return c.Method != "manual" && c.Method != "ci" && c.Method != "deployed"
 	})
 	if !local && bd.ContextOf(spec) != "caselaw-corpus" {
-		return nil, nil
+		return nil, noLocalChecks(report)
 	}
 	repo, err := effortRepo(b.ID)
 	if err != nil {
@@ -300,13 +336,13 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 		return nil, err
 	}
 	if len(v.commands) == 0 && v.combined {
-		return nil, nil
+		return nil, noLocalChecks(report)
 	}
 	enabled, receipt := localVerification(ctx)
 	if !enabled {
 		return nil, fmt.Errorf("reviewed local checks require the native queue")
 	}
-	if report.Status == "queue-test" && (report.Check == "@failed" || testqueue.Focused(string(repo), report.Command)) {
+	if report.Status == "queue-test" && (report.Check == "@failed" || v.diagnostic(report.Command)) {
 		if receipt != nil && receipt.Head == report.Head && receipt.Results[contract.CommandKey(report.Command)].Passed {
 			return nil, invalidResult("reuse the completed check on this revision")
 		}

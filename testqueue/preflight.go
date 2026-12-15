@@ -209,3 +209,13 @@ func localFile(dir, path string) string {
 	}
 	return string(data)
 }
+
+func nxOutputFlags(flags []string, serial bool) bool {
+	for i, flag := range flags {
+		allowed := flag == "--outputStyle=stream" || flag == "--skip-nx-cache" || serial && flag == "--parallel=1"
+		if !allowed || slices.Contains(flags[:i], flag) {
+			return false
+		}
+	}
+	return true
+}
