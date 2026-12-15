@@ -137,6 +137,19 @@ func TestNoChangeIsOfferedToBuildsButNotToPinnedCritiqueRewrites(t *testing.T) {
 	}
 }
 
+func TestDetailedTechnicalHold(t *testing.T) {
+	detail := strings.Repeat("evidence ", 175) + "repair ws-signal"
+	got, err := parseBuildResult(`{"build_result":"hold","cause":"technical-repair","detail":"` + detail + `"}`)
+	if err != nil || got.Detail != detail || got.Cause != "technical-repair" {
+		t.Fatal(err)
+	}
+	for _, line := range []string{`{"build_result":"hold","detail":"  "}`, `{"build_result":"retry","cause":"local-check","detail":"` + detail + `"}`} {
+		if _, err := parseBuildResult(line); err == nil {
+			t.Fatal("accepted invalid result")
+		}
+	}
+}
+
 func TestVerificationRepairHandoffRendersForTheOwningStage(t *testing.T) {
 	for _, tc := range []struct {
 		id     string
@@ -292,5 +305,21 @@ func TestBuildResultLineScanIsBounded(t *testing.T) {
 	many := strings.Replace(verifiedLine(""), `"checks":[`, `"checks":[`+checks, 1)
 	if got := buildResultLine("done\n"+many, "x"); got != many {
 		t.Fatalf("a result with 21 checks was not read")
+	}
+}
+
+func TestHoldKeepsLongReproductionWithoutRetry(t *testing.T) {
+	for _, n := range []int{1069, 1526, 4096, 16384} {
+		detail := strings.Repeat("x", n-8) + " fix now"
+		r, err := parseBuildResult(`{"build_result":"hold","cause":"technical-repair","detail":"` + detail + `"}`)
+		if n < 16384 && (err != nil || r.Detail != detail || r.Status != "hold" || r.Cause != "technical-repair") {
+			t.Fatalf("%d: %v", n, err)
+		}
+		if n >= 16384 && err == nil {
+			t.Fatal("unbounded hold")
+		}
+		if _, err := parseBuildResult(`{"build_result":"retry","cause":"local-check","detail":"` + detail + `"}`); err == nil {
+			t.Fatal("retry limit changed")
+		}
 	}
 }

@@ -210,8 +210,13 @@ func parseBuildResult(line string) (buildResult, error) {
 			report.Handoff = handoff
 		}
 	case "retry", "hold", "behind-mainline":
-		if !shortEvidence(report.Detail) {
-			return report, invalidResult(`a ` + report.Status + ` result needs "detail": the blocker and the action required (1 to 1024 characters)`)
+		// A hold also carries the evidence for the repair. The result envelope
+		// already bounds it. Rejecting that evidence would discard Signal Drafts.
+		if strings.TrimSpace(report.Detail) == "" {
+			return report, invalidResult(`a ` + report.Status + ` result needs "detail": the blocker and the action required`)
+		}
+		if report.Status != "hold" && !shortEvidence(report.Detail) {
+			return report, invalidResult(report.Status + " detail exceeds 1024 bytes")
 		}
 		if report.Head != "" || len(report.Checks) != 0 || report.SelfReview != nil || report.BuildCheck != nil || report.FullSuite != nil || report.NoChange != nil {
 			return report, invalidResult(`a ` + report.Status + ` result carries only "build_result", "detail" and, where allowed, "cause"`)

@@ -28,15 +28,16 @@ func effortBase(repo git.Repo, b bd.Bead, base, head string) string {
 }
 
 type verification struct {
-	continuation string
-	review       string
-	reused       bool
-	pending      bool
-	named        []namedCheck
-	commands     [][]string
-	needsNx      bool
-	combined     bool
-	database     bool
+	continuation  string
+	review        string
+	reused        bool
+	pending       bool
+	named         []namedCheck
+	commands      [][]string
+	needsNx       bool
+	needsBatsDeps bool
+	combined      bool
+	database      bool
 }
 
 const schemaBatch = testqueue.SchemaBatch
@@ -229,6 +230,14 @@ func scopedCommands(repo git.Repo, project string, b, cp bd.Bead, base, head str
 	}
 	v.combined = final || from == base
 	if project == projectRepo {
+		if slices.Contains(live, "scripts/ci/ci-runtime.bats") {
+			// The nx-container test reads @nx-tools/container-metadata from pnpm.
+			meta, err := filepath.Glob(filepath.Join(string(repo), "node_modules/.pnpm/@nx-tools+container-metadata@*/node_modules/@nx-tools/container-metadata/dist/lib/meta.js"))
+			if err != nil {
+				return v, err
+			}
+			v.needsBatsDeps = len(meta) == 0
+		}
 		v.commands, live = projectInputs(live)
 		if needsPlatformNx(string(repo), live) {
 			for _, tool := range []string{"pg_prove", "hurl", "kyverno"} {
@@ -353,8 +362,10 @@ func resultFor(r *contract.LocalTestReceipt, head string, argv []string) contrac
 // may have an older diagnostic receipt that predates its current failure.
 func (v verification) outstanding(r *contract.LocalTestReceipt, cmd []string) ([]string, contract.CheckReceipt) {
 	c := r.Results[contract.CommandKey(cmd)]
-	// Install only if a Project check still needs the local Nx binary.
-	if v.needsNx && cmd[0] == "tools/dev-helpers/test-run.sh" && !c.Passed && !c.Alternate && !c.NeedsChange {
+	// Reuse proof before preparing dependencies in a new checkout.
+	needsSetup := v.needsNx && cmd[0] == "tools/dev-helpers/test-run.sh" ||
+		v.needsBatsDeps && cmd[0] == "scripts/ci/bin/test-shell"
+	if needsSetup && !c.Passed && !c.Alternate && !c.NeedsChange {
 		setup := testqueue.ProjectSetup()
 		prev := r.Results[contract.CommandKey(setup)]
 		return setup, contract.CheckReceipt{ID: prev.ID, Attempt: prev.Attempt}
@@ -396,7 +407,9 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 		argv, result := v.outstanding(r, argv)
 		if !result.Passed && !result.Alternate {
 			err := requestCheck(report, argv, result)
-			if y, ok := err.(*contract.LocalTestYield); ok && y.Attempt == 1 && unmatched == nil && report.Status == "queue-test" && report.Check == "@plan" {
+			if y, ok := err.(*contract.LocalTestYield); ok && unmatched == nil && report.Status == "queue-test" && report.Check == "@plan" {
+				// requestCheck already validated any explicit repair. Its success
+				// may continue the plan, but resume never authorizes another retry.
 				y.Continuation = v.continuation
 			}
 			return err
@@ -432,7 +445,7 @@ func (v verification) resume(r *contract.LocalTestReceipt) *contract.LocalTestYi
 		return nil
 	}
 	err := v.next(buildResult{Head: r.Head, Status: "queue-test", Check: "@plan"}, r)
-	if y, ok := err.(*contract.LocalTestYield); ok && y.Continuation != "" {
+	if y, ok := err.(*contract.LocalTestYield); ok && y.Attempt == 1 && y.Continuation != "" {
 		return y
 	}
 	return nil
@@ -469,8 +482,15 @@ func managedPrompt(plan []bd.PlannedCheck) string {
 	out.WriteString(`
 Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed only if a focused retry is explicitly offered in the current receipt. On unchanged HEAD the engine keeps passing tests. For a repeat after a real repair, request the next attempt with "detail":"<previous receipt ID>: <what you fixed and how>". For diagnostics use the focused retry when offered or submit a subset of files from a planned Project or Bats command for diagnostics. Use a listed named check instead of @plan for its specific evidence only. Never launch a broad suite, migration or Compose stack directly, including for unmapped files. Use existing same-revision receipts. If a required heavy operation has no listed runner, report the gap. Read each result and address failures. After an observed service failure use @plan for the failed and remaining services. A diagnostic does not replace a mandatory final gate. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. For Go code and test files cite an executed approved check covering each path. If none is available, report a verification gap. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
 `)
-	for _, row := range plan {
-		fmt.Fprintf(&out, "%s %s — %s\n", row.ID, row.Method, row.Evidence)
+	for len(plan) > 0 {
+		first := plan[0]
+		plan = plan[1:]
+		out.WriteString(first.ID)
+		for len(plan) > 0 && plan[0].Method == first.Method && plan[0].Evidence == first.Evidence {
+			out.WriteString(" " + plan[0].ID)
+			plan = plan[1:]
+		}
+		fmt.Fprintf(&out, " %s — %s\n", first.Method, first.Evidence)
 	}
 	return out.String()
 }
@@ -536,8 +556,11 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 		return nil, err
 	}
 	manualOnly := !hasLocalMethod(plan) && bd.ContextOf(spec) != "caselaw-corpus"
-	if manualOnly && cp.Metadata[bd.Adoption] == nil && !strings.Contains(b.Description, "Queue: @") && (bd.ExplicitMethods(cp, spec) || bd.ContextOf(spec) != "caselaw-project" || !slices.ContainsFunc(plan, browseRow)) {
-		return nil, noLocalChecks(report)
+	if manualOnly && cp.Metadata[bd.Adoption] == nil && !strings.Contains(b.Description, "Queue: @") {
+		legacy := !bd.ExplicitMethods(cp, spec) && bd.ContextOf(spec) == "caselaw-project"
+		if !legacy || !slices.ContainsFunc(plan, browseRow) && !slices.ContainsFunc(plan, workerRow) {
+			return nil, noLocalChecks(report)
+		}
 	}
 	repo, err := effortRepo(b.ID)
 	if err != nil {
@@ -647,7 +670,7 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	auto.commands = append(auto.commands, v.commands...)
 	// The final suite owns each explicit operation once, even when several
 	// criteria require it. Intermediate slices keep the obligation open.
-	for _, method := range []string{"project-paired", "project-upgrade", "project-browse", "corpus-check"} {
+	for _, method := range []string{"project-paired", "project-upgrade", "project-browse", "project-worker-integration", "corpus-check"} {
 		if !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool { return c.Method == method }) {
 			continue
 		}

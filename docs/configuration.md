@@ -321,7 +321,7 @@ capacity only. A reviewed plan still determines which checks can run.
 Tracked Project CI Bats groups can overlap database work and each other
 when their files are disjoint. A direct Project helper selecting just the
 Platform pgTAP target uses a request-specific Compose project and image prefix.
-The helper still runs head and base serially. PACER and Browse stacks own
+The helper still runs head and base serially. PACER, Browse and delivery worker stacks own
 their own names and use heavy capacity. Mixed and unknown database jobs
 retain their shared reservation.
 
@@ -332,7 +332,11 @@ Empty selections return immediately without starting a test. Each unmapped
 input needs separate evidence under its exact path. A missing runner,
 unexpected skip or empty mandatory baseline or full suite leaves proof open.
 
-On the same committed checkout and runtime, `@plan` reuses completed checks.
+On the same stage, repository, commit and runtime, `@plan` reuses completed
+native checks across clean worktrees. Dependency setup stays local. Pending
+Platform pgTAP and CI runtime Bats checks use Project's `scripts/worktree-refresh.sh`
+when their dependencies are absent. Browse uses Project's committed prerequisite
+SQL only if the private Corpus archive lacks its own seed.
 An unchanged Critique keeps its assigned checks. When a reviewed checkpoint
 still requires combined verification, that stage owns the missing proof,
 including any inherited database gate. A rebase alone does not give the

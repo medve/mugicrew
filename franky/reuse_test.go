@@ -167,6 +167,7 @@ func TestNamedRequests(t *testing.T) {
 	plan := []bd.PlannedCheck{
 		{ID: "R1", Method: "project-regression", Evidence: "Paired baseline and candidate Compose projects. Fresh Hurl regression. One baseline DB is upgraded in place."},
 		{ID: "R20", Method: "project-regression", Evidence: "Sender bytes captured"},
+		{ID: "R20", Method: "manual", Evidence: "Nx lint, test and test-race for billing-ingest and billing-delivery-worker, plus worker integration."},
 		{ID: "AC9", Method: "manual", Evidence: "A local probe run against migrated PostgREST verifies forwarded headers."},
 	}
 	repo := git.Repo(project)
@@ -175,7 +176,7 @@ func TestNamedRequests(t *testing.T) {
 	projecttest.WriteFile(t, filepath.Join(project, "fixture.hurl"), "test")
 	projecttest.Commit(t, project)
 	changed, _ := repo.Head("HEAD")
-	spec := bd.Bead{Description: "Acceptance IDs: A B C\nVerify A B | project-paired | Compare responses\nVerify C | manual | A local probe run against migrated PostgREST verifies forwarded headers."}
+	spec := bd.Bead{Description: "Acceptance IDs: A B C D\nVerify A B | project-paired | Compare responses\nVerify C | manual | A local probe run against migrated PostgREST verifies forwarded headers.\nVerify D | project-worker-integration | Verify delivery against Postgres."}
 	raw, _ := json.Marshal(base + "/" + bd.PlanDigest(spec, base) + "/methods")
 	spec.Metadata = bd.Meta{bd.ReviewedPlan: raw}
 	rows, err := bd.EffectivePlan(spec)
@@ -184,17 +185,21 @@ func TestNamedRequests(t *testing.T) {
 	}
 	b := bd.Bead{Kind: contract.KindCritique, Description: "Queue: @paired:A", Metadata: bd.Meta{"combined_verification": []byte("true")}}
 	resolved, err := resolveChecks(repo, b, bd.Bead{}, spec, rows, buildResult{Head: changed, Status: "queue-test"})
-	if err != nil || len(resolved.named) != 0 || len(resolved.commands) != 1 || resolved.commands[0][3] != "paired" {
+	if err != nil || len(resolved.named) != 0 || len(resolved.commands) != 2 || resolved.commands[0][3] != "paired" || !slices.Equal(resolved.commands[1], deliveryWorker("integration")) {
 		t.Fatal("wrong typed operation", err, len(resolved.named), len(resolved.commands))
 	}
 	v := verification{named: legacyChecks(git.Repo(project), projectRepo, "base", plan)}
-	for _, name := range []string{"@paired:R1", "@upgrade:R1", "@browse:AC9"} {
+	for _, name := range []string{"@paired:R1", "@upgrade:R1", "@browse:AC9", "@worker:R20"} {
 		report := buildResult{Status: "queue-test", Check: name, Head: "head", Attempt: 1}
 		var y *contract.LocalTestYield
 		if err := v.request(report, nil); !errors.As(err, &y) {
 			t.Fatal(name, err)
 		}
-		if name == "@browse:AC9" {
+		if name == "@worker:R20" {
+			if !slices.Equal(y.Argv, deliveryWorker("pacer")) {
+				t.Fatal("missing sender proof")
+			}
+		} else if name == "@browse:AC9" {
 			pin, _ := git.Repo(corpus).Head("HEAD")
 			if y.Argv[5] != pin || y.Argv[4] != corpus {
 				t.Fatal("wrong Corpus revision")
@@ -214,7 +219,7 @@ func TestNamedRequests(t *testing.T) {
 			t.Fatal("repair retry")
 		}
 	}
-	for _, id := range []string{"@paired:R20", "@upgrade:AC9", "@browse:R1", "@paired:R1; id"} {
+	for _, id := range []string{"@worker:R1", "@paired:R20", "@upgrade:AC9", "@browse:R1", "@paired:R1; id"} {
 		var y *contract.LocalTestYield
 		if err := v.request(buildResult{Status: "queue-test", Check: id}, nil); err == nil || errors.As(err, &y) {
 			t.Fatal(id)

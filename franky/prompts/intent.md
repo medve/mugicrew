@@ -45,6 +45,7 @@ identify the gate or uncovered risk in its evidence. An environment failure
 needs a setup repair before a retry. Never count a passing substep as a pass
 for a failed command.
 
+{{if ne .VerificationRepo "caselaw-corpus" -}}
 - CaseLaw Project: follow `docs/agents/where-to-look.md` and its `test-run.sh`
   guidance. Use `--files` for focused specs and pgTAP (including migration
   guards), `--base <ref>` for regression proof and `--full` separately for
@@ -56,8 +57,12 @@ for a failed command.
   policy for CI build checks. Use `--dry-run` to inspect uncertain mappings.
   Exit 3 with `base=unproven` needs the base log and a working baseline.
   With `base=green`, check the regression test and reference revision.
+{{end -}}
+{{if not .VerificationRepo -}}
 - CaseLaw Platform: use its documented focused checks and leave fleet
   `scripts/validate.sh` to CI.
+{{end -}}
+{{if ne .VerificationRepo "caselaw-project" -}}
 - CaseLaw Ingest and Corpus: select checks from `.caselaw/native-service.json`
   and the owning repository's targets.
   Use the repository planner for affected units and reverse dependencies.
@@ -74,8 +79,11 @@ for a failed command.
   Check the actual CI executor and local contract before a full
   replay. Name the required gate or remaining uncertainty in the handoff. Run
   mandatory full coverage once on the final revision and reuse valid receipts.
+{{end -}}
+{{if not .VerificationRepo -}}
 - Manage: use affected Nx targets with the repository cache for local work.
   Check both consumers and changed libraries. Keep the mandated CI flags in CI.
+{{end}}
 
 Under local resource pressure, opt into `TEST_RUN_BASE_SERIAL=1` for paired
 `test-run.sh --base` runs. For supported Nx commands, `--parallel=1` limits Nx
@@ -105,7 +113,7 @@ verification comments and retained work before repeating a check or filing work.
   using `mugicrew signal offshoot --from {{.BeadID}} --drafted-by {{.BeadID}}`.
   Include the same evidence, the affected consumer, and the repair deliverable.
   A verified hold publishes Signal Drafts only. Return
-  `{"build_result":"hold","cause":"technical-repair","detail":"<evidence, repair ID, blocked consumer and next action>"}`.
+  `{"build_result":"hold","cause":"technical-repair","detail":"<blocker, repair ID, blocked consumer and next action on the first line, then evidence>"}`.
   Mark a newly filed Signal as pending publication. The next owner
   must use `bd show <repair-id>` after cleanup to confirm it was published.
 - Check the actual order with `bd dep list <consumer-id> --direction=down -t blocks --json`.

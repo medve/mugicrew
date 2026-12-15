@@ -315,7 +315,7 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 }
 
 func TestReviewedPlanControlsQueueAndIntegration(t *testing.T) {
-	for _, mode := range []string{"chain", "retained", "recreated", "changed-runtime"} {
+	for _, mode := range []string{"chain", "repaired-critique", "retained", "recreated", "changed-runtime"} {
 		t.Run(mode, func(t *testing.T) { testReviewedPlanResume(t, mode) })
 	}
 }
@@ -324,6 +324,11 @@ func testReviewedPlanResume(t *testing.T, mode string) {
 	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Acceptance IDs: A B\nVerify A B | project-files | passed"}
 	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: spec.ID}
 	dir, graph := planNativeBuild(t, cp, spec)
+	repaired := mode == "repaired-critique"
+	chain := mode == "chain" || repaired
+	if repaired {
+		graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Kind = contract.KindCritique })
+	}
 	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
 	const helper = "tools/dev-helpers/test-run.sh"
 	projecttest.WriteFile(t, helper, `#!/bin/sh
@@ -335,8 +340,12 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 		t.Fatal(err)
 	}
 	const bats = "scripts/ci/bin/test-shell"
-	if mode == "chain" {
-		projecttest.WriteFile(t, bats, "#!/bin/sh\necho 1..1\necho ok 1 demo\n")
+	if chain {
+		script := "#!/bin/sh\necho 1..1\necho ok 1 demo\n"
+		if repaired {
+			script = fmt.Sprintf("#!/bin/sh\ntest -e %q || exit 1\n", filepath.Join(dir, "fixture-ready")) + script
+		}
+		projecttest.WriteFile(t, bats, script)
 		if err := os.Chmod(bats, 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -351,19 +360,25 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 	ctx := WithTestQueue(nil, common)
 	q := testqueue.AtCommon(common)
 	var head, prompt string
+	var repairID string
 	retry := false
 	worker := nativeBuildWorker{prompt: &prompt, runtime: "fixture-runtime", run: func() (contract.Result, error) {
 		if head == "" {
-			if mode == "chain" {
+			if chain {
 				projecttest.WriteFile(t, "scripts/ci/demo.bats", "fixture")
 			}
 			projecttest.WriteFile(t, "new.spec.ts", "fixture")
 			projecttest.Commit(t, ".")
 			head = readHead(t, ".", "HEAD")
-			if mode == "chain" {
+			if chain {
 				return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"check":"@plan","attempt":1}`, head)}, nil
 			}
 			return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"command":["unknown-light-check"],"attempt":1}`, head)}, nil
+		}
+		if repairID != "" {
+			id := repairID
+			repairID = ""
+			return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"check":"@plan","attempt":2,"detail":"%s: restored missing fixture file"}`, head, id)}, nil
 		}
 		if !retry {
 			retry = true
@@ -396,12 +411,28 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 
 	}
 	want := 1
-	if mode == "chain" {
+	if chain {
 		want++
 		if err != nil || !slices.Equal(e.Argv, []string{bats, "scripts/ci/demo.bats"}) || e.Continuation == "" {
 			t.Fatal("expected plan handoff", e, err)
 		}
 		runQueued()
+		if repaired {
+			if e.Result.Exit == 0 {
+				t.Fatal("expected initial failure")
+			}
+			want++
+			repairID = e.ID
+			projecttest.WriteFile(t, filepath.Join(dir, "fixture-ready"), "ready")
+			out, err = runNativeBuildIn(t, ctx, graph, worker, nil)
+			if err != nil || !out.TestWait || repairID != "" {
+				t.Fatal("expected explicit repair", out, err)
+			}
+			runQueued()
+			if e.Result.Exit != 0 || e.Attempt != 2 || e.Continuation == "" {
+				t.Fatal("expected passing repair", e)
+			}
+		}
 		out, err = runNativeBuildIn(t, ctx, graph, worker, nil)
 		if retry || err != nil || !out.TestWait {
 			t.Fatal("expected next check without worker", out, err, retry)

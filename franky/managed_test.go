@@ -62,6 +62,34 @@ func TestPlanCutAndCombined(t *testing.T) {
 	if len(mixed.commands) != 2 || !slices.Equal(mixed.commands[0], []string{"scripts/ci/bin/test-shell", "scripts/ci/alpha.bats"}) || !slices.Contains(mixed.commands[1], "apps/service/work_test.go") {
 		t.Fatal(mixed)
 	}
+	if mixed.needsBatsDeps {
+		t.Fatal("unrelated Bats group would install dependencies")
+	}
+	add("scripts/ci/ci-runtime.bats")
+	mixed = check(false, plan)
+	bats := mixed.commands[0]
+	r := &contract.LocalTestReceipt{Results: map[string]contract.CheckReceipt{}}
+	setup, _ := mixed.outstanding(r, bats)
+	if !slices.Equal(setup, []string{"bash", "scripts/worktree-refresh.sh"}) {
+		t.Fatal(setup)
+	}
+	r.Results[contract.CommandKey(bats)] = contract.CheckReceipt{Passed: true}
+	if _, proof := mixed.outstanding(r, bats); !proof.Passed {
+		t.Fatal("a moved Bats pass must take precedence over setup")
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "node_modules/.pnpm"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if !check(false, plan).needsBatsDeps {
+		t.Fatal("empty pnpm store does not supply the metadata dependency")
+	}
+	projecttest.WriteFile(t, filepath.Join(dir, "node_modules/.pnpm/@nx-tools+container-metadata@7/node_modules/@nx-tools/container-metadata/dist/lib/meta.js"), "fixture")
+	if check(false, plan).needsBatsDeps {
+		t.Fatal("reinstall on prepared checkout")
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
 	run("branch", "-f", "checkpoint/cp", head())
 	run("update-ref", git.CutRef("job"), head())
 	add("apps/service/fix_test.go")
@@ -359,7 +387,7 @@ func TestFreshCheckoutOnlyInstallsForOutstandingProjectWork(t *testing.T) {
 	}
 	args[len(args)-1] = "other-base"
 	var y *contract.LocalTestYield
-	if !errors.As(v.next(report, r), &y) || y.Argv[0] != "pnpm" {
+	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, []string{"bash", "scripts/worktree-refresh.sh"}) {
 		t.Fatal("changed base needs a new test and its dependencies", y)
 	}
 	v.needsNx = false
@@ -378,7 +406,7 @@ func TestEnvironmentRepairCannotRetryConclusiveFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	report.Head = "repaired"
-	if !errors.As(v.next(report, r), &y) || y.Argv[0] != "pnpm" {
+	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, []string{"bash", "scripts/worktree-refresh.sh"}) {
 		t.Fatal("changed version cannot start verification")
 	}
 }
@@ -403,5 +431,43 @@ func TestContinuationRequiresCompletePlanReceipt(t *testing.T) {
 		if v.resume(r) != nil {
 			t.Fatal("continued on incomplete evidence", c)
 		}
+	}
+}
+
+func TestReviewedRepairContinuation(t *testing.T) {
+	first, second := []string{"first"}, []string{"second"}
+	v := verification{commands: [][]string{first, second}, continuation: "bound"}
+	key := contract.CommandKey(first)
+	r := &contract.LocalTestReceipt{Head: "same", Results: map[string]contract.CheckReceipt{key: {ID: "01234567", Attempt: 1}}}
+	req := buildResult{Head: r.Head, Status: "queue-test", Check: "@plan", Attempt: 2}
+	var y *contract.LocalTestYield
+	if errors.As(v.request(req, r), &y) {
+		t.Fatal("retry without repair")
+	}
+	req.Detail = "01234567: restored the missing database fixture"
+	if !errors.As(v.request(req, r), &y) || y.Attempt != 2 || y.Continuation != "bound" {
+		t.Fatal(y)
+	}
+	r.Argv, r.ID, r.Continuation = y.Argv, "repaired", y.Continuation
+	r.Results[key] = contract.CheckReceipt{ID: r.ID, Attempt: 2, Passed: true}
+	if next := v.resume(r); next == nil || next.Attempt != 1 || !slices.Equal(next.Argv, second) {
+		t.Fatal(next)
+	}
+	r.Results[contract.CommandKey(second)] = contract.CheckReceipt{ID: "later", Attempt: 1}
+	if v.resume(r) != nil {
+		t.Fatal("implicit retry of another failure")
+	}
+}
+
+func TestVerificationPromptScope(t *testing.T) {
+	for _, repo := range []string{"", "caselaw-project", "caselaw-corpus"} {
+		p := implementPrompt(promptArgs{VerificationRepo: repo})
+		if !strings.Contains(p, "Verification scope") || strings.Contains(p, "CaseLaw Project:") != (repo != "caselaw-corpus") || strings.Contains(p, "CaseLaw Ingest and Corpus:") != (repo != "caselaw-project") || strings.Contains(p, "- Manage:") != (repo == "") {
+			t.Fatal(repo)
+		}
+	}
+	p := managedPrompt([]bd.PlannedCheck{{ID: "AC1", Method: "manual", Evidence: "first observation"}, {ID: "AC2", Method: "manual", Evidence: "first observation"}, {ID: "AC2", Method: "manual", Evidence: "second observation"}})
+	if strings.Count(p, "first observation") != 1 || !strings.Contains(p, "AC1 AC2 manual") || !strings.Contains(p, "AC2 manual — second observation") {
+		t.Fatal(p)
 	}
 }

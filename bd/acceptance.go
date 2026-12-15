@@ -105,7 +105,7 @@ func parsePlan(body string, required, adoption bool) ([]PlannedCheck, error) {
 		}
 		method, proof := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
 		switch method {
-		case "infra-check", "project-paired", "project-upgrade", "project-browse", "corpus-check", "project-files", "project-regression", "project-full", "corpus-connect", "corpus-db", "corpus-api", "pacerprep", "pacerexec", "historylock", "reviewcopy", "prodshape", "manual", "ci", "deployed":
+		case "infra-check", "project-paired", "project-upgrade", "project-browse", "project-worker-integration", "corpus-check", "project-files", "project-regression", "project-full", "corpus-connect", "corpus-db", "corpus-api", "pacerprep", "pacerexec", "historylock", "reviewcopy", "prodshape", "manual", "ci", "deployed":
 		default:
 			if !required {
 				continue
@@ -425,4 +425,26 @@ func CheckPacketProof(body, pin string, ids []string, deferred bool) error {
 		}
 	}
 	return fmt.Errorf("missing acceptance proof at %s", pin)
+}
+
+// ValidatePlanMethods checks repository support before publication or review. The method
+// chooses the runner. Evidence describes what the reviewer should observe.
+func ValidatePlanMethods(repo string, plan []PlannedCheck) error {
+	for _, row := range plan {
+		switch row.Method {
+		case "manual", "ci", "deployed":
+			continue
+		}
+		want := "caselaw-corpus"
+		if strings.HasPrefix(row.Method, "project-") {
+			want = "caselaw-project"
+		}
+		if row.Method == "infra-check" {
+			want = "caselaw-infra-repos"
+		}
+		if repo != "" && repo != want {
+			return fmt.Errorf("verification method %s is unavailable for %s", row.Method, repo)
+		}
+	}
+	return nil
 }

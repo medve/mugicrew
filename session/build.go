@@ -420,14 +420,22 @@ func HoldBuild(b bd.Bead, reason, cause, detail string) error {
 	if pauseErr != nil {
 		outcome = "not completed, not integrated; the paused:not-built write FAILED (" + pauseErr.Error() + "), so the bead is not held and may be dispatched again"
 	}
+	// The bead retains the full report. Events and errors carry a short first line.
+	summary, _, _ := strings.Cut(strings.TrimSpace(detail), "\n")
+	if short := fmt.Sprintf("%.240s", summary); short != summary {
+		summary = short + "…"
+	}
 	record := fmt.Sprintf("Not built: %s\nVerification incomplete.\nCause: %s (%s)\nEvidence: the worker's report and the retained commits on effort/%s\nAttempted: %s\nOutcome: %s\nBlocker: %s\nNext trigger: %s",
-		detail, cause, reason, b.ID, rec[0], outcome, rec[1], rec[2])
+		summary, cause, reason, b.ID, rec[0], outcome, rec[1], rec[2])
+	if summary != detail {
+		record += "\nWorker report: " + detail
+	}
 	commentErr := bd.AddComment(b.ID, record)
 	if pauseErr == nil {
 		slog.Warn("effort.paused", append(eventlog.BeadAttrs(b), "cause", bd.PausedNotBuilt, "reason", reason, "verification", "incomplete",
-			"note", detail, "attempted", rec[0], "blocker", rec[1], "next_trigger", rec[2])...)
+			"note", summary, "attempted", rec[0], "blocker", rec[1], "next_trigger", rec[2])...)
 	}
-	held := errors.New(detail)
+	held := errors.New(summary)
 	if pauseErr == nil { // only a written hold is a hold: a failed pause write leaves the bead dispatchable
 		held = &contract.HeldError{Err: held}
 	}

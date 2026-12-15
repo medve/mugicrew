@@ -152,13 +152,14 @@ func promptTmpl(name, src string) *template.Template {
 // Checkpoint build.md's.
 // SpecID and Surgeries are independent: either, both or neither.
 type promptArgs struct {
-	Combined   bool
-	BeadID     string    // the Build, Critique or Conflict
-	Checkpoint string    // a Build's or Critique's Checkpoint, its effort's container
-	Base       string    // the SHA a Conflict, or a Base-pinned Critique, rebases onto
-	Replace    bool      // this Critique replaces a pinned Checkpoint tip
-	SpecID     string    // the Checkpoint's Spec
-	Surgeries  []bd.Bead // the Checkpoint's Surgeries, filing order: ID and Title are rendered
+	VerificationRepo string
+	Combined         bool
+	BeadID           string    // the Build, Critique or Conflict
+	Checkpoint       string    // a Build's or Critique's Checkpoint, its effort's container
+	Base             string    // the SHA a Conflict, or a Base-pinned Critique, rebases onto
+	Replace          bool      // this Critique replaces a pinned Checkpoint tip
+	SpecID           string    // the Checkpoint's Spec
+	Surgeries        []bd.Bead // the Checkpoint's Surgeries, filing order: ID and Title are rendered
 }
 
 // Draft is the prompt's shared Draft block.
@@ -307,7 +308,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		base, _ = git.ParseBase(bead.Description)
 		_, replace = git.ParseTip(bead.Description)
 	}
-	prompt := implementPrompt(promptArgs{Combined: bd.CombinedOwner(bead), BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, Replace: base != "" && replace, SpecID: specID, Surgeries: surgeries})
+	args := promptArgs{Combined: bd.CombinedOwner(bead), BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, Replace: base != "" && replace, SpecID: specID, Surgeries: surgeries}
 	var spec bd.Bead
 	if specID != "" {
 		spec, err = bd.VerificationSpec(specID)
@@ -315,6 +316,10 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 			return err
 		}
 	}
+	if bd.NativeContext(spec) {
+		args.VerificationRepo = bd.ContextOf(spec)
+	}
+	prompt := implementPrompt(args)
 	managed := false
 	if enabled, _ := localVerification(ctx); enabled && specID != "" {
 		cp, err := bd.Show(bead.Parent)

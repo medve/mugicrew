@@ -26,6 +26,15 @@ func browseRow(row bd.PlannedCheck) bool {
 		strings.Contains(text, "probe") && strings.Contains(text, "migrated postgrest") && strings.Contains(text, "forwarded headers"))
 }
 
+func workerRow(row bd.PlannedCheck) bool {
+	text := strings.ToLower(row.Evidence)
+	return row.Method == "manual" && strings.Contains(text, "billing-delivery-worker, plus worker integration")
+}
+
+func deliveryWorker(scope string) []string {
+	return []string{"bash", "-ec", testqueue.WorkerStack, "worker", testqueue.DeliveryWorker, scope}
+}
+
 // One owner per required operation. Other Builds can request it explicitly,
 // without every slice rerunning every manual check in its parent Spec.
 func (v verification) assigned(b bd.Bead) ([][]string, error) {
@@ -82,6 +91,9 @@ func legacyChecks(repo git.Repo, project, base string, plan []bd.PlannedCheck) [
 			}
 		case project == projectRepo && browseRow(row):
 			add("project-browse", "browse", "")
+		case project == projectRepo && workerRow(row):
+			// The published PACER plan also requires sender byte evidence.
+			checks = append(checks, namedCheck{id: "@worker:" + row.ID, argv: deliveryWorker("pacer")})
 		}
 	}
 	return checks
@@ -95,6 +107,8 @@ func operation(repo git.Repo, method, base string) ([]string, error) {
 		return []string{"bash", "-ec", testqueue.PacerStack, "paired", testqueue.PacerPair, base}, nil
 	case "project-upgrade":
 		return []string{"bash", "-ec", testqueue.PacerStack, "upgrade", testqueue.PacerUpgrade, base}, nil
+	case "project-worker-integration":
+		return deliveryWorker("integration"), nil
 	case "project-browse":
 		common, err := git.CommonDirOf(string(repo))
 		if err != nil {
