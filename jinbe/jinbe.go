@@ -2592,6 +2592,11 @@ func verifyCombined(cp bd.Bead, pin string) error {
 	}
 	for _, k := range kids {
 		if bd.CombinedOwner(k) && string(k.Metadata["combined_verification"]) == strconv.Quote(pin) {
+			// CheckCombinedTree already ruled out matching proof. A successfully
+			// completed owner for a superseded plan cannot block its replacement.
+			if cp.Metadata[bd.Adoption] != nil && k.Status == "closed" && slices.ContainsFunc(k.Labels, func(l string) bool { return strings.HasPrefix(l, bd.SuiteTree) }) {
+				continue
+			}
 			return fmt.Errorf("%w at %s, see %s", bd.ErrMissingSuite, pin, k.ID)
 		}
 	}

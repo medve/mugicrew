@@ -3633,3 +3633,25 @@ func TestDrainedLegacyCheckpointAdoptsBeforeReview(t *testing.T) {
 		t.Fatal(kids, err)
 	}
 }
+
+func TestRevisedPlanCanReplaceSuccessfulOwnerAtSameCommit(t *testing.T) {
+	cp := openCheckpoint()
+	cp.Metadata = bd.Meta{bd.Adoption: []byte(`{"Base":"base","Digest":"revised"}`)}
+	prev := bd.Bead{ID: "old", Kind: contract.KindCritique, Parent: cp.ID, Status: "closed", Metadata: bd.Meta{"combined_verification": []byte(`"pin"`)}, Labels: []string{bd.SuiteTree + "previous"}}
+	g := seedJinbe(t, &jinbeSeamRec{}, cp, prev)
+	if err := verifyCombined(cp, "pin"); err != nil {
+		t.Fatal(err)
+	}
+	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindCritique)
+	if err != nil || len(kids) != 2 {
+		t.Fatal(kids, err)
+	}
+	for _, k := range kids {
+		if k.ID != prev.ID {
+			g.Mutate(k.ID, func(b *bd.Bead) { b.Status = "closed" })
+		}
+	}
+	if err := verifyCombined(cp, "pin"); !errors.Is(err, bd.ErrMissingSuite) {
+		t.Fatal("withdrawn owner replaced", err)
+	}
+}
