@@ -68,15 +68,15 @@ func verificationInput(b bd.Bead, q testqueue.Queue, d route.Destination) (in in
 	// that will actually run, keeping the saved request and its log intact.
 	var resumed string
 	scope := e.Request
-	matches := e.ID != ""
-	if matches && session.BuildKind(b.Kind) {
+	var results map[string]contract.CheckReceipt
+	if e.ID != "" {
 		dir, verifyErr := session.VerificationRepo(b, wt, e.Head)
 		scope.Root, scope.Dir = wt, dir
-		matches = verifyErr == nil && e.Request.SameScope(scope)
+		if verifyErr == nil && e.Request.SameScope(scope) {
+			results = q.CheckResults(entries, scope)
+		}
 	}
-	var results map[string]contract.CheckReceipt
-	if matches {
-		results = q.CheckResults(entries, scope)
+	if len(results) > 0 {
 		// Older controllers sometimes left a duplicate rejection last.
 		// Show the receipt that actually supplied the evidence.
 		for _, saved := range slices.Backward(entries) {

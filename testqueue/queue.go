@@ -94,6 +94,13 @@ func (e Entry) portable() bool {
 		len(a) == 4 && a[0] == "env" && strings.HasPrefix(a[1], "CASELAW_CI_ROOT=") && a[2] == "make" && a[3] == "all"
 }
 
+// Rejections issued by older controllers have no result of their own.
+// Keep a local rejection addressable for a retry already in progress.
+func (q Queue) duplicate(e Entry) bool {
+	return e.Result != nil && e.Result.Exit == -1 && e.Result.Log == q.path(e.ID, "rejected.log") &&
+		strings.HasPrefix(e.Result.Error, "No test ran. Request ") && strings.Contains(e.Result.Error, " already ran on this revision in another checkout.")
+}
+
 func (r Request) id() string {
 	r.RetryReason = "" // Metadata must not create a second attempt.
 	data, _ := json.Marshal(r)
@@ -179,7 +186,7 @@ func (q Queue) submit(r Request, rejection Rejection, plan *ProjectPlan) (string
 				return errors.New("stage already has a pending test request")
 			}
 			if entry.Request.SameScope(r) && slices.Equal(entry.Argv, r.Argv) {
-				if entry.Root != r.Root && slices.Equal(r.Argv, ProjectSetup()) {
+				if entry.Root != r.Root && (slices.Equal(r.Argv, ProjectSetup()) || q.duplicate(entry)) {
 					continue
 				}
 				if prior.ID == "" || entry.Root == prior.Root && entry.Attempt > prior.Attempt {
@@ -250,13 +257,12 @@ func (q Queue) CheckResults(entries []Entry, r Request) map[string]contract.Chec
 		key := contract.CommandKey(e.Argv)
 		prev := out[key]
 		// Attempts on older controllers restarted at 1 after a move.
-		if prev.Attempt > e.Attempt && entries[positions[key]].Root == e.Root {
+		if i, ok := positions[key]; ok && entries[i].Root == e.Root && entries[i].Attempt > e.Attempt {
 			continue
 		}
 		_, valid := q.HistoryEntry(e)
-		if valid && e.Result.Exit == -1 && e.Result.Log == q.path(e.ID, "rejected.log") &&
-			strings.HasPrefix(e.Result.Error, "No test ran. Request ") && (prev.Passed || prev.Alternate || len(prev.Remaining) > 0) {
-			continue // A duplicate never ran and cannot supersede the original proof.
+		if valid && q.duplicate(e) && (moved || prev.Passed || prev.Alternate || len(prev.Remaining) > 0) {
+			continue
 		}
 		positions[key] = pos
 		if valid && moved {

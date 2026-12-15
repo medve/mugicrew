@@ -257,3 +257,25 @@ func TestFreshCheckoutCanRepairOrInstallWithoutDuplicateRejection(t *testing.T) 
 		}
 	}
 }
+
+func TestRelocatedLegacyBaselineKeepsOnlyConclusiveProof(t *testing.T) {
+	q := AtCommon(t.TempDir())
+	r := Request{Owner: "build", Head: strings.Repeat("b", 40), Runtime: "fixture", Argv: []string{projectHelper, ".", "--files", "a", "--base", strings.Repeat("a", 40)}}
+	entry := func(root string, attempt, exit int, summary string) Entry {
+		r.Root, r.Dir, r.Attempt = root, root, attempt
+		log := q.path(r.id(), "output.log")
+		projecttest.WriteFile(t, log, "pass  a  1s  log\ntest-run: pass=1 fail=0 error=0 skip=0 "+summary+" base-existing=0")
+		return Entry{Request: r, ID: r.id(), Status: Done, Result: &Result{Log: log, Exit: exit}}
+	}
+	red := entry("/old", 3, 0, "base-red=1 base-green=0 base-unproven=0")
+	unknown := entry("/next", 1, 3, "base-red=0 base-green=0 base-unproven=1")
+	green := entry("/next", 2, 3, "base-red=0 base-green=1 base-unproven=0")
+	r.Root, r.Dir = "/fresh", "/fresh"
+	key := contract.CommandKey(r.Argv)
+	if got := q.CheckResults([]Entry{red, unknown}, r)[key]; !got.Passed || got.ID != red.ID {
+		t.Fatal(got)
+	}
+	if got := q.CheckResults([]Entry{red, unknown, green}, r)[key]; got.Passed || got.ID != green.ID {
+		t.Fatal(got)
+	}
+}
