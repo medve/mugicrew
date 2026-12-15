@@ -178,7 +178,8 @@ func onlyModule(paths []string) bool {
 func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, final bool) (verification, error) {
 	var v verification
 	project, err := repo.ForgeProject()
-	if err != nil || project.Host != "gitlab.com" || (project.Path() != projectRepo && project.Path() != corpusRepo) {
+	const infraRepo = "caselaw-group/caselaw-infra-repos"
+	if err != nil || project.Host != "gitlab.com" || (project.Path() != projectRepo && project.Path() != corpusRepo && project.Path() != infraRepo) {
 		return v, fmt.Errorf("unsupported verification repository")
 	}
 	if current, err := repo.Head("HEAD"); err != nil || current != head {
@@ -195,6 +196,33 @@ func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, 
 	paths, live, err := plannedPaths(repo, from, head)
 	if err != nil {
 		return v, err
+	}
+	if project.Path() == infraRepo {
+		// Only the reviewed offline Makefile gate. Never derive argv from plan prose.
+		gate := false
+		for _, row := range plan {
+			switch row.Method {
+			case "manual", "ci", "deployed", "project-files":
+			case "project-regression":
+				if !strings.Contains(row.Evidence, "`make all`") {
+					return v, fmt.Errorf("infra regression requires an explicit make all plan")
+				}
+				gate = true
+			default:
+				return v, fmt.Errorf("unsupported infra method %s", row.Method)
+			}
+		}
+		if !gate {
+			return v, fmt.Errorf("missing infra make all gate")
+		}
+		common, err := git.CommonDirOf(string(repo))
+		if err != nil {
+			return v, err
+		}
+		ci := filepath.Join(filepath.Dir(filepath.Dir(common)), "caselaw-ci")
+		v.commands = [][]string{{"env", "CASELAW_CI_ROOT=" + ci, "make", "all"}}
+		v.combined = true
+		return v, nil
 	}
 	methods := map[string]bool{}
 	for _, row := range plan {

@@ -595,7 +595,15 @@ func TestCheckResultsRejectIncompleteAndSuperseded(t *testing.T) {
 			t.Fatal(c)
 		}
 	}
-	for _, file := range []string{"unrelated.hurl", "elsewhere.allowlist"} {
+	wire := r
+	const runner = "apps/billing-delivery-worker/test-integration.sh"
+	wire.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", runner, "wallet.sql"}
+	for _, c := range q.CheckResults([]Entry{entry(wire, "skip  "+runner+"  0s  -  # no runner for this file type\ntest-run: pass=1 fail=0 error=0 skip=1")}, wire) {
+		if c.Passed || !c.Alternate || len(c.Unmapped) != 1 || c.Unmapped[0] != runner {
+			t.Fatal(c)
+		}
+	}
+	for _, file := range []string{"unrelated.hurl", "elsewhere.allowlist", "other/test-integration.sh"} {
 		unsupported := r
 		unsupported.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", file}
 		for _, c := range q.CheckResults([]Entry{entry(unsupported, "skip  "+file+"  0s  -  # no runner for this file type\ntest-run: pass=0 fail=0 error=0 skip=1")}, unsupported) {

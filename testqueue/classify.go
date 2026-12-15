@@ -9,7 +9,7 @@ import (
 	"jayulabs.org/mugicrew/git"
 )
 
-const classifierVersion = 8
+const classifierVersion = 9
 
 // Scheduling is a cost estimate only. Never use it to authorize a command,
 // prove coverage, or decide whether two runs own the same resources.
@@ -18,7 +18,7 @@ var (
 	browser  = regexp.MustCompile(`\b(playwright|cypress|selenium|webdriver|storybook-test|test-browser|e2e-bdd|web-app-e2e|search-completeness)\b`)
 	database = regexp.MustCompile(`\b(test-db|test-api|migrate|migrations?|flyway|liquibase|e2e-compose-test\.sh|pg_restore)\b|/(V[0-9_.]+|R)__[^/ ]+\.sql\b`)
 	build    = regexp.MustCompile(`\b(build(-go|-sql|-corpus|-all)?|bundle-all|buildx|docker-compose|compose (up|run))\b`)
-	wide     = regexp.MustCompile(`(^| )(--all|--full|affected|test-all|test-corpus-go|check-repository|train-critical)( |$)|\bvalidate\.sh\b|\bmake [^;&|]*\b(check|test)( |$)`)
+	wide     = regexp.MustCompile(`(^| )(--all|--full|affected|test-all|test-corpus-go|check-repository|train-critical)( |$)|\bvalidate\.sh\b|\bmake [^;&|]*\b(check|test|all)( |$)`)
 	allGo    = regexp.MustCompile(`\bgo test (.* )?\.\/\.\.\.( |$)`)
 )
 

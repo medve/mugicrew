@@ -23,7 +23,7 @@ func TestLightDefaultAndExpensiveOperations(t *testing.T) {
 		},
 		Heavy: {
 			"pnpm nx run caselaw-web-app-e2e:e2e-bdd", "pnpm nx run scripts:search-completeness", "go test -race ./...", "go test ./... && cd apps/widget",
-			"bash scripts/validate.sh", "pnpm nx test clusters", "pnpm nx run-many -t test -p service,clusters", "make test-db", "make test-api", "env PGTAP_FILES=a.sql make test-db", "make check build-go", "go test ./...", "pnpm nx affected -t test", "pnpm nx run-many -t test", "pnpm nx run web:build", "pnpm playwright test", "npx cypress run", "docker compose up", "docker buildx bake", "flyway migrate",
+			"bash scripts/validate.sh", "pnpm nx test clusters", "pnpm nx run-many -t test -p service,clusters", "make all", "make test-db", "make test-api", "env PGTAP_FILES=a.sql make test-db", "make check build-go", "go test ./...", "pnpm nx affected -t test", "pnpm nx run-many -t test", "pnpm nx run web:build", "pnpm playwright test", "npx cypress run", "docker compose up", "docker buildx bake", "flyway migrate",
 			"tools/dev-helpers/test-run.sh . --files a.spec.ts --full", "tools/dev-helpers/test-run.sh . --files apps/db/src/V12__new.sql",
 			"pnpm nx run caselaw-platform-api-db-e2e:test-current-schema", "env -C app bash ../../scripts/local/e2e-compose-test.sh --up api-db --run hurl",
 		},

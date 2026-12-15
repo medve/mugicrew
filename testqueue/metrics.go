@@ -408,6 +408,10 @@ func unmappedSources(argv []string, log string) []string {
 				if !strings.HasPrefix(fields[1], ".caselaw/read-surface/") {
 					return
 				}
+			case ".sh":
+				if fields[1] != "apps/billing-delivery-worker/test-integration.sh" {
+					return
+				}
 			case ".hurl":
 				if !strings.HasPrefix(fields[1], "apps/caselaw-platform-api-e2e/src/") {
 					return

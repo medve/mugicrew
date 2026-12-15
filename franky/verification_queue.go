@@ -51,6 +51,10 @@ The dispatcher keeps the checkout and returns after the actual test exits. End t
 		if receipt.Summary != "" {
 			fmt.Fprintln(&out, receipt.Summary)
 		}
+		if c := receipt.Results[contract.CommandKey(receipt.Argv)]; managed && c.Alternate && c.ID == receipt.ID {
+			files, _ := json.Marshal(c.Unmapped)
+			fmt.Fprintf(&out, "Separate proof required. @plan cannot cover these skips. Reuse valid same-head evidence or run missing scoped checks. Return one checks entry per exact name with actual evidence, or hold for missing proof. Only request @plan for other outstanding commands. Names: %s\n", files)
+		}
 		if receipt.Error != "" {
 			fmt.Fprintf(&out, "Runner error: %s\n", receipt.Error)
 		}

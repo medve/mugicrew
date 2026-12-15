@@ -116,7 +116,19 @@ func TestPlanCutAndCombined(t *testing.T) {
 	if !full.combined || len(full.commands) != 2 || !slices.Equal(full.commands[1], []string{"make", "test-db"}) {
 		t.Fatal(full)
 	}
+	run("remote", "set-url", "origin", "https://gitlab.com/caselaw-group/caselaw-infra-repos.git")
+	infra := []bd.PlannedCheck{{Method: "project-files"}, {Method: "project-regression", Evidence: "`make all` in workspace"}, {Method: "ci"}, {Method: "deployed"}}
+	v = check(false, infra)
+	if !v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], []string{"env", "CASELAW_CI_ROOT=" + filepath.Join(filepath.Dir(dir), "caselaw-ci"), "make", "all"}) {
+		t.Fatal(v)
+	}
+	for _, bad := range [][]bd.PlannedCheck{infra[:1], {{Method: "project-regression", Evidence: "make apply"}}, plan} {
+		if _, err := commandsFor(repo, b, head(), bad, false); err == nil {
+			t.Fatal("unexpected infra plan", bad)
+		}
+	}
 }
+
 func TestDiagnosticScope(t *testing.T) {
 	cmd := strings.Fields("tools/dev-helpers/test-run.sh . --files one.ts two.ts --base pinned")
 	v := verification{commands: [][]string{cmd, {"scripts/ci/bin/test-shell", "a.bats", "b.bats"}, {"make", "test-db"}}}
@@ -231,5 +243,19 @@ func TestFailedServiceDoesNotReplaySQLOrPassFullGate(t *testing.T) {
 	fresh := &contract.LocalTestReceipt{Head: "other", Argv: y.Argv, Results: map[string]contract.CheckReceipt{contract.CommandKey(y.Argv): {Passed: true}}}
 	if !errors.As(v.next(report, fresh), &y) || !slices.Equal(y.Argv, full) {
 		t.Fatal("repaired head missing full proof", y)
+	}
+}
+
+func TestManagedAlternateReceiptGuidance(t *testing.T) {
+	cmd := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "delivery.go"}
+	ctx := queuedVerificationCtx{receipt: contract.LocalTestReceipt{ID: "r", Argv: cmd, Results: map[string]contract.CheckReceipt{
+		contract.CommandKey(cmd): {ID: "r", Alternate: true, Unmapped: []string{"delivery.go"}},
+	}}}
+	if p := withLocalVerification(ctx, "", true); !strings.Contains(p, `Names: ["delivery.go"]`) {
+		t.Fatal(p)
+	}
+	ctx.receipt.ID = "other"
+	if p := withLocalVerification(ctx, "", true); strings.Contains(p, "Separate proof required") {
+		t.Fatal(p)
 	}
 }
