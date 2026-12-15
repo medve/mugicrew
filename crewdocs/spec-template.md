@@ -55,6 +55,7 @@ Choose one method per row and describe the expected outcome in prose.
 
 - Project uses `project-files` for affected inputs, `project-regression` for changed tests that must fail on the base and `project-full` for required non-SQL module suites.
 - Name any required final stack directly with `project-paired` for PACER paired HTTP, `project-upgrade` for its in-place upgrade or `project-browse` for the forwarding probe.
+- Use `project-worker-integration` only for Billing delivery worker's `test-integration` target. Keep Go unit, race and lint evidence separate.
 - Corpus uses `corpus-connect`, `corpus-db` (required for SQL changes), `corpus-api`, `corpus-check` for the repository check, and service methods `pacerprep`, `pacerexec`, `historylock`, `reviewcopy`, `prodshape`.
 - Infrastructure uses `infra-check` for the offline validation suite.
 - Use `manual`, `ci` or `deployed` for evidence collected outside the queue.

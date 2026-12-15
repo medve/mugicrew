@@ -321,7 +321,7 @@ capacity only. A reviewed plan still determines which checks can run.
 Tracked Project CI Bats groups can overlap database work and each other
 when their files are disjoint. A direct Project helper selecting just the
 Platform pgTAP target uses a request-specific Compose project and image prefix.
-The helper still runs head and base serially. PACER and Browse stacks own
+The helper still runs head and base serially. PACER, Browse and delivery worker stacks own
 their own names and use heavy capacity. Mixed and unknown database jobs
 retain their shared reservation.
 

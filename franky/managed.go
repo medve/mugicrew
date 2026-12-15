@@ -232,8 +232,11 @@ func scopedCommands(repo git.Repo, project string, b, cp bd.Bead, base, head str
 	if project == projectRepo {
 		if slices.Contains(live, "scripts/ci/ci-runtime.bats") {
 			// The nx-container test reads @nx-tools/container-metadata from pnpm.
-			_, err := os.Stat(filepath.Join(string(repo), "node_modules", ".pnpm"))
-			v.needsBatsDeps = os.IsNotExist(err)
+			meta, err := filepath.Glob(filepath.Join(string(repo), "node_modules/.pnpm/@nx-tools+container-metadata@*/node_modules/@nx-tools/container-metadata/dist/lib/meta.js"))
+			if err != nil {
+				return v, err
+			}
+			v.needsBatsDeps = len(meta) == 0
 		}
 		v.commands, live = projectInputs(live)
 		if needsPlatformNx(string(repo), live) {
@@ -544,8 +547,11 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 		return nil, err
 	}
 	manualOnly := !hasLocalMethod(plan) && bd.ContextOf(spec) != "caselaw-corpus"
-	if manualOnly && cp.Metadata[bd.Adoption] == nil && !strings.Contains(b.Description, "Queue: @") && (bd.ExplicitMethods(cp, spec) || bd.ContextOf(spec) != "caselaw-project" || !slices.ContainsFunc(plan, browseRow)) {
-		return nil, noLocalChecks(report)
+	if manualOnly && cp.Metadata[bd.Adoption] == nil && !strings.Contains(b.Description, "Queue: @") {
+		legacy := !bd.ExplicitMethods(cp, spec) && bd.ContextOf(spec) == "caselaw-project"
+		if !legacy || !slices.ContainsFunc(plan, browseRow) && !slices.ContainsFunc(plan, workerRow) {
+			return nil, noLocalChecks(report)
+		}
 	}
 	repo, err := effortRepo(b.ID)
 	if err != nil {
@@ -655,7 +661,7 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	auto.commands = append(auto.commands, v.commands...)
 	// The final suite owns each explicit operation once, even when several
 	// criteria require it. Intermediate slices keep the obligation open.
-	for _, method := range []string{"project-paired", "project-upgrade", "project-browse", "corpus-check"} {
+	for _, method := range []string{"project-paired", "project-upgrade", "project-browse", "project-worker-integration", "corpus-check"} {
 		if !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool { return c.Method == method }) {
 			continue
 		}

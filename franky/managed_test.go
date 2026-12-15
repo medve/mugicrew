@@ -80,8 +80,15 @@ func TestPlanCutAndCombined(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "node_modules/.pnpm"), 0755); err != nil {
 		t.Fatal(err)
 	}
+	if !check(false, plan).needsBatsDeps {
+		t.Fatal("empty pnpm store does not supply the metadata dependency")
+	}
+	projecttest.WriteFile(t, filepath.Join(dir, "node_modules/.pnpm/@nx-tools+container-metadata@7/node_modules/@nx-tools/container-metadata/dist/lib/meta.js"), "fixture")
 	if check(false, plan).needsBatsDeps {
 		t.Fatal("reinstall on prepared checkout")
+	}
+	if err := os.RemoveAll(filepath.Join(dir, "node_modules")); err != nil {
+		t.Fatal(err)
 	}
 	run("branch", "-f", "checkpoint/cp", head())
 	run("update-ref", git.CutRef("job"), head())

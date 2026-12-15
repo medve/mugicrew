@@ -44,8 +44,8 @@ func methodGuidance(s bd.Bead, full bool) string {
 	case "caselaw-infra-repos":
 		methods, scope = "infra-check", "Use infra-check for offline validation of all roots."
 	case "caselaw-project":
-		methods = "project-files, project-regression, project-paired, project-upgrade, project-browse"
-		scope = "Use project-paired for PACER paired HTTP, project-upgrade for its in-place upgrade and project-browse for the forwarding probe only when required. Use project-files for affected files including SQL. Use project-regression for required red-on-base evidence. The helper cannot run Go. Retain each required Go check under manual with executed evidence from an authorized runner, or ci for CI-owned checks. Require the owner and outcome."
+		methods = "project-files, project-regression, project-paired, project-upgrade, project-browse, project-worker-integration"
+		scope = "Use project-paired for PACER paired HTTP, project-upgrade for its in-place upgrade and project-browse for the forwarding probe only when required. Use project-worker-integration only for the Billing delivery worker test-integration target. Use project-files for affected files including SQL. Use project-regression for required red-on-base evidence. The helper cannot run Go. Retain each remaining Go check under manual with executed evidence from an authorized runner, or ci for CI-owned checks. Require the owner and outcome."
 		if full {
 			methods += ", project-full"
 			scope += " Use project-full only for a required module suite supported by the helper outside SQL and Go."
@@ -311,7 +311,7 @@ func correctPlan(s bd.Bead, base, proposal string) error {
 	if len(rows) == 0 {
 		return reject(proposal)
 	}
-	proposal, err := correctionRows(s, strings.Join(rows, "\n"))
+	correction, err := correctionRows(s, strings.Join(rows, "\n"))
 	if err != nil {
 		return reject(err.Error())
 	}
@@ -325,7 +325,7 @@ func correctPlan(s bd.Bead, base, proposal string) error {
 	for _, line := range strings.Split(s.Description, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "Verify ") {
 			if !inserted {
-				body = append(body, proposal)
+				body = append(body, correction)
 				inserted = true
 			}
 		} else {
@@ -334,7 +334,7 @@ func correctPlan(s bd.Bead, base, proposal string) error {
 	}
 	updated := strings.Join(body, "\n")
 	if !inserted {
-		updated += "\n" + proposal
+		updated += "\n" + correction
 	}
 	checks, err := bd.ParsePlan(updated, true)
 	if err != nil {
@@ -352,6 +352,9 @@ func correctPlan(s bd.Bead, base, proposal string) error {
 	}
 	if !current.Open() || current.Description != s.Description {
 		return fmt.Errorf("Spec %s changed during correction", s.ID)
+	}
+	if err := bd.AddComment(s.ID, fmt.Sprintf("Proposed verification correction for independent review: %.1500s", proposal)); err != nil {
+		return err
 	}
 	if err := bd.SetMetadataUnder(s.ID, "plan_correction", true, bd.UnderClaim(s.ID)); err != nil {
 		return err

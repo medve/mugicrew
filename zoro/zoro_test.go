@@ -1544,6 +1544,9 @@ func TestProposedCorrectionNeedsNewReviewer(t *testing.T) {
 		t.Fatal("correction approved itself")
 	}
 	updated := f.Bead(old.ID)
+	if notes, err := bd.Comments(old.ID); err != nil || len(notes) == 0 || !strings.Contains(notes[len(notes)-1].Text, "Verify rows for review:") {
+		t.Fatal("missing correction rationale", err)
+	}
 	if updated.Description != "Acceptance IDs: A B\nVerify A | manual | see A\nVerify B | manual | see B" || bd.Reviewed(updated, "base") {
 		t.Fatal(updated)
 	}

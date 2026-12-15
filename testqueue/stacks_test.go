@@ -10,6 +10,40 @@ import (
 	"jayulabs.org/mugicrew/internal/projecttest"
 )
 
+func TestDeliveryWorkerStack(t *testing.T) {
+	dir := t.TempDir()
+	projecttest.Git(t, dir, "init", "-b", "main", "--template=")
+	projecttest.WriteFile(t, filepath.Join(dir, DeliveryWorker), `set -eu
+[[ $HOST_PROJECT_PATH == "$PWD" && $CASELAW_API_DB_E2E_IMAGE_PREFIX == worker-* ]]
+[[ -z ${PACER_SENDER_LANE-}${BILLING_FIXTURE_ROOT-}${BILLING_TEST_GO_IMAGE-}${BILLING_TEST_REPORT_IMAGE-} ]]
+if [[ $MODE == empty ]]; then exit 0; fi
+echo '--- PASS: TestPGStoreIntegration (1s)'
+echo '--- PASS: TestPlatformRollupSendGuard (1s)'
+if [[ $MODE == skip ]]; then echo '    --- SKIP: TestPGStoreIntegration/Feature (0s)'; fi
+if [[ $MODE == pass ]]; then echo '    --- PASS: TestPGStoreIntegration/PacerSnapshotSenderBytes (1s)'; fi`)
+	projecttest.Commit(t, dir)
+	for _, key := range []string{"HOST_PROJECT_PATH", "BILLING_FIXTURE_ROOT", "BILLING_TEST_GO_IMAGE", "BILLING_TEST_REPORT_IMAGE", "PACER_SENDER_LANE"} {
+		t.Setenv(key, "other")
+	}
+	for _, scope := range []string{"integration", "pacer"} {
+		argv := []string{"bash", "-ec", WorkerStack, "worker", DeliveryWorker, scope}
+		e := Entry{Request: Request{Argv: argv}}
+		e.classify()
+		if e.Class != Heavy || fixtureClaim(e) != independent {
+			t.Fatal("private worker stack must use heavy capacity")
+		}
+		for _, mode := range []string{"pass", "skip", "empty", "missing-sender"} {
+			t.Setenv("MODE", mode)
+			cmd := exec.Command(argv[0], argv[1:]...)
+			cmd.Dir = dir
+			want := mode == "pass" || mode == "missing-sender" && scope == "integration"
+			if out, err := cmd.CombinedOutput(); (err == nil) != want {
+				t.Fatal(scope, mode, err, string(out))
+			}
+		}
+	}
+}
+
 func TestQueuedStacks(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("TMPDIR", t.TempDir())

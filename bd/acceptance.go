@@ -105,7 +105,7 @@ func parsePlan(body string, required, adoption bool) ([]PlannedCheck, error) {
 		}
 		method, proof := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
 		switch method {
-		case "infra-check", "project-paired", "project-upgrade", "project-browse", "corpus-check", "project-files", "project-regression", "project-full", "corpus-connect", "corpus-db", "corpus-api", "pacerprep", "pacerexec", "historylock", "reviewcopy", "prodshape", "manual", "ci", "deployed":
+		case "infra-check", "project-paired", "project-upgrade", "project-browse", "project-worker-integration", "corpus-check", "project-files", "project-regression", "project-full", "corpus-connect", "corpus-db", "corpus-api", "pacerprep", "pacerexec", "historylock", "reviewcopy", "prodshape", "manual", "ci", "deployed":
 		default:
 			if !required {
 				continue
