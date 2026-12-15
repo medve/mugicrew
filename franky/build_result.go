@@ -71,6 +71,10 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		return errors.New("Build provider did not finish successfully")
 	}
 	report, err := parseBuildResult(line)
+	cause := "verification-gap"
+	if err != nil {
+		cause = "invalid-verification-result"
+	}
 	var managed *verification
 	if err == nil && (report.Status == "verified" || report.Status == "queue-test") {
 		managed, err = enforcePlan(ctx, fresh, specID, report)
@@ -111,7 +115,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		if bd.Paused(fresh) {
 			return err
 		}
-		return retryBuild(fresh, "invalid-verification-result", err.Error())
+		return retryBuild(fresh, cause, err.Error())
 	}
 	if report.Status == "hold" || report.Status == "retry" || report.Status == "behind-mainline" {
 		slog.Info("agent.stall", append(eventlog.BeadAttrs(fresh), "status", report.Status, "cause", report.Cause)...)
@@ -135,7 +139,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	}
 	if started.Kind == contract.KindConflict {
 		if report.FullSuite.Status == "deferred" {
-			return retryBuild(fresh, "invalid-verification-result", "a conflict cannot defer coverage")
+			return retryBuild(fresh, "verification-gap", "a conflict cannot defer coverage")
 		}
 		return completeConflict(fresh, report)
 	}
@@ -170,7 +174,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		_, hasBase := git.ParseBase(fresh.Description)
 		_, hasTip := git.ParseTip(fresh.Description)
 		if fresh.Kind == contract.KindCritique && hasBase && hasTip {
-			return retryBuild(fresh, "invalid-verification-result", "a pinned Critique rewrite cannot report no_change: the rewrite is the work")
+			return retryBuild(fresh, "verification-gap", "a pinned Critique rewrite cannot report no_change: the rewrite is the work")
 		}
 		// The claim must name where the scope lives, and that place must exist on the
 		// Checkpoint, before the tree comparison in Git is allowed to publish nothing.
@@ -184,12 +188,12 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	_, receipt := localVerification(ctx)
 	dbPassed := receipt != nil && receipt.Head == report.Head && receipt.CorpusDB && receipt.Exit == 0 && receipt.Error == ""
 	if bd.CombinedOwner(fresh) && (report.FullSuite.Status != "passed" || (parent.HasLabel(bd.DeferredCorpus) && !dbPassed)) {
-		return retryBuild(fresh, "invalid-verification-result", "combined verification requires a passing full suite and any outstanding native database gate")
+		return retryBuild(fresh, "verification-gap", "combined verification requires a passing full suite and any outstanding native database gate")
 	}
 	if managed != nil {
 		if managed.combined {
 			if report.FullSuite.Status != "passed" || (managed.database && !dbPassed) {
-				return retryBuild(fresh, "invalid-verification-result", "combined verification must pass")
+				return retryBuild(fresh, "verification-gap", "combined verification must pass")
 			}
 		} else {
 			report.FullSuite.Status = "deferred"
@@ -198,7 +202,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 			return err
 		}
 	} else if report.FullSuite.Status == "deferred" {
-		return retryBuild(fresh, "invalid-verification-result", "deferred checks require a reviewed plan")
+		return retryBuild(fresh, "verification-gap", "deferred checks require a reviewed plan")
 	}
 	if managed != nil && len(report.Checks) > 0 {
 		if err := bd.SetMetadataUnder(fresh.ID, "verification_checks", struct {
@@ -262,7 +266,7 @@ func verifiedBuildHandoff(report buildResult) bd.Handoff {
 // hold record.
 func completeConflict(fresh bd.Bead, report buildResult) error {
 	if report.NoChange != nil {
-		return retryBuild(fresh, "invalid-verification-result", "a Conflict cannot report no_change: its rewrite is verified on the HEAD it published")
+		return retryBuild(fresh, "verification-gap", "a Conflict cannot report no_change: its rewrite is verified on the HEAD it published")
 	}
 	wt, err := os.Getwd()
 	if err != nil {
@@ -299,7 +303,7 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 // did not write itself.
 var retryAdvice = map[string]string{
 	"invalid-no-change-evidence": " Name in the no_change evidence a closed sibling Build that delivered the scope and whose trailer is on the Checkpoint, or a commit that is on the Checkpoint but not on mainline and carries that sibling's trailer; or drop the claim and verify your own change.",
-	"checkpoint-moved":           " Re-sync this effort onto the current Checkpoint tip, rerun every required check on the new HEAD and report that HEAD. If the Checkpoint already holds this slice's whole scope, report verified with no_change evidence naming the delivering commit or closed sibling Build.",
+	"checkpoint-moved":           " Re-sync onto the current Checkpoint tip, use @plan for outstanding checks and report the new HEAD. If the Checkpoint already holds this slice's whole scope, report verified with no_change evidence naming the delivering commit or closed sibling Build.",
 	"unbound-verification":       " Report the HEAD that is committed, clean and, for a Conflict, already published by mugicrew integrate.",
 }
 

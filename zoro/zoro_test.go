@@ -1727,3 +1727,81 @@ func TestInvalidPlanStopsBeforeIndependentReview(t *testing.T) {
 		})
 	}
 }
+
+func TestCorrectedDigestGetsOneRepairAndFreshReview(t *testing.T) {
+	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
+	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A\nVerify A | manual | vague" })
+	h := &recordingHarness{}
+	run := func(out string) error { h.out = out; return reviewPlan(stubCtx{h}, f.Bead("ws-spec"), "base") }
+	if run("Verify A | manual | first") != errPlanCorrected {
+		t.Fatal("first correction")
+	}
+	if run("Verify A | manual | missing coverage") == nil || len(h.invs) != 2 {
+		t.Fatal("review required")
+	}
+	if run("Verify A | manual | repaired") != errPlanCorrected || !strings.Contains(h.invs[2].Prompt, "as its author") {
+		t.Fatal("no author repair")
+	}
+	if run("Verify A | manual | another") == nil || len(h.invs) != 4 {
+		t.Fatal("fresh review required")
+	}
+	if run("PLAN APPROVED "+bd.PlanDigest(f.Bead("ws-spec"), "base")) == nil || len(h.invs) != 4 {
+		t.Fatal("unchanged rejection polled again")
+	}
+	s := f.Bead("ws-spec")
+	h.out = "PLAN APPROVED " + bd.PlanDigest(s, "new")
+	if err := reviewPlan(stubCtx{h}, s, "new"); err != nil || len(h.invs) != 5 {
+		t.Fatal("new base requires fresh review", err)
+	}
+}
+
+func TestAdoptWrongRepositoryOnPublishedSpec(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := exec.Command("git", "init", "-qb", "main").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base").Run(); err != nil {
+		t.Fatal(err)
+	}
+	repo := git.Repo(dir)
+	base, _ := repo.Head("HEAD")
+	spec := bd.Bead{ID: "ws-s", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: A B\nVerify A | corpus-db | prove resend\nVerify B | manual | observe grants"}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: spec.ID}
+	b := bd.Bead{ID: "ws-b", Parent: cp.ID, Kind: contract.KindBuild, Status: "open"}
+	f := bdtest.New(t, spec, cp, bdtest.Claimed(b))
+	h := &recordingHarness{out: "Acceptance IDs: A B\nVerify A B | ci | prove resend"}
+	if _, err := Adopt(stubCtx{h}, b, cp, spec, base, repo, true); err == nil || !strings.Contains(err.Error(), "B/manual") {
+		t.Fatal("dropped compatible obligation", err)
+	}
+	a := bd.AdoptedPlan{Base: base, Rows: strings.Replace(spec.Description, "corpus-db", "ci", 1), Methods: true}
+	h.lay = func() {
+		h.out = a.Rows
+		if len(h.invs) == 3 {
+			h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, spec)
+		}
+	}
+	got, err := Adopt(stubCtx{h}, b, cp, spec, base, repo, true)
+	if err != nil || !bd.Adopted(got, spec, base) || got.HasLabel(bd.DeferredSuite) || !got.HasLabel(bd.ProofRequired) || f.Bead(spec.ID).Description != spec.Description || len(h.invs) != 3 {
+		t.Fatal("repair not independently adopted", err)
+	}
+	// Simulate interruption between the metadata write and label cleanup.
+	if err := bd.MarkDeferred(cp.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	saved := f.Bead(cp.ID)
+	_, plan, err := bd.CheckpointPlan(saved, spec)
+	if err != nil || !ObsoleteSuite(saved, spec, plan) {
+		t.Fatal("missed stale local gate", err)
+	}
+	fixed, err := Adopt(stubCtx{h}, b, saved, spec, base, repo, true)
+	if err != nil || fixed.HasLabel(bd.DeferredSuite) || !fixed.HasLabel(bd.ProofRequired) || len(h.invs) != 3 {
+		t.Fatal("did not resume cleanup", err)
+	}
+	if err := bd.MarkDeferred(cp.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if ObsoleteSuite(f.Bead(cp.ID), spec, plan) {
+		t.Fatal("lost separate database obligation")
+	}
+}

@@ -258,7 +258,21 @@ func SuiteKey(cp Bead, tree string) string {
 	if json.Unmarshal(cp.Metadata[Adoption], &a) != nil {
 		return tree
 	}
+	// Pre-method adoptions once treated named gates as optional. Their old
+	// aggregate label does not attest the required final operations.
+	if !a.Methods {
+		return ReviewedTree(tree, a.Digest+"/required-gates")
+	}
 	return ReviewedTree(tree, a.Digest)
+}
+
+// Include the verification policy when older proofs omitted required gates.
+func SuiteDigest(spec Bead, base string) string {
+	digest := PlanDigest(spec, base)
+	if !ExplicitMethods(Bead{}, spec) {
+		digest += "/required-gates"
+	}
+	return digest
 }
 
 // Keep the original tree label for Review. Only a plan-bound key can
@@ -267,28 +281,26 @@ func ReviewedTree(tree, digest string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(tree+"/"+digest)))
 }
 
-// A bare legacy tree can satisfy CheckCombinedTree without proving that
-// the reviewed plan ran. In that ambiguous case keep normal selection.
+// The selector and the Review gate must agree on which plan a pass proves.
+func requiredSuite(cp, s Bead, base, tree string) (string, bool) {
+	if cp.Metadata[Adoption] != nil {
+		return SuiteKey(cp, tree), Adopted(cp, s, base)
+	}
+	return ReviewedTree(tree, SuiteDigest(s, base)), Reviewed(s, base)
+}
+
 func UnchangedSuite(cp, spec Bead, kids []Bead, base, tree string, database bool) (reused, pending bool) {
 	if !cp.HasLabel(DeferredSuite) {
 		return false, false
 	}
-	gate := SuiteKey(cp, tree)
-	key := gate
-	if cp.Metadata[Adoption] != nil {
-		if !Adopted(cp, spec, base) {
-			return false, false
-		}
-	} else {
-		if !Reviewed(spec, base) {
-			return false, false
-		}
-		key = ReviewedTree(tree, PlanDigest(spec, base))
+	key, valid := requiredSuite(cp, spec, base, tree)
+	if !valid {
+		return false, false
 	}
-	if (!database || cp.HasLabel(DeferredCorpus)) && combinedProof(cp, kids, key, tree) == nil {
-		return true, false
+	if combinedProof(cp, kids, key, tree) != nil {
+		return false, true
 	}
-	return false, combinedProof(cp, kids, gate, tree) != nil
+	return !database || cp.HasLabel(DeferredCorpus), false
 }
 
 func AdoptionRows(s Bead, rows string) ([]PlannedCheck, error) {
@@ -384,24 +396,29 @@ func CheckCombinedTree(cp Bead, repo git.Repo, pin string) error {
 	if err != nil {
 		return err
 	}
-	if cp.Metadata[Adoption] != nil {
-		id, _, err := SpecOf(cp.ID)
+	id, found, err := SpecOf(cp.ID)
+	if err != nil {
+		return err
+	}
+	var spec Bead
+	if found {
+		spec, err = VerificationSpec(id)
 		if err != nil {
 			return err
-		}
-		s, err := VerificationSpec(id)
-		if err != nil {
-			return err
-		}
-		base, err := repo.MergeBase(repo.Mainline(), pin)
-		if err != nil {
-			return err
-		}
-		if !Adopted(cp, s, base) {
-			return fmt.Errorf("%w: stale adopted scope on %s", ErrMissingSuite, cp.ID)
 		}
 	}
-	return combinedProof(cp, kids, SuiteKey(cp, tree), pin)
+	if cp.Metadata[Adoption] == nil && spec.Metadata[ReviewedPlan] == nil {
+		return combinedProof(cp, kids, tree, pin)
+	}
+	base, err := repo.MergeBase(repo.Mainline(), pin)
+	if err != nil {
+		return err
+	}
+	key, valid := requiredSuite(cp, spec, base, tree)
+	if !valid {
+		return fmt.Errorf("%w: stale reviewed scope on %s", ErrMissingSuite, cp.ID)
+	}
+	return combinedProof(cp, kids, key, pin)
 }
 
 var ErrMissingSuite = errors.New("combined local suite missing")
@@ -425,6 +442,10 @@ func CheckPacketProof(body, pin string, ids []string, deferred bool) error {
 		}
 	}
 	return fmt.Errorf("missing acceptance proof at %s", pin)
+}
+
+func HasLocalMethod(plan []PlannedCheck) bool {
+	return slices.ContainsFunc(plan, func(c PlannedCheck) bool { return c.Method != "manual" && c.Method != "ci" && c.Method != "deployed" })
 }
 
 // ValidatePlanMethods checks repository support before publication or review. The method

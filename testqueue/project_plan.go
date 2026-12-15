@@ -52,6 +52,7 @@ func (q Queue) SubmitLocal(r Request, verify func(string) error) (string, error)
 // ProjectPlan is the native mapper's selection. Printed commands are never
 // executed or persisted. Only runner results can supply proof.
 type ProjectPlan struct {
+	Nx       bool     `json:"nx,omitempty"`
 	Tests    []string `json:"tests"`
 	Unmapped []string `json:"unmapped,omitempty"`
 	Heavy    string   `json:"heavy,omitempty"`
@@ -109,6 +110,8 @@ func parseProjectPlan(args []string, output string) (*ProjectPlan, error) {
 				return nil, fmt.Errorf("empty job in Project selection")
 			}
 			jobStart = len(p.Tests)
+			p.Nx = p.Nx || strings.HasPrefix(row, "pnpm nx run ") ||
+				strings.HasPrefix(row, "env ") && strings.Contains(row, " pnpm nx run ")
 			// Only the single Platform job gets a private Compose namespace.
 			// Mixed requests and older previews keep the shared reservation.
 			p.Platform = jobStart == 0 && strings.HasPrefix(row, "env ") &&

@@ -326,7 +326,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		if err != nil {
 			return err
 		}
-		if bd.NativeContext(spec) || bd.PlanRepo(spec) == "caselaw-infra-repos" && bd.ExplicitMethods(cp, spec) {
+		if bd.NativeContext(spec) || cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil {
 			cp, err = currentPlan(ctx, bead, cp, spec)
 			if err != nil {
 				return err
@@ -351,7 +351,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 				}
 				v, err := resolveChecks(repo, bead, cp, spec, plan, preview)
 				if err != nil {
-					r = nil
+					return err
 				} else if next := v.resume(r); next != nil && !bd.Paused(bead) {
 					if paused, err := bd.PausedAncestor(bead, bd.Show); err == nil && paused == "" {
 						return next
@@ -373,8 +373,10 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 // A changed merge base invalidates the review. Reuse the ordinary adoption
 // path for published Specs instead of asking a Build to repair its own plan.
 func currentPlan(ctx contract.Ctx, bead, cp, spec bd.Bead) (bd.Bead, error) {
-	if cp.Metadata[bd.Adoption] == nil && spec.Metadata[bd.ReviewedPlan] != nil && !bd.ExplicitMethods(cp, spec) && !strings.Contains(spec.Description, "\nAMENDMENT (") {
-		return cp, nil // legacy reviewed Spec
+	_, prior, parseErr := bd.CheckpointPlan(cp, spec)
+	valid := parseErr == nil && bd.ValidatePlanMethods(bd.PlanRepo(spec), prior) == nil
+	if valid && cp.Metadata[bd.Adoption] == nil && !bd.HasLocalMethod(prior) && !bd.NativeContext(spec) {
+		return cp, nil
 	}
 	repo, err := effortRepo(bead.ID)
 	if err != nil {
@@ -384,7 +386,7 @@ func currentPlan(ctx contract.Ctx, bead, cp, spec bd.Bead) (bd.Bead, error) {
 	if err != nil {
 		return cp, err
 	}
-	if cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
+	if valid && cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
 		return cp, nil
 	}
 	adopted := bd.Adopted(cp, spec, base)
@@ -395,7 +397,7 @@ func currentPlan(ctx contract.Ctx, bead, cp, spec bd.Bead) (bd.Bead, error) {
 			return cp, err
 		}
 	}
-	if adopted && full {
+	if valid && adopted && full && !zoro.ObsoleteSuite(cp, spec, prior) {
 		return cp, nil
 	}
 	cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo, full)

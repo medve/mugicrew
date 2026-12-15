@@ -62,33 +62,10 @@ func TestPlanCutAndCombined(t *testing.T) {
 	if len(mixed.commands) != 2 || !slices.Equal(mixed.commands[0], []string{"scripts/ci/bin/test-shell", "scripts/ci/alpha.bats"}) || !slices.Contains(mixed.commands[1], "apps/service/work_test.go") {
 		t.Fatal(mixed)
 	}
-	if mixed.needsBatsDeps {
-		t.Fatal("unrelated Bats group would install dependencies")
-	}
 	add("scripts/ci/ci-runtime.bats")
 	mixed = check(false, plan)
-	bats := mixed.commands[0]
-	r := &contract.LocalTestReceipt{Results: map[string]contract.CheckReceipt{}}
-	setup, _ := mixed.outstanding(r, bats)
-	if !slices.Equal(setup, []string{"bash", "scripts/worktree-refresh.sh"}) {
-		t.Fatal(setup)
-	}
-	r.Results[contract.CommandKey(bats)] = contract.CheckReceipt{Passed: true}
-	if _, proof := mixed.outstanding(r, bats); !proof.Passed {
-		t.Fatal("a moved Bats pass must take precedence over setup")
-	}
-	if err := os.MkdirAll(filepath.Join(dir, "node_modules/.pnpm"), 0755); err != nil {
-		t.Fatal(err)
-	}
-	if !check(false, plan).needsBatsDeps {
-		t.Fatal("empty pnpm store does not supply the metadata dependency")
-	}
-	projecttest.WriteFile(t, filepath.Join(dir, "node_modules/.pnpm/@nx-tools+container-metadata@7/node_modules/@nx-tools/container-metadata/dist/lib/meta.js"), "fixture")
-	if check(false, plan).needsBatsDeps {
-		t.Fatal("reinstall on prepared checkout")
-	}
-	if err := os.RemoveAll(filepath.Join(dir, "node_modules")); err != nil {
-		t.Fatal(err)
+	if len(mixed.commands) != 2 || !slices.Contains(mixed.commands[0], "scripts/ci/ci-runtime.bats") {
+		t.Fatal("missing Bats input")
 	}
 	run("branch", "-f", "checkpoint/cp", head())
 	run("update-ref", git.CutRef("job"), head())
@@ -308,15 +285,6 @@ func TestManagedAlternateReceiptGuidance(t *testing.T) {
 }
 
 func TestProjectReceiptNextAction(t *testing.T) {
-	dir := t.TempDir()
-	files := []string{"apps/caselaw-platform-api-db-e2e/src/wallet.sql"}
-	if !needsPlatformNx(dir, files) || needsPlatformNx(dir, []string{"apps/worker/test.go"}) {
-		t.Fatal("wrong preparation scope")
-	}
-	projecttest.WriteFile(t, filepath.Join(dir, "node_modules/.bin/nx"), "fixture")
-	if needsPlatformNx(dir, files) {
-		t.Fatal("reinstall on prepared checkout")
-	}
 	v := verification{commands: [][]string{{"test"}}}
 	r := &contract.LocalTestReceipt{Results: map[string]contract.CheckReceipt{}}
 	if !strings.Contains(v.receiptGuidance(r), "attempt 1") {
@@ -377,7 +345,7 @@ func TestStaleDiagnosticDoesNotBlockRepair(t *testing.T) {
 
 func TestFreshCheckoutOnlyInstallsForOutstandingProjectWork(t *testing.T) {
 	args := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "wallet.sql", "--base", "base"}
-	v := verification{commands: [][]string{args}, needsNx: true}
+	v := verification{commands: [][]string{args}}
 	report := buildResult{Head: "same", Status: "verified"}
 	r := &contract.LocalTestReceipt{Head: report.Head, Results: map[string]contract.CheckReceipt{
 		contract.CommandKey(args): {Passed: true},
@@ -387,10 +355,6 @@ func TestFreshCheckoutOnlyInstallsForOutstandingProjectWork(t *testing.T) {
 	}
 	args[len(args)-1] = "other-base"
 	var y *contract.LocalTestYield
-	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, []string{"bash", "scripts/worktree-refresh.sh"}) {
-		t.Fatal("changed base needs a new test and its dependencies", y)
-	}
-	v.needsNx = false
 	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, args) {
 		t.Fatal("prepared checkout must run the missing scope", y)
 	}
@@ -398,7 +362,7 @@ func TestFreshCheckoutOnlyInstallsForOutstandingProjectWork(t *testing.T) {
 
 func TestEnvironmentRepairCannotRetryConclusiveFailure(t *testing.T) {
 	cmd := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "wallet.sql", "--base", "base"}
-	v := verification{commands: [][]string{cmd}, needsNx: true}
+	v := verification{commands: [][]string{cmd}}
 	r := &contract.LocalTestReceipt{Head: "same", Results: map[string]contract.CheckReceipt{contract.CommandKey(cmd): {ID: "01234567", Attempt: 1, NeedsChange: true}}}
 	report := buildResult{Head: "same", Status: "queue-test", Check: "@plan", Attempt: 2, Detail: "01234567: reinstalled dependencies on checkout"}
 	var y *contract.LocalTestYield
@@ -406,7 +370,7 @@ func TestEnvironmentRepairCannotRetryConclusiveFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	report.Head = "repaired"
-	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, []string{"bash", "scripts/worktree-refresh.sh"}) {
+	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, cmd) {
 		t.Fatal("changed version cannot start verification")
 	}
 }
