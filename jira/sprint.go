@@ -15,6 +15,8 @@ import (
 // SprintTicket deliberately keeps no Jira text, account identifiers or tokens.
 type SprintTicket struct {
 	Key, Priority, Status string
+	Revision              Revision
+	Parent                string
 	Updated               string
 	Bug                   bool
 	BlocksOn              []string
@@ -49,14 +51,10 @@ type sprintItem struct {
 				}
 			}
 		}
-		Comment struct {
-			Total    *int
-			StartAt  int
-			Comments []struct {
-				ID, Updated string
-				Author      struct{ AccountID string }
-			}
-		}
+		Parent      struct{ Key string }
+		Comment     commentPage
+		Description json.RawMessage
+		Assignee    struct{ AccountID string }
 	}
 }
 
@@ -75,7 +73,7 @@ func readJSON(ctx context.Context, dest any, cmd string, args ...string) error {
 
 // Only assigned issues may enter the board or QA workflow.
 func ReadSprint(ctx context.Context, project string, prior []SprintTicket, last time.Time) ([]SprintTicket, error) {
-	return readIssues(ctx, project, prior, last, nil)
+	return readIssues(ctx, project, prior, last, nil, nil, "")
 }
 
 // Peers are graph inputs only. Unlinked issues cannot affect a Blocks chain.
@@ -83,16 +81,18 @@ func ReadPeers(ctx context.Context, project string, prior []SprintTicket, last t
 	if len(owned) == 0 {
 		return nil, nil
 	}
-	return readIssues(ctx, project, prior, last, owned)
+	return readIssues(ctx, project, prior, last, owned, nil, "")
 }
 
-func readIssues(ctx context.Context, project string, prior []SprintTicket, last time.Time, owned []SprintTicket) ([]SprintTicket, error) {
+func readIssues(ctx context.Context, project string, prior []SprintTicket, last time.Time, owned []SprintTicket, tracked []string, self string) ([]SprintTicket, error) {
 	peers := owned != nil
 	if !ProjectKey.MatchString(project) {
 		return nil, fmt.Errorf("invalid sprint project")
 	}
 	scope := "project = " + project + " AND sprint in openSprints() AND statusCategory != Done"
-	if peers {
+	if tracked != nil {
+		scope = "project = " + project + " AND key in (" + strings.Join(tracked, ",") + ")"
+	} else if peers {
 		scope += ` AND (assignee != currentUser() OR assignee IS EMPTY) AND issueLinkType in ("blocks", "is blocked by")`
 	} else {
 		scope += " AND assignee = currentUser()"
@@ -110,7 +110,7 @@ func readIssues(ctx context.Context, project string, prior []SprintTicket, last 
 		return nil, err
 	}
 	returned := map[string]bool{}
-	if !peers {
+	if !peers && tracked == nil {
 		returns, err := search(scope + ` AND status CHANGED FROM "In Testing" TO "In Progress" AFTER -14d`)
 		if err != nil {
 			return nil, err
@@ -126,7 +126,7 @@ func readIssues(ctx context.Context, project string, prior []SprintTicket, last 
 			if t.Status == "In Testing" && (t.Baseline == nil || t.Feedback == nil) || t.Return != "" && t.Feedback == nil {
 				continue // missing or pre-upgrade feedback needs a fresh read
 			}
-			if t.Linked == nil || !peers && t.Status == "In Progress" && t.Updated == "" {
+			if t.Linked == nil || !peers && (t.Revision.Description == "" || t.Revision.Gap) || !peers && t.Status == "In Progress" && t.Updated == "" {
 				continue
 			} // old board
 			keys = append(keys, t.Key)
@@ -176,13 +176,15 @@ func readIssues(ctx context.Context, project string, prior []SprintTicket, last 
 			if old, ok := cache[t.Key]; ok && old.Status == t.Status && returned[t.Key] == (old.Return != "") {
 				batch[i].BlocksOn, batch[i].Linked, batch[i].Blocks = old.BlocksOn, old.Linked, old.Blocks
 				batch[i].Updated = old.Updated
+				batch[i].Revision = old.Revision
+				batch[i].Parent = old.Parent
 				batch[i].Return, batch[i].Feedback = old.Return, old.Feedback
 				continue
 			}
 			slots <- struct{}{}
 			wg.Go(func() {
 				defer func() { <-slots }()
-				errs[i] = batch[i].detail(ctx, peers, returned[t.Key])
+				errs[i] = batch[i].detail(ctx, peers, returned[t.Key], self)
 			})
 		}
 		wg.Wait()
@@ -251,11 +253,11 @@ func checkLinks(all []SprintTicket) error {
 	return nil
 }
 
-func (t *SprintTicket) detail(ctx context.Context, peers, returned bool) error {
+func (t *SprintTicket) detail(ctx context.Context, peers, returned bool, self string) error {
 	fields := "status,issuelinks,updated"
 	feedback := !peers && (t.Status == "In Testing" || returned && t.Status == "In Progress")
-	if feedback {
-		fields += ",comment"
+	if !peers {
+		fields += ",comment,description,assignee,parent"
 	}
 	var detail sprintItem
 	if err := readJSON(ctx, &detail, "acli", "jira", "workitem", "view", t.Key, "--fields", fields, "--json"); err != nil {
@@ -265,6 +267,10 @@ func (t *SprintTicket) detail(ctx context.Context, peers, returned bool) error {
 		return fmt.Errorf("Jira snapshot moved or missing links")
 	}
 	t.Updated = detail.Fields.Updated
+	if !peers {
+		t.Parent = detail.Fields.Parent.Key
+		t.revision(ctx, detail, self)
+	}
 	t.Linked = []string{}
 	for _, link := range detail.Fields.IssueLinks {
 		if link.Type.Name != "Blocks" {

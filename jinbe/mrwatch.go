@@ -97,6 +97,7 @@ func reconcileMRWatch(w bd.Bead) error {
 	}
 	lg.disc = &discussionsRead{}
 	mr, err := forgeMR(lg.proj, iid)
+ if err==nil {slog.Info("mrwatch.observed","bead",w.ID)}
 	if err == nil {
 		var waiting bool
 		if cp.Unclosed() && mr.State == forge.StateClosed {
@@ -347,6 +348,7 @@ func recordMRFactsOnWatches(l, cp bd.Bead, iid int, lg legs, mr *forge.MR) {
 	}
 	for _, w := range watches {
 		if w.Open() && git.RecordedMR(w.Description) == iid {
+ slog.Info("mrwatch.observed","bead",w.ID)
 			recordMRFacts(lg, &w, sharedForm, mr)
 		}
 	}
