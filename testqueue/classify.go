@@ -10,6 +10,15 @@ import (
 	"jayulabs.org/mugicrew/git"
 )
 
+// Focused permits supplemental diagnostics without changing plan obligations.
+func Focused(dir string, argv []string) bool {
+	if len(argv) == 0 {
+		return false
+	}
+	class, _ := classify(Request{Dir: dir, Argv: argv})
+	return class == Light
+}
+
 func classify(r Request) (Class, string) {
 	if slices.Equal(r.Argv, []string{"bash", "apps/connect-corpus-image/connect/cmd/pacerfilingtie/test-postgres.sh"}) || slices.Equal(r.Argv, []string{"env", "SMOKE_JOBS=1", "bash", "clusters/database/base/corpus-search-smoke/test/smoke-scenarios.sh"}) {
 		if caseLawRepo(r.Dir, "caselaw-corpus") {

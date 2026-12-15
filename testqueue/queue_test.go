@@ -531,3 +531,62 @@ func TestQueueOverlapsCorpusWithOnePlatformFixture(t *testing.T) {
 		poll()
 	}
 }
+
+func TestCheckResultsRejectIncompleteAndSuperseded(t *testing.T) {
+	q := AtCommon(t.TempDir())
+	r := Request{Owner: "job", Root: "/fixture", Dir: "/fixture", Head: strings.Repeat("a", 40), Argv: []string{"tools/dev-helpers/test-run.sh", ".", "--files", "a.ts"}, Runtime: "fixture-runtime", Attempt: 1}
+	entry := func(r Request, log string) Entry {
+		file := q.path(r.id(), "output.log")
+		projecttest.WriteFile(t, file, log)
+		return Entry{Request: r, ID: r.id(), Status: Done, Result: &Result{Log: file}}
+	}
+	check := func(want bool, entries ...Entry) {
+		t.Helper()
+		for _, result := range q.CheckResults(entries, r) {
+			if result.Passed != want {
+				t.Fatal(result)
+			}
+			return
+		}
+		if want {
+			t.Fatal("no valid receipt")
+		}
+	}
+	shell := r
+	shell.Argv = []string{"scripts/ci/bin/test-shell", "x.bats"}
+	for _, log := range []string{"", "1..0", "1..2\nok 1 x", "1..1\nok 1 x # skip"} {
+		check(false, entry(shell, log))
+	}
+	check(true, entry(shell, "1..1\nok 1 x\n1..1\nok 1 y"))
+	goRun := r
+	goRun.Argv = []string{"env", "GOFLAGS=-json", "pnpm", "nx", "run", "service:test"}
+	check(false, entry(goRun, "? no test files"))
+	const success = "test-run: pass=1 fail=0 error=0 skip=0"
+	for _, bad := range []string{"", "test-run: pass=0 fail=0 error=0 skip=0", "test-run: pass=1 fail=0 error=0 skip=1", success + "\n" + success} {
+		check(false, entry(r, bad))
+	}
+	for path, reason := range map[string]string{"FooTest.java": "no pom.xml for the extension", "x.spec.ts": "no project.json above the file", "suite.bats": "no runner for this file type", "x_test.go": "no runner for this file type"} {
+		other := r
+		other.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", path}
+		check(false, entry(other, "skip  "+path+"  0s  -  # "+reason+"\ntest-run: pass=1 fail=0 error=0 skip=1"))
+	}
+	const mixed = "  0s  -  # no spec file found for this source file\ntest-run: pass=1 fail=0 error=0 skip=1"
+	check(false, entry(r, "skip  other.ts"+mixed))
+	check(false, entry(r, "skip  a.ts  0s  -  # integration test requires PostgreSQL\ntest-run: pass=1 fail=0 error=0 skip=1"))
+	for _, result := range q.CheckResults([]Entry{entry(r, "skip  a.ts"+mixed)}, r) {
+		if !result.Passed || len(result.Unmapped) != 1 || result.Unmapped[0] != "a.ts" {
+			t.Fatal(result)
+		}
+	}
+	passed := entry(r, success)
+	check(true, passed)
+	other := r
+	other.Runtime = "other"
+	check(false, entry(other, success))
+	other = r
+	other.Attempt++
+	failed := entry(other, success)
+	failed.Result.Exit = 1
+	check(false, failed, passed)
+	check(false, passed, failed)
+}

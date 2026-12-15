@@ -2531,7 +2531,7 @@ func spawnReviewIfDue(cp bd.Bead) error {
 	case err != nil:
 		return err
 	}
-	if cp.HasLabel(bd.DeferredCorpus) {
+	if cp.HasLabel(bd.DeferredSuite) {
 		pin, err := head("refs/heads/" + checkpointBranch(cp.ID))
 		if err != nil {
 			return err

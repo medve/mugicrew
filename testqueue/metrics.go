@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -351,6 +352,26 @@ func readGoCounts(path string) (Counts, bool) {
 	return counts, complete && valid && openPackages == 0 && counts.Passed+counts.Failed+counts.Skipped > 0
 }
 
+// The Project shell runner concatenates one TAP stream per shard.
+func completeBats(log string) bool {
+	remaining, passed := 0, 0
+	valid := true
+	ok := scanSummary(log, func(line string) {
+		if strings.HasPrefix(line, "1..") {
+			n, err := strconv.Atoi(line[3:])
+			valid = valid && err == nil && n > 0 && remaining == 0
+			remaining = n
+		} else if strings.HasPrefix(line, "ok ") {
+			remaining--
+			passed++
+			valid = valid && remaining >= 0 && !strings.Contains(strings.ToLower(line), "# skip")
+		} else if strings.HasPrefix(line, "not ok ") {
+			valid = false
+		}
+	})
+	return ok && valid && remaining == 0 && passed > 0
+}
+
 // HelperSummary returns only the runner's numeric result line. Never use a
 // subtest count as the exit status or pass arbitrary log text into the prompt.
 func HelperSummary(path string) string {
@@ -368,6 +389,40 @@ func HelperSummary(path string) string {
 }
 
 var helperResult = regexp.MustCompile(`^test-run: pass=[0-9]+ fail=[0-9]+ error=[0-9]+ skip=[0-9]+( base-red=[0-9]+ base-green=[0-9]+ base-unproven=[0-9]+ base-existing=[0-9]+)?$`)
+
+// Only documented source mapping misses may use alternate evidence.
+// Missing build descriptors and skipped tests are verification failures.
+func unmappedSources(argv []string, log string) []string {
+	var paths []string
+	if !scanSummary(log, func(line string) {
+		before, reason, ok := strings.Cut(line, "  # ")
+		fields := strings.Fields(before)
+		if !ok || len(fields) != 4 || fields[0] != "skip" || !slices.Contains(argv, fields[1]) {
+			return
+		}
+		switch reason {
+		case "no runner for this file type":
+			switch filepath.Ext(fields[1]) {
+			case ".md", ".json", ".yaml", ".yml", ".txt", ".dockerignore", "":
+			case ".sql":
+				if !strings.HasPrefix(fields[1], "clusters/") {
+					return
+				}
+			default:
+				return
+			}
+		case "no spec file found for this source file", "no test class found for this source file", "no unit test file found for this file", "no pgTAP file found for this file":
+		default:
+			return
+		}
+		if !slices.Contains(paths, fields[1]) {
+			paths = append(paths, fields[1])
+		}
+	}) {
+		return nil
+	}
+	return paths
+}
 
 // FailedFiles narrows a Project helper request only when every failing test
 // names an original file. Never construct executable arguments from log text.

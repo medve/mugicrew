@@ -302,7 +302,7 @@ func TestFrankyQueuePromptUsesVerificationScopeAndReceipt(t *testing.T) {
 		ID: "req-1", Head: head, Attempt: 1, Exit: 7, Log: "/fixture/output.log",
 		Argv: []string{"env", "TEST_RUN_BASE_SERIAL=1", "test-run.sh", ".", "--files", "a.spec.ts", "--base", "origin/master"},
 	}}
-	prompt := withLocalVerification(ctx, conflictPrompt(promptArgs{BeadID: "mc-conflict"}))
+	prompt := withLocalVerification(ctx, conflictPrompt(promptArgs{BeadID: "mc-conflict"}), false)
 	for _, want := range []string{
 		"Submit long checks from Verification scope", `["env","TEST_RUN_BASE_SERIAL=1", ...]`,
 		"Revision: " + head, "Exit: 7", "Log: /fixture/output.log", "report the failure and its reproduction",

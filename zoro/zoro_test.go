@@ -1337,14 +1337,14 @@ func TestPivotPromptReadsErrandRaiser(t *testing.T) {
 		"`Raised by Errand` line",
 		"the verb comments on each raising Errand", // Errand comment on dismiss/amend
 		"which Critique to wait for",
-		"pass no `--critique` to Dismiss or Amend", // Ask Critique already exists
-		"the open `kind:errand` rows",              // held-Errand listing
-		"adopt it or leave it out",                 // confirm: put each to the human
-		"### <Errand title>",                       // confirm: Spec entry
-		"errand: <id>",                             // ...
-		"before: land",                             // ...
-		"no Steps body",                            // ...
-		"stays open for the human to abandon",      // left-out Errand
+		"pass no `--critique` to Dismiss or Amend",                     // Ask Critique already exists
+		"the open `kind:errand` rows",                                  // held-Errand listing
+		"adopt it or leave it out",                                     // confirm: put each to the human
+		"### <Errand title>",                                           // confirm: Spec entry
+		"errand: <id>",                                                 // ...
+		"before: land",                                                 // ...
+		"no Steps body",                                                // ...
+		"stays open for the human to abandon",                          // left-out Errand
 		"name each held Errand and whether the human wants it adopted", // escalate evidence
 	} {
 		if !strings.Contains(p, want) {
@@ -1470,5 +1470,46 @@ func TestCheckpointBaseNestedFetchesUnderPush(t *testing.T) {
 	swap(t, &repoPush, func(git.Repo) (string, error) { fetched++; return "tip", nil })
 	if got, err := checkpointBase(bd.Bead{ID: "k-s", Description: "body\nAnchor: pinsha\n"}); err != nil || got != "pinsha" || fetched != 1 {
 		t.Errorf("checkpointBase = %q, %v, fetched %d; want pinsha, 1", got, err, fetched)
+	}
+}
+
+func TestIndependentVerificationReview(t *testing.T) {
+	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
+	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A B\nVerify A B | manual | visible" })
+	spec := f.Bead("ws-spec")
+	h := &recordingHarness{out: "approved"}
+	if reviewPlan(stubCtx{h}, spec, "base") == nil || len(h.invs) != 1 || !h.invs[0].ReadOnly {
+		t.Fatal("accepted unbound verdict")
+	}
+	h.out = "PLAN APPROVED " + bd.PlanDigest(spec, "base")
+	if err := reviewPlan(stubCtx{h}, spec, "base"); err != nil {
+		t.Fatal(err)
+	}
+	spec = f.Bead("ws-spec")
+	if !bd.Reviewed(spec, "base") || bd.Reviewed(spec, "moved") {
+		t.Fatal("invalid review binding")
+	}
+	if err := reviewPlan(stubCtx{h}, spec, "base"); err != nil || len(h.invs) != 2 {
+		t.Fatal("repeated approved review", err)
+	}
+	spec.Description += "\nchanged scope"
+	if _, err := bd.EffectivePlan(spec); err == nil {
+		t.Fatal("accepted changed plan")
+	}
+}
+
+func TestProposedCorrectionNeedsNewReviewer(t *testing.T) {
+	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
+	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A B\nVerify A B | manual | vague" })
+	old := f.Bead("ws-spec")
+	if err := correctPlan(old, "Verify A B | manual | see both outcomes"); err == nil {
+		t.Fatal("correction approved itself")
+	}
+	updated := f.Bead(old.ID)
+	if updated.Description == old.Description || bd.Reviewed(updated, "base") {
+		t.Fatal(updated)
+	}
+	if err := correctPlan(updated, "Verify A B | manual | another correction"); err == nil || f.Bead(old.ID).Description != updated.Description {
+		t.Fatal("unbounded rewrite")
 	}
 }

@@ -183,6 +183,49 @@ func (q Queue) Latest(owner string) (Entry, error) {
 	return Entry{}, err
 }
 
+// CheckResults is private dispatch input. A result from another worker,
+// runtime, checkout, revision or command cannot complete this stage.
+func (q Queue) CheckResults(entries []Entry, r Request) map[string]contract.CheckReceipt {
+	out := map[string]contract.CheckReceipt{}
+	for _, e := range entries {
+		if e.Owner != r.Owner || e.Head != r.Head || e.Runtime != r.Runtime || e.Root != r.Root || e.Dir != r.Dir {
+			continue
+		}
+		key := contract.CommandKey(e.Argv)
+		if prev, ok := out[key]; ok && prev.Attempt > e.Attempt {
+			continue
+		}
+		_, valid := q.HistoryEntry(e)
+		var unmapped []string
+		passed := valid && e.Result.Exit == 0 && e.Result.Error == ""
+		if passed {
+			if slices.Equal(e.Argv, []string{"make", "test-db"}) {
+				passed = e.Result.CorpusDB
+			}
+			if e.Argv[0] == "scripts/ci/bin/test-shell" {
+				passed = completeBats(e.Result.Log)
+			}
+			if len(e.Argv) > 1 && e.Argv[0] == "env" && e.Argv[1] == "GOFLAGS=-json" {
+				counts, ok := readGoCounts(e.Result.Log)
+				passed = ok && counts.Passed > 0 && counts.Failed+counts.Skipped == 0
+			}
+			if e.Argv[0] == "tools/dev-helpers/test-run.sh" {
+				summary := HelperSummary(e.Result.Log)
+				passed = summary != "" && !strings.HasPrefix(summary, "test-run: pass=0 ") && strings.Contains(summary, " fail=0 error=0 ")
+				if passed && strings.Fields(summary)[4] != "skip=0" {
+					unmapped = unmappedSources(e.Argv, e.Result.Log)
+					passed = !slices.Contains(e.Argv, "--full") && strings.Fields(summary)[4] == fmt.Sprintf("skip=%d", len(unmapped))
+				}
+				if slices.Contains(e.Argv, "--base") {
+					passed = passed && strings.Contains(summary, " base-green=0 base-unproven=0 ") && !strings.Contains(summary, " base-red=0 ")
+				}
+			}
+		}
+		out[key] = contract.CheckReceipt{ID: e.ID, Attempt: e.Attempt, Passed: passed, Unmapped: unmapped}
+	}
+	return out
+}
+
 // HistoryEntry projects only the safe fields of a completed queue record.
 func (q Queue) HistoryEntry(e Entry) (contract.LocalTestHistoryEntry, bool) {
 	if e.Status != Done || e.Result == nil || e.Request.validate() != nil || e.ID != e.Request.id() {

@@ -15,16 +15,6 @@ import (
 	"jayulabs.org/mugicrew/session"
 )
 
-// Use the cumulative effort diff, including earlier slices. Never infer coverage
-// from the last commit or run scripts from a checkout inside the controller.
-func verificationSelection(id string) string {
-	repo, err := effortRepo(id)
-	if err != nil {
-		return ""
-	}
-	return selectionFor(repo, id)
-}
-
 func effortRepo(id string) (git.Repo, error) {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -53,54 +43,13 @@ const (
 
 const mixedConnectAdvice = `The cumulative diff is mixed. Do not submit @affected or corpus-connect. For the connect module only, use queue-test with "command":["bash","scripts/test-corpus-go.sh","connect"]. Verify affected services, other changes and required final gates separately.`
 
-func selectionFor(repo git.Repo, id string) string {
-	project, err := repo.ForgeProject()
-	if err != nil || project.Host != "gitlab.com" {
-		return ""
-	}
-	name := project.Path()
-	if name != corpusRepo && name != projectRepo {
-		return ""
-	}
-	if current, err := repo.CurrentEffort(); err != nil || current != id {
-		return ""
-	}
-	head, err := repo.Head("HEAD")
-	if err != nil {
-		return ""
-	}
-	base, err := repo.MergeBase(repo.Mainline(), head)
-	if err != nil || base == head {
-		return ""
-	}
-	paths, err := repo.PathsBetween(base, head)
-	if err != nil || len(paths) == 0 {
-		return ""
-	}
-	hint := ""
-	if name == corpusRepo {
-		for _, p := range paths {
-			if corpusDBPath(p) {
-				hint = "For focused SQL feedback use python3 scripts/pgtap_scope/scope.py --base " + base + " --head HEAD. ALL requires full coverage. Never pass an empty filter. Keep mandatory final SQL integration."
-			}
+func onlyConnect(paths []string) bool {
+	for _, p := range paths {
+		if !corpusConnectPath(p) {
+			return false
 		}
-		if onlyConnect(paths) {
-			hint = "Only connect Go files changed. Use queue-test with @affected for bash scripts/test-corpus-go.sh connect and affected integration services. Skip make test-db unless the Spec or an explicit gate requires it."
-		} else if slices.ContainsFunc(paths, corpusConnectPath) {
-			hint = strings.TrimSpace(mixedConnectAdvice + " " + hint)
-		}
-	} else if len(paths) <= 12 {
-		for _, p := range paths {
-			if !previewPath.MatchString(p) || len(p) > 180 {
-				return ""
-			}
-		}
-		hint = "Preview the repository mapping once if unclear. Include any new test files and check skips. tools/dev-helpers/test-run.sh . --dry-run --files " + strings.Join(paths, " ")
 	}
-	if hint == "" {
-		return ""
-	}
-	return fmt.Sprintf("\nLocal mainline merge base %s to committed HEAD %s. Recheck scope after edits or rebase. %s\n", base, head, hint)
+	return true
 }
 
 func connectCommand() []string { return []string{"bash", "scripts/test-corpus-go.sh", "connect"} }
@@ -222,5 +171,5 @@ func selectionGit(repo git.Repo, args ...string) (string, error) {
 	return string(out), err
 }
 
-// Keep file names in the suggested shell command literal and bounded.
+// Keep mapper inputs literal.
 var previewPath = regexp.MustCompile(`^[a-zA-Z0-9_.][a-zA-Z0-9_./-]*$`)

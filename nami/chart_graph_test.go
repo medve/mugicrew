@@ -106,7 +106,9 @@ func (h *authoringHarness) Run(_ contract.Ctx, inv contract.Invocation) (contrac
 		return contract.Result{}, h.err
 	}
 	if !h.skip {
-		h.f.Mutate(inv.BeadID, func(b *bd.Bead) { b.Description = "the authored spec body\nAcceptance IDs: AC1" })
+		h.f.Mutate(inv.BeadID, func(b *bd.Bead) {
+			b.Description = "the authored spec body\nAcceptance IDs: AC1\nVerify AC1 | manual | observe fixture"
+		})
 	}
 	return contract.Result{}, nil
 }
