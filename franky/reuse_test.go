@@ -98,17 +98,33 @@ func TestReturnAfterSquash(t *testing.T) {
 	for _, bad := range []bd.Bead{{}, {Status: "open", Labels: k.Labels}, {Status: "closed", Labels: []string{bd.SuiteTree + bd.SuiteKey(cp, tree)}}} {
 		bad.ID, bad.Parent, bad.Kind = k.ID, k.Parent, k.Kind
 		f.Seed(bad)
-		if resolve().reused {
-			t.Fatal("reused incomplete proof")
+		if got := resolve(); got.reused || got.combined || !got.database || len(got.commands) != 1 || !slices.Equal(got.commands[0], want) || !strings.Contains(got.guidance(nil), "deferred") {
+			t.Fatal("missing proof replayed the entire branch instead of retaining only the assignment", len(got.commands))
 		}
 	}
+	// No matching suite, no explicit database row or existing DB label.
+	// The checkpoint diff itself requires SQL on the final owner.
+	f.Seed(bd.Bead{ID: k.ID, Parent: k.Parent, Kind: k.Kind, Status: "closed"})
+	originalPlan := plan
+	plan = []bd.PlannedCheck{{Method: "corpus-connect"}}
+	cp.Labels = []string{bd.DeferredSuite}
+	b.Title = "check the unchanged head"
+	if got := resolve(); got.reused || !got.pending || !got.database || len(got.commands) != 0 || !strings.Contains(got.guidance(nil), "deferred") || strings.Contains(got.guidance(r), "QUEUE COMPLETE") {
+		t.Fatal("lost SQL obligation", got.database, len(got.commands))
+	}
+	if err := resolve().request(report, nil); err == nil || errors.As(err, &y) {
+		t.Fatal("unchanged @plan scheduled the whole branch", err)
+	}
+	plan = originalPlan
+	b.Title = "The make -j check regression gate never passed"
+	cp.Labels = []string{bd.DeferredSuite, bd.DeferredCorpus}
 	f.Seed(k)
 	cp.Metadata = nil
 	spec.Metadata[bd.ReviewedPlan], _ = json.Marshal(base + "/" + bd.PlanDigest(spec, base))
 	if err := bd.RecordSuite(k.ID, tree, true); err != nil {
 		t.Fatal(err)
 	}
-	if resolve().reused {
+	if got := resolve(); got.reused || len(got.commands) < 2 {
 		t.Fatal("bare tree is insufficient")
 	}
 	if err := bd.RecordSuite(k.ID, tree, true, bd.ReviewedTree(tree, bd.PlanDigest(spec, base))); err != nil {

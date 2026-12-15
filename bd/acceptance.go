@@ -267,22 +267,28 @@ func ReviewedTree(tree, digest string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(tree+"/"+digest)))
 }
 
-func ReusableSuite(cp, spec Bead, kids []Bead, base, tree string, database bool) bool {
-	if !cp.HasLabel(DeferredSuite) || database && !cp.HasLabel(DeferredCorpus) {
-		return false
+// A bare legacy tree can satisfy CheckCombinedTree without proving that
+// the reviewed plan ran. In that ambiguous case keep normal selection.
+func UnchangedSuite(cp, spec Bead, kids []Bead, base, tree string, database bool) (reused, pending bool) {
+	if !cp.HasLabel(DeferredSuite) {
+		return false, false
 	}
-	key := SuiteKey(cp, tree)
+	gate := SuiteKey(cp, tree)
+	key := gate
 	if cp.Metadata[Adoption] != nil {
 		if !Adopted(cp, spec, base) {
-			return false
+			return false, false
 		}
 	} else {
 		if !Reviewed(spec, base) {
-			return false
+			return false, false
 		}
 		key = ReviewedTree(tree, PlanDigest(spec, base))
 	}
-	return combinedProof(cp, kids, key, tree) == nil
+	if (!database || cp.HasLabel(DeferredCorpus)) && combinedProof(cp, kids, key, tree) == nil {
+		return true, false
+	}
+	return false, combinedProof(cp, kids, gate, tree) != nil
 }
 
 func AdoptionRows(s Bead, rows string) ([]PlannedCheck, error) {

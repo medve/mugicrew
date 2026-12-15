@@ -138,7 +138,12 @@ func (v verification) request(report buildResult, r *contract.LocalTestReceipt) 
 
 func (v verification) guidance(r *contract.LocalTestReceipt) string {
 	var out strings.Builder
-	if v.reused {
+	if v.pending {
+		out.WriteString("\nThis Critique has no changes. The final suite is deferred to the combined owner. Run only assigned checks here. Cite delivery evidence for no_change.\n")
+		if len(v.commands) == 0 {
+			out.WriteString("Do not request @plan for this unchanged revision.\n")
+		}
+	} else if v.reused {
 		out.WriteString("\nClosed sibling already verified this Checkpoint tree and reviewed plan. Retain that proof. For a verification gap, keep the Critique open, run the outstanding check and return verified with no_change citing a closed delivering sibling or integration commit. Hold if blocked.\n")
 	}
 	for i, c := range v.named {
@@ -152,7 +157,7 @@ func (v verification) guidance(r *contract.LocalTestReceipt) string {
 			fmt.Fprintf(&out, "\nFor this evidence only, use queue-test check %s once for the whole row.", c.id)
 		}
 	}
-	if r != nil || v.reused {
+	if len(v.commands) > 0 && (r != nil || v.reused || v.pending) {
 		if r == nil {
 			r = &contract.LocalTestReceipt{}
 		}
