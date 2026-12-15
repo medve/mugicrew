@@ -5,6 +5,7 @@ package testqueue
 const PacerPair = "scripts/local/pacer-paired-http.sh"
 const PacerUpgrade = "scripts/local/pacer-upgrade-in-place.sh"
 const BrowseProbe = "apps/billing-quota-gate/scripts/run-browse-probe.sh"
+const BrowseSeed = "apps/billing-quota-gate/testdata/browse-probe/corpus-startup-seed.sql"
 
 const PacerStack = `set -euo pipefail
 git ls-files --error-unmatch -- "$1" >/dev/null
@@ -43,9 +44,23 @@ cleanup() {
 trap cleanup EXIT
 git -C "$1" archive "$2" | tar -xp -C "$work"
 echo "Corpus $2 project $COMPOSE_PROJECT_NAME"
+test ! -L "$dir/seed.sql"
+if [[ ! -e "$dir/seed.sql" ]]; then
+  echo "Preparing probe-only startup seed"
+  test ! -L ` + BrowseSeed + `
+  git show HEAD:` + BrowseSeed + ` > "$dir/seed.sql"
+fi
+test -s "$dir/seed.sql"
 JWT_SECRET=$(openssl rand -hex 32)
 export JWT_SECRET
-bash "$dir/search-local.sh" up >/dev/null 2>&1 || { echo "Corpus startup failed"; exit 1; }
+bash "$dir/search-local.sh" up 2>&1 | awk '
+  /^==> Fresh stack/ { phase="build" }
+  /^==> Running Flyway/ { phase="migrations" }
+  /^==> Ensuring/ { phase="role" }
+  /^==> Seeding/ { phase="seed" }
+  /^==> Starting PostgREST/ { phase="PostgREST" }
+  END { print "Last Corpus startup phase:", phase ? phase : "initialization" }
+' || { echo "Corpus startup failed"; exit 1; }
 dc=(docker compose -f "$dir/docker-compose.yml" -f "$dir/docker-compose.local.yml")
 [[ $(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$("${dc[@]}" ps -aq api-db)") == exited:0 ]]
 addr=$("${dc[@]}" port corpus-api 3000)

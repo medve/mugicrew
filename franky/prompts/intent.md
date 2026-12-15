@@ -105,7 +105,7 @@ verification comments and retained work before repeating a check or filing work.
   using `mugicrew signal offshoot --from {{.BeadID}} --drafted-by {{.BeadID}}`.
   Include the same evidence, the affected consumer, and the repair deliverable.
   A verified hold publishes Signal Drafts only. Return
-  `{"build_result":"hold","cause":"technical-repair","detail":"<evidence, repair ID, blocked consumer and next action>"}`.
+  `{"build_result":"hold","cause":"technical-repair","detail":"<blocker, repair ID, blocked consumer and next action on the first line, then evidence>"}`.
   Mark a newly filed Signal as pending publication. The next owner
   must use `bd show <repair-id>` after cleanup to confirm it was published.
 - Check the actual order with `bd dep list <consumer-id> --direction=down -t blocks --json`.

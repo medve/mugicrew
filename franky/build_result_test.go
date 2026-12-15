@@ -137,6 +137,19 @@ func TestNoChangeIsOfferedToBuildsButNotToPinnedCritiqueRewrites(t *testing.T) {
 	}
 }
 
+func TestDetailedTechnicalHold(t *testing.T) {
+	detail := strings.Repeat("evidence ", 175) + "repair ws-signal"
+	got, err := parseBuildResult(`{"build_result":"hold","cause":"technical-repair","detail":"` + detail + `"}`)
+	if err != nil || got.Detail != detail || got.Cause != "technical-repair" {
+		t.Fatal(err)
+	}
+	for _, line := range []string{`{"build_result":"hold","detail":"  "}`, `{"build_result":"retry","cause":"local-check","detail":"` + detail + `"}`} {
+		if _, err := parseBuildResult(line); err == nil {
+			t.Fatal("accepted invalid result")
+		}
+	}
+}
+
 func TestVerificationRepairHandoffRendersForTheOwningStage(t *testing.T) {
 	for _, tc := range []struct {
 		id     string

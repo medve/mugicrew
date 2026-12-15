@@ -77,7 +77,7 @@ func (r Request) SameScope(other Request) bool {
 
 // ProjectSetup produces files in one worktree. Only the checks using those
 // files can survive its removal.
-func ProjectSetup() []string { return []string{"pnpm", "install", "--frozen-lockfile"} }
+func ProjectSetup() []string { return []string{"bash", "scripts/worktree-refresh.sh"} }
 
 // Only native check runners have portable evidence. Explicit shell commands
 // and paths into the removed worktree stay in diagnostic history.

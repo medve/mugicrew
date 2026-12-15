@@ -62,6 +62,27 @@ func TestPlanCutAndCombined(t *testing.T) {
 	if len(mixed.commands) != 2 || !slices.Equal(mixed.commands[0], []string{"scripts/ci/bin/test-shell", "scripts/ci/alpha.bats"}) || !slices.Contains(mixed.commands[1], "apps/service/work_test.go") {
 		t.Fatal(mixed)
 	}
+	if mixed.needsBatsDeps {
+		t.Fatal("unrelated Bats group would install dependencies")
+	}
+	add("scripts/ci/ci-runtime.bats")
+	mixed = check(false, plan)
+	bats := mixed.commands[0]
+	r := &contract.LocalTestReceipt{Results: map[string]contract.CheckReceipt{}}
+	setup, _ := mixed.outstanding(r, bats)
+	if !slices.Equal(setup, []string{"bash", "scripts/worktree-refresh.sh"}) {
+		t.Fatal(setup)
+	}
+	r.Results[contract.CommandKey(bats)] = contract.CheckReceipt{Passed: true}
+	if _, proof := mixed.outstanding(r, bats); !proof.Passed {
+		t.Fatal("a moved Bats pass must take precedence over setup")
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "node_modules/.pnpm"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if check(false, plan).needsBatsDeps {
+		t.Fatal("reinstall on prepared checkout")
+	}
 	run("branch", "-f", "checkpoint/cp", head())
 	run("update-ref", git.CutRef("job"), head())
 	add("apps/service/fix_test.go")
@@ -359,7 +380,7 @@ func TestFreshCheckoutOnlyInstallsForOutstandingProjectWork(t *testing.T) {
 	}
 	args[len(args)-1] = "other-base"
 	var y *contract.LocalTestYield
-	if !errors.As(v.next(report, r), &y) || y.Argv[0] != "pnpm" {
+	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, []string{"bash", "scripts/worktree-refresh.sh"}) {
 		t.Fatal("changed base needs a new test and its dependencies", y)
 	}
 	v.needsNx = false
@@ -378,7 +399,7 @@ func TestEnvironmentRepairCannotRetryConclusiveFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	report.Head = "repaired"
-	if !errors.As(v.next(report, r), &y) || y.Argv[0] != "pnpm" {
+	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, []string{"bash", "scripts/worktree-refresh.sh"}) {
 		t.Fatal("changed version cannot start verification")
 	}
 }

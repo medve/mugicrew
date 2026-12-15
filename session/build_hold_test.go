@@ -108,6 +108,17 @@ func TestHoldBuildUnmappedReasonStillLeavesAnActionableRecord(t *testing.T) {
 	}
 }
 
+func TestHoldPreservesEvidenceOffTheSummary(t *testing.T) {
+	eventlogtest.Capture(t)
+	g := bdtest.New(t, bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open"})
+	report := "Repair ws-signal\n" + strings.Repeat("evidence ", 175) + "rerun probe"
+	err := HoldBuild(g.Bead("ws-b"), "technical-repair", "technical-repair", report)
+	cs, _ := bd.Comments("ws-b")
+	if !errors.Is(err, contract.ErrHeld) || err.Error() != "Repair ws-signal" || len(cs) != 1 || !strings.Contains(cs[0].Text, report) {
+		t.Fatal(err, cs)
+	}
+}
+
 // A written hold is a typed hold error (contract.ErrHeld) with its message unchanged; a hold
 // whose pause write failed is not one, so dispatch never publishes for a bead that is not held.
 func TestHoldBuildReturnsATypedHoldOnlyWhenWritten(t *testing.T) {

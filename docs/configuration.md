@@ -332,7 +332,11 @@ Empty selections return immediately without starting a test. Each unmapped
 input needs separate evidence under its exact path. A missing runner,
 unexpected skip or empty mandatory baseline or full suite leaves proof open.
 
-On the same committed checkout and runtime, `@plan` reuses completed checks.
+On the same stage, repository, commit and runtime, `@plan` reuses completed
+native checks across clean worktrees. Dependency setup stays local. Pending
+Platform pgTAP and CI runtime Bats checks use Project's `scripts/worktree-refresh.sh`
+when their dependencies are absent. Browse uses Project's committed prerequisite
+SQL only if the private Corpus archive lacks its own seed.
 An unchanged Critique keeps its assigned checks. When a reviewed checkpoint
 still requires combined verification, that stage owns the missing proof,
 including any inherited database gate. A rebase alone does not give the

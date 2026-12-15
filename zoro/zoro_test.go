@@ -1480,6 +1480,32 @@ func TestRepositoryMethods(t *testing.T) {
 	}
 }
 
+func TestCorpusCorrectionFeedback(t *testing.T) {
+	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
+	f.Mutate("ws-spec", func(s *bd.Bead) {
+		s.Labels = append(s.Labels, "repo:caselaw-corpus")
+		s.Description = "Acceptance IDs: A B\nVerify A B | manual | observe"
+	})
+	s := f.Bead("ws-spec")
+	h := &recordingHarness{out: "Verify A B | project-paired | wrong stack"}
+	const reason = "project-paired is unavailable for caselaw-corpus"
+	if err := reviewPlan(stubCtx{h}, s, "base"); err == nil || !strings.Contains(err.Error(), reason) {
+		t.Fatal(err)
+	}
+	if p := h.invs[0].Prompt; strings.Contains(p, "project-paired") || !strings.Contains(p, "corpus-db") {
+		t.Fatal(p)
+	}
+	h.out = "Verify A B | corpus-db | prove one record"
+	if err := reviewPlan(stubCtx{h}, s, "base"); err != errPlanCorrected || !strings.Contains(h.invs[1].Prompt, reason) {
+		t.Fatal(err, h.invs[1].Prompt)
+	}
+	s = f.Bead("ws-spec")
+	h.out = "PLAN APPROVED " + bd.PlanDigest(s, "base")
+	if err := reviewPlan(stubCtx{h}, s, "base"); err != nil || strings.Contains(h.invs[2].Prompt, reason) {
+		t.Fatal("stale rejection", err)
+	}
+}
+
 func TestIndependentVerificationReview(t *testing.T) {
 	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
 	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A B\nVerify A B | manual | visible" })
@@ -1510,18 +1536,18 @@ func TestProposedCorrectionNeedsNewReviewer(t *testing.T) {
 	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A B\nVerify A B | manual | vague" })
 	old := f.Bead("ws-spec")
 	for _, invalid := range []string{"Need an owner", "Missing B\nVerify A | manual | see A", "Verify A B | manual | see both outcomes\nUnresolved blocker"} {
-		if err := correctPlan(old, invalid); err == nil || f.Bead(old.ID).Description != old.Description {
+		if err := correctPlan(old, "base", invalid); err == nil || f.Bead(old.ID).Description != old.Description {
 			t.Fatal("accepted incomplete correction", invalid)
 		}
 	}
-	if err := correctPlan(old, "Verify rows for review:\n\nVerify A | manual | see A\n\nVerify B | manual | see B"); err != errPlanCorrected {
+	if err := correctPlan(old, "base", "Verify rows for review:\n\nVerify A | manual | see A\n\nVerify B | manual | see B"); err != errPlanCorrected {
 		t.Fatal("correction approved itself")
 	}
 	updated := f.Bead(old.ID)
 	if updated.Description != "Acceptance IDs: A B\nVerify A | manual | see A\nVerify B | manual | see B" || bd.Reviewed(updated, "base") {
 		t.Fatal(updated)
 	}
-	if err := correctPlan(updated, "Verify A B | manual | another correction"); err == nil || f.Bead(old.ID).Description != updated.Description {
+	if err := correctPlan(updated, "base", "Verify A B | manual | another correction"); err == nil || f.Bead(old.ID).Description != updated.Description {
 		t.Fatal("unbounded rewrite")
 	}
 }
