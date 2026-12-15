@@ -1519,6 +1519,23 @@ func TestProposedCorrectionNeedsNewReviewer(t *testing.T) {
 	}
 }
 
+func TestOverlappingCorrectionRows(t *testing.T) {
+	s := bd.Bead{Description: "Acceptance IDs: A B C"}
+	rows := "Verify A B | project-regression | lint\nVerify B C | project-regression | test\nVerify B | ci | check pipeline"
+	got, err := correctionRows(s, rows)
+	if err != nil || got != "Verify A | project-regression | lint\nVerify B | project-regression | lint AND test\nVerify C | project-regression | test\nVerify B | ci | check pipeline" {
+		t.Fatal(got, err)
+	}
+	if _, err := bd.ParsePlan(s.Description+"\n"+got, true); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"Verify A B | ci | partial", rows + "\nVerify X | ci | extra", rows + "\nVerify A | unknown | unsupported"} {
+		if _, err := correctionRows(s, bad); err == nil {
+			t.Fatal(bad)
+		}
+	}
+}
+
 func TestAdoptPublishedSpec(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

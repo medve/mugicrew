@@ -27,6 +27,7 @@ func reviewPlan(ctx contract.Ctx, s bd.Bead, base string) error {
 
 %s
 
+Assess the plan as a whole. Request changes only for material omissions, conflicts or incorrect checks, not phrasing. Each ID and method pair can require several observations; all are mandatory. Reject contradictory obligations.
 Output protocol: return only the approval line, only the complete corrected Verify rows, or only the blocker. For corrections start each line with Verify followed by criterion IDs, | method | and evidence. No preamble, headings, bullets, fences or closing text. Never mix a blocker with proposed rows.`, s.ID, base, pass, s.Description)
 	answer, err := readPlan(ctx, s.ID, contexts.Focus(prompt, s))
 	if err != nil {
@@ -196,6 +197,35 @@ Verify A B | manual | Describe the observable outcome here`)
 	})
 }
 
+// Keep every obligation for overlapping IDs without extending it to the other
+// IDs in a shared row. The resulting proposal still needs independent review.
+func correctionRows(s bd.Bead, rows string) (string, error) {
+	ids, err := bd.AcceptanceIDs(s.Description)
+	if err != nil {
+		return "", err
+	}
+	body := "Acceptance IDs: " + strings.Join(ids, " ") + "\n" + rows
+	if _, err := bd.ParsePlan(body, true); err == nil {
+		return rows, nil
+	}
+	checks, err := bd.AdoptionRows(s, body)
+	if err != nil {
+		return "", err
+	}
+	var lines []string
+	index := map[string]int{}
+	for _, c := range checks {
+		key := c.ID + " | " + c.Method
+		if i, ok := index[key]; ok {
+			lines[i] += " AND " + c.Evidence
+		} else {
+			index[key] = len(lines)
+			lines = append(lines, "Verify "+key+" | "+c.Evidence)
+		}
+	}
+	return strings.Join(lines, "\n"), nil
+}
+
 // A proposed correction is never its own approval. Preserve approved scope
 // and human-authored fast lanes. One rewrite, then a fresh review on re-entry.
 func correctPlan(s bd.Bead, proposal string) error {
@@ -225,7 +255,10 @@ func correctPlan(s bd.Bead, proposal string) error {
 	if len(rows) == 0 {
 		return problem
 	}
-	proposal = strings.Join(rows, "\n")
+	proposal, err := correctionRows(s, strings.Join(rows, "\n"))
+	if err != nil {
+		return errors.Join(problem, err)
+	}
 	if _, chart, err := bd.CausedBy(s.ID, contract.KindChart); err != nil || !chart {
 		return problem
 	}
