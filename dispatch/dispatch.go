@@ -78,6 +78,7 @@ type intent struct {
 	Handoff *bd.Handoff `json:",omitempty"`
 	// TestEnabled, TestReceipt and TestHistory are initial input from the dispatcher. A
 	// child that yields verification returns Test alone, before publishing.
+	TestRuntime string                           `json:",omitempty"`
 	TestEnabled bool                             `json:",omitempty"`
 	TestReceipt *contract.LocalTestReceipt       `json:",omitempty"`
 	TestHistory []contract.LocalTestHistoryEntry `json:",omitempty"`
@@ -523,17 +524,13 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 	nativeBuild := effortTree && session.BuildKind(b.Kind)
 	var initial intent
 	if effortTree && (nativeBuild || b.Kind == contract.KindConflict) {
-		initial, wt, teardown, err = verificationInput(b, e.queue)
+		initial, wt, teardown, err = verificationInput(b, e.queue, d)
 		if err == nil && initial.Test != nil {
 			e.out.TestWait = true
 			e.release(b)
 			return true, nil
 		}
-	}
-	if nativeBuild && wt == "" && err == nil {
-		wt, teardown, err = session.ResumeLimitedBuildTree(b)
-	}
-	if wt == "" && err == nil {
+	} else {
 		wt, teardown, err = session.CutTree(b.ID, d)
 	}
 	if err != nil {
@@ -822,8 +819,12 @@ func Reconcile(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, path string)
 		if err == nil {
 			err = readIntent(path, &in)
 		}
-		if in.TestEnabled {
-			in.TestEnabled = verificationRuntime(ctx.Harness()) != ""
+		if err == nil && (in.TestEnabled || in.TestReceipt != nil) {
+			runtime := verificationRuntime(ctx.Harness())
+			in.TestEnabled = in.TestEnabled && runtime != ""
+			if in.TestRuntime != runtime {
+				in.TestReceipt = nil
+			}
 		}
 		ctx = publishCtx{ctx, b.ID, &in}
 	}

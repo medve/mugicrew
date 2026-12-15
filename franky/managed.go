@@ -32,6 +32,7 @@ type verification struct {
 	reused   bool
 	named    []namedCheck
 	commands [][]string
+	needsNx  bool
 	combined bool
 	database bool
 }
@@ -221,7 +222,7 @@ func scopedCommands(repo git.Repo, project string, b bd.Bead, base, head string,
 					return v, fmt.Errorf("Project pgTAP requires the devcontainer: %w", err)
 				}
 			}
-			v.commands = append(v.commands, []string{"pnpm", "install", "--frozen-lockfile"})
+			v.needsNx = true
 		}
 		if len(live) == 0 {
 			if methods["project-regression"] || methods["project-full"] {
@@ -334,8 +335,14 @@ func resultFor(r *contract.LocalTestReceipt, head string, argv []string) contrac
 
 // CheckResults already applied every usable subset. A remaining command
 // may have an older diagnostic receipt that predates its current failure.
-func outstanding(r *contract.LocalTestReceipt, cmd []string) ([]string, contract.CheckReceipt) {
+func (v verification) outstanding(r *contract.LocalTestReceipt, cmd []string) ([]string, contract.CheckReceipt) {
 	c := r.Results[contract.CommandKey(cmd)]
+	// Install only if a Project check still needs the local Nx binary.
+	if v.needsNx && cmd[0] == "tools/dev-helpers/test-run.sh" && !c.Passed && !c.Alternate {
+		setup := testqueue.ProjectSetup()
+		prev := r.Results[contract.CommandKey(setup)]
+		return setup, contract.CheckReceipt{ID: prev.ID, Attempt: prev.Attempt}
+	}
 	if len(c.Remaining) == 0 {
 		return cmd, c
 	}
@@ -366,11 +373,11 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 		}
 	}
 	var unmatched *contract.CheckReceipt
+	if r == nil || r.Head != report.Head {
+		r = &contract.LocalTestReceipt{}
+	}
 	for _, argv := range v.commands {
-		if r == nil || r.Head != report.Head {
-			return requestCheck(report, argv, contract.CheckReceipt{})
-		}
-		argv, result := outstanding(r, argv)
+		argv, result := v.outstanding(r, argv)
 		if !result.Passed && !result.Alternate {
 			return requestCheck(report, argv, result)
 		}
@@ -406,7 +413,7 @@ func needsPlatformNx(dir string, paths []string) bool {
 
 func (v verification) receiptGuidance(r *contract.LocalTestReceipt) string {
 	for _, cmd := range v.commands {
-		cmd, c := outstanding(r, cmd)
+		cmd, c := v.outstanding(r, cmd)
 		if c.Attempt == 0 && !c.Passed && !c.Alternate {
 			return fmt.Sprintf("\nNext automatic check: %s. Submit @plan attempt 1 for the outstanding scope.\n", cmd[0])
 		}

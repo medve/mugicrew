@@ -256,14 +256,17 @@ func TestFailedServiceDoesNotReplaySQLOrPassFullGate(t *testing.T) {
 
 func TestManagedAlternateReceiptGuidance(t *testing.T) {
 	cmd := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "delivery.go"}
-	ctx := queuedVerificationCtx{receipt: contract.LocalTestReceipt{ID: "r", Argv: cmd, Results: map[string]contract.CheckReceipt{
-		contract.CommandKey(cmd): {ID: "r", Alternate: true, Unmapped: []string{"delivery.go"}},
-	}}}
-	if p := withLocalVerification(ctx, "", true); !strings.Contains(p, `Names: ["delivery.go"]`) {
+	stack := []string{"bash", "stack"}
+	v := verification{commands: [][]string{cmd}, named: []namedCheck{{id: "@paired:A", argv: stack}}}
+	r := &contract.LocalTestReceipt{ID: "newer", Results: map[string]contract.CheckReceipt{
+		contract.CommandKey(cmd):   {ID: "helper", Alternate: true, Unmapped: []string{"delivery.go"}},
+		contract.CommandKey(stack): {ID: "pair", Passed: true},
+	}}
+	if p := v.guidance(r); !strings.Contains(p, `Names: ["delivery.go"]`) || !strings.Contains(p, "Reuse @paired:A from receipt pair") {
 		t.Fatal(p)
 	}
-	ctx.receipt.ID = "other"
-	if p := withLocalVerification(ctx, "", true); strings.Contains(p, "Separate proof required") {
+	v.commands = nil
+	if p := v.guidance(r); strings.Contains(p, "Separate proof required") {
 		t.Fatal(p)
 	}
 }
@@ -333,5 +336,26 @@ func TestStaleDiagnosticDoesNotBlockRepair(t *testing.T) {
 	var y *contract.LocalTestYield
 	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, subset) || y.Attempt != 2 {
 		t.Fatal(y)
+	}
+}
+
+func TestFreshCheckoutOnlyInstallsForOutstandingProjectWork(t *testing.T) {
+	args := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "wallet.sql", "--base", "base"}
+	v := verification{commands: [][]string{args}, needsNx: true}
+	report := buildResult{Head: "same", Status: "verified"}
+	r := &contract.LocalTestReceipt{Head: report.Head, Results: map[string]contract.CheckReceipt{
+		contract.CommandKey(args): {Passed: true},
+	}}
+	if err := v.next(report, r); err != nil || !strings.Contains(v.receiptGuidance(r), "QUEUE COMPLETE") {
+		t.Fatal("an already verified helper should not require installation", err)
+	}
+	args[len(args)-1] = "other-base"
+	var y *contract.LocalTestYield
+	if !errors.As(v.next(report, r), &y) || y.Argv[0] != "pnpm" {
+		t.Fatal("changed base needs a new test and its dependencies", y)
+	}
+	v.needsNx = false
+	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, args) {
+		t.Fatal("prepared checkout must run the missing scope", y)
 	}
 }
