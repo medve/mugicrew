@@ -132,6 +132,7 @@ func (q Queue) submit(r Request, rejection Rejection, plan *ProjectPlan) (string
 		}
 		newerReceipt := false
 		var prior Entry
+		var elsewhere string
 		for i := len(entries) - 1; i >= 0; i-- {
 			entry := entries[i]
 			if entry.Owner != r.Owner {
@@ -148,10 +149,20 @@ func (q Queue) submit(r Request, rejection Rejection, plan *ProjectPlan) (string
 			if entry.Status != Done {
 				return errors.New("stage already has a pending test request")
 			}
-			if entry.Head == r.Head && entry.Dir == r.Dir && entry.Root == r.Root && entry.Runtime == r.Runtime && slices.Equal(entry.Argv, r.Argv) && entry.Attempt > prior.Attempt {
-				prior = entry
+			if entry.Head == r.Head && entry.Runtime == r.Runtime && slices.Equal(entry.Argv, r.Argv) {
+				if entry.Root == r.Root && entry.Dir == r.Dir {
+					if entry.Attempt > prior.Attempt {
+						prior = entry
+					}
+				} else if entry.Result.Exit >= 0 && elsewhere == "" {
+					elsewhere = entry.ID
+				}
 			}
 			newerReceipt = true
+		}
+		// Another checkout invalidates proof without justifying a silent replay.
+		if prior.ID == "" && elsewhere != "" && rejection.Cause == "" {
+			rejection = Rejection{"unchanged_check", fmt.Sprintf("Request %s already ran on this revision in another checkout. Inspect it and explain why a fresh run is needed before retrying this receipt.", elsewhere)}
 		}
 		if prior.ID != "" && rejection.Cause == "" {
 			if r.Attempt != prior.Attempt+1 || !contract.RetryExplained(prior.ID, r.RetryReason) {

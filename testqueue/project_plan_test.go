@@ -142,3 +142,33 @@ func TestManagedSchemaFixture(t *testing.T) {
 		t.Fatal("shared override escaped")
 	}
 }
+
+func TestFreshCheckoutCannotSilentlyReplaySameRevision(t *testing.T) {
+	q := AtCommon(t.TempDir())
+	r := Request{Owner: "build", Dir: q.Dir, Root: q.Dir, Runtime: "fixture", Head: strings.Repeat("a", 40), Argv: []string{"make", "test-db"}, Attempt: 1}
+	id, err := q.Submit(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeJSON(q.path(id, "result.json"), Result{Log: q.path(id, "output.log"), CorpusDB: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.Root = t.TempDir()
+	r.Dir = r.Root
+	rejected, err := q.Submit(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := q.Latest(r.Owner)
+	if err != nil || e.Status != Done || e.Result.Exit != -1 || !strings.Contains(e.Result.Error, id) {
+		t.Fatal(e, err)
+	}
+	r.Attempt++
+	r.RetryReason = rejected + ": original checkout no longer exists"
+	if _, err = q.Submit(r); err != nil {
+		t.Fatal(err)
+	}
+	if e, err = q.Latest(r.Owner); err != nil || e.Status != Queued {
+		t.Fatal(e, err)
+	}
+}
