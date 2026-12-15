@@ -1587,7 +1587,7 @@ func TestAdoptPublishedSpec(t *testing.T) {
 	if !got.HasLabel(bd.DeferredSuite) || !bd.Adopted(got, spec, base) || bd.Adopted(got, spec, "new") || bd.SuiteKey(got, "tree") == "tree" {
 		t.Fatal("adoption lacked a scoped gate")
 	}
-	full := bd.AdoptedPlan{Base: base, Rows: strings.Replace(rows, "project-files", "project-full", 1)}
+	full := bd.AdoptedPlan{Base: base, Rows: rows + "\nVerify AC1 | project-regression | guard fails on base\nVerify AC1 | project-full | required Go check"}
 	full.Digest = full.DigestFor(cp.ID, spec)
 	if err := bd.WithLandLock(func(lock bd.Serializer) error {
 		return bd.SetMetadataUnder(cp.ID, bd.Adoption, full, lock)
@@ -1595,11 +1595,22 @@ func TestAdoptPublishedSpec(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := f.Bead(cp.ID)
+	h.lay = func() { h.out = rows + "\nVerify AC1 | manual | required Go check" }
+	if _, err := Adopt(stubCtx{h}, b, old, spec, base, repo, false); err == nil || !strings.Contains(err.Error(), "restore required check AC1/project-regression") || len(h.invs) != 5 || bd.SuiteKey(old, "tree") != bd.SuiteKey(f.Bead(cp.ID), "tree") {
+		t.Fatal("lost a required regression check", err)
+	}
+	a.Rows = strings.Replace(full.Rows, "project-full", "manual", 1)
+	h.lay = func() {
+		h.out = a.Rows
+		if len(h.invs) == 7 {
+			h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, spec)
+		}
+	}
 	repaired, err := Adopt(stubCtx{h}, b, old, spec, base, repo, false)
-	if err != nil || len(h.invs) != 6 || bd.SuiteKey(old, "tree") == bd.SuiteKey(repaired, "tree") || !strings.Contains(h.invs[4].Prompt, "produced no jobs") {
+	if err != nil || len(h.invs) != 7 || bd.SuiteKey(old, "tree") == bd.SuiteKey(repaired, "tree") || !strings.Contains(h.invs[5].Prompt, "produced no jobs") {
 		t.Fatal("unmapped suite was reused", err)
 	}
-	if _, err := Adopt(stubCtx{h}, b, old, spec, base, repo, false); err != nil || len(h.invs) != 6 {
+	if _, err := Adopt(stubCtx{h}, b, old, spec, base, repo, false); err != nil || len(h.invs) != 7 {
 		t.Fatal("stale sibling replaced a valid correction", err)
 	}
 	if checks, err := bd.AdoptionRows(spec, rows+"\nVerify AC1 | project-files | second outcome"); err != nil || len(checks) != 2 {

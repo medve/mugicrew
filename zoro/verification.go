@@ -98,7 +98,7 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, full bool, keep []
 			scope += " Use project-full only for a required module suite supported by the helper outside SQL and Go."
 		}
 		if len(keep) > 0 {
-			scope += " The previous project-full preview produced no jobs. Correct only the method assignments. Preserve these IDs in order: " + strings.Join(keep, " ") + "\nPrior obligations: " + string(cp.Metadata[bd.Adoption])
+			scope += " The previous project-full preview produced no jobs. Replace only project-full with the authorized method for the same checks. Keep all other ID and method pairs and all outcomes. Preserve these IDs in order: " + strings.Join(keep, " ") + "\nPrior obligations: " + string(cp.Metadata[bd.Adoption])
 		}
 	}
 	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. The only allowed method names are %s, manual, ci, deployed. %s\nSpec %s: %s\n%s", cp.ID, base, bd.ContextOf(s), methods, scope, s.ID, s.Title, s.Description), s)
@@ -128,8 +128,21 @@ Verify A B | manual | Describe the observable outcome here`)
 	if err != nil {
 		return reject(err)
 	}
-	if ids, _ := bd.AcceptanceIDs(rows); len(keep) > 0 && !slices.Equal(ids, keep) {
-		return reject(errors.New("preserve all prior acceptance IDs in order"))
+	if len(keep) > 0 {
+		if ids, _ := bd.AcceptanceIDs(rows); !slices.Equal(ids, keep) {
+			return reject(errors.New("preserve all prior acceptance IDs in order"))
+		}
+		_, prior, err := bd.CheckpointPlan(cp, s)
+		if err != nil {
+			return err
+		}
+		for _, old := range prior {
+			if old.Method != "project-full" && !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
+				return c.ID == old.ID && c.Method == old.Method
+			}) {
+				return reject(fmt.Errorf("restore required check %s/%s", old.ID, old.Method))
+			}
+		}
 	}
 	for _, row := range plan {
 		switch row.Method {
