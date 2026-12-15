@@ -12,8 +12,8 @@ import (
 	"time"
 )
 
-// Review outcomes come from the graph. Usage and operational counters are
-// restricted to retained events in the requested window, including failed runs.
+// Filter graph outcomes by close time and operational counters by event time.
+// Status describes the checkpoint now.
 type checkpointMetrics struct {
 	stats.Row
 	Status         string      `json:"status"`
@@ -53,7 +53,7 @@ func checkpointReport(beads []bd.Bead, events []eventlog.Event, since time.Time,
 			continue
 		}
 		owner[b.ID] = b.Parent
-		if b.Status != "closed" {
+		if b.Status != "closed" || b.Closed.Before(since) {
 			continue
 		}
 		if b.Kind == contract.KindApproval && strings.HasPrefix(b.CloseReason, "rework:") {
@@ -76,6 +76,11 @@ func checkpointReport(beads []bd.Bead, events []eventlog.Event, since time.Time,
 		row.Reviews++
 	}
 	byID := map[string][]eventlog.Event{}
+	for id, row := range cp {
+		if row.Reviews+row.ApprovalRework > 0 {
+			byID[id] = nil
+		}
+	}
 	for _, ev := range events {
 		if report.RetainedFrom.IsZero() || ev.Time.Before(report.RetainedFrom) {
 			report.RetainedFrom = ev.Time

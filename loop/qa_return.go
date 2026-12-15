@@ -81,13 +81,22 @@ func qaRoute(t jira.SprintTicket, open []bd.Bead) (string, error) {
 // Status category timestamps can be identical across two visits. Use the
 // observed transition time, persisted until the ticket leaves In Progress.
 func pendingQA(t *jira.SprintTicket, old jira.SprintTicket, at time.Time) bool {
+	// Retain the last complete baseline for this visit even when a later
+	// response is truncated. A partial page is never a feedback change.
+	if t.Status == "In Testing" {
+		t.Baseline = t.Feedback
+		if t.Baseline == nil && old.Key == t.Key && old.Status == t.Status {
+			t.Baseline = old.Baseline
+		}
+		return false
+	}
 	if t.Status != "In Progress" || old.Key != t.Key || t.Return == "" {
 		return false
 	}
 	switch old.Status {
 	case "In Testing":
 		t.Return = at.UTC().Format(time.RFC3339Nano)
-		t.Baseline = old.Feedback
+		t.Baseline = old.Baseline
 		t.QAAction = "pending"
 		return true
 	case "In Progress":
@@ -98,6 +107,9 @@ func pendingQA(t *jira.SprintTicket, old jira.SprintTicket, at time.Time) bool {
 	return false
 }
 func newFeedback(t jira.SprintTicket) bool {
+	if t.Baseline == nil || t.Feedback == nil {
+		return false
+	}
 	for _, f := range t.Feedback {
 		if !slices.Contains(t.Baseline, f) {
 			return true

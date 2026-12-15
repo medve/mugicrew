@@ -28,13 +28,14 @@ func effortBase(repo git.Repo, b bd.Bead, base, head string) string {
 }
 
 type verification struct {
-	review   string
-	reused   bool
-	named    []namedCheck
-	commands [][]string
-	needsNx  bool
-	combined bool
-	database bool
+	continuation string
+	review       string
+	reused       bool
+	named        []namedCheck
+	commands     [][]string
+	needsNx      bool
+	combined     bool
+	database     bool
 }
 
 const schemaBatch = testqueue.SchemaBatch
@@ -168,17 +169,18 @@ func scopedCommands(repo git.Repo, project string, b bd.Bead, base, head string,
 	if !final {
 		from = effortBase(repo, b, base, head)
 	}
-	paths, live, err := plannedPaths(repo, from, head)
-	if err != nil {
-		return v, err
-	}
 	if project == infraRepo {
 		// Only the reviewed offline Makefile gate. Never derive argv from plan prose.
 		gate := false
 		for _, row := range plan {
 			switch row.Method {
 			case "manual", "ci", "deployed", "project-files":
-			case "project-regression":
+			case "infra-check":
+				if !final {
+					return v, nil
+				}
+				gate = true
+			case "project-regression": // Legacy infra Specs.
 				if !strings.Contains(row.Evidence, "`make all`") && !strings.HasPrefix(row.Evidence+" ", "make all ") {
 					return v, fmt.Errorf("infra regression requires an explicit make all plan")
 				}
@@ -188,7 +190,7 @@ func scopedCommands(repo git.Repo, project string, b bd.Bead, base, head string,
 			}
 		}
 		if !gate {
-			return v, fmt.Errorf("missing infra make all gate")
+			return v, fmt.Errorf("missing infra-check method")
 		}
 		common, err := git.CommonDirOf(string(repo))
 		if err != nil {
@@ -205,16 +207,21 @@ func scopedCommands(repo git.Repo, project string, b bd.Bead, base, head string,
 		case "manual", "ci", "deployed":
 			continue
 		}
-		if strings.HasPrefix(row.Method, "project-") != (project == projectRepo) {
+		if row.Method == "infra-check" || strings.HasPrefix(row.Method, "project-") != (project == projectRepo) {
 			return v, fmt.Errorf("verification method %s does not match checkout", row.Method)
 		}
 		methods[row.Method] = true
 	}
+	if project == projectRepo && !methods["project-files"] && !methods["project-full"] && !methods["project-regression"] {
+		v.combined = final
+		return v, nil
+	}
+	paths, live, err := plannedPaths(repo, from, head)
+	if err != nil {
+		return v, err
+	}
 	v.combined = final || from == base
 	if project == projectRepo {
-		if len(methods) == 0 {
-			return v, nil
-		}
 		v.commands, live = projectInputs(live)
 		if needsPlatformNx(string(repo), live) {
 			for _, tool := range []string{"pg_prove", "hurl", "kyverno"} {
@@ -313,6 +320,9 @@ func scopedCommands(repo git.Repo, project string, b bd.Bead, base, head string,
 
 // One retry rule for managed checks, diagnostics and explicit commands.
 func requestCheck(report buildResult, argv []string, prev contract.CheckReceipt) error {
+	if prev.NeedsChange {
+		return invalidResult(fmt.Sprintf("a changed test in %s passed on the base. Fix the regression test or its reviewed scope before another run", prev.ID))
+	}
 	if prev.Passed || prev.Alternate {
 		return invalidResult("reuse the completed check on this revision")
 	}
@@ -338,7 +348,7 @@ func resultFor(r *contract.LocalTestReceipt, head string, argv []string) contrac
 func (v verification) outstanding(r *contract.LocalTestReceipt, cmd []string) ([]string, contract.CheckReceipt) {
 	c := r.Results[contract.CommandKey(cmd)]
 	// Install only if a Project check still needs the local Nx binary.
-	if v.needsNx && cmd[0] == "tools/dev-helpers/test-run.sh" && !c.Passed && !c.Alternate {
+	if v.needsNx && cmd[0] == "tools/dev-helpers/test-run.sh" && !c.Passed && !c.Alternate && !c.NeedsChange {
 		setup := testqueue.ProjectSetup()
 		prev := r.Results[contract.CommandKey(setup)]
 		return setup, contract.CheckReceipt{ID: prev.ID, Attempt: prev.Attempt}
@@ -348,7 +358,7 @@ func (v verification) outstanding(r *contract.LocalTestReceipt, cmd []string) ([
 	}
 	cmd = c.Remaining
 	prev := r.Results[contract.CommandKey(cmd)]
-	return cmd, contract.CheckReceipt{ID: prev.ID, Attempt: prev.Attempt}
+	return cmd, contract.CheckReceipt{ID: prev.ID, Attempt: prev.Attempt, NeedsChange: prev.NeedsChange}
 }
 
 func (v verification) next(report buildResult, r *contract.LocalTestReceipt) error {
@@ -379,7 +389,11 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 	for _, argv := range v.commands {
 		argv, result := v.outstanding(r, argv)
 		if !result.Passed && !result.Alternate {
-			return requestCheck(report, argv, result)
+			err := requestCheck(report, argv, result)
+			if y, ok := err.(*contract.LocalTestYield); ok && y.Attempt == 1 && unmatched == nil && report.Status == "queue-test" && report.Check == "@plan" {
+				y.Continuation = v.continuation
+			}
+			return err
 		}
 		if len(result.Unmapped) > 0 {
 			unmatched = &result
@@ -401,6 +415,23 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 	return nil
 }
 
+// Continue only an explicit @plan handoff. The same selector still owns the
+// next command. Repairs, incomplete evidence and final judgment need a worker.
+func (v verification) resume(r *contract.LocalTestReceipt) *contract.LocalTestYield {
+	if r == nil || v.continuation == "" || r.Continuation != v.continuation || r.Exit != 0 || r.Error != "" {
+		return nil
+	}
+	last := r.Results[contract.CommandKey(r.Argv)]
+	if last.ID != r.ID || !last.Passed || len(last.Unmapped) != 0 || len(last.Remaining) != 0 {
+		return nil
+	}
+	err := v.next(buildResult{Head: r.Head, Status: "queue-test", Check: "@plan"}, r)
+	if y, ok := err.(*contract.LocalTestYield); ok && y.Continuation != "" {
+		return y
+	}
+	return nil
+}
+
 func needsPlatformNx(dir string, paths []string) bool {
 	if !slices.ContainsFunc(paths, func(p string) bool {
 		return strings.HasPrefix(p, "apps/caselaw-platform-api-db-e2e/src/") && strings.HasSuffix(p, ".sql")
@@ -414,6 +445,9 @@ func needsPlatformNx(dir string, paths []string) bool {
 func (v verification) receiptGuidance(r *contract.LocalTestReceipt) string {
 	for _, cmd := range v.commands {
 		cmd, c := v.outstanding(r, cmd)
+		if c.NeedsChange {
+			return fmt.Sprintf("\nA changed test in %s passed on the base. Inspect the comparison, correct the test or report the gap in regression coverage. Do not retry after environment setup.\n", c.ID)
+		}
 		if c.Attempt == 0 && !c.Passed && !c.Alternate {
 			return fmt.Sprintf("\nNext automatic check: %s. Submit @plan attempt 1 for the outstanding scope.\n", cmd[0])
 		}
@@ -496,7 +530,7 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 		return nil, err
 	}
 	manualOnly := !hasLocalMethod(plan) && bd.ContextOf(spec) != "caselaw-corpus"
-	if manualOnly && cp.Metadata[bd.Adoption] == nil && !strings.Contains(b.Description, "Queue: @") && (bd.ContextOf(spec) != "caselaw-project" || !slices.ContainsFunc(plan, browseRow)) {
+	if manualOnly && cp.Metadata[bd.Adoption] == nil && !strings.Contains(b.Description, "Queue: @") && (bd.ExplicitMethods(cp, spec) || bd.ContextOf(spec) != "caselaw-project" || !slices.ContainsFunc(plan, browseRow)) {
 		return nil, noLocalChecks(report)
 	}
 	repo, err := effortRepo(b.ID)
@@ -545,12 +579,19 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	if current, err := repo.Head("HEAD"); err != nil || current != report.Head {
 		return v, fmt.Errorf("verification requires committed HEAD")
 	}
-	if cp.Metadata[bd.Adoption] != nil || bd.Reviewed(spec, base) {
-		v.named = namedChecks(repo, project.Path(), base, plan)
+	explicit := bd.ExplicitMethods(cp, spec)
+	if explicit && cp.Metadata[bd.Adoption] == nil && !bd.Reviewed(spec, base) {
+		return v, invalidResult("verification base changed; review the current plan")
 	}
-	v.commands, err = v.assigned(b)
-	if err != nil {
-		return v, err
+	// A reviewed adoption replaces earlier per-Build Queue assignments.
+	if !explicit {
+		if cp.Metadata[bd.Adoption] != nil || bd.Reviewed(spec, base) {
+			v.named = legacyChecks(repo, project.Path(), base, plan)
+		}
+		v.commands, err = v.assigned(b)
+		if err != nil {
+			return v, err
+		}
 	}
 	if !hasLocalMethod(plan) && project.Path() != corpusRepo || report.Status == "queue-test" && strings.Contains(report.Check, ":") {
 		return v, nil
@@ -586,8 +627,33 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	}
 	auto.named = v.named
 	auto.commands = append(auto.commands, v.commands...)
+	// The final suite owns each explicit operation once, even when several
+	// criteria require it. Intermediate slices keep the obligation open.
+	for _, method := range []string{"project-paired", "project-upgrade", "project-browse", "corpus-check"} {
+		if !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool { return c.Method == method }) {
+			continue
+		}
+		if !final {
+			auto.combined = false
+			continue
+		}
+		cmd, err := operation(repo, method, base)
+		if err != nil {
+			return v, err
+		}
+		auto.commands = append(auto.commands, cmd)
+	}
 	if cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
 		auto.review = bd.PlanDigest(spec, base)
+	}
+	if auto.review != "" || cp.Metadata[bd.Adoption] != nil {
+		if tip, err := repo.Head(git.BranchName("checkpoint", b.Parent)); err == nil {
+			binding := []string{b.ID, b.Parent, report.Head, tip, base, auto.review, string(cp.Metadata[bd.Adoption]), string(spec.Metadata[bd.ReviewedPlan])}
+			for _, argv := range auto.commands {
+				binding = append(binding, contract.CommandKey(argv))
+			}
+			auto.continuation = contract.CommandKey(binding)
+		}
 	}
 	return auto, nil
 }

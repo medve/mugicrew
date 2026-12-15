@@ -58,42 +58,61 @@ func (v verification) assigned(b bd.Bead) ([][]string, error) {
 	return commands, nil
 }
 
-func namedChecks(repo git.Repo, project, base string, plan []bd.PlannedCheck) []namedCheck {
+// Translate the old published format here only. New plans never select
+// an operation from prose or a title.
+func legacyChecks(repo git.Repo, project, base string, plan []bd.PlannedCheck) []namedCheck {
 	var checks []namedCheck
 	for _, row := range plan {
 		text := strings.ToLower(row.Evidence)
-		add := func(name, gate string, argv []string) {
-			checks = append(checks, namedCheck{"@" + name + ":" + row.ID, gate, argv})
+		add := func(method, name, gate string) {
+			if argv, err := operation(repo, method, base); err == nil {
+				checks = append(checks, namedCheck{"@" + name + ":" + row.ID, gate, argv})
+			}
 		}
 		switch {
 		case project == corpusRepo && row.Method == "ci" && strings.Contains(row.Evidence, "`make -j check`"):
-			add("check", "make -j check", []string{"make", "-j", "check"})
+			add("corpus-check", "check", "make -j check")
 		case project == projectRepo && row.Method == "project-regression":
 			paired := strings.Contains(text, "paired baseline and candidate") && strings.Contains(text, "hurl")
 			if paired || strings.Contains(text, testqueue.PacerPair) {
-				add("paired", "", []string{"bash", "-ec", testqueue.PacerStack, "paired", testqueue.PacerPair, base})
+				add("project-paired", "paired", "")
 			}
 			if strings.Contains(text, testqueue.PacerUpgrade) || paired && strings.Contains(text, "upgraded in place") {
-				add("upgrade", "", []string{"bash", "-ec", testqueue.PacerStack, "upgrade", testqueue.PacerUpgrade, base})
+				add("project-upgrade", "upgrade", "")
 			}
 		case project == projectRepo && browseRow(row):
-			common, err := git.CommonDirOf(string(repo))
-			if err != nil {
-				continue
-			}
-			corpus := filepath.Join(filepath.Dir(filepath.Dir(common)), "caselaw-corpus")
-			source := git.Repo(corpus)
-			remote, err := source.ForgeProject()
-			if err != nil || remote.Host != "gitlab.com" || remote.Path() != corpusRepo {
-				continue
-			}
-			pin, err := source.Head(source.Mainline())
-			if err == nil {
-				add("browse", "", []string{"bash", "-ec", testqueue.BrowseStack, "browse", corpus, pin})
-			}
+			add("project-browse", "browse", "")
 		}
 	}
 	return checks
+}
+
+func operation(repo git.Repo, method, base string) ([]string, error) {
+	switch method {
+	case "corpus-check":
+		return []string{"make", "-j", "check"}, nil
+	case "project-paired":
+		return []string{"bash", "-ec", testqueue.PacerStack, "paired", testqueue.PacerPair, base}, nil
+	case "project-upgrade":
+		return []string{"bash", "-ec", testqueue.PacerStack, "upgrade", testqueue.PacerUpgrade, base}, nil
+	case "project-browse":
+		common, err := git.CommonDirOf(string(repo))
+		if err != nil {
+			return nil, err
+		}
+		corpus := filepath.Join(filepath.Dir(filepath.Dir(common)), "caselaw-corpus")
+		source := git.Repo(corpus)
+		remote, err := source.ForgeProject()
+		if err != nil || remote.Host != "gitlab.com" || remote.Path() != corpusRepo {
+			return nil, fmt.Errorf("project-browse requires the Corpus checkout")
+		}
+		pin, err := source.Head(source.Mainline())
+		if err != nil {
+			return nil, err
+		}
+		return []string{"bash", "-ec", testqueue.BrowseStack, "browse", corpus, pin}, nil
+	}
+	return nil, fmt.Errorf("unsupported operation %s", method)
 }
 
 func (v verification) request(report buildResult, r *contract.LocalTestReceipt) error {

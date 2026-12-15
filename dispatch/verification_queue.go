@@ -67,7 +67,7 @@ func verificationInput(b bd.Bead, q testqueue.Queue, d route.Destination) (in in
 	// A hold can release the original worktree. Bind proof to the checkout
 	// that will actually run, keeping the saved request and its log intact.
 	var resumed string
-	scope := e.Request
+	scope, latest := e.Request, e.ID
 	var results map[string]contract.CheckReceipt
 	if e.ID != "" {
 		dir, verifyErr := session.VerificationRepo(b, wt, e.Head)
@@ -94,6 +94,9 @@ func verificationInput(b bd.Bead, q testqueue.Queue, d route.Destination) (in in
 		in.TestReceipt = &contract.LocalTestReceipt{
 			ID: e.ID, Head: e.Head, Argv: e.Argv, Attempt: e.Attempt,
 			Exit: e.Result.Exit, Log: e.Result.Log, Error: e.Result.Error,
+		}
+		if resumed == latest {
+			in.TestReceipt.Continuation = scope.Continuation
 		}
 		in.TestReceipt.Results = results
 		in.TestReceipt.CorpusDB = in.TestReceipt.Results[contract.CommandKey([]string{"make", "test-db"})].Passed
@@ -168,7 +171,7 @@ func handOverVerification(path string, b bd.Bead, test contract.LocalTest, runti
 	if err != nil {
 		return err
 	}
-	r := testqueue.Request{Owner: b.ID, Head: test.Head, Root: wt, Dir: dir, Argv: test.Argv, Attempt: test.Attempt, Runtime: runtime, RetryReason: test.RetryReason}
+	r := testqueue.Request{Owner: b.ID, Head: test.Head, Root: wt, Dir: dir, Argv: test.Argv, Attempt: test.Attempt, Runtime: runtime, RetryReason: test.RetryReason, Continuation: test.Continuation}
 	return writeIntent(path, intent{Test: &r})
 }
 

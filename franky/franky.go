@@ -321,31 +321,10 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		if err != nil {
 			return err
 		}
-		if bd.NativeContext(spec) && (spec.Metadata[bd.ReviewedPlan] == nil || cp.Metadata[bd.Adoption] != nil || strings.Contains(spec.Description, "\nAMENDMENT (")) {
-			repo, err := effortRepo(bead.ID)
+		if bd.NativeContext(spec) || bd.PlanRepo(spec) == "caselaw-infra-repos" && bd.ExplicitMethods(cp, spec) {
+			cp, err = currentPlan(ctx, bead, cp, spec)
 			if err != nil {
 				return err
-			}
-			base, err := repo.MergeBase(repo.Mainline(), "HEAD")
-			if err != nil {
-				return err
-			}
-			adopted := bd.Adopted(cp, spec, base)
-			full := true
-			if bd.ContextOf(spec) == "caselaw-project" && (!adopted || strings.Contains(string(cp.Metadata[bd.Adoption]), "project-full")) {
-				full, err = hasModuleSuite(repo, base)
-				if err != nil {
-					return err
-				}
-			}
-			if !adopted || !full {
-				cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo, full)
-				if err != nil {
-					return err
-				}
-				if !bd.Adopted(cp, spec, base) {
-					return fmt.Errorf("verification plan changed during adoption")
-				}
 			}
 		}
 		managed = cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil
@@ -368,6 +347,10 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 				v, err := resolveChecks(repo, bead, cp, spec, plan, preview)
 				if err != nil {
 					r = nil
+				} else if next := v.resume(r); next != nil && !bd.Paused(bead) {
+					if paused, err := bd.PausedAncestor(bead, bd.Show); err == nil && paused == "" {
+						return next
+					}
 				}
 				prompt += v.guidance(r)
 			}
@@ -380,6 +363,41 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		return err
 	}
 	return runAndFinish(ctx, inv, specID, bead)
+}
+
+// A changed merge base invalidates the review. Reuse the ordinary adoption
+// path for published Specs instead of asking a Build to repair its own plan.
+func currentPlan(ctx contract.Ctx, bead, cp, spec bd.Bead) (bd.Bead, error) {
+	if cp.Metadata[bd.Adoption] == nil && spec.Metadata[bd.ReviewedPlan] != nil && !bd.ExplicitMethods(cp, spec) && !strings.Contains(spec.Description, "\nAMENDMENT (") {
+		return cp, nil // legacy reviewed Spec
+	}
+	repo, err := effortRepo(bead.ID)
+	if err != nil {
+		return cp, err
+	}
+	base, err := repo.MergeBase(repo.Mainline(), "HEAD")
+	if err != nil {
+		return cp, err
+	}
+	if cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
+		return cp, nil
+	}
+	adopted := bd.Adopted(cp, spec, base)
+	full := true
+	if bd.PlanRepo(spec) == "caselaw-project" && (!adopted || strings.Contains(string(cp.Metadata[bd.Adoption]), "project-full")) {
+		full, err = hasModuleSuite(repo, base)
+		if err != nil {
+			return cp, err
+		}
+	}
+	if adopted && full {
+		return cp, nil
+	}
+	cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo, full)
+	if err == nil && !bd.Adopted(cp, spec, base) {
+		err = fmt.Errorf("verification plan changed during adoption")
+	}
+	return cp, err
 }
 
 // runConflict is the conflict handler: read the "Base: <sha>" pin off the bead body

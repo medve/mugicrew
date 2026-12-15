@@ -48,9 +48,9 @@ func activities(entries []Entry, limits Limits) map[string]Activity {
 				}
 			default:
 				a.Wait = "awaiting-admission"
-				claim := fixtureClaim(entry)
+				entry.fixture = fixtureClaim(entry)
 				for _, other := range running {
-					if fixtureConflict(claim, other.fixture) {
+					if entry.conflicts(other) {
 						a.Wait = "fixture-conflict"
 						a.Holders = append(a.Holders, other.Owner)
 					}

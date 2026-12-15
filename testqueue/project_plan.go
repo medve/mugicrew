@@ -249,6 +249,9 @@ func projectReceipt(e Entry, previous contract.CheckReceipt, moved bool) contrac
 		}
 	}
 	c.Completed, c.Unmapped = r.completed, r.unmapped
+	// Project also reports runner startup errors as fail. Only a changed
+	// test passing on the base conclusively rules out an environment retry.
+	c.NeedsChange = base && e.Result.Exit > 0 && strings.Contains(r.summary, " base-green=") && !strings.Contains(r.summary, " base-green=0 ")
 	if base && (!strings.Contains(r.summary, " base-green=0 base-unproven=0 ") || strings.Contains(r.summary, " base-red=0 ")) {
 		// An unavailable baseline on a legacy duplicate does not undo a
 		// recorded red comparison. A green comparison or head failure does.

@@ -22,7 +22,7 @@ type SprintTicket struct {
 	MRWait                bool
 	Return                string
 	QAAction              string
-	Baseline              []string
+	Baseline              []string `json:"CompleteBaseline"` // Older boards could persist partial pages as Baseline.
 	Feedback              []string
 	Progress              int
 	BlockedCount, Depth   int
@@ -50,7 +50,8 @@ type sprintItem struct {
 			}
 		}
 		Comment struct {
-			Total    int
+			Total    *int
+			StartAt  int
 			Comments []struct {
 				ID, Updated string
 				Author      struct{ AccountID string }
@@ -122,6 +123,9 @@ func readIssues(ctx context.Context, project string, prior []SprintTicket, last 
 	if age := time.Since(last); age >= 0 && age < time.Hour && len(prior) > 0 {
 		var keys []string
 		for _, t := range prior {
+			if t.Status == "In Testing" && (t.Baseline == nil || t.Feedback == nil) || t.Return != "" && t.Feedback == nil {
+				continue // missing or pre-upgrade feedback needs a fresh read
+			}
 			if t.Linked == nil || !peers && t.Status == "In Progress" && t.Updated == "" {
 				continue
 			} // old board
@@ -289,11 +293,22 @@ func (t *SprintTicket) detail(ctx context.Context, peers, returned bool) error {
 		if t.Status == "In Progress" {
 			t.Return = "history"
 		}
-		for _, c := range detail.Fields.Comment.Comments {
-			if c.ID != "" && c.Author.AccountID != "" {
-				t.Feedback = append(t.Feedback, c.ID+"@"+c.Updated)
-			}
+		// nil means unknown. Only an explicit, complete empty page proves
+		// there was no feedback. Never compare a truncated Jira page.
+		page := detail.Fields.Comment
+		if page.Total == nil || page.StartAt != 0 || len(page.Comments) != *page.Total || page.Comments == nil {
+			return nil
 		}
+		feedback := make([]string, 0, *page.Total)
+		seen := map[string]bool{}
+		for _, c := range page.Comments {
+			if c.ID == "" || c.Author.AccountID == "" || c.Updated == "" || seen[c.ID] {
+				return nil
+			}
+			seen[c.ID] = true
+			feedback = append(feedback, c.ID+"@"+c.Updated)
+		}
+		t.Feedback = feedback
 	}
 	return nil
 }

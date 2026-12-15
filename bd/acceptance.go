@@ -105,7 +105,7 @@ func parsePlan(body string, required, adoption bool) ([]PlannedCheck, error) {
 		}
 		method, proof := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
 		switch method {
-		case "project-files", "project-regression", "project-full", "corpus-connect", "corpus-db", "corpus-api", "pacerprep", "pacerexec", "historylock", "reviewcopy", "prodshape", "manual", "ci", "deployed":
+		case "infra-check", "project-paired", "project-upgrade", "project-browse", "corpus-check", "project-files", "project-regression", "project-full", "corpus-connect", "corpus-db", "corpus-api", "pacerprep", "pacerexec", "historylock", "reviewcopy", "prodshape", "manual", "ci", "deployed":
 		default:
 			if !required {
 				continue
@@ -163,7 +163,8 @@ func PlanDigest(b Bead, base string) string {
 }
 
 func Reviewed(b Bead, base string) bool {
-	return string(b.Metadata[ReviewedPlan]) == fmt.Sprintf("%q", base+"/"+PlanDigest(b, base))
+	key := base + "/" + PlanDigest(b, base)
+	return string(b.Metadata[ReviewedPlan]) == fmt.Sprintf("%q", key) || string(b.Metadata[ReviewedPlan]) == fmt.Sprintf("%q", key+"/methods")
 }
 
 func EffectivePlan(b Bead) ([]PlannedCheck, error) {
@@ -181,10 +182,33 @@ func EffectivePlan(b Bead) ([]PlannedCheck, error) {
 // its remaining work without changing any other checkpoint or its history.
 const Adoption = "verification_adoption_v1"
 
-type AdoptedPlan struct{ Base, Rows, Digest string }
+type AdoptedPlan struct {
+	Base, Rows, Digest string
+	Methods            bool
+}
+
+// ExplicitMethods distinguishes reviewed operation IDs from old, published
+// plans that encoded additional gates in prose.
+func ExplicitMethods(cp, spec Bead) bool {
+	if raw := cp.Metadata[Adoption]; raw != nil {
+		var a AdoptedPlan
+		return json.Unmarshal(raw, &a) == nil && a.Methods
+	}
+	return strings.HasSuffix(string(spec.Metadata[ReviewedPlan]), `/methods"`)
+}
 
 func (a AdoptedPlan) DigestFor(cp string, s Bead) string {
+	if a.Methods {
+		cp += "\x00methods"
+	}
 	return PlanDigest(s, cp+"\x00"+a.Base+"\x00"+a.Rows)
+}
+
+func PlanRepo(b Bead) string {
+	if repo := RepoStampOf(b); repo != "" {
+		return repo
+	}
+	return ContextOf(b)
 }
 
 func NativeContext(b Bead) bool {

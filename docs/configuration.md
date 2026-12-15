@@ -318,6 +318,8 @@ verified owning checkout. It keeps the original arguments for execution.
 Focused checks use light slots by default. Full suites, builds, migrations,
 browser stacks and Corpus schema batches use heavy slots. Class controls
 capacity only. A reviewed plan still determines which checks can run.
+Project's tracked `scripts/ci/*.bats` groups run through `test-shell` one
+group at a time. They can overlap database work.
 
 For Project, the dispatcher runs the checkout's `test-run.sh --dry-run` before
 admission. Slots and fixture locks follow the selected jobs. A focused pgTAP
@@ -327,7 +329,14 @@ input needs separate evidence under its exact path. A missing runner,
 unexpected skip or empty mandatory baseline or full suite leaves proof open.
 
 On the same committed checkout and runtime, `@plan` reuses completed checks.
-After a partial failure it requests only directly selectable missing tests.
+After an explicit `@plan` request, a complete pass can advance to the next
+fixed command without a model turn. Each command still needs admission.
+A changed plan, revision, checkpoint or runtime, a failure or missing evidence
+returns control to the worker. The worker still supplies the final evidence.
+
+After a runner error the queue requests only directly selectable missing tests.
+A changed test passing on the base requires a corrected regression test or
+reviewed scope. Project can report startup errors as failures.
 A module suite and a base comparison retain their complete scope. Repeating
 a failed command requires the next attempt and a repair description such as
 `"detail":"0123abcd: restored the missing Docker socket"`, with at least the
@@ -387,17 +396,9 @@ The original request ID still identifies the precise invocation.
 
 | Reason | Decision |
 | --- | --- |
-| `project_nx`, `project_helper`, `corpus_make` | A focused rule matched in the expected repository. |
-| `project_pgtap_files`, `project_gate_integration`, `project_gate_unit` | Focused platform SQL files or a single Billing Gate module. |
-| `platform_sources`, `project_shell_tests` | Local Platform validation or a bounded Project Bats group. |
-| `corpus_fixture` | Isolated filing-tie PostgreSQL or single-worker search smoke scenarios. |
-| `container`, `broad_suite`, `opaque_shell` | Container work, wide selection or a shell body with unknown scope. |
-| `focused_shell` | Every check in a recognized serial list qualified. |
-| `shell_not_focused` | At least one shell step did not qualify. |
-| `repository_unverified` | The command matched but the checkout could not be confirmed. |
-| `unsupported_env` | The environment wrapper fell outside the accepted forms. |
-| `nx_not_focused`, `make_not_focused` | The targets or arguments did not match a focused rule. |
-| `default` | The queue used the heavy fallback. |
+| `default` | Light. No expensive operation matched. |
+| `project` | Light. The Project preview selected focused work. |
+| `database`, `browser`, `broad_suite` | Heavy. Database work, browser stacks or broad suites. |
 
 Earlier requests keep their original class and may lack both fields.
 

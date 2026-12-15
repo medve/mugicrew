@@ -126,7 +126,11 @@ func slicingPrompt(specID string) string {
 }
 
 func sliceSpec(ctx contract.Ctx, spec bd.Bead) (bool, error) {
-	inv, err := contract.NewInvocation(spec.ID, contexts.Focus(slicingPrompt(spec.ID), spec))
+	prompt := slicingPrompt(spec.ID)
+	if spec.Metadata[bd.ReviewedPlan] != nil && !bd.ExplicitMethods(bd.Bead{}, spec) {
+		prompt += "\nFor this legacy plan only, assign each required local operation once with Queue: @<operation>:<first criterion> in its owning Build. Operations are paired, upgrade, browse and check."
+	}
+	inv, err := contract.NewInvocation(spec.ID, contexts.Focus(prompt, spec))
 	if err != nil {
 		return false, err
 	}
@@ -297,6 +301,9 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 	}
 	if spec.Open() && (strings.HasPrefix(bd.ContextOf(spec), "caselaw-") || strings.Contains(spec.Description, "Acceptance IDs:") || spec.Metadata[bd.ReviewedPlan] != nil) {
 		if err := reviewPlan(ctx, spec, base); err != nil {
+			if errors.Is(err, errPlanCorrected) {
+				return nil // Spec stays open. A fresh reviewer must approve the new digest.
+			}
 			return err
 		}
 		closeSpec = func(reason string) error {

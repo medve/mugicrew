@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+
+	"jayulabs.org/mugicrew/git"
 )
 
 // Keep helper recognition and checkout binding in sync. A named local
@@ -60,11 +62,34 @@ const (
 	sharedFixture byte = 's'
 	independent   byte = 'i'
 	broadSuite    byte = 'b'
+	ciShell       byte = 'c'
 )
 
 var stack = regexp.MustCompile(`(?i)\.sql\b|\b(docker|compose|pgtap|pg_prove|postgres|hurl|test-shell|test-current-schema|test-integration|e2e|test-db|test-api|test-runner|migrate|flyway|caselaw-activity)\b|PGTAP_|INTEGRATION_DSN=`)
 
+// Project runs scripts/ci Bats files in parallel with private test
+// directories and stubbed services. Keep concurrent invocations of the
+// suite apart, without reserving the database for a shell test.
+func projectShell(r Request) bool {
+	if len(r.Argv) < 2 || r.Argv[0] != "scripts/ci/bin/test-shell" || !caseLawRepo(r.Dir, "caselaw-project") {
+		return false
+	}
+	for _, file := range r.Argv[1:] {
+		if filepath.Clean(file) != file || filepath.Dir(file) != "scripts/ci" || filepath.Ext(file) != ".bats" {
+			return false
+		}
+		info, err := os.Lstat(filepath.Join(r.Dir, file))
+		if err != nil || !info.Mode().IsRegular() || !git.Repo(r.Dir).PathAt(r.Head, file) {
+			return false
+		}
+	}
+	return true
+}
+
 func fixtureClaim(e Entry) byte {
+	if projectShell(e.Request) {
+		return ciShell
+	}
 	if StackName(e.Argv) != "" {
 		return sharedFixture
 	}
@@ -145,7 +170,18 @@ func isolatedCorpus(r Request) bool {
 	return false
 }
 
+// A mixed or legacy test-shell group can hold a shared lock and still
+// include the same Bats files as a CI-only group.
+func (e Entry) conflicts(other Entry) bool {
+	return fixtureConflict(e.fixture, other.fixture) ||
+		e.fixture == ciShell && strings.Contains(strings.Join(other.Argv, " "), "test-shell") ||
+		other.fixture == ciShell && strings.Contains(strings.Join(e.Argv, " "), "test-shell")
+}
+
 func fixtureConflict(a, b byte) bool {
+	if a == ciShell || b == ciShell {
+		return a == b || a == 0 || b == 0
+	}
 	return a != independent && b != independent && (a == sharedFixture || b == sharedFixture)
 }
 

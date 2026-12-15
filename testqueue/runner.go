@@ -122,7 +122,7 @@ func RunWorker(path string, verifyRuntime func(string) error) error {
 	attrs := []any{"process_started", metrics.wall > 0, "bead", e.Owner, "request", filepath.Base(dir), "head", e.Head, "exit", result.Exit, "log", result.Log, "error", result.Error}
 	var claim [1]byte
 	if _, err := lock.ReadAt(claim[:], 0); err == nil {
-		if name := map[byte]string{sharedFixture: "shared", independent: "independent", broadSuite: "broad"}[claim[0]]; name != "" {
+		if name := map[byte]string{sharedFixture: "shared", independent: "independent", broadSuite: "broad", ciShell: "ci-shell"}[claim[0]]; name != "" {
 			attrs = append(attrs, "fixture", name)
 		}
 	}

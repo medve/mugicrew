@@ -23,7 +23,9 @@ The board flags an assigned In Progress ticket with `IDLE no-stage` or `IDLE no-
 
 Only idle, unassigned stages with no open dependency or manual hold qualify for advisory diagnosis. Each pass may use one free slot for an independent read-only Grilling or Checkup session, using its configured profile. The result is an internal Beads comment. Read its sources before relying on it. Unsupported or incomplete advice leaves the decision open. Existing deterministic recovery paths still own retries, provider waits and resumptions.
 
-An observed In Testing to In Progress transition with new attributed feedback stays pending while work exists. The loop leaves a deduplicated internal note and can file a verification Signal under an idle open Initiative. A history match at startup is informational. Confirm authorship, changed evidence, the actual failure and deployment before handing off again. This workflow does not automate human acceptance.
+An observed In Testing to In Progress transition with new attributed feedback stays pending while work exists. The loop leaves a deduplicated internal note and can file a verification Signal under an idle open Initiative. A history match at startup is informational. The board compares complete Jira comment pages only. Partial reads keep the episode pending and preserve a known baseline during testing. Older snapshots lack a verified baseline. Confirm authorship, changed evidence, the actual failure and deployment before handing off again. This workflow does not automate human acceptance.
+
+`mugicrew stats --checkpoints --json --since 12h` counts reviews and approval rework by close time, alongside operational events in the same window. First review means the earliest created review among those closed in the window. Checkpoint status is current.
 
 ## Optional idle recovery
 
