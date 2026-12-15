@@ -65,6 +65,9 @@ const (
 var stack = regexp.MustCompile(`(?i)\.sql\b|\b(docker|compose|pgtap|pg_prove|postgres|hurl|test-shell|test-current-schema|test-integration|e2e|test-db|test-api|test-runner|migrate|flyway|caselaw-activity)\b|PGTAP_|INTEGRATION_DSN=`)
 
 func fixtureClaim(e Entry) byte {
+	if StackName(e.Argv) != "" {
+		return sharedFixture
+	}
 	if e.Plan != nil {
 		if e.Plan.Shared {
 			return sharedFixture

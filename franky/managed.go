@@ -28,6 +28,9 @@ func effortBase(repo git.Repo, b bd.Bead, base, head string) string {
 }
 
 type verification struct {
+	review   string
+	reused   bool
+	named    []namedCheck
 	commands [][]string
 	combined bool
 	database bool
@@ -156,20 +159,10 @@ func onlyModule(paths []string) bool {
 	return len(paths) > 0
 }
 
-func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, final bool) (verification, error) {
+const infraRepo = "caselaw-group/caselaw-infra-repos"
+
+func scopedCommands(repo git.Repo, project string, b bd.Bead, base, head string, plan []bd.PlannedCheck, final bool) (verification, error) {
 	var v verification
-	project, err := repo.ForgeProject()
-	const infraRepo = "caselaw-group/caselaw-infra-repos"
-	if err != nil || project.Host != "gitlab.com" || (project.Path() != projectRepo && project.Path() != corpusRepo && project.Path() != infraRepo) {
-		return v, fmt.Errorf("unsupported verification repository")
-	}
-	if current, err := repo.Head("HEAD"); err != nil || current != head {
-		return v, fmt.Errorf("verification requires committed HEAD")
-	}
-	base, err := repo.MergeBase(repo.Mainline(), head)
-	if err != nil {
-		return v, err
-	}
 	from := base
 	if !final {
 		from = effortBase(repo, b, base, head)
@@ -178,7 +171,7 @@ func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, 
 	if err != nil {
 		return v, err
 	}
-	if project.Path() == infraRepo {
+	if project == infraRepo {
 		// Only the reviewed offline Makefile gate. Never derive argv from plan prose.
 		gate := false
 		for _, row := range plan {
@@ -211,13 +204,13 @@ func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, 
 		case "manual", "ci", "deployed":
 			continue
 		}
-		if strings.HasPrefix(row.Method, "project-") != (project.Path() == projectRepo) {
+		if strings.HasPrefix(row.Method, "project-") != (project == projectRepo) {
 			return v, fmt.Errorf("verification method %s does not match checkout", row.Method)
 		}
 		methods[row.Method] = true
 	}
 	v.combined = final || from == base
-	if project.Path() == projectRepo {
+	if project == projectRepo {
 		if len(methods) == 0 {
 			return v, nil
 		}
@@ -421,13 +414,13 @@ func (v verification) receiptGuidance(r *contract.LocalTestReceipt) string {
 			return fmt.Sprintf("\nCheck %s lacks proof. After repairing the environment request @plan attempt %d with detail naming this receipt and the repair.\n", c.ID, c.Attempt+1)
 		}
 	}
-	return "\nQUEUE COMPLETE for this HEAD. Do not submit queue-test again. No further command is available through @plan, including Go and promtool. Verify alternate evidence directly for skipped paths and finish with build_result verified or hold.\n"
+	return "\nAUTOMATIC QUEUE COMPLETE for this HEAD. Do not submit @plan again. Use named queue checks for outstanding stack evidence. Report remaining per-path evidence or hold.\n"
 }
 
 func managedPrompt(plan []bd.PlannedCheck) string {
 	var out strings.Builder
 	out.WriteString(`
-Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed only if a focused retry is explicitly offered in the current receipt. On unchanged HEAD the engine keeps passing tests. For a repeat after a real repair, request the next attempt with "detail":"<previous receipt ID>: <what you fixed and how>". For diagnostics use the focused retry when offered or submit a subset of files from a planned Project or Bats command for diagnostics. Other requests resolve to the next planned check. Do not launch a broad suite yourself. Read each result and address failures. After an observed service failure use @plan for the failed and remaining services. A diagnostic does not replace a mandatory final gate. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. For Go code and test files cite an executed approved check covering each path. If none is available, report a verification gap. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
+Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed only if a focused retry is explicitly offered in the current receipt. On unchanged HEAD the engine keeps passing tests. For a repeat after a real repair, request the next attempt with "detail":"<previous receipt ID>: <what you fixed and how>". For diagnostics use the focused retry when offered or submit a subset of files from a planned Project or Bats command for diagnostics. Use a listed named check instead of @plan for its specific evidence only. Never launch a broad suite, migration or Compose stack directly, including for unmapped files. Use existing same-revision receipts. If a required heavy operation has no listed runner, report the gap. Read each result and address failures. After an observed service failure use @plan for the failed and remaining services. A diagnostic does not replace a mandatory final gate. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. For Go code and test files cite an executed approved check covering each path. If none is available, report a verification gap. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
 `)
 	for _, row := range plan {
 		fmt.Fprintf(&out, "%s %s — %s\n", row.ID, row.Method, row.Evidence)
@@ -491,67 +484,127 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 		}
 		return nil, nil
 	}
-	if cp.Metadata[bd.Adoption] != nil {
-		repo, err := effortRepo(b.ID)
-		if err != nil {
-			return nil, err
-		}
-		base, err := repo.MergeBase(repo.Mainline(), report.Head)
-		if err != nil {
-			return nil, err
-		}
-		if !bd.Adopted(cp, spec, base) {
-			return nil, invalidResult("verification base or source changed; review the current plan")
-		}
-	}
 	_, plan, err := bd.CheckpointPlan(cp, spec)
 	if err != nil {
 		return nil, err
 	}
-	local := slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
-		return c.Method != "manual" && c.Method != "ci" && c.Method != "deployed"
-	})
-	if !local && bd.ContextOf(spec) != "caselaw-corpus" {
+	manualOnly := !hasLocalMethod(plan) && bd.ContextOf(spec) != "caselaw-corpus"
+	if manualOnly && cp.Metadata[bd.Adoption] == nil && !strings.Contains(b.Description, "Queue: @") && (bd.ContextOf(spec) != "caselaw-project" || !slices.ContainsFunc(plan, browseRow)) {
 		return nil, noLocalChecks(report)
 	}
 	repo, err := effortRepo(b.ID)
 	if err != nil {
 		return nil, err
 	}
-	final := bd.CombinedOwner(b)
-	if !final && report.NoChange != nil {
-		// Integration verifies exact tree identity. Unchanged critiques cannot
-		// trigger the cumulative suite or supply its proof.
-		return &verification{}, nil
-	}
-	if !final {
-		base, err := repo.MergeBase(repo.Mainline(), report.Head)
-		if err != nil {
-			return nil, err
-		}
-		if cut, err := repo.Head(git.CutRef(b.ID)); err == nil && cut == base {
-			kids, err := bd.ListChildren(b.Parent)
-			if err != nil {
-				return nil, err
-			}
-			final = !slices.ContainsFunc(kids, func(k bd.Bead) bool {
-				return k.ID != b.ID && k.Open() && (k.Kind == contract.KindBuild || k.Kind == contract.KindCritique || k.Kind == contract.KindConflict)
-			})
-		}
-	}
-	v, err := commandsFor(repo, b, report.Head, plan, final)
+	v, err := resolveChecks(repo, b, cp, spec, plan, report)
 	if err != nil {
 		return nil, err
 	}
-	if len(v.commands) == 0 && v.combined && !final {
+	noSuite := manualOnly || len(v.commands) == 0 && v.combined && !bd.CombinedOwner(b)
+	if noSuite && len(v.named) == 0 {
 		return nil, noLocalChecks(report)
 	}
 	enabled, receipt := localVerification(ctx)
 	if !enabled {
 		return nil, fmt.Errorf("reviewed local checks require the native queue")
 	}
-	if report.Status == "queue-test" && (report.Check == "@failed" || v.diagnostic(report.Command, receipt, report.Head)) {
-		return &v, nil
+	err = v.request(report, receipt)
+	if noSuite {
+		// A manual receipt cannot create an automatic suite obligation.
+		return nil, err
 	}
-	return &v, v.next(report, receipt)
+	return &v, err
+}
+
+func hasLocalMethod(plan []bd.PlannedCheck) bool {
+	return slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
+		return c.Method != "manual" && c.Method != "ci" && c.Method != "deployed"
+	})
+}
+
+func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, report buildResult) (verification, error) {
+	var v verification
+	base, err := repo.MergeBase(repo.Mainline(), report.Head)
+	if err != nil {
+		return v, err
+	}
+	if cp.Metadata[bd.Adoption] != nil && !bd.Adopted(cp, spec, base) {
+		return v, invalidResult("verification base or source changed; review the current plan")
+	}
+	project, err := repo.ForgeProject()
+	if err != nil || project.Host != "gitlab.com" || project.Path() != projectRepo && project.Path() != corpusRepo && project.Path() != infraRepo {
+		return v, fmt.Errorf("unsupported verification repository")
+	}
+	if current, err := repo.Head("HEAD"); err != nil || current != report.Head {
+		return v, fmt.Errorf("verification requires committed HEAD")
+	}
+	if cp.Metadata[bd.Adoption] != nil || bd.Reviewed(spec, base) {
+		v.named = namedChecks(repo, project.Path(), base, plan)
+	}
+	v.commands, err = v.assigned(b)
+	if err != nil {
+		return v, err
+	}
+	if !hasLocalMethod(plan) && project.Path() != corpusRepo || report.Status == "queue-test" && strings.Contains(report.Check, ":") {
+		return v, nil
+	}
+	final := bd.CombinedOwner(b)
+	if !final {
+		cut, err := repo.Head(git.CutRef(b.ID))
+		if err == nil && unchangedCritique(repo, b, cut, report.Head) {
+			kids, err := bd.ListChildren(cp.ID)
+			if err != nil {
+				return v, err
+			}
+			if v.reuse(repo, cp, spec, kids, plan, base, report.Head) {
+				return v, nil
+			}
+		}
+		if report.NoChange != nil || report.Status == "" {
+			return v, nil
+		}
+		if err == nil && cut == base {
+			kids, err := bd.ListChildren(b.Parent)
+			if err != nil {
+				return v, err
+			}
+			final = !slices.ContainsFunc(kids, func(k bd.Bead) bool {
+				return k.ID != b.ID && k.Open() && (k.Kind == contract.KindBuild || k.Kind == contract.KindCritique || k.Kind == contract.KindConflict)
+			})
+		}
+	}
+	auto, err := scopedCommands(repo, project.Path(), b, base, report.Head, plan, final)
+	if err != nil {
+		return v, err
+	}
+	auto.named = v.named
+	auto.commands = append(auto.commands, v.commands...)
+	if cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
+		auto.review = bd.PlanDigest(spec, base)
+	}
+	return auto, nil
+}
+
+func unchangedCritique(repo git.Repo, b bd.Bead, cut, head string) bool {
+	if b.Kind != contract.KindCritique || bd.CombinedOwner(b) || cut != head {
+		return false
+	}
+	if _, ok := git.ParseBase(b.Description); ok {
+		return false
+	}
+	if _, ok := git.ParseTip(b.Description); ok {
+		return false
+	}
+	pin, err := repo.Head(git.BranchName("checkpoint", b.Parent))
+	return err == nil && pin == head
+}
+
+func (v *verification) reuse(repo git.Repo, cp, spec bd.Bead, kids []bd.Bead, plan []bd.PlannedCheck, base, head string) bool {
+	tree, err := repo.Head(head + "^{tree}")
+	db := slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool { return c.Method == "corpus-db" })
+	if err != nil || !bd.ReusableSuite(cp, spec, kids, base, tree, db) {
+		return false
+	}
+	v.reused = true
+	return true
 }

@@ -60,6 +60,10 @@ naming a closed delivering sibling or its integration commit.
 {{else}}
 ## A Critique that needs no change
 
+{{if not .Replace}}A missing verification receipt is work. Keep that Critique open, run the
+requested check through the queue and return verified with no_change evidence
+or hold with the unresolved failure.
+{{end}}
 If this is a filed Critique and, on reading the code, it is not needed or is
 already fixed, commit nothing and close it yourself with a verdict-prefixed
 reason. The reason is relayed whole (up to 2000 characters) to whoever filed it:

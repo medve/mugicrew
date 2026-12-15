@@ -31,6 +31,9 @@ func broadNx(args []string) bool {
 }
 
 func classify(r Request) (Class, string) {
+	if StackName(r.Argv) != "" {
+		return Heavy, "database"
+	}
 	raw := strings.Join(r.Argv, " ")
 	args := words(raw)
 	text := strings.Join(args, " ")

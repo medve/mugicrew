@@ -40,6 +40,12 @@ Break the work into **tracer-bullet** Builds.
 - A completed Build is demoable or verifiable on its own.
 - Each Build is sized to fit in a single fresh context window.
 - Any prefactoring is sequenced first.
+- For reviewed local checks, put a separate `Queue: @<operation>:<criterion>`
+  line in the owning Build description only. Use the first covered ID. The
+  available operations are `paired` and `upgrade` for the PACER paired HTTP
+  and in-place upgrade scripts, `browse` for the local Browse forwarding
+  probe and `check` for an explicitly required Corpus `make -j check`.
+  Keep CI-only work in CI.
 
 </vertical-slice-rules>
 

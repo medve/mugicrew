@@ -355,12 +355,21 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 				return err
 			}
 			prompt += managedPrompt(plan)
-			if _, r := localVerification(ctx); r != nil && bd.ContextOf(spec) == "caselaw-project" {
-				if repo, err := effortRepo(bead.ID); err == nil {
-					if v, err := commandsFor(repo, bead, r.Head, plan, bd.CombinedOwner(bead)); err == nil {
-						prompt += v.receiptGuidance(r)
-					}
+			if repo, err := effortRepo(bead.ID); err == nil {
+				head, _ := repo.Head("HEAD")
+				_, r := localVerification(ctx)
+				if r != nil && r.Head != head {
+					r = nil
 				}
+				preview := buildResult{Head: head}
+				if r != nil {
+					preview.Status = "queue-test"
+				}
+				v, err := resolveChecks(repo, bead, cp, spec, plan, preview)
+				if err != nil {
+					r = nil
+				}
+				prompt += v.guidance(r)
 			}
 		}
 	}

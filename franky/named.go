@@ -1,0 +1,136 @@
+package franky
+
+import (
+	"fmt"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/testqueue"
+)
+
+// Plan prose never becomes shell input. A grouped row offers one operation,
+// with the same command identity whichever covered criterion requested it.
+type namedCheck struct {
+	id, gate string
+	argv     []string
+}
+
+func browseRow(row bd.PlannedCheck) bool {
+	text := strings.ToLower(row.Evidence)
+	return row.Method == "manual" && (strings.Contains(text, testqueue.BrowseProbe) ||
+		strings.Contains(text, "probe") && strings.Contains(text, "migrated postgrest") && strings.Contains(text, "forwarded headers"))
+}
+
+// One owner per required operation. Other Builds can request it explicitly,
+// without every slice rerunning every manual check in its parent Spec.
+func (v verification) assigned(b bd.Bead) ([][]string, error) {
+	var ids []string
+	for line := range strings.SplitSeq(b.Description, "\n") {
+		if id, ok := strings.CutPrefix(strings.TrimSpace(line), "Queue: @"); ok {
+			ids = append(ids, "@"+id)
+		}
+	}
+	// Older verification Critiques identify the missing gate in the title.
+	if len(ids) == 0 && b.Kind == contract.KindCritique && !bd.CombinedOwner(b) {
+		for _, c := range v.named {
+			if c.gate != "" && strings.Contains(b.Title, c.gate) {
+				ids = append(ids, c.id)
+				break
+			}
+		}
+	}
+	var commands [][]string
+	for _, id := range ids {
+		i := slices.IndexFunc(v.named, func(c namedCheck) bool { return c.id == id })
+		if i < 0 {
+			return nil, invalidResult("unavailable check in the reviewed plan: " + id)
+		}
+		cmd := v.named[i].argv
+		if !slices.ContainsFunc(commands, func(p []string) bool { return slices.Equal(p, cmd) }) {
+			commands = append(commands, cmd)
+		}
+	}
+	return commands, nil
+}
+
+func namedChecks(repo git.Repo, project, base string, plan []bd.PlannedCheck) []namedCheck {
+	var checks []namedCheck
+	for _, row := range plan {
+		text := strings.ToLower(row.Evidence)
+		add := func(name, gate string, argv []string) {
+			checks = append(checks, namedCheck{"@" + name + ":" + row.ID, gate, argv})
+		}
+		switch {
+		case project == corpusRepo && row.Method == "ci" && strings.Contains(row.Evidence, "`make -j check`"):
+			add("check", "make -j check", []string{"make", "-j", "check"})
+		case project == projectRepo && row.Method == "project-regression":
+			paired := strings.Contains(text, "paired baseline and candidate") && strings.Contains(text, "hurl")
+			if paired || strings.Contains(text, testqueue.PacerPair) {
+				add("paired", "", []string{"bash", "-ec", testqueue.PacerStack, "paired", testqueue.PacerPair, base})
+			}
+			if strings.Contains(text, testqueue.PacerUpgrade) || paired && strings.Contains(text, "upgraded in place") {
+				add("upgrade", "", []string{"bash", "-ec", testqueue.PacerStack, "upgrade", testqueue.PacerUpgrade, base})
+			}
+		case project == projectRepo && browseRow(row):
+			common, err := git.CommonDirOf(string(repo))
+			if err != nil {
+				continue
+			}
+			corpus := filepath.Join(filepath.Dir(filepath.Dir(common)), "caselaw-corpus")
+			source := git.Repo(corpus)
+			remote, err := source.ForgeProject()
+			if err != nil || remote.Host != "gitlab.com" || remote.Path() != corpusRepo {
+				continue
+			}
+			pin, err := source.Head(source.Mainline())
+			if err == nil {
+				add("browse", "", []string{"bash", "-ec", testqueue.BrowseStack, "browse", corpus, pin})
+			}
+		}
+	}
+	return checks
+}
+
+func (v verification) request(report buildResult, r *contract.LocalTestReceipt) error {
+	for _, c := range v.named {
+		prev := resultFor(r, report.Head, c.argv)
+		if report.Status == "queue-test" && report.Check == c.id {
+			return requestCheck(report, c.argv, prev)
+		}
+		if report.Status == "verified" && prev.Attempt > 0 && !prev.Passed {
+			return invalidResult(fmt.Sprintf("check %s lacks passing evidence for %s", c.id, prev.ID))
+		}
+	}
+	if report.Status == "queue-test" {
+		if strings.Contains(report.Check, ":") {
+			return invalidResult("check is not offered by the reviewed plan")
+		}
+		if len(v.commands) > 0 && !v.reused && (report.Check == "@failed" || v.diagnostic(report.Command, r, report.Head)) {
+			return nil
+		}
+	}
+	return v.next(report, r)
+}
+
+func (v verification) guidance(r *contract.LocalTestReceipt) string {
+	var out strings.Builder
+	if v.reused {
+		out.WriteString("\nClosed sibling already verified this Checkpoint tree and reviewed plan. Retain that proof. For a verification gap, keep the Critique open, run the outstanding check and return verified with no_change citing a closed delivering sibling or integration commit. Hold if blocked.\n")
+	}
+	for i, c := range v.named {
+		if !slices.ContainsFunc(v.named[:i], func(other namedCheck) bool { return slices.Equal(c.argv, other.argv) }) {
+			fmt.Fprintf(&out, "\nFor this evidence only, use queue-test check %s once for the whole row.", c.id)
+		}
+	}
+	if r != nil || v.reused {
+		if r == nil {
+			r = &contract.LocalTestReceipt{}
+		}
+		out.WriteString(v.receiptGuidance(r))
+	}
+	return out.String()
+}

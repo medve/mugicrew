@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/testqueue"
 )
 
 func localVerification(ctx contract.Ctx) (bool, *contract.LocalTestReceipt) {
@@ -44,6 +45,9 @@ The dispatcher keeps the checkout and returns after the actual test exits. End t
 	}
 	if receipt != nil {
 		command, _ := json.Marshal(receipt.Argv)
+		if name := testqueue.StackName(receipt.Argv); name != "" {
+			command, _ = json.Marshal([]string{name, receipt.Argv[5]})
+		}
 		fmt.Fprintf(&out, "\nThe original stage is continuing after local test %s.\nCommand: %s\nRevision: %s\nAttempt: %d\nExit: %d\nLog: %s\n", receipt.ID, command, receipt.Head, receipt.Attempt, receipt.Exit, receipt.Log)
 		if enabled && len(receipt.FailedCommand) > 0 {
 			out.WriteString("\nFor focused diagnosis after committing a code repair, use queue-test with \"check\":\"@failed\" and attempt 1 on the repaired HEAD. This runs only failing files with the same base. Keep required final coverage pending.\n")
