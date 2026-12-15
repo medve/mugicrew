@@ -1502,11 +1502,16 @@ func TestProposedCorrectionNeedsNewReviewer(t *testing.T) {
 	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
 	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A B\nVerify A B | manual | vague" })
 	old := f.Bead("ws-spec")
-	if err := correctPlan(old, "Verify A B | manual | see both outcomes"); err == nil {
+	for _, invalid := range []string{"Need an owner", "Missing B\nVerify A | manual | see A", "Verify A B | manual | see both outcomes\nUnresolved blocker"} {
+		if err := correctPlan(old, invalid); err == nil || f.Bead(old.ID).Description != old.Description {
+			t.Fatal("accepted incomplete correction", invalid)
+		}
+	}
+	if err := correctPlan(old, "Verify rows for review:\n\nVerify A | manual | see A\n\nVerify B | manual | see B"); err == nil {
 		t.Fatal("correction approved itself")
 	}
 	updated := f.Bead(old.ID)
-	if updated.Description == old.Description || bd.Reviewed(updated, "base") {
+	if updated.Description != "Acceptance IDs: A B\nVerify A | manual | see A\nVerify B | manual | see B" || bd.Reviewed(updated, "base") {
 		t.Fatal(updated)
 	}
 	if err := correctPlan(updated, "Verify A B | manual | another correction"); err == nil || f.Bead(old.ID).Description != updated.Description {

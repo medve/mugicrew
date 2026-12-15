@@ -25,7 +25,9 @@ func reviewPlan(ctx contract.Ctx, s bd.Bead, base string) error {
 	pass := "PLAN APPROVED " + digest
 	prompt := fmt.Sprintf(`Independently review verification for Spec %s against base %s. Read its source decisions and repository targets. Verify every criterion has an observable outcome, scoped checks for each change and the necessary combined gates. Check regression inputs, database integration, UI evidence and manual or CI owners where applicable. Reject incompatible methods, missing checks, or unjustified broad runs. Do not edit anything. Return exactly %s on approval. For test-plan defects only, return a corrected complete set of Verify rows from the Spec template, one per line. For requirements or authority conflicts return the exact blocker.
 
-%s`, s.ID, base, pass, s.Description)
+%s
+
+Output protocol: return only the approval line, only the complete corrected Verify rows, or only the blocker. For corrections start each line with Verify followed by criterion IDs, | method | and evidence. No preamble, headings, bullets, fences or closing text. Never mix a blocker with proposed rows.`, s.ID, base, pass, s.Description)
 	answer, err := readPlan(ctx, s.ID, contexts.Focus(prompt, s))
 	if err != nil {
 		return err
@@ -204,11 +206,26 @@ func correctPlan(s bd.Bead, proposal string) error {
 	if proposal == "" || s.Metadata["plan_correction"] != nil {
 		return problem
 	}
+	// A reviewer may explain defects before giving the complete replacement.
+	// Keep that explanation in the comment. Never treat it as an approval.
+	var rows []string
 	for _, line := range strings.Split(proposal, "\n") {
-		if !strings.HasPrefix(line, "Verify ") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if !strings.HasPrefix(line, "Verify ") || !strings.Contains(line, "|") {
+			if len(rows) == 0 && !strings.Contains(line, "|") {
+				continue
+			}
 			return problem
 		}
+		rows = append(rows, line)
 	}
+	if len(rows) == 0 {
+		return problem
+	}
+	proposal = strings.Join(rows, "\n")
 	if _, chart, err := bd.CausedBy(s.ID, contract.KindChart); err != nil || !chart {
 		return problem
 	}
