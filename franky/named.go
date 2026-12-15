@@ -1,6 +1,7 @@
 package franky
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -123,12 +124,24 @@ func (v verification) guidance(r *contract.LocalTestReceipt) string {
 	}
 	for i, c := range v.named {
 		if !slices.ContainsFunc(v.named[:i], func(other namedCheck) bool { return slices.Equal(c.argv, other.argv) }) {
+			if r != nil {
+				if proof := r.Results[contract.CommandKey(c.argv)]; proof.Passed {
+					fmt.Fprintf(&out, "\nReuse %s from receipt %s. Do not request it again.", c.id, proof.ID)
+					continue
+				}
+			}
 			fmt.Fprintf(&out, "\nFor this evidence only, use queue-test check %s once for the whole row.", c.id)
 		}
 	}
 	if r != nil || v.reused {
 		if r == nil {
 			r = &contract.LocalTestReceipt{}
+		}
+		for _, cmd := range v.commands {
+			if proof := r.Results[contract.CommandKey(cmd)]; proof.Alternate {
+				files, _ := json.Marshal(proof.Unmapped)
+				fmt.Fprintf(&out, "\nSeparate proof required for skips in receipt %s. Provide one checks entry per exact name with actual evidence, or hold for missing proof. Names: %s\n", proof.ID, files)
+			}
 		}
 		out.WriteString(v.receiptGuidance(r))
 	}

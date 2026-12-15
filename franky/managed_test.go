@@ -256,14 +256,17 @@ func TestFailedServiceDoesNotReplaySQLOrPassFullGate(t *testing.T) {
 
 func TestManagedAlternateReceiptGuidance(t *testing.T) {
 	cmd := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "delivery.go"}
-	ctx := queuedVerificationCtx{receipt: contract.LocalTestReceipt{ID: "r", Argv: cmd, Results: map[string]contract.CheckReceipt{
-		contract.CommandKey(cmd): {ID: "r", Alternate: true, Unmapped: []string{"delivery.go"}},
-	}}}
-	if p := withLocalVerification(ctx, "", true); !strings.Contains(p, `Names: ["delivery.go"]`) {
+	stack := []string{"bash", "stack"}
+	v := verification{commands: [][]string{cmd}, named: []namedCheck{{id: "@paired:A", argv: stack}}}
+	r := &contract.LocalTestReceipt{ID: "newer", Results: map[string]contract.CheckReceipt{
+		contract.CommandKey(cmd):   {ID: "helper", Alternate: true, Unmapped: []string{"delivery.go"}},
+		contract.CommandKey(stack): {ID: "pair", Passed: true},
+	}}
+	if p := v.guidance(r); !strings.Contains(p, `Names: ["delivery.go"]`) || !strings.Contains(p, "Reuse @paired:A from receipt pair") {
 		t.Fatal(p)
 	}
-	ctx.receipt.ID = "other"
-	if p := withLocalVerification(ctx, "", true); strings.Contains(p, "Separate proof required") {
+	v.commands = nil
+	if p := v.guidance(r); strings.Contains(p, "Separate proof required") {
 		t.Fatal(p)
 	}
 }
