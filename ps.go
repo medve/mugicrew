@@ -199,6 +199,9 @@ func printBoard(w io.Writer, asJSON bool) error {
 		}
 		if t.Idle != "" {
 			next = "IDLE " + t.Idle
+			if r := b.Recovery[t.Key]; r.Result != "" {
+				next += " " + r.Result
+			}
 		}
 		if len(t.BlocksOn) > 0 {
 			next = "depends on " + strings.Join(t.BlocksOn, ",")

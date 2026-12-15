@@ -15,6 +15,7 @@ import (
 // SprintTicket deliberately keeps no Jira text, account identifiers or tokens.
 type SprintTicket struct {
 	Key, Priority, Status string
+	Updated               string
 	Bug                   bool
 	BlocksOn              []string
 	MRs                   []string
@@ -37,6 +38,7 @@ type sprintItem struct {
 	Key    string
 	Fields struct {
 		Status, Priority, IssueType struct{ Name string }
+		Updated                     string
 		IssueLinks                  []struct {
 			Type         struct{ Name string }
 			OutwardIssue struct{ Key string }
@@ -120,7 +122,7 @@ func readIssues(ctx context.Context, project string, prior []SprintTicket, last 
 	if age := time.Since(last); age >= 0 && age < time.Hour && len(prior) > 0 {
 		var keys []string
 		for _, t := range prior {
-			if t.Linked == nil {
+			if t.Linked == nil || !peers && t.Status == "In Progress" && t.Updated == "" {
 				continue
 			} // old board
 			keys = append(keys, t.Key)
@@ -169,6 +171,7 @@ func readIssues(ctx context.Context, project string, prior []SprintTicket, last 
 		for i, t := range batch {
 			if old, ok := cache[t.Key]; ok && old.Status == t.Status && returned[t.Key] == (old.Return != "") {
 				batch[i].BlocksOn, batch[i].Linked, batch[i].Blocks = old.BlocksOn, old.Linked, old.Blocks
+				batch[i].Updated = old.Updated
 				batch[i].Return, batch[i].Feedback = old.Return, old.Feedback
 				continue
 			}
@@ -245,7 +248,7 @@ func checkLinks(all []SprintTicket) error {
 }
 
 func (t *SprintTicket) detail(ctx context.Context, peers, returned bool) error {
-	fields := "status,issuelinks"
+	fields := "status,issuelinks,updated"
 	feedback := !peers && (t.Status == "In Testing" || returned && t.Status == "In Progress")
 	if feedback {
 		fields += ",comment"
@@ -257,6 +260,7 @@ func (t *SprintTicket) detail(ctx context.Context, peers, returned bool) error {
 	if detail.Key != t.Key || detail.Fields.Status.Name != t.Status || detail.Fields.IssueLinks == nil {
 		return fmt.Errorf("Jira snapshot moved or missing links")
 	}
+	t.Updated = detail.Fields.Updated
 	t.Linked = []string{}
 	for _, link := range detail.Fields.IssueLinks {
 		if link.Type.Name != "Blocks" {
