@@ -181,8 +181,24 @@ func TestRecoveryOnlyRetriesChangedEligibleBuild(t *testing.T) {
 	if b.Recovery[tk.Key].Result != "" {
 		t.Fatal("unchanged build retried")
 	}
+	offline := old
+	offline.GraphError = true
+	offline.observeRecovery(old, idleMap(open))
 	tip = "fixed"
-	b.observeRecovery(old, idleMap(open))
+	again := b
+	again.At = time.Now().Add(-time.Second * 5)
+	again.observeRecovery(offline, idleMap(open))
+	if r := again.Recovery[tk.Key]; r.Confirmed || r.Changed || r.Tip != "base" {
+		t.Fatal("first read lost the trusted tip or resumed too early", r)
+	}
+	b.At = again.At.Add(time.Second)
+	tip = "base"
+	b.observeRecovery(again, idleMap(open))
+	if b.Recovery[tk.Key].Changed {
+		t.Fatal("transient change triggered retry")
+	}
+	tip = "fixed"
+	b.observeRecovery(again, idleMap(open))
 	r := b.Recovery[tk.Key]
 	if r.Result != "checkpoint-changed" {
 		t.Fatal(r)

@@ -41,14 +41,15 @@ type Limits struct{ Heavy, Light int }
 // the controller worktree and Dir is its repository (possibly nested).
 // Attempt is incremented only for an intentional repeat of the same command.
 type Request struct {
-	Owner       string   `json:"owner"`
-	Head        string   `json:"head"`
-	Root        string   `json:"root"`
-	Dir         string   `json:"dir"`
-	Argv        []string `json:"argv"`
-	Attempt     int      `json:"attempt"`
-	Runtime     string   `json:"runtime,omitempty"`
-	RetryReason string   `json:"retry_reason,omitempty"`
+	Continuation string   `json:"continuation,omitempty"`
+	Owner        string   `json:"owner"`
+	Head         string   `json:"head"`
+	Root         string   `json:"root"`
+	Dir          string   `json:"dir"`
+	Argv         []string `json:"argv"`
+	Attempt      int      `json:"attempt"`
+	Runtime      string   `json:"runtime,omitempty"`
+	RetryReason  string   `json:"retry_reason,omitempty"`
 }
 
 func (r Request) validate() error {
@@ -102,7 +103,7 @@ func (q Queue) duplicate(e Entry) bool {
 }
 
 func (r Request) id() string {
-	r.RetryReason = "" // Metadata must not create a second attempt.
+	r.Continuation, r.RetryReason = "", "" // Metadata must not create a second attempt.
 	data, _ := json.Marshal(r)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
@@ -194,6 +195,10 @@ func (q Queue) submit(r Request, rejection Rejection, plan *ProjectPlan) (string
 				}
 			}
 			newerReceipt = true
+		}
+		if prior.ID != "" && rejection.Cause == "" && prior.Result != nil && prior.Result.Exit > 0 && (prior.Plan != nil || prior.Argv[0] == projectHelper) &&
+			projectReceipt(prior, contract.CheckReceipt{}, prior.Root != r.Root).NeedsChange {
+			return errors.New("a changed test passed on the base; change the regression test or reviewed scope before retrying")
 		}
 		if prior.ID != "" && rejection.Cause == "" &&
 			(r.Attempt != prior.Attempt+1 || !contract.RetryExplained(prior.ID, r.RetryReason)) {
@@ -432,7 +437,7 @@ func (q Queue) PollWithAdmission(limits Limits, priority func(Entry) (int, bool)
 				continue
 			}
 			c.fixture = fixtureClaim(c.Entry)
-			if slices.ContainsFunc(active, func(other Entry) bool { return fixtureConflict(c.fixture, other.fixture) }) {
+			if slices.ContainsFunc(active, c.Entry.conflicts) {
 				continue
 			}
 			if admit != nil {

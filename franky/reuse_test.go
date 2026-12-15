@@ -153,7 +153,25 @@ func TestNamedRequests(t *testing.T) {
 		{ID: "R20", Method: "project-regression", Evidence: "Sender bytes captured"},
 		{ID: "AC9", Method: "manual", Evidence: "A local probe run against migrated PostgREST verifies forwarded headers."},
 	}
-	v := verification{named: namedChecks(git.Repo(project), projectRepo, "base", plan)}
+	repo := git.Repo(project)
+	base, _ := repo.Head("HEAD")
+	projecttest.Git(t, project, "checkout", "-b", "effort")
+	projecttest.WriteFile(t, filepath.Join(project, "fixture.hurl"), "test")
+	projecttest.Commit(t, project)
+	changed, _ := repo.Head("HEAD")
+	spec := bd.Bead{Description: "Acceptance IDs: A B C\nVerify A B | project-paired | Compare responses\nVerify C | manual | A local probe run against migrated PostgREST verifies forwarded headers."}
+	raw, _ := json.Marshal(base + "/" + bd.PlanDigest(spec, base) + "/methods")
+	spec.Metadata = bd.Meta{bd.ReviewedPlan: raw}
+	rows, err := bd.EffectivePlan(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := bd.Bead{Kind: contract.KindCritique, Description: "Queue: @paired:A", Metadata: bd.Meta{"combined_verification": []byte("true")}}
+	resolved, err := resolveChecks(repo, b, bd.Bead{}, spec, rows, buildResult{Head: changed, Status: "queue-test"})
+	if err != nil || len(resolved.named) != 0 || len(resolved.commands) != 1 || resolved.commands[0][3] != "paired" {
+		t.Fatal("wrong typed operation", err, len(resolved.named), len(resolved.commands))
+	}
+	v := verification{named: legacyChecks(git.Repo(project), projectRepo, "base", plan)}
 	for _, name := range []string{"@paired:R1", "@upgrade:R1", "@browse:AC9"} {
 		report := buildResult{Status: "queue-test", Check: name, Head: "head", Attempt: 1}
 		var y *contract.LocalTestYield
@@ -186,7 +204,7 @@ func TestNamedRequests(t *testing.T) {
 			t.Fatal(id)
 		}
 	}
-	if len(namedChecks(git.Repo(corpus), corpusRepo, "base", plan)) != 0 {
+	if len(legacyChecks(git.Repo(corpus), corpusRepo, "base", plan)) != 0 {
 		t.Fatal("wrong repository")
 	}
 }
@@ -231,6 +249,23 @@ func TestNamedManualOnly(t *testing.T) {
 	ctx.receipt = contract.LocalTestReceipt{Head: head, Results: map[string]contract.CheckReceipt{contract.CommandKey(y.Argv): {Passed: true, Attempt: 1}}}
 	if v, err := enforcePlan(ctx, b, spec.ID, report); v != nil || err != nil {
 		t.Fatal("manual receipt became a deferred gate", err)
+	}
+	adopted := bd.AdoptedPlan{Base: head, Methods: true, Rows: "Acceptance IDs: AC9\nVerify AC9 | project-browse | forwarding probe"}
+	adopted.Digest = adopted.DigestFor(cp.ID, spec)
+	raw, _ := json.Marshal(adopted)
+	updated := cp
+	updated.Metadata = bd.Meta{bd.Adoption: raw}
+	_, rows, err := bd.CheckpointPlan(updated, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := resolveChecks(repo, b, updated, spec, rows, report); err != nil || v.combined || len(v.commands) != 0 {
+		t.Fatal("expected final suite to own the old assignment", err)
+	}
+	final := b
+	final.Kind, final.Metadata = contract.KindCritique, bd.Meta{"combined_verification": []byte("true")}
+	if v, err := resolveChecks(repo, final, updated, spec, rows, report); err != nil || !v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], y.Argv) {
+		t.Fatal("lost adopted assignment", err)
 	}
 	b.Description = "Queue: @browse:AC8"
 	if _, err := enforcePlan(ctx, b, spec.ID, report); err == nil {

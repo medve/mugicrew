@@ -13,10 +13,10 @@ func TestCheckpointStatsWindow(t *testing.T) {
 	now := time.Now()
 	beads := []bd.Bead{
 		{ID: "cp", Kind: contract.KindCheckpoint, Status: "closed"},
-		{ID: "r2", Parent: "cp", Kind: contract.KindReview, Created: now, Status: "closed", CloseReason: "clean: approval"},
-		{ID: "r1", Parent: "cp", Kind: contract.KindReview, Created: now.Add(-time.Hour), Status: "closed", CloseReason: "critiqued: a, b"},
+		{ID: "r2", Parent: "cp", Kind: contract.KindReview, Created: now, Closed: now, Status: "closed", CloseReason: "clean: approval"},
+		{ID: "r1", Parent: "cp", Kind: contract.KindReview, Created: now.Add(-time.Hour), Closed: now.Add(-time.Minute), Status: "closed", CloseReason: "critiqued: a, b"},
 		{ID: "a", Parent: "cp", Kind: contract.KindCritique},
-		{ID: "ap", Parent: "cp", Kind: contract.KindApproval, Status: "closed", CloseReason: "rework: b"},
+		{ID: "ap", Parent: "cp", Kind: contract.KindApproval, Closed: now, Status: "closed", CloseReason: "rework: b"},
 	}
 	evs := []eventlog.Event{
 		{Time: now.Add(-time.Hour), Bead: "r1", Msg: "session.ended"},
@@ -31,8 +31,11 @@ func TestCheckpointStatsWindow(t *testing.T) {
 	if len(report.Rows) != 1 || report.Skipped != 2 {
 		t.Fatal(report)
 	}
+	if all := checkpointReport(beads, nil, time.Time{}, 0); len(all.Rows) != 1 || all.Rows[0].Returns != 1 || all.Rows[0].Reviews != 2 || all.Rows[0].FirstReview != "critiqued" {
+		t.Fatal(all)
+	}
 	r := report.Rows[0]
-	if r.Out != 10 || r.CostUSD != 1.2 || r.CostPartial != 1 || r.Sessions != 2 || len(r.Profiles) != 2 || r.FirstReview != "critiqued" || r.Reviews != 2 || r.Returns != 1 || r.ApprovalRework != 1 || r.Retries != 1 || r.FailedEfforts != 1 || r.FailedTests != 1 {
+	if r.Out != 10 || r.CostUSD != 1.2 || r.CostPartial != 1 || r.Sessions != 2 || len(r.Profiles) != 2 || r.FirstReview != "clean" || r.Reviews != 1 || r.Returns != 0 || r.ApprovalRework != 1 || r.Retries != 1 || r.FailedEfforts != 1 || r.FailedTests != 1 {
 		t.Fatalf("%+v", r)
 	}
 }

@@ -126,6 +126,10 @@ func TestPlanCutAndCombined(t *testing.T) {
 	if !v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], []string{"env", "CASELAW_CI_ROOT=" + filepath.Join(filepath.Dir(dir), "caselaw-ci"), "make", "all"}) {
 		t.Fatal(v)
 	}
+	typed := []bd.PlannedCheck{{Method: "infra-check", Evidence: "Every root validates"}}
+	if early, late := check(false, typed), check(true, typed); early.combined || len(early.commands) != 0 || len(late.commands) != 1 || !slices.Equal(late.commands[0], v.commands[0]) {
+		t.Fatal(early, late)
+	}
 	infra[1].Evidence = "make all reports fmt, validate and every root test passing"
 	if plain := check(false, infra); len(plain.commands) != 1 || !slices.Equal(plain.commands[0], v.commands[0]) {
 		t.Fatal(plain)
@@ -357,5 +361,43 @@ func TestFreshCheckoutOnlyInstallsForOutstandingProjectWork(t *testing.T) {
 	v.needsNx = false
 	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, args) {
 		t.Fatal("prepared checkout must run the missing scope", y)
+	}
+}
+
+func TestEnvironmentRepairCannotRetryConclusiveFailure(t *testing.T) {
+	cmd := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "wallet.sql", "--base", "base"}
+	v := verification{commands: [][]string{cmd}, needsNx: true}
+	r := &contract.LocalTestReceipt{Head: "same", Results: map[string]contract.CheckReceipt{contract.CommandKey(cmd): {ID: "01234567", Attempt: 1, NeedsChange: true}}}
+	report := buildResult{Head: "same", Status: "queue-test", Check: "@plan", Attempt: 2, Detail: "01234567: reinstalled dependencies on checkout"}
+	var y *contract.LocalTestYield
+	if err := v.next(report, r); err == nil || errors.As(err, &y) || !strings.Contains(v.receiptGuidance(r), "Do not retry") {
+		t.Fatal(err)
+	}
+	report.Head = "repaired"
+	if !errors.As(v.next(report, r), &y) || y.Argv[0] != "pnpm" {
+		t.Fatal("changed version cannot start verification")
+	}
+}
+
+func TestContinuationRequiresCompletePlanReceipt(t *testing.T) {
+	first, second := []string{"first"}, []string{"second"}
+	v := verification{continuation: "current", commands: [][]string{first, second}}
+	key := contract.CommandKey(first)
+	r := &contract.LocalTestReceipt{Head: "head", Argv: first, ID: "proof", Results: map[string]contract.CheckReceipt{key: {ID: "proof", Passed: true}}}
+	for _, binding := range []string{"", "other"} {
+		r.Continuation = binding
+		if v.resume(r) != nil {
+			t.Fatal("continued without a current plan")
+		}
+	}
+	r.Continuation = "current"
+	if y := v.resume(r); y == nil || !slices.Equal(y.Argv, second) {
+		t.Fatal(y)
+	}
+	for _, c := range []contract.CheckReceipt{{ID: "other", Passed: true}, {ID: "proof"}, {ID: "proof", Passed: true, Unmapped: []string{"x"}}, {ID: "proof", Alternate: true}} {
+		r.Results[key] = c
+		if v.resume(r) != nil {
+			t.Fatal("continued on incomplete evidence", c)
+		}
 	}
 }

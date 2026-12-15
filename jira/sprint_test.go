@@ -14,7 +14,7 @@ func TestReadSprintFixture(t *testing.T) {
 	dir := t.TempDir()
 	script := `#!/bin/sh
 case "$*" in
- *"workitem view"*) echo '{"key":"EX-1","fields":{"status":{"name":"In Progress"},"statuscategorychangedate":"2026-12-01","issuelinks":[{"type":{"name":"Blocks"},"inwardIssue":{"key":"EX-2","fields":{"status":{"statusCategory":{"key":"new"}}}}}],"comment":{"comments":[{"id":"42","updated":"2026-12-01","author":{"accountId":"u"}},{"id":"44"}]}}}';;
+ *"workitem view"*) echo '{"key":"EX-1","fields":{"status":{"name":"In Progress"},"statuscategorychangedate":"2026-12-01","issuelinks":[{"type":{"name":"Blocks"},"inwardIssue":{"key":"EX-2","fields":{"status":{"statusCategory":{"key":"new"}}}}}],"comment":{"total":1,"comments":[{"id":"42","updated":"2026-12-01","author":{"accountId":"u"}}]}}}';;
  *) echo '[{"key":"EX-1","fields":{"priority":{"name":"High"},"status":{"name":"In Progress"},"issuetype":{"name":"Bug"}}}]';;
 esac`
 	if err := os.WriteFile(filepath.Join(dir, "acli"), []byte(script), 0700); err != nil {
@@ -143,6 +143,39 @@ func TestReciprocalSprintLinks(t *testing.T) {
 	for _, pair := range [][]SprintTicket{{a, {Key: b.Key}}, {{Key: a.Key}, b}} {
 		if checkLinks(pair) == nil {
 			t.Fatal("accepted a one-sided link", pair)
+		}
+	}
+}
+
+func TestOnlyCompleteBaselinesSurviveRestart(t *testing.T) {
+	var ticket SprintTicket
+	if err := json.Unmarshal([]byte(`{"Baseline":["old"]}`), &ticket); err != nil || ticket.Baseline != nil {
+		t.Fatal(err, ticket)
+	}
+	data, err := json.Marshal(SprintTicket{Baseline: []string{}})
+	if err != nil || json.Unmarshal(data, &ticket) != nil || ticket.Baseline == nil {
+		t.Fatal("lost known empty baseline", err)
+	}
+}
+
+func TestIncompleteFeedbackIsUnknown(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	const record = `{"id":"42","updated":"stamp","author":{"accountId":"u"}}`
+	for _, page := range []string{
+		`{"comments":[]}`,
+		`{"total":2,"comments":[` + record + `]}`,
+		`{"total":2,"comments":[` + record + `,` + record + `]}`,
+		`{"total":1,"comments":[{"id":"42"}]}`,
+		`{"total":0,"comments":[]}`,
+	} {
+		script := "#!/bin/sh\necho '" + `{"key":"EX-1","fields":{"status":{"name":"In Testing"},"issuelinks":[],"comment":` + page + "}}'"
+		if err := os.WriteFile(filepath.Join(dir, "acli"), []byte(script), 0700); err != nil {
+			t.Fatal(err)
+		}
+		tk := SprintTicket{Key: "EX-1", Status: "In Testing"}
+		if err := tk.detail(context.Background(), false, false); err != nil || (tk.Feedback != nil) != (page == `{"total":0,"comments":[]}`) {
+			t.Fatal(page, tk, err)
 		}
 	}
 }

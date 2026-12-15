@@ -51,9 +51,15 @@ The testing decisions that were settled. Include:
 Declare the in-scope criterion IDs on a plain line such as `Acceptance IDs: AC1 AC2`.
 Cover every ID with a verification method and observable outcome. Group IDs before the first pipe when they share a check. Add a separate row for each additional method. For example,
 `Verify AC1 | project-files | the checked files satisfy the repository rules`.
-Choose one named method (`project-files`, `project-regression`, `corpus-connect`,
-`project-full` (non-SQL modules), `corpus-db` (required for SQL changes), `corpus-api`, or a required Corpus service (`pacerprep`, `pacerexec`, `historylock`, `reviewcopy`, `prodshape`), `manual`, `ci`, or `deployed`) and write the expected observed
-outcome in prose. Keep shell commands out of Verify lines. Record the owner of
+Choose one method per row and describe the expected outcome in prose.
+
+- Project uses `project-files` for affected inputs, `project-regression` for changed tests that must fail on the base and `project-full` for required non-SQL module suites.
+- Name any required final stack directly with `project-paired` for PACER paired HTTP, `project-upgrade` for its in-place upgrade or `project-browse` for the forwarding probe.
+- Corpus uses `corpus-connect`, `corpus-db` (required for SQL changes), `corpus-api`, `corpus-check` for the repository check, and service methods `pacerprep`, `pacerexec`, `historylock`, `reviewcopy`, `prodshape`.
+- Infrastructure uses `infra-check` for the offline validation suite.
+- Use `manual`, `ci` or `deployed` for evidence collected outside the queue.
+
+Keep shell commands out of Verify lines. Record the owner of
 each criterion in the slice decisions and keep manual, CI-only, and deployed
 checks pending until observed.
 

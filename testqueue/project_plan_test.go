@@ -275,7 +275,46 @@ func TestRelocatedLegacyBaselineKeepsOnlyConclusiveProof(t *testing.T) {
 	if got := q.CheckResults([]Entry{red, unknown}, r)[key]; !got.Passed || got.ID != red.ID {
 		t.Fatal(got)
 	}
-	if got := q.CheckResults([]Entry{red, unknown, green}, r)[key]; got.Passed || got.ID != green.ID {
+	if got := q.CheckResults([]Entry{red, unknown, green}, r)[key]; got.Passed || !got.NeedsChange || got.ID != green.ID {
 		t.Fatal(got)
+	}
+}
+
+func TestRetryDependsOnFailure(t *testing.T) {
+	for _, tc := range []struct {
+		exit    int
+		summary string
+		green   bool
+	}{
+		{1, "fail  a  1s  log  # no result line for the file\ntest-run: pass=0 fail=1 error=0 skip=0", false},
+		{3, "pass  a  1s  log\ntest-run: pass=1 fail=0 error=0 skip=0 base-red=0 base-green=1 base-unproven=0 base-existing=0", true},
+		{1, "pass  a  1s  log\nerror  b  1s  log\ntest-run: pass=1 fail=0 error=1 skip=0 base-red=0 base-green=1 base-unproven=0 base-existing=0", true},
+	} {
+		q := AtCommon(t.TempDir())
+		r := Request{Owner: "build", Head: strings.Repeat("b", 40), Runtime: "fixture", Root: q.Dir, Dir: q.Dir, Argv: []string{projectHelper, ".", "--files", "a"}, Attempt: 1}
+		tests := []string{"a"}
+		if tc.green && tc.exit == 1 {
+			tests = append(tests, "b")
+			r.Argv = append(r.Argv, "b")
+		}
+		if tc.green {
+			r.Argv = append(r.Argv, "--base", strings.Repeat("a", 40))
+		}
+		id, err := q.submit(r, Rejection{}, &ProjectPlan{Tests: tests})
+		if err != nil {
+			t.Fatal(err)
+		}
+		log := q.path(id, "output.log")
+		projecttest.WriteFile(t, log, tc.summary)
+		if err := writeJSON(q.path(id, "result.json"), Result{Exit: tc.exit, Log: log}); err != nil {
+			t.Fatal(err)
+		}
+		r.Attempt++
+		r.RetryReason = id + ": restored missing runtime dependencies"
+		r.Root = t.TempDir()
+		r.Dir = r.Root
+		if _, err = q.Submit(r); (err != nil) != tc.green {
+			t.Fatal(tc, err)
+		}
 	}
 }

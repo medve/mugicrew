@@ -179,3 +179,29 @@ func TestRejectUnsupportedHelperBeforeAdmission(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 }
+
+func TestProjectShellSharesOnlyItsOwnFixture(t *testing.T) {
+	dir := t.TempDir()
+	projecttest.Git(t, dir, "init", "-b", "main", "--template=")
+	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
+	file := "scripts/ci/example.bats"
+	projecttest.WriteFile(t, filepath.Join(dir, file), "@test 'stub' { true; }")
+	if err := os.Symlink("example.bats", filepath.Join(dir, "scripts/ci/link.bats")); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.Commit(t, dir)
+	e := Entry{Request: Request{Dir: dir, Head: "HEAD", Argv: []string{"scripts/ci/bin/test-shell", file}}}
+	claim := fixtureClaim(e)
+	if claim != ciShell || fixtureConflict(claim, sharedFixture) || !fixtureConflict(claim, claim) || !fixtureConflict(claim, 0) {
+		t.Fatal(claim)
+	}
+	group := e
+	group.fixture = claim
+	e.fixture = sharedFixture
+	for _, bad := range []string{"scripts/ci/link.bats", "scripts/ci/missing.bats", "../../outside.bats", "apps/db/test.bats", "--jobs"} {
+		e.Argv = []string{"scripts/ci/bin/test-shell", file, bad}
+		if fixtureClaim(e) != sharedFixture || !group.conflicts(e) || !e.conflicts(group) {
+			t.Fatal(bad)
+		}
+	}
+}

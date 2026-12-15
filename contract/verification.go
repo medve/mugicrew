@@ -13,14 +13,15 @@ type ServiceProgress struct {
 	Remaining []string `json:"remaining"`
 }
 type CheckReceipt struct {
-	Completed []string // Verified Project test IDs on this revision.
-	Remaining []string // Strictly narrower, directly selectable helper argv.
-	Services  *ServiceProgress
-	ID        string
-	Attempt   int
-	Passed    bool
-	Alternate bool     // Mapped work finished. Separate evidence remains mandatory.
-	Unmapped  []string // Require separate evidence for each unmatched source file.
+	Completed   []string // Verified Project test IDs on this revision.
+	Remaining   []string // Strictly narrower, directly selectable helper argv.
+	Services    *ServiceProgress
+	ID          string
+	Attempt     int
+	NeedsChange bool // A changed test also passed on the comparison base.
+	Passed      bool
+	Alternate   bool     // Mapped work finished. Separate evidence remains mandatory.
+	Unmapped    []string // Require separate evidence for each unmatched source file.
 }
 
 // A reason is attached to a specific previous receipt, never to the stage.
@@ -35,10 +36,11 @@ func CommandKey(argv []string) string {
 
 // LocalTest is a worker's request to run verification on its committed effort.
 type LocalTest struct {
-	RetryReason string
-	Head        string
-	Argv        []string
-	Attempt     int
+	Continuation string // Recomputed from the reviewed plan, checkout and command order.
+	RetryReason  string
+	Head         string
+	Argv         []string
+	Attempt      int
 }
 
 // LocalTestYield ends a model turn without completing or failing its stage.
@@ -47,6 +49,7 @@ type LocalTestYield struct{ LocalTest }
 func (*LocalTestYield) Error() string { return "waiting for local verification" }
 
 type LocalTestReceipt struct {
+	Continuation  string
 	Results       map[string]CheckReceipt
 	CorpusDB      bool // Successful native unfiltered gate on this effort HEAD.
 	Summary       string

@@ -365,7 +365,14 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 	}
 	b.findIdle(rows, byID, s.board)
 	for i, t := range b.Tickets {
-		if t.Status == "In Testing" && slices.ContainsFunc(s.board.Tickets, func(old jira.SprintTicket) bool { return old.Key == t.Key && old.Status != "In Testing" }) {
+		var old jira.SprintTicket
+		for _, previous := range s.board.Tickets {
+			if t.Key == previous.Key {
+				old = previous
+				break
+			}
+		}
+		if t.Status == "In Testing" && old.Key != "" && old.Status != "In Testing" {
 			var start time.Time
 			for _, x := range byID {
 				if TicketOf(x, byID) == t.Key && !x.Created.IsZero() && (start.IsZero() || x.Created.Before(start)) {
@@ -378,14 +385,9 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 			}
 			slog.Info("sprint.testing", attrs...)
 		}
-		if t.Return != "" {
-			for _, old := range s.board.Tickets {
-				if t.Key == old.Key {
-					if pendingQA(&t, old, b.At) {
-						slog.Info("sprint.qa_return", "bead", t.Key, "cause", "qa-transition", "status", "observed", "ticket", t.Key)
-					}
-					break
-				}
+		if t.Status == "In Testing" || t.Return != "" {
+			if pendingQA(&t, old, b.At) {
+				slog.Info("sprint.qa_return", "bead", t.Key, "cause", "qa-transition", "status", "observed", "ticket", t.Key)
 			}
 			if t.QAAction == "pending" && newFeedback(t) && !l.leaving() && !b.MRError {
 				action, err := qaRoute(t, open)

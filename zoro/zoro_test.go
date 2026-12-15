@@ -1473,6 +1473,13 @@ func TestCheckpointBaseNestedFetchesUnderPush(t *testing.T) {
 	}
 }
 
+func TestRepositoryMethods(t *testing.T) {
+	s := bd.Bead{Labels: []string{"repo:caselaw-infra-repos"}}
+	if validateMethods(s, []bd.PlannedCheck{{Method: "infra-check"}, {Method: "ci"}}) != nil || validateMethods(s, []bd.PlannedCheck{{Method: "project-regression", Evidence: "make all"}}) == nil {
+		t.Fatal("repo support must follow the method")
+	}
+}
+
 func TestIndependentVerificationReview(t *testing.T) {
 	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
 	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A B\nVerify A B | manual | visible" })
@@ -1507,7 +1514,7 @@ func TestProposedCorrectionNeedsNewReviewer(t *testing.T) {
 			t.Fatal("accepted incomplete correction", invalid)
 		}
 	}
-	if err := correctPlan(old, "Verify rows for review:\n\nVerify A | manual | see A\n\nVerify B | manual | see B"); err == nil {
+	if err := correctPlan(old, "Verify rows for review:\n\nVerify A | manual | see A\n\nVerify B | manual | see B"); err != errPlanCorrected {
 		t.Fatal("correction approved itself")
 	}
 	updated := f.Bead(old.ID)
@@ -1558,7 +1565,7 @@ func TestAdoptPublishedSpec(t *testing.T) {
 	if _, err := bd.AdoptionRows(spec, rows+"\nAdditional checks pending"); err == nil {
 		t.Fatal("silently dropped a condition")
 	}
-	a := bd.AdoptedPlan{Rows: rows, Base: base}
+	a := bd.AdoptedPlan{Rows: rows, Base: base, Methods: true}
 	h := &recordingHarness{}
 	h.lay = func() {
 		h.out = rows
@@ -1650,5 +1657,22 @@ func TestAdoptPublishedSpec(t *testing.T) {
 	}
 	if _, err := bd.AdoptionRows(bd.Bead{Description: "Acceptance IDs: A B"}, rows); err == nil {
 		t.Fatal("lost criterion")
+	}
+}
+
+func TestCorrectionRedispatchesWithoutFailureOrSlicing(t *testing.T) {
+	rec := &specSeamRec{}
+	f := stubSpecSeams(t, rec, "chart", true, nil)
+	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A\nVerify A | manual | vague" })
+	h := &recordingHarness{out: "Verify A | manual | observe the confirmed result"}
+	if err := reconcileSpec(stubCtx{h}, f.Bead("ws-spec")); err != nil {
+		t.Fatal(err)
+	}
+	s := f.Bead("ws-spec")
+	if !s.Open() || len(rec.cuts) != 0 || len(h.invs) != 1 || s.Metadata["plan_correction"] == nil || bd.Reviewed(s, "landsha") {
+		t.Fatal("correction bypassed the independent review", s)
+	}
+	if err := reconcileSpec(stubCtx{h}, s); err == nil || len(h.invs) != 2 {
+		t.Fatal("repeated rejection must stop", err)
 	}
 }

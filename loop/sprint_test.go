@@ -62,13 +62,21 @@ func TestQATransition(t *testing.T) {
 	old := jira.SprintTicket{Key: "EX-1", Status: "In Testing", Feedback: []string{"21@first"}}
 	cur := jira.SprintTicket{Key: "EX-1", Status: "In Progress", Return: "2026-12-12", Feedback: []string{"21@first"}}
 	now := time.Now()
-	if !pendingQA(&cur, old, now) || newFeedback(cur) {
+	pendingQA(&old, jira.SprintTicket{}, now)
+	partial := jira.SprintTicket{Key: old.Key, Status: old.Status}
+	pendingQA(&partial, old, now)
+	if !pendingQA(&cur, partial, now) || newFeedback(cur) {
 		t.Fatal("unchanged feedback")
 	}
-	after := cur
+	missing := cur
+	missing.Feedback = nil
+	if pendingQA(&missing, cur, now) || newFeedback(missing) || missing.QAAction != "pending" {
+		t.Fatal("incomplete page lost the return or triggered work")
+	}
+	after := missing
 	after.Feedback = []string{"21@edited"}
 	after.Return = "history"
-	if pendingQA(&after, cur, now.Add(time.Hour)) || !newFeedback(after) || after.Return != cur.Return || after.QAAction != "pending" {
+	if pendingQA(&after, missing, now.Add(time.Hour)) || !newFeedback(after) || after.Return != cur.Return || after.QAAction != "pending" {
 		t.Fatal("late feedback ignored")
 	}
 	if !pendingQA(&after, old, now.Add(time.Hour)) || after.Return == cur.Return {

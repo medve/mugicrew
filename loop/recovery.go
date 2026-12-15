@@ -72,7 +72,9 @@ func (b *SprintBoard) observeRecovery(old SprintBoard, byID map[string]bd.Bead) 
 				r.Result = "checkpoint-changed"
 				r.Attempts = 0
 			}
-			if tip != "" {
+			// Keep the last trusted tip across an outage. The first healthy
+			// read restores continuity, the next one confirms the change.
+			if tip != "" && (r.Tip == "" || r.Build != bid || r.Confirmed) {
 				r.Tip, r.Build = tip, bid
 			}
 			break
