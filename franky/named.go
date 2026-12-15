@@ -35,8 +35,8 @@ func deliveryWorker(scope string) []string {
 	return []string{"bash", "-ec", testqueue.WorkerStack, "worker", testqueue.DeliveryWorker, scope}
 }
 
-// One owner per required operation. Other Builds can request it explicitly,
-// without every slice rerunning every manual check in its parent Spec.
+// Legacy assignments are the only exception to final ownership. Resolve
+// them before generating guidance or accepting a named queue request.
 func (v verification) assigned(b bd.Bead) ([][]string, error) {
 	var ids []string
 	for line := range strings.SplitSeq(b.Description, "\n") {
@@ -51,6 +51,11 @@ func (v verification) assigned(b bd.Bead) ([][]string, error) {
 				ids = append(ids, c.id)
 				break
 			}
+		}
+	}
+	if bd.CombinedOwner(b) {
+		for _, c := range v.named {
+			ids = append(ids, c.id)
 		}
 	}
 	var commands [][]string
@@ -69,14 +74,18 @@ func (v verification) assigned(b bd.Bead) ([][]string, error) {
 
 // Translate the old published format here only. New plans never select
 // an operation from prose or a title.
-func legacyChecks(repo git.Repo, project, base string, plan []bd.PlannedCheck) []namedCheck {
+func legacyChecks(repo git.Repo, project, base string, plan []bd.PlannedCheck) ([]namedCheck, error) {
 	var checks []namedCheck
 	for _, row := range plan {
 		text := strings.ToLower(row.Evidence)
+		var err error
 		add := func(method, name, gate string) {
-			if argv, err := operation(repo, method, base); err == nil {
-				checks = append(checks, namedCheck{"@" + name + ":" + row.ID, gate, argv})
+			if err != nil {
+				return
 			}
+			var argv []string
+			argv, err = operation(repo, method, base)
+			checks = append(checks, namedCheck{"@" + name + ":" + row.ID, gate, argv})
 		}
 		switch {
 		case project == corpusRepo && row.Method == "ci" && strings.Contains(row.Evidence, "`make -j check`"):
@@ -95,8 +104,11 @@ func legacyChecks(repo git.Repo, project, base string, plan []bd.PlannedCheck) [
 			// The published PACER plan also requires sender byte evidence.
 			checks = append(checks, namedCheck{id: "@worker:" + row.ID, argv: deliveryWorker("pacer")})
 		}
+		if err != nil {
+			return nil, err
+		}
 	}
-	return checks
+	return checks, nil
 }
 
 func operation(repo git.Repo, method, base string) ([]string, error) {
@@ -129,10 +141,17 @@ func operation(repo git.Repo, method, base string) ([]string, error) {
 	return nil, fmt.Errorf("unsupported operation %s", method)
 }
 
+func (v verification) owns(c namedCheck) bool {
+	return slices.ContainsFunc(v.commands, func(cmd []string) bool { return slices.Equal(cmd, c.argv) })
+}
+
 func (v verification) request(report buildResult, r *contract.LocalTestReceipt) error {
 	for _, c := range v.named {
 		prev := resultFor(r, report.Head, c.argv)
 		if report.Status == "queue-test" && report.Check == c.id {
+			if !v.owns(c) && prev.Attempt == 0 {
+				return invalidResult("shared check is deferred to the combined owner")
+			}
 			return requestCheck(report, c.argv, prev)
 		}
 		if report.Status == "verified" && prev.Attempt > 0 && !prev.Passed {
@@ -161,6 +180,9 @@ func (v verification) guidance(r *contract.LocalTestReceipt) string {
 		out.WriteString("\nClosed sibling already verified this Checkpoint tree and reviewed plan. Retain that proof. For a verification gap, keep the Critique open, run the outstanding check and return verified with no_change citing a closed delivering sibling or integration commit. Hold if blocked.\n")
 	}
 	for i, c := range v.named {
+		if !v.owns(c) && (r == nil || r.Results[contract.CommandKey(c.argv)].ID == "") {
+			continue
+		}
 		if !slices.ContainsFunc(v.named[:i], func(other namedCheck) bool { return slices.Equal(c.argv, other.argv) }) {
 			if r != nil {
 				if proof := r.Results[contract.CommandKey(c.argv)]; proof.Passed {

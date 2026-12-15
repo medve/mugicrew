@@ -124,17 +124,23 @@ func TestReturnAfterSquash(t *testing.T) {
 	if err := bd.RecordSuite(k.ID, tree, true); err != nil {
 		t.Fatal(err)
 	}
-	if got := resolve(); got.reused || len(got.commands) < 2 {
+	if got := resolve(); got.reused || !got.pending {
 		t.Fatal("bare tree is insufficient")
 	}
 	if err := bd.RecordSuite(k.ID, tree, true, bd.ReviewedTree(tree, bd.PlanDigest(spec, base))); err != nil {
+		t.Fatal(err)
+	}
+	if resolve().reused {
+		t.Fatal("pre-policy label accepted without named evidence")
+	}
+	if err := bd.RecordSuite(k.ID, tree, true, bd.ReviewedTree(tree, bd.SuiteDigest(spec, base))); err != nil {
 		t.Fatal(err)
 	}
 	if !resolve().reused {
 		t.Fatal("missing native reuse")
 	}
 	spec.Description = "changed"
-	if resolve().reused {
+	if _, err := resolveChecks(repo, b, cp, spec, plan, report); err == nil {
 		t.Fatal("stale review")
 	}
 	spec.Description = ""
@@ -188,7 +194,28 @@ func TestNamedRequests(t *testing.T) {
 	if err != nil || len(resolved.named) != 0 || len(resolved.commands) != 2 || resolved.commands[0][3] != "paired" || !slices.Equal(resolved.commands[1], deliveryWorker("integration")) {
 		t.Fatal("wrong typed operation", err, len(resolved.named), len(resolved.commands))
 	}
-	v := verification{named: legacyChecks(git.Repo(project), projectRepo, "base", plan)}
+	named, err := legacyChecks(git.Repo(project), projectRepo, "base", plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := verification{named: named}
+	shared := buildResult{Status: "queue-test", Head: "head", Check: "@worker:R20", Attempt: 1}
+	for _, id := range []string{"sibling-1", "sibling-2"} {
+		v.commands, err = v.assigned(bd.Bead{ID: id, Kind: contract.KindCritique})
+		var y *contract.LocalTestYield
+		if err != nil || len(v.commands) != 0 || strings.Contains(v.guidance(nil), shared.Check) || errors.As(v.request(shared, nil), &y) {
+			t.Fatal("unassigned shared check", id, err)
+		}
+	}
+	v.commands, err = v.assigned(bd.Bead{Kind: contract.KindCritique, Description: "Queue: @worker:R20"})
+	if err != nil || len(v.commands) != 1 || !strings.Contains(v.guidance(nil), shared.Check) {
+		t.Fatal("missing targeted repair", err)
+	}
+	b.Description = ""
+	v.commands, err = v.assigned(b)
+	if err != nil || len(v.commands) != 4 {
+		t.Fatal("combined owner lost or repeated checks", err, len(v.commands))
+	}
 	for _, name := range []string{"@paired:R1", "@upgrade:R1", "@browse:AC9", "@worker:R20"} {
 		report := buildResult{Status: "queue-test", Check: name, Head: "head", Attempt: 1}
 		var y *contract.LocalTestYield
@@ -225,8 +252,14 @@ func TestNamedRequests(t *testing.T) {
 			t.Fatal(id)
 		}
 	}
-	if len(legacyChecks(git.Repo(corpus), corpusRepo, "base", plan)) != 0 {
+	if checks, err := legacyChecks(git.Repo(corpus), corpusRepo, "base", plan); err != nil || len(checks) != 0 {
 		t.Fatal("wrong repository")
+	}
+	if err := os.Rename(corpus, corpus+".missing"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := legacyChecks(repo, projectRepo, base, plan); err == nil {
+		t.Fatal("lost required Browse runner")
 	}
 }
 
@@ -288,6 +321,21 @@ func TestNamedManualOnly(t *testing.T) {
 	if v, err := resolveChecks(repo, final, updated, spec, rows, report); err != nil || !v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], y.Argv) {
 		t.Fatal("lost adopted assignment", err)
 	}
+	deferred := cp
+	deferred.Labels = []string{bd.DeferredSuite}
+	f.Seed(deferred)
+	sibling := b
+	sibling.Description = ""
+	if v, err := enforcePlan(queuedVerificationCtx{}, sibling, spec.ID, report); err != nil || v == nil || v.combined {
+		t.Fatal("manual evidence certified a deferred gate", err)
+	}
+	if _, err := enforcePlan(queuedVerificationCtx{}, final, spec.ID, report); !errors.As(err, &y) {
+		t.Fatal("deferred owner skipped Browse", err)
+	}
+	if v, err := enforcePlan(ctx, final, spec.ID, report); err != nil || v == nil || !v.combined {
+		t.Fatal("owner proof lost", err)
+	}
+	f.Seed(cp)
 	b.Description = "Queue: @browse:AC8"
 	if _, err := enforcePlan(ctx, b, spec.ID, report); err == nil {
 		t.Fatal("unknown assignment ignored")

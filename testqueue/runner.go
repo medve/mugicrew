@@ -1,6 +1,8 @@
 package testqueue
 
 import (
+	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"jayulabs.org/mugicrew/git"
 )
@@ -197,6 +200,19 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = e.Dir, out, out
+	if e.Plan != nil {
+		// test-run overwrites nested logs on retry. Keep them with this attempt.
+		cmd.Env = append(cmd.Environ(), "TEST_RUN_LOG_DIR="+filepath.Join(filepath.Dir(path), "project"))
+	}
+	ciRuntime := slices.Contains(e.Argv, "scripts/ci/ci-runtime.bats") && projectShell(e.Request)
+	if ciRuntime || e.Plan != nil && e.Plan.Nx {
+		if err := prepareNx(e.Dir, out, ciRuntime); err != nil {
+			return -1, fmt.Errorf("Project dependencies: %w", err)
+		}
+		if _, err := git.Repo(e.Dir).VerifyEffortHead(e.Owner, e.Head); err != nil {
+			return -1, err
+		}
+	}
 	preserveBaselineArchiveModes(cmd, argv)
 	e.configurePlatform(cmd)
 	cleanup := armFixtures(e, filepath.Dir(path), localDocker)
@@ -214,6 +230,96 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 	default:
 		return -1, err
 	}
+}
+
+// Follow Project's worktree-setup dependency rule without linking .env or
+// certificates. This runs only for a pending job, after runtime and HEAD checks.
+func prepareNx(dir string, out *os.File, ciRuntime bool) error {
+	common, err := git.CommonDirOf(dir)
+	if err != nil {
+		return err
+	}
+	main := filepath.Dir(common)
+	if main == dir {
+		return errors.New("expected a linked Project worktree")
+	}
+	source := os.Getenv("CASELAW_WORKTREE_DEPENDENCIES_FROM")
+	if source == "" {
+		source = main
+	} else if other, err := git.CommonDirOf(source); err != nil || common != other || !filepath.IsAbs(source) {
+		return errors.New("invalid Project dependency source")
+	}
+	lock, err := os.ReadFile(filepath.Join(dir, "pnpm-lock.yaml"))
+	if err != nil {
+		return err
+	}
+	original, err := os.ReadFile(filepath.Join(source, "pnpm-lock.yaml"))
+	if err != nil {
+		return err
+	}
+	same := bytes.Equal(lock, original)
+	if !same && source != main {
+		return errors.New("explicit dependency source lockfile differs")
+	}
+	modules := filepath.Join(dir, "node_modules")
+	target := filepath.Join(source, "node_modules")
+	info, err := os.Lstat(modules)
+	if errors.Is(err, fs.ErrNotExist) && same {
+		if _, err := os.Stat(target); err == nil {
+			if err = os.Symlink(target, modules); err != nil {
+				return err
+			}
+		}
+	} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	// Project sets verifyDepsBeforeRun=error. A matching lock and an
+	// executable alone cannot prove that pnpm accepts the installation.
+	ready := func() bool {
+		if ciRuntime {
+			// The nx-container Bats case reads this package directly.
+			matches, _ := filepath.Glob(filepath.Join(modules, ".pnpm/@nx-tools+container-metadata@*/node_modules/@nx-tools/container-metadata/dist/lib/meta.js"))
+			if len(matches) == 0 {
+				return false
+			}
+		}
+		f, err := os.Stat(filepath.Join(modules, ".bin/nx"))
+		if err != nil || !f.Mode().IsRegular() || f.Mode().Perm()&0111 == 0 {
+			return false
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		check := exec.CommandContext(ctx, "pnpm", "exec", "true")
+		check.Dir = dir
+		if err := check.Run(); err != nil {
+			fmt.Fprintln(out, "Project dependency verification failed (pnpm exec true).")
+			return false
+		}
+		return true
+	}
+	if info != nil && info.Mode()&os.ModeSymlink != 0 {
+		link, err := os.Readlink(modules)
+		if err != nil || link != target {
+			return errors.New("unexpected Project dependency link")
+		}
+	}
+	if (same || info != nil && info.IsDir()) && ready() {
+		return nil
+	}
+	if source != main {
+		return errors.New("explicit dependency source is not ready")
+	}
+	fmt.Fprintln(out, "Project dependencies absent or stale. Refreshing this worktree.")
+	argv := ProjectSetup()
+	setup := exec.Command(argv[0], argv[1:]...)
+	setup.Dir, setup.Stdout, setup.Stderr = dir, out, out
+	if err := setup.Run(); err != nil {
+		return fmt.Errorf("worktree-refresh failed: %w", err)
+	}
+	if !ready() {
+		return errors.New("Nx or pnpm dependency verification failed after refresh")
+	}
+	return nil
 }
 
 func (e Entry) configurePlatform(cmd *exec.Cmd) {

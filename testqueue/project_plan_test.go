@@ -59,6 +59,9 @@ esac
 				t.Fatal(err)
 			}
 			if tc.class != "" {
+				if e.Plan.Nx != strings.Contains(tc.preview, "pnpm nx run ") {
+					t.Fatal("wrong Nx requirement", e.Plan)
+				}
 				if e.Status != Queued || e.Class != tc.class || fixtureClaim(e) != tc.fixture {
 					t.Fatal(e)
 				}
@@ -369,5 +372,69 @@ func TestRetryDependsOnFailure(t *testing.T) {
 		if _, err = q.Submit(r); (err != nil) != tc.green {
 			t.Fatal(tc, err)
 		}
+	}
+}
+
+func TestProjectDependencies(t *testing.T) {
+	bin := t.TempDir()
+	pnpm := filepath.Join(bin, "pnpm")
+	projecttest.WriteFile(t, pnpm, "#!/bin/sh\ntest \"$*\" = 'exec true' && test ! -e stale\n")
+	if err := os.Chmod(pnpm, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	main := t.TempDir()
+	t.Setenv("CASELAW_WORKTREE_DEPENDENCIES_FROM", "")
+	projecttest.Git(t, main, "init", "-b", "main", "--template=")
+	projecttest.WriteFile(t, filepath.Join(main, "pnpm-lock.yaml"), "same")
+	projecttest.WriteFile(t, filepath.Join(main, "scripts/worktree-refresh.sh"), "exit 0")
+	projecttest.Commit(t, main)
+	wt := filepath.Join(t.TempDir(), "wt")
+	projecttest.Git(t, main, "worktree", "add", "--detach", wt, "HEAD")
+	if prepareNx(wt, os.Stderr, false) == nil {
+		t.Fatal("accepted unprepared source")
+	}
+	nx := filepath.Join(main, "node_modules/.bin/nx")
+	projecttest.WriteFile(t, nx, "#!/bin/sh\nexit 0")
+	if err := os.Chmod(nx, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := prepareNx(wt, os.Stderr, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if target, err := os.Readlink(filepath.Join(wt, "node_modules")); err != nil || target != filepath.Join(main, "node_modules") {
+		t.Fatal(target, err)
+	}
+	if prepareNx(wt, os.Stderr, true) == nil {
+		t.Fatal("CI Bats missing container metadata")
+	}
+	projecttest.WriteFile(t, filepath.Join(main, "node_modules/.pnpm/@nx-tools+container-metadata@7/node_modules/@nx-tools/container-metadata/dist/lib/meta.js"), "fixture")
+	if err := prepareNx(wt, os.Stderr, true); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.WriteFile(t, filepath.Join(wt, "stale"), "")
+	if prepareNx(wt, os.Stderr, false) == nil {
+		t.Fatal("accepted stale installed dependencies")
+	}
+	if err := os.Remove(filepath.Join(wt, "stale")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(wt, "node_modules")); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.WriteFile(t, filepath.Join(wt, "pnpm-lock.yaml"), "changed")
+	if prepareNx(wt, os.Stderr, false) == nil {
+		t.Fatal("zero-exit refresh without Nx")
+	}
+	projecttest.WriteFile(t, filepath.Join(wt, "scripts/worktree-refresh.sh"), "mkdir -p node_modules/.bin; touch node_modules/.bin/nx; chmod +x node_modules/.bin/nx")
+	t.Setenv("CASELAW_WORKTREE_DEPENDENCIES_FROM", t.TempDir())
+	if prepareNx(wt, os.Stderr, false) == nil {
+		t.Fatal("foreign dependency source")
+	}
+	t.Setenv("CASELAW_WORKTREE_DEPENDENCIES_FROM", "")
+	if err := prepareNx(wt, os.Stderr, false); err != nil {
+		t.Fatal(err)
 	}
 }

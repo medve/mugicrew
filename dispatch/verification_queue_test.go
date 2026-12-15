@@ -228,17 +228,38 @@ func testNativeBuildContinuesWithQueueReceipt(t *testing.T, runNow bool) {
 	}
 }
 
+func projectNxFixture(t *testing.T, dir string) {
+	bin := t.TempDir()
+	pnpm := filepath.Join(bin, "pnpm")
+	projecttest.WriteFile(t, pnpm, "#!/bin/sh\ntest \"$*\" = 'exec true' && test ! -e stale\n")
+	if err := os.Chmod(pnpm, 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	t.Helper()
+	t.Setenv("CASELAW_WORKTREE_DEPENDENCIES_FROM", "")
+	projecttest.WriteFile(t, filepath.Join(dir, ".gitignore"), "node_modules\n")
+	projecttest.WriteFile(t, filepath.Join(dir, "pnpm-lock.yaml"), "fixture")
+	nx := filepath.Join(dir, "node_modules/.bin/nx")
+	projecttest.WriteFile(t, nx, "#!/bin/sh\nexit 0")
+	if err := os.Chmod(nx, 0755); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPlannedCheckUsesQueueAndReturnsFocusedFailure(t *testing.T) {
 	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Acceptance IDs: AC1 AC2\nVerify AC1 | project-files | rejection on invalid input\nVerify AC2 | deployed | pending rollout"}
-	spec.Metadata = bd.Meta{bd.ReviewedPlan: []byte(fmt.Sprintf("%q", "base/"+bd.PlanDigest(spec, "base")))}
+
 	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: spec.ID}
 	dir, graph := planNativeBuild(t, cp, spec)
 	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
+	projectNxFixture(t, dir)
 	const helper = "tools/dev-helpers/test-run.sh"
 	projecttest.WriteFile(t, helper, `#!/bin/sh
 case "$*" in
 *--dry-run) echo 'dry-run: pnpm nx run app:test'; for file do case "$file" in *.ts) echo "dry-run:   test $file";; esac; done; exit 0;;
 esac
+test -x node_modules/.bin/nx && test -n "$TEST_RUN_LOG_DIR" || exit 9
 if [ $# -gt 3 ]; then
  echo 'pass  good.spec.ts  1s  /tmp/fixture'
  echo 'fail  bad.spec.ts  1s  /tmp/fixture'
@@ -252,6 +273,10 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 		t.Fatal(err)
 	}
 	projecttest.Commit(t, dir)
+	base := readHead(t, dir, "HEAD")
+	graph.Mutate(spec.ID, func(s *bd.Bead) {
+		s.Metadata = bd.Meta{bd.ReviewedPlan: []byte(fmt.Sprintf("%q", base+"/"+bd.PlanDigest(*s, base)))}
+	})
 	projecttest.Git(t, dir, "branch", "-f", nativeCP, "HEAD")
 	common := filepath.Join(dir, ".git")
 	ctx := WithTestQueue(nil, common)
@@ -330,6 +355,7 @@ func testReviewedPlanResume(t *testing.T, mode string) {
 		graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Kind = contract.KindCritique })
 	}
 	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
+	projectNxFixture(t, dir)
 	const helper = "tools/dev-helpers/test-run.sh"
 	projecttest.WriteFile(t, helper, `#!/bin/sh
 case "$*" in *--dry-run) echo 'dry-run: pnpm nx run app:test'; echo 'dry-run:   test new.spec.ts'; exit 0;; esac

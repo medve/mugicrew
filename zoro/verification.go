@@ -39,19 +39,22 @@ func feedbackPrefix(s bd.Bead, base string) string {
 	return "Verification feedback " + bd.PlanDigest(s, base) + ": "
 }
 
-func withFeedback(id string, s bd.Bead, base, source string) (string, error) {
+// Count only replies tied to this exact source and review base.
+func feedbackFor(id string, s bd.Bead, base string) (string, int, error) {
 	prefix := feedbackPrefix(s, base)
 	notes, err := bd.Comments(id)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
-	for i := len(notes) - 1; i >= 0; i-- {
-		if feedback, ok := strings.CutPrefix(notes[i].Text, prefix); ok {
-			source += "\nPrevious rejection to address (advisory only): " + feedback
-			break
+	var latest string
+	var count int
+	for _, n := range notes {
+		if note, ok := strings.CutPrefix(n.Text, prefix); ok {
+			latest = note
+			count++
 		}
 	}
-	return source, nil
+	return latest, count, nil
 }
 
 // Review the frozen input before any slice can be published, including
@@ -76,9 +79,35 @@ func reviewPlan(ctx contract.Ctx, s bd.Bead, base string) error {
 %s Keep shell commands out of evidence. For obligations owned by another repository use manual, ci or deployed with the owner and expected outcome.
 Assess the plan as a whole. Request changes only for material omissions, conflicts or incorrect checks, not phrasing. Each ID and method pair can require several observations; all are mandatory. Reject contradictory obligations.
 Output protocol: return only the approval line, only the complete corrected Verify rows, or only the blocker. For corrections start each line with Verify followed by criterion IDs, | method | and evidence. No preamble, headings, bullets, fences or closing text. Never mix a blocker with proposed rows.`, s.ID, base, pass, s.Description, methodGuidance(s, true))
-	prompt, err = withFeedback(s.ID, s, base, prompt)
+	feedback, attempts, err := feedbackFor(s.ID, s, base)
 	if err != nil {
 		return err
+	}
+	if feedback != "" {
+		// A prior rejection is bound to the exact Spec and base. A marker by
+		// itself cannot suppress the first independent review after a rewrite.
+		rejection, rejected := strings.CutPrefix(feedback, "verification plan changes required for "+s.ID+": ")
+		if rejected && s.Metadata["plan_correction"] != nil {
+			if s.Metadata["plan_repair"] != nil || !strings.HasPrefix(rejection, "Verify ") {
+				return errors.New(feedback)
+			}
+			// The author cannot approve. A changed body returns through reviewPlan.
+			rows, err := readPlan(ctx, s.ID, contexts.Focus("Repair this rejected test plan as its author. Preserve every criterion, method obligation, and scope. Return only complete Verify rows, or the precise unresolved blocker. Do not approve. "+methodGuidance(s, true)+"\n"+s.Description+"\nReviewer feedback: "+feedback, s))
+			if err != nil {
+				return err
+			}
+			err = writeCorrection(s, base, rows)
+			if errors.Is(err, errPlanCorrected) {
+				if saveErr := bd.SetMetadataUnder(s.ID, "plan_repair", digest, bd.UnderClaim(s.ID)); saveErr != nil {
+					return saveErr
+				}
+			}
+			return err
+		}
+		if attempts >= 2 && rejected {
+			return errors.New(feedback)
+		}
+		prompt += "\nPrevious rejection to address (advisory only): " + feedback
 	}
 	answer, err := readPlan(ctx, s.ID, contexts.Focus(prompt, s))
 	if err != nil {
@@ -106,6 +135,14 @@ func readPlan(ctx contract.Ctx, id, prompt string) (string, error) {
 	return strings.TrimSpace(res.Output), nil
 }
 
+// An interrupted non-native plan repair may leave the old local marker.
+// Only a reviewed replacement with acceptance proof can retire it.
+func ObsoleteSuite(cp, s bd.Bead, plan []bd.PlannedCheck) bool {
+	return cp.HasLabel(bd.DeferredSuite) && cp.HasLabel(bd.ProofRequired) &&
+		!cp.HasLabel(bd.DeferredCorpus) && !bd.NativeContext(s) && !bd.NativeContext(cp) &&
+		bd.ExplicitMethods(cp, s) && !bd.HasLocalMethod(plan)
+}
+
 // Adopt an older published Spec in its next native effort. Do not reopen or
 // rewrite the Spec. The planner and the reviewer run in separate fresh sessions.
 func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, full bool) (bd.Bead, error) {
@@ -126,8 +163,13 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, full 
 			return fmt.Errorf("verification input changed for %s", cp.ID)
 		}
 		var keep []string
-		if bd.Adopted(current, fresh, base) {
-			ids, plan, err := bd.CheckpointPlan(current, fresh)
+		ids, plan, err := bd.CheckpointPlan(current, fresh)
+		if err == nil && bd.ValidatePlanMethods(bd.PlanRepo(fresh), plan) != nil {
+			keep = ids // Replace incompatible methods even on previously reviewed Specs.
+		} else if bd.Adopted(current, fresh, base) {
+			if err == nil && ObsoleteSuite(current, fresh, plan) {
+				return bd.RemoveLabel(cp.ID, bd.DeferredSuite)
+			}
 			if err != nil || full || !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool { return c.Method == "project-full" }) {
 				return err
 			}
@@ -144,15 +186,25 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, full 
 func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, full bool, keep []string) error {
 	scope := methodGuidance(s, full)
 	if len(keep) > 0 {
-		scope += " The previous project-full preview produced no jobs. Replace only project-full with the authorized method for the same checks. Keep all other ID and method pairs and all outcomes. Preserve these IDs in order: " + strings.Join(keep, " ") + "\nPrior obligations: " + string(cp.Metadata[bd.Adoption])
+		if !full {
+			scope += " The previous project-full preview produced no jobs."
+		}
+		scope += " Replace unsupported methods only. Preserve all outcomes, every supported ID and method pair, and these IDs in order: " + strings.Join(keep, " ") + "\nPrior obligations: " + string(cp.Metadata[bd.Adoption])
 	}
 	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. %s\nSpec %s: %s\n%s", cp.ID, base, bd.PlanRepo(s), scope, s.ID, s.Title, s.Description), s)
-	source, err := withFeedback(cp.ID, s, base, source)
+	input := base + string(cp.Metadata[bd.Adoption])
+	feedback, attempts, err := feedbackFor(cp.ID, s, input)
 	if err != nil {
 		return err
 	}
+	if attempts >= 2 {
+		return fmt.Errorf("verification plan needs a changed input on %s: %s", cp.ID, feedback)
+	}
+	if feedback != "" {
+		source += "\nPrevious rejection to address (advisory only): " + feedback
+	}
 	reject := func(problem error) error {
-		return errors.Join(problem, bd.AddComment(cp.ID, feedbackPrefix(s, base)+fmt.Sprintf("%.1600s", problem.Error())))
+		return errors.Join(problem, bd.AddComment(cp.ID, feedbackPrefix(s, input)+fmt.Sprintf("%.1600s", problem.Error())))
 	}
 	rows, err := readPlan(ctx, b.ID, source+`
 
@@ -175,7 +227,7 @@ Verify A B | manual | Describe the observable outcome here`)
 			return err
 		}
 		for _, old := range prior {
-			if old.Method != "project-full" && !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
+			if (full || old.Method != "project-full") && bd.ValidatePlanMethods(bd.PlanRepo(s), []bd.PlannedCheck{old}) == nil && !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
 				return c.ID == old.ID && c.Method == old.Method
 			}) {
 				return reject(fmt.Errorf("restore required check %s/%s", old.ID, old.Method))
@@ -221,10 +273,29 @@ Verify A B | manual | Describe the observable outcome here`)
 		}
 		// A no-op Critique may close itself without returning a build result.
 		// Establish the obligation before the first such session can start.
-		if err := bd.MarkDeferred(cp.ID, false); err != nil {
+		local := bd.HasLocalMethod(plan) || bd.PlanRepo(s) == "caselaw-corpus"
+		if local {
+			if err := bd.MarkDeferred(cp.ID, false); err != nil {
+				return err
+			}
+		} else if !current.HasLabel(bd.ProofRequired) {
+			if err := bd.AddLabel(cp.ID, bd.ProofRequired); err != nil {
+				return err
+			}
+		}
+		if err := bd.SetMetadataUnder(cp.ID, bd.Adoption, a, lock); err != nil {
 			return err
 		}
-		return bd.SetMetadataUnder(cp.ID, bd.Adoption, a, lock)
+		if !local && current.HasLabel(bd.DeferredSuite) {
+			saved, err := bd.Show(cp.ID)
+			if err != nil {
+				return err
+			}
+			if ObsoleteSuite(saved, s, plan) {
+				return bd.RemoveLabel(cp.ID, bd.DeferredSuite)
+			}
+		}
+		return nil
 	})
 }
 
@@ -262,13 +333,19 @@ var errPlanCorrected = errors.New("corrected plan requires fresh review")
 // A proposed correction is never its own approval. Preserve approved scope
 // and human-authored fast lanes. One rewrite, then a fresh review on re-entry.
 func correctPlan(s bd.Bead, base, proposal string) error {
-	reject := func(why string) error {
-		problem := fmt.Errorf("verification plan changes required for %s: %.1500s", s.ID, why)
-		return errors.Join(problem, bd.AddComment(s.ID, feedbackPrefix(s, base)+problem.Error()))
+	if s.Metadata["plan_correction"] != nil {
+		return rejectPlan(s, base, proposal)
 	}
-	if proposal == "" || s.Metadata["plan_correction"] != nil {
-		return reject(proposal)
-	}
+	return writeCorrection(s, base, proposal)
+}
+
+func rejectPlan(s bd.Bead, base, why string) error {
+	problem := fmt.Errorf("verification plan changes required for %s: %.1500s", s.ID, why)
+	return errors.Join(problem, bd.AddComment(s.ID, feedbackPrefix(s, base)+problem.Error()))
+}
+
+func writeCorrection(s bd.Bead, base, proposal string) error {
+	reject := func(why string) error { return rejectPlan(s, base, why) }
 	// A reviewer may explain defects before giving the complete replacement.
 	// Keep that explanation in the comment. Never treat it as an approval.
 	var rows []string
@@ -327,7 +404,7 @@ func correctPlan(s bd.Bead, base, proposal string) error {
 	if err != nil {
 		return err
 	}
-	if !current.Open() || current.Description != s.Description {
+	if !current.Open() || bd.PausedBy(current, bd.PausedManual) || bd.PlanDigest(current, base) != bd.PlanDigest(s, base) {
 		return fmt.Errorf("Spec %s changed during correction", s.ID)
 	}
 	if err := bd.AddComment(s.ID, fmt.Sprintf("Proposed verification correction for independent review: %.1500s", proposal)); err != nil {

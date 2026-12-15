@@ -3,7 +3,6 @@ package franky
 import (
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -28,16 +27,14 @@ func effortBase(repo git.Repo, b bd.Bead, base, head string) string {
 }
 
 type verification struct {
-	continuation  string
-	review        string
-	reused        bool
-	pending       bool
-	named         []namedCheck
-	commands      [][]string
-	needsNx       bool
-	needsBatsDeps bool
-	combined      bool
-	database      bool
+	continuation string
+	review       string
+	reused       bool
+	pending      bool
+	named        []namedCheck
+	commands     [][]string
+	combined     bool
+	database     bool
 }
 
 const schemaBatch = testqueue.SchemaBatch
@@ -230,23 +227,7 @@ func scopedCommands(repo git.Repo, project string, b, cp bd.Bead, base, head str
 	}
 	v.combined = final || from == base
 	if project == projectRepo {
-		if slices.Contains(live, "scripts/ci/ci-runtime.bats") {
-			// The nx-container test reads @nx-tools/container-metadata from pnpm.
-			meta, err := filepath.Glob(filepath.Join(string(repo), "node_modules/.pnpm/@nx-tools+container-metadata@*/node_modules/@nx-tools/container-metadata/dist/lib/meta.js"))
-			if err != nil {
-				return v, err
-			}
-			v.needsBatsDeps = len(meta) == 0
-		}
 		v.commands, live = projectInputs(live)
-		if needsPlatformNx(string(repo), live) {
-			for _, tool := range []string{"pg_prove", "hurl", "kyverno"} {
-				if _, err := exec.LookPath(tool); err != nil {
-					return v, fmt.Errorf("Project pgTAP requires the devcontainer: %w", err)
-				}
-			}
-			v.needsNx = true
-		}
 		if len(live) == 0 {
 			if methods["project-regression"] || methods["project-full"] {
 				v.combined = false
@@ -362,14 +343,6 @@ func resultFor(r *contract.LocalTestReceipt, head string, argv []string) contrac
 // may have an older diagnostic receipt that predates its current failure.
 func (v verification) outstanding(r *contract.LocalTestReceipt, cmd []string) ([]string, contract.CheckReceipt) {
 	c := r.Results[contract.CommandKey(cmd)]
-	// Reuse proof before preparing dependencies in a new checkout.
-	needsSetup := v.needsNx && cmd[0] == "tools/dev-helpers/test-run.sh" ||
-		v.needsBatsDeps && cmd[0] == "scripts/ci/bin/test-shell"
-	if needsSetup && !c.Passed && !c.Alternate && !c.NeedsChange {
-		setup := testqueue.ProjectSetup()
-		prev := r.Results[contract.CommandKey(setup)]
-		return setup, contract.CheckReceipt{ID: prev.ID, Attempt: prev.Attempt}
-	}
 	if len(c.Remaining) == 0 {
 		return cmd, c
 	}
@@ -449,16 +422,6 @@ func (v verification) resume(r *contract.LocalTestReceipt) *contract.LocalTestYi
 		return y
 	}
 	return nil
-}
-
-func needsPlatformNx(dir string, paths []string) bool {
-	if !slices.ContainsFunc(paths, func(p string) bool {
-		return strings.HasPrefix(p, "apps/caselaw-platform-api-db-e2e/src/") && strings.HasSuffix(p, ".sql")
-	}) {
-		return false
-	}
-	_, err := os.Stat(filepath.Join(dir, "node_modules", ".bin", "nx"))
-	return os.IsNotExist(err)
 }
 
 func (v verification) receiptGuidance(r *contract.LocalTestReceipt) string {
@@ -555,7 +518,7 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 	if err != nil {
 		return nil, err
 	}
-	manualOnly := !hasLocalMethod(plan) && bd.ContextOf(spec) != "caselaw-corpus"
+	manualOnly := !bd.HasLocalMethod(plan) && bd.ContextOf(spec) != "caselaw-corpus"
 	if manualOnly && cp.Metadata[bd.Adoption] == nil && !strings.Contains(b.Description, "Queue: @") {
 		legacy := !bd.ExplicitMethods(cp, spec) && bd.ContextOf(spec) == "caselaw-project"
 		if !legacy || !slices.ContainsFunc(plan, browseRow) && !slices.ContainsFunc(plan, workerRow) {
@@ -569,6 +532,11 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 	v, err := resolveChecks(repo, b, cp, spec, plan, report)
 	if err != nil {
 		return nil, err
+	}
+	if manualOnly && len(v.named) > 0 && cp.HasLabel(bd.DeferredSuite) {
+		// A sibling's manual evidence cannot satisfy the deferred stack.
+		v.combined = bd.CombinedOwner(b)
+		manualOnly = false
 	}
 	noSuite := manualOnly || len(v.commands) == 0 && v.combined && !bd.CombinedOwner(b)
 	if noSuite && len(v.named) == 0 {
@@ -586,12 +554,6 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 	return &v, err
 }
 
-func hasLocalMethod(plan []bd.PlannedCheck) bool {
-	return slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
-		return c.Method != "manual" && c.Method != "ci" && c.Method != "deployed"
-	})
-}
-
 func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, report buildResult) (verification, error) {
 	var v verification
 	base, err := repo.MergeBase(repo.Mainline(), report.Head)
@@ -601,6 +563,12 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	if cp.Metadata[bd.Adoption] != nil && !bd.Adopted(cp, spec, base) {
 		return v, invalidResult("verification base or source changed; review the current plan")
 	}
+	if err := bd.ValidatePlanMethods(bd.PlanRepo(spec), plan); err != nil {
+		return v, err
+	}
+	if !bd.HasLocalMethod(plan) && !bd.NativeContext(spec) && bd.PlanRepo(spec) != "" {
+		return v, nil
+	}
 	project, err := repo.ForgeProject()
 	if err != nil || project.Host != "gitlab.com" || project.Path() != projectRepo && project.Path() != corpusRepo && project.Path() != infraRepo {
 		return v, fmt.Errorf("unsupported verification repository")
@@ -609,20 +577,26 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 		return v, fmt.Errorf("verification requires committed HEAD")
 	}
 	explicit := bd.ExplicitMethods(cp, spec)
-	if explicit && cp.Metadata[bd.Adoption] == nil && !bd.Reviewed(spec, base) {
+	if spec.Metadata[bd.ReviewedPlan] != nil && cp.Metadata[bd.Adoption] == nil && !bd.Reviewed(spec, base) {
 		return v, invalidResult("verification base changed; review the current plan")
 	}
 	// A reviewed adoption replaces earlier per-Build Queue assignments.
 	if !explicit {
 		if cp.Metadata[bd.Adoption] != nil || bd.Reviewed(spec, base) {
-			v.named = legacyChecks(repo, project.Path(), base, plan)
+			v.named, err = legacyChecks(repo, project.Path(), base, plan)
+			if err != nil {
+				return v, err
+			}
 		}
 		v.commands, err = v.assigned(b)
 		if err != nil {
 			return v, err
 		}
 	}
-	if !hasLocalMethod(plan) && project.Path() != corpusRepo || report.Status == "queue-test" && strings.Contains(report.Check, ":") {
+	if !bd.HasLocalMethod(plan) && project.Path() != corpusRepo || report.Status == "queue-test" && strings.Contains(report.Check, ":") {
+		if cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
+			v.review = bd.SuiteDigest(spec, base)
+		}
 		return v, nil
 	}
 	final := bd.CombinedOwner(b)
@@ -652,7 +626,7 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 		if report.NoChange != nil || report.Status == "" {
 			return v, nil
 		}
-		if err == nil && cut == base {
+		if err == nil && cut == base && len(v.named) == 0 {
 			kids, err := bd.ListChildren(b.Parent)
 			if err != nil {
 				return v, err
@@ -668,6 +642,9 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	}
 	auto.named = v.named
 	auto.commands = append(auto.commands, v.commands...)
+	if !bd.CombinedOwner(b) && len(auto.named) > 0 {
+		auto.combined = false
+	}
 	// The final suite owns each explicit operation once, even when several
 	// criteria require it. Intermediate slices keep the obligation open.
 	for _, method := range []string{"project-paired", "project-upgrade", "project-browse", "project-worker-integration", "corpus-check"} {
@@ -685,7 +662,7 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 		auto.commands = append(auto.commands, cmd)
 	}
 	if cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
-		auto.review = bd.PlanDigest(spec, base)
+		auto.review = bd.SuiteDigest(spec, base)
 	}
 	if auto.review != "" || cp.Metadata[bd.Adoption] != nil {
 		if tip, err := repo.Head(git.BranchName("checkpoint", b.Parent)); err == nil {
