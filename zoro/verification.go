@@ -81,10 +81,12 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo) (bd.B
 
 func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string) error {
 	methods := "corpus-connect, corpus-db, corpus-api, historylock, pacerexec, reviewcopy, pacerprep, prodshape"
+	scope := "Use corpus-db for the final database gate on SQL changes. Name the affected integration services separately for focused work."
 	if bd.ContextOf(s) == "caselaw-project" {
 		methods = "project-files, project-regression, project-full"
+		scope = "Use project-files for affected files including SQL. Use project-regression for required red-on-base evidence. Only use project-full for a required module suite without SQL. Describe other checks under manual, ci or deployed with their owner."
 	}
-	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. The only allowed method names are %s, manual, ci, deployed.\nSpec %s: %s\n%s", cp.ID, base, bd.ContextOf(s), methods, s.ID, s.Title, s.Description), s)
+	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. The only allowed method names are %s, manual, ci, deployed. %s\nSpec %s: %s\n%s", cp.ID, base, bd.ContextOf(s), methods, scope, s.ID, s.Title, s.Description), s)
 	rows, err := readPlan(ctx, b.ID, source+`
 
 Prepare the verification portion for remaining work. Use existing IDs in order or assign IDs to the existing criteria if absent. Use one exact method token per row. Group IDs sharing the same check. Combine outcomes for a given ID and method in one row. Include the affected integration services in the outcomes. Reserve broad checks for the final gate. Return ONLY plain text rows in this format, without commentary, headings or Markdown:
