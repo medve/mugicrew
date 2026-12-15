@@ -366,7 +366,9 @@ actual exit, including for `--full` or `--background` checks.
 `mugicrew ps --stages` shows `local-test-queued` or `local-test-running`
 with the test class and a command summary. Queued rows show whether the class
 is disabled, its slots are full, a running test holds a conflicting fixture,
-or the request is awaiting admission. The holders column lists the running
+or the request is awaiting admission. `corpus-local-slot` means the project’s
+per-user Compose lock is busy. The check waits outside the heavy slot and
+the project runner still takes its own lock at launch. The holders column lists the running
 stage IDs that occupy the class slots or hold conflicting fixtures.
 The original stage continues with the exit, revision and log after the test
 finishes. Its named log and the saved request live under the Workspace's Git

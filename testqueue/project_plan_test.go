@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 
 	"jayulabs.org/mugicrew/contract"
@@ -113,6 +114,58 @@ func TestProjectRepairPreservesCompletedAndUnmapped(t *testing.T) {
 		if c = result(bad); c.Passed || c.Alternate {
 			t.Fatal(c)
 		}
+	}
+}
+
+func TestExternalCorpusSlot(t *testing.T) {
+	t.Setenv("GITLAB_CI", "")
+	dir := t.TempDir()
+	old := corpusLockDir
+	corpusLockDir = t.TempDir()
+	t.Cleanup(func() { corpusLockDir = old })
+	projecttest.Git(t, dir, "init", "-b", "main", "--template=")
+	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-corpus.git")
+	q := AtCommon(t.TempDir())
+	r := Request{Owner: "schema", Root: dir, Dir: dir, Head: strings.Repeat("a", 40), Attempt: 1, Runtime: "fixture"}
+	r.Argv = []string{"bash", "-ec", SchemaBatch, "schema", "-", r.Head, "--run", "pgtap"}
+	if _, err := q.Submit(r); err != nil {
+		t.Fatal(err)
+	}
+	r.Owner, r.Argv = "other", []string{"make", "check"}
+	if _, err := q.Submit(r); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := acquire(filepath.Join(corpusLockDir, "local-harness"), syscall.LOCK_EX|syscall.LOCK_NB, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Close()
+	limits := Limits{Heavy: 1}
+	status, err := q.Activities(limits)
+	if a := status["schema"]; err != nil || a.Wait != "corpus-local-slot" || len(a.Holders) != 0 || status["other"].Class != Heavy {
+		t.Fatal(status, err)
+	}
+	var seen []string
+	poll := func() {
+		err := q.PollWithAdmission(limits, func(Entry) (int, bool) { return 0, true }, "", func(e Entry) Rejection {
+			seen = append(seen, e.Owner)
+			return Rejection{"fixture", "stop at admission"}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	poll()
+	if !slices.Equal(seen, []string{"other"}) {
+		t.Fatal(seen)
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); err != nil {
+		t.Fatal(err)
+	}
+	poll()
+	poll()
+	if !slices.Equal(seen, []string{"other", "schema"}) {
+		t.Fatal(seen)
 	}
 }
 

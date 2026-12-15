@@ -107,6 +107,24 @@ func armFixtures(e Entry, dir string, call dockerCall) func() {
 // runner or a child that outlived its supervisor may still own the project.
 var corpusLockDir = fmt.Sprintf("/tmp/caselaw-corpus-e2e-locks-%d", os.Getuid())
 
+// Corpus isolates containers per checkout but serializes local Compose
+// runs per user. Leave capacity free during an external run. The runner
+// still owns the actual lock, including races after this snapshot.
+func (e Entry) waitingForCorpus() bool {
+	if e.Class != Heavy || e.fixture != independent || os.Getenv("GITLAB_CI") == "true" || !isolatedCorpus(e.Request) {
+		return false
+	}
+	f, err := os.OpenFile(filepath.Join(corpusLockDir, "local-harness"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return false
+	}
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) == syscall.EWOULDBLOCK
+}
+
 func stopFixtures(ctx context.Context, e Entry, marker string, call dockerCall) {
 	var empty emptyProjects
 	if readJSON(marker, &empty) != nil || empty.Request != e.ID {
