@@ -313,7 +313,7 @@ exit 0
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := q.Poll(Limits{Heavy: 1}, func(Entry) (int, bool) { return 0, true }, exe); err != nil {
+	if err := q.Poll(Limits{Heavy: 1, Light: 1}, func(Entry) (int, bool) { return 0, true }, exe); err != nil {
 		t.Fatal(err)
 	}
 	result := waitStatus(t, q, "ws-helper", Done).Result
@@ -384,7 +384,7 @@ func TestQueueWorkerRejectsInvalidIdentityRuntimeAndHelperCheckout(t *testing.T)
 					t.Fatal(err)
 				}
 			}
-			if err := q.Poll(Limits{Heavy: 1}, func(e Entry) (int, bool) { return 0, e.ID == id }, exe); err != nil {
+			if err := q.Poll(Limits{Heavy: 1, Light: 1}, func(e Entry) (int, bool) { return 0, e.ID == id }, exe); err != nil {
 				t.Fatal(err)
 			}
 			result := waitStatus(t, q, owner, Done, id).Result
