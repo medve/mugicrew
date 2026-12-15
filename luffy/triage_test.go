@@ -1281,3 +1281,11 @@ func TestLatchVerbKeyDeployReachCarriesUntil(t *testing.T) {
 		t.Errorf("jira: %q %q", verb, key)
 	}
 }
+
+func TestSeedSpecRejectsWrongRepositoryMethod(t *testing.T) {
+	stubSignalSeams(t)
+	err := SeedSpec(openSignal(), "custom", "Acceptance IDs: A\nVerify A | project-files | changed files", "caselaw-corpus")
+	if err == nil || !strings.Contains(err.Error(), "project-files is unavailable for caselaw-corpus") {
+		t.Fatal(err)
+	}
+}

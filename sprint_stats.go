@@ -14,6 +14,7 @@ import (
 
 type sprintMetric struct {
 	stats.Row
+	stats.EffortFailures
 	Heavy, Tests, MissingClass, MissingWait, Grilling, NeedsDecision, ResumeAttempts, ResumedClosed, QAReturns, TestingEntries int
 	WaitMS                                                                                                                     int64
 	StopsMS                                                                                                                    map[string]int64
@@ -46,6 +47,7 @@ func sprintMetrics(w io.Writer, path string, events []eventlog.Event, since time
 	for key, evs := range group {
 		m := &sprintMetric{StopsMS: map[string]int64{}}
 		m.Row, _ = stats.Sum(evs, stats.Filter{})
+		m.EffortFailures = stats.FailedEffortStats(evs)
 		m.Key = key
 		for _, e := range evs {
 			cause, _ := e.Raw["cause"].(string)

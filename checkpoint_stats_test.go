@@ -2,11 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"testing"
+	"time"
+
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
-	"testing"
-	"time"
 )
 
 func TestCheckpointStatsWindow(t *testing.T) {
@@ -41,10 +42,21 @@ func TestCheckpointStatsWindow(t *testing.T) {
 }
 
 func TestCheckpointCLI(t *testing.T) {
-	stubStatsLog(t, endEv(time.Now(), "session.ended", "cp.a", "cp", cost1))
+	now := time.Now()
+	stubStatsLog(t,
+		endEv(now, "effort.started", "cp.a", "cp", `"effort":"run"`),
+		endEv(now, "session.started", "cp.a", "cp", `"effort":"run"`),
+		endEv(now, "session.ended", "cp.a", "cp", `"effort":"run",`+cost1),
+		endEv(now, "effort.failed", "cp.a", "cp", `"effort":"run"`),
+	)
 	spineBeads(t, statsKid("cp.a", "cp"))
 	got := runStatsJSON(t, "--checkpoints")
 	if len(got.Rows) != 1 || got.Rows[0]["key"] != "cp" {
 		t.Fatal(got)
+	}
+	row := got.Rows[0]
+	if row["failed"] != 0.0 || row["failed_efforts"] != 1.0 || row["failed_effort_sessions"] != 1.0 ||
+		row["failed_effort_cost_usd"] != 1.5 || row["failed_efforts_incomplete_cost"] != 0.0 {
+		t.Errorf("checkpoint effort metrics = %v", row)
 	}
 }

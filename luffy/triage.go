@@ -791,7 +791,11 @@ func SeedSpec(sig bd.Bead, title, body, context string) error {
 		return err
 	}
 	if strings.HasPrefix(context, "caselaw-") || strings.Contains(body, "Acceptance IDs:") {
-		if _, err := bd.ParsePlan(body, true); err != nil {
+		plan, err := bd.ParsePlan(body, true)
+		if err == nil {
+			err = bd.ValidatePlanMethods(context, plan)
+		}
+		if err != nil {
 			return fmt.Errorf("fast-lane verification plan: %w", err)
 		}
 	}

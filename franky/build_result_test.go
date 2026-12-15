@@ -307,3 +307,19 @@ func TestBuildResultLineScanIsBounded(t *testing.T) {
 		t.Fatalf("a result with 21 checks was not read")
 	}
 }
+
+func TestHoldKeepsLongReproductionWithoutRetry(t *testing.T) {
+	for _, n := range []int{1069, 1526, 4096, 16384} {
+		detail := strings.Repeat("x", n-8) + " fix now"
+		r, err := parseBuildResult(`{"build_result":"hold","cause":"technical-repair","detail":"` + detail + `"}`)
+		if n < 16384 && (err != nil || r.Detail != detail || r.Status != "hold" || r.Cause != "technical-repair") {
+			t.Fatalf("%d: %v", n, err)
+		}
+		if n >= 16384 && err == nil {
+			t.Fatal("unbounded hold")
+		}
+		if _, err := parseBuildResult(`{"build_result":"retry","cause":"local-check","detail":"` + detail + `"}`); err == nil {
+			t.Fatal("retry limit changed")
+		}
+	}
+}
