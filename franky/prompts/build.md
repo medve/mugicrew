@@ -124,6 +124,8 @@ the field named. The required fields, by result:
   no `reason` field: the explanation goes in `evidence`.
 - `retry`, `hold` and `behind-mainline`: `build_result` and `detail`, plus `cause` for a
   retry or a hold on a separate technical repair.
+  Keep detail under 1024 bytes. Name the blocker and next action. Cite saved
+  evidence by receipt ID instead of repeating logs or the full plan.
 
 Before returning any result, commit scoped work worth retaining. Leave a rebase you
 cannot resolve in place and report the hold so the controller preserves it.

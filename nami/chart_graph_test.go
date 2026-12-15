@@ -94,10 +94,11 @@ func (f *faultT) Errorf(format string, args ...any) { f.errs = append(f.errs, fo
 // authoringHarness mimics the speccing session: it writes the authored body onto the
 // Spec the invocation is anchored to.
 type authoringHarness struct {
-	f    *bdtest.Fake
-	invs []contract.Invocation
-	err  error
-	skip bool // a clean run that writes nothing
+	wrongMethod bool
+	f           *bdtest.Fake
+	invs        []contract.Invocation
+	err         error
+	skip        bool // a clean run that writes nothing
 }
 
 func (h *authoringHarness) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
@@ -108,6 +109,9 @@ func (h *authoringHarness) Run(_ contract.Ctx, inv contract.Invocation) (contrac
 	if !h.skip {
 		h.f.Mutate(inv.BeadID, func(b *bd.Bead) {
 			b.Description = "the authored spec body\nAcceptance IDs: AC1\nVerify AC1 | manual | observe fixture"
+			if h.wrongMethod {
+				b.Description = strings.Replace(b.Description, "manual", "project-files", 1)
+			}
 		})
 	}
 	return contract.Result{}, nil
@@ -690,5 +694,15 @@ func TestGateFetchesBeforeNothingAheadReadUnderPush(t *testing.T) {
 	}
 	if len(order) < 2 || order[0] != "fetch" || order[1] != "ancestor:pushsha" {
 		t.Errorf("order %v, want fetch then the ancestor read against the fetched mainline", order)
+	}
+}
+
+func TestWrongMethodLeavesAuthoringChartOpen(t *testing.T) {
+	chart := defoggedChart("open")
+	chart.Labels = append(chart.Labels, "context:caselaw-corpus")
+	f := chartGraph(t, chart)
+	err := reconcileChart(stubCtx{&authoringHarness{f: f, wrongMethod: true}}, chart)
+	if err == nil || !strings.Contains(err.Error(), "project-files is unavailable for caselaw-corpus") || !f.Bead(chart.ID).Open() {
+		t.Fatal(err)
 	}
 }

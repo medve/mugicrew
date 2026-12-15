@@ -2,27 +2,28 @@ package main
 
 import (
 	"encoding/json"
-	"jayulabs.org/mugicrew/bd"
-	"jayulabs.org/mugicrew/contract"
-	"jayulabs.org/mugicrew/eventlog"
-	"jayulabs.org/mugicrew/stats"
 	"slices"
 	"sort"
 	"strings"
 	"time"
+
+	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/eventlog"
+	"jayulabs.org/mugicrew/stats"
 )
 
 // Filter graph outcomes by close time and operational counters by event time.
 // Status describes the checkpoint now.
 type checkpointMetrics struct {
 	stats.Row
+	stats.EffortFailures
 	Status         string      `json:"status"`
 	FirstReview    string      `json:"first_review"`
 	Reviews        int         `json:"reviews"`
 	Returns        int         `json:"review_returns"`
 	ApprovalRework int         `json:"approval_rework"`
 	Retries        int         `json:"scheduled_retries"`
-	FailedEfforts  int         `json:"failed_efforts"`
 	FailedTests    int         `json:"failed_queue_runs"`
 	Profiles       []stats.Row `json:"profiles"`
 }
@@ -76,9 +77,10 @@ func checkpointReport(beads []bd.Bead, events []eventlog.Event, since time.Time,
 		row.Reviews++
 	}
 	byID := map[string][]eventlog.Event{}
+	reportable := map[string]bool{}
 	for id, row := range cp {
 		if row.Reviews+row.ApprovalRework > 0 {
-			byID[id] = nil
+			reportable[id] = true
 		}
 	}
 	for _, ev := range events {
@@ -99,23 +101,27 @@ func checkpointReport(beads []bd.Bead, events []eventlog.Event, since time.Time,
 		switch ev.Msg {
 		case "effort.retry_scheduled":
 			row.Retries++
-		case "effort.failed":
-			row.FailedEfforts++
 		case "test_queue.completed":
 			if n, ok := ev.Raw["exit"].(json.Number); ok {
 				if code, err := n.Int64(); err == nil && code != 0 {
 					row.FailedTests++
 				}
 			}
-		case "session.ended", "session.failed", "hitl.exited", "hitl.failed", "hitl.continued":
+		case "effort.failed", "session.ended", "session.failed", "hitl.exited", "hitl.failed", "hitl.continued":
+		case "effort.started", "session.started":
+			byID[id] = append(byID[id], ev)
+			continue
 		default:
 			continue
 		}
+		reportable[id] = true
 		byID[id] = append(byID[id], ev)
 	}
-	for id, evs := range byID {
+	for id := range reportable {
 		row := cp[id]
+		evs := byID[id]
 		row.Row, row.Profiles = stats.Sum(evs, stats.Filter{By: "profile"})
+		row.EffortFailures = stats.FailedEffortStats(evs)
 		row.Key = id
 		report.Rows = append(report.Rows, *row)
 	}

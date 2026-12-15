@@ -1475,7 +1475,7 @@ func TestCheckpointBaseNestedFetchesUnderPush(t *testing.T) {
 
 func TestRepositoryMethods(t *testing.T) {
 	s := bd.Bead{Labels: []string{"repo:caselaw-infra-repos"}}
-	if validateMethods(s, []bd.PlannedCheck{{Method: "infra-check"}, {Method: "ci"}}) != nil || validateMethods(s, []bd.PlannedCheck{{Method: "project-regression", Evidence: "make all"}}) == nil {
+	if bd.ValidatePlanMethods(bd.PlanRepo(s), []bd.PlannedCheck{{Method: "infra-check"}, {Method: "ci"}}) != nil || bd.ValidatePlanMethods(bd.PlanRepo(s), []bd.PlannedCheck{{Method: "project-regression", Evidence: "make all"}}) == nil {
 		t.Fatal("repo support must follow the method")
 	}
 }
@@ -1703,5 +1703,27 @@ func TestCorrectionRedispatchesWithoutFailureOrSlicing(t *testing.T) {
 	}
 	if err := reconcileSpec(stubCtx{h}, s); err == nil || len(h.invs) != 2 {
 		t.Fatal("repeated rejection must stop", err)
+	}
+}
+func TestInvalidPlanStopsBeforeIndependentReview(t *testing.T) {
+	for _, tc := range []struct {
+		name, row, problem string
+	}{
+		{"wrong repository", "Verify A | project-regression | check changed behavior", "verification method project-regression is unavailable for caselaw-infra-repos"},
+		{"unknown criterion", "Verify B | infra-check | check roots", `undeclared Verify ID "B"`},
+		{"conflicting checks", "Verify A | infra-check | check roots\nVerify A | infra-check | skip roots", "conflicting outcomes for A/infra-check"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := bd.Bead{
+				ID:          "ws-spec",
+				Labels:      []string{"repo:caselaw-infra-repos"},
+				Description: "Acceptance IDs: A\n" + tc.row,
+			}
+			h := &recordingHarness{}
+			err := reviewPlan(stubCtx{h}, spec, "base")
+			if err == nil || err.Error() != tc.problem || len(h.invs) != 0 {
+				t.Fatalf("reviewPlan error = %v, invocations = %d", err, len(h.invs))
+			}
+		})
 	}
 }

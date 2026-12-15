@@ -12,29 +12,6 @@ import (
 	"jayulabs.org/mugicrew/git"
 )
 
-// Check repository support before slicing or adopting a plan. The method
-// chooses the runner. Evidence describes what the reviewer should observe.
-func validateMethods(s bd.Bead, plan []bd.PlannedCheck) error {
-	repo := bd.PlanRepo(s)
-	for _, row := range plan {
-		switch row.Method {
-		case "manual", "ci", "deployed":
-			continue
-		}
-		want := "caselaw-corpus"
-		if strings.HasPrefix(row.Method, "project-") {
-			want = "caselaw-project"
-		}
-		if row.Method == "infra-check" {
-			want = "caselaw-infra-repos"
-		}
-		if repo != "" && repo != want {
-			return fmt.Errorf("verification method %s is unavailable for %s", row.Method, repo)
-		}
-	}
-	return nil
-}
-
 func methodGuidance(s bd.Bead, full bool) string {
 	var methods, scope string
 	switch bd.PlanRepo(s) {
@@ -87,6 +64,9 @@ func reviewPlan(ctx contract.Ctx, s bd.Bead, base string) error {
 	if bd.Reviewed(s, base) {
 		return nil
 	}
+	if err := bd.ValidatePlanMethods(bd.PlanRepo(s), plan); err != nil {
+		return err
+	}
 	digest := bd.PlanDigest(s, base)
 	pass := "PLAN APPROVED " + digest
 	prompt := fmt.Sprintf(`Independently review verification for Spec %s against base %s. Read its source decisions and repository targets. Verify every criterion has an observable outcome, scoped checks for each change and the necessary combined gates. Check regression inputs, database integration, UI evidence and manual or CI owners where applicable. Reject incompatible methods, missing checks, or unjustified broad runs. Do not edit anything. Return exactly %s on approval. For test-plan defects only, return a corrected complete set of Verify rows from the Spec template, one per line. For requirements or authority conflicts return the exact blocker.
@@ -106,9 +86,6 @@ Output protocol: return only the approval line, only the complete corrected Veri
 	}
 	if answer != pass {
 		return correctPlan(s, base, answer)
-	}
-	if err := validateMethods(s, plan); err != nil {
-		return err
 	}
 	return bd.SetMetadataUnder(s.ID, bd.ReviewedPlan, base+"/"+digest+"/methods", bd.UnderClaim(s.ID))
 }
@@ -205,7 +182,7 @@ Verify A B | manual | Describe the observable outcome here`)
 			}
 		}
 	}
-	if err := validateMethods(s, plan); err != nil {
+	if err := bd.ValidatePlanMethods(bd.PlanRepo(s), plan); err != nil {
 		return reject(err)
 	}
 	for _, row := range plan {
@@ -340,7 +317,7 @@ func correctPlan(s bd.Bead, base, proposal string) error {
 	if err != nil {
 		return reject(err.Error())
 	}
-	if err := validateMethods(s, checks); err != nil {
+	if err := bd.ValidatePlanMethods(bd.PlanRepo(s), checks); err != nil {
 		return reject(err.Error())
 	}
 	if updated == s.Description {

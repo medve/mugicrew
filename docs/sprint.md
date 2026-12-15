@@ -27,6 +27,8 @@ An observed In Testing to In Progress transition with new attributed feedback st
 
 `mugicrew stats --checkpoints --json --since 12h` counts reviews and approval rework by close time, alongside operational events in the same window. First review means the earliest created review among those closed in the window. Checkpoint status is current.
 
+Sprint and Checkpoint stats report dispatch failures in `failed_efforts` and CLI session failures in `failed`. `failed_effort_cost_usd` sums known prices from both successful and failed sessions within those failed efforts. Attribution requires the same bead and effort ID on retained events in the reporting window. `failed_efforts_incomplete_cost` counts efforts with incomplete history or pricing, including starts outside the window.
+
 ## Optional idle recovery
 
 Set `recovery` in the private local `[sprint]` section to an argument array for the workspace's trusted delivery command, including its nonblocking lock. Omit the option to keep observation only. The loop appends the issue key, exact Jira updated timestamp and ownership mode (`ordinary` or `native`). It checks one issue per poll in the background after two complete observations of the same idle state. Unchecked issues go first in sprint order.

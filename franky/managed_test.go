@@ -433,3 +433,41 @@ func TestContinuationRequiresCompletePlanReceipt(t *testing.T) {
 		}
 	}
 }
+
+func TestReviewedRepairContinuation(t *testing.T) {
+	first, second := []string{"first"}, []string{"second"}
+	v := verification{commands: [][]string{first, second}, continuation: "bound"}
+	key := contract.CommandKey(first)
+	r := &contract.LocalTestReceipt{Head: "same", Results: map[string]contract.CheckReceipt{key: {ID: "01234567", Attempt: 1}}}
+	req := buildResult{Head: r.Head, Status: "queue-test", Check: "@plan", Attempt: 2}
+	var y *contract.LocalTestYield
+	if errors.As(v.request(req, r), &y) {
+		t.Fatal("retry without repair")
+	}
+	req.Detail = "01234567: restored the missing database fixture"
+	if !errors.As(v.request(req, r), &y) || y.Attempt != 2 || y.Continuation != "bound" {
+		t.Fatal(y)
+	}
+	r.Argv, r.ID, r.Continuation = y.Argv, "repaired", y.Continuation
+	r.Results[key] = contract.CheckReceipt{ID: r.ID, Attempt: 2, Passed: true}
+	if next := v.resume(r); next == nil || next.Attempt != 1 || !slices.Equal(next.Argv, second) {
+		t.Fatal(next)
+	}
+	r.Results[contract.CommandKey(second)] = contract.CheckReceipt{ID: "later", Attempt: 1}
+	if v.resume(r) != nil {
+		t.Fatal("implicit retry of another failure")
+	}
+}
+
+func TestVerificationPromptScope(t *testing.T) {
+	for _, repo := range []string{"", "caselaw-project", "caselaw-corpus"} {
+		p := implementPrompt(promptArgs{VerificationRepo: repo})
+		if !strings.Contains(p, "Verification scope") || strings.Contains(p, "CaseLaw Project:") != (repo != "caselaw-corpus") || strings.Contains(p, "CaseLaw Ingest and Corpus:") != (repo != "caselaw-project") || strings.Contains(p, "- Manage:") != (repo == "") {
+			t.Fatal(repo)
+		}
+	}
+	p := managedPrompt([]bd.PlannedCheck{{ID: "AC1", Method: "manual", Evidence: "first observation"}, {ID: "AC2", Method: "manual", Evidence: "first observation"}, {ID: "AC2", Method: "manual", Evidence: "second observation"}})
+	if strings.Count(p, "first observation") != 1 || !strings.Contains(p, "AC1 AC2 manual") || !strings.Contains(p, "AC2 manual — second observation") {
+		t.Fatal(p)
+	}
+}

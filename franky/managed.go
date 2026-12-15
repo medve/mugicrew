@@ -407,7 +407,9 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 		argv, result := v.outstanding(r, argv)
 		if !result.Passed && !result.Alternate {
 			err := requestCheck(report, argv, result)
-			if y, ok := err.(*contract.LocalTestYield); ok && y.Attempt == 1 && unmatched == nil && report.Status == "queue-test" && report.Check == "@plan" {
+			if y, ok := err.(*contract.LocalTestYield); ok && unmatched == nil && report.Status == "queue-test" && report.Check == "@plan" {
+				// requestCheck already validated any explicit repair. Its success
+				// may continue the plan, but resume never authorizes another retry.
 				y.Continuation = v.continuation
 			}
 			return err
@@ -443,7 +445,7 @@ func (v verification) resume(r *contract.LocalTestReceipt) *contract.LocalTestYi
 		return nil
 	}
 	err := v.next(buildResult{Head: r.Head, Status: "queue-test", Check: "@plan"}, r)
-	if y, ok := err.(*contract.LocalTestYield); ok && y.Continuation != "" {
+	if y, ok := err.(*contract.LocalTestYield); ok && y.Attempt == 1 && y.Continuation != "" {
 		return y
 	}
 	return nil
@@ -480,8 +482,15 @@ func managedPrompt(plan []bd.PlannedCheck) string {
 	out.WriteString(`
 Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed only if a focused retry is explicitly offered in the current receipt. On unchanged HEAD the engine keeps passing tests. For a repeat after a real repair, request the next attempt with "detail":"<previous receipt ID>: <what you fixed and how>". For diagnostics use the focused retry when offered or submit a subset of files from a planned Project or Bats command for diagnostics. Use a listed named check instead of @plan for its specific evidence only. Never launch a broad suite, migration or Compose stack directly, including for unmapped files. Use existing same-revision receipts. If a required heavy operation has no listed runner, report the gap. Read each result and address failures. After an observed service failure use @plan for the failed and remaining services. A diagnostic does not replace a mandatory final gate. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. For Go code and test files cite an executed approved check covering each path. If none is available, report a verification gap. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
 `)
-	for _, row := range plan {
-		fmt.Fprintf(&out, "%s %s — %s\n", row.ID, row.Method, row.Evidence)
+	for len(plan) > 0 {
+		first := plan[0]
+		plan = plan[1:]
+		out.WriteString(first.ID)
+		for len(plan) > 0 && plan[0].Method == first.Method && plan[0].Evidence == first.Evidence {
+			out.WriteString(" " + plan[0].ID)
+			plan = plan[1:]
+		}
+		fmt.Fprintf(&out, " %s — %s\n", first.Method, first.Evidence)
 	}
 	return out.String()
 }
