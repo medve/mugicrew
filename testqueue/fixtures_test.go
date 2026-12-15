@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -136,6 +137,49 @@ func TestFixtureProjectBoundaries(t *testing.T) {
 	e.Dir = filepath.Join(os.TempDir(), "caselaw-corpus")
 	if len(fixtureProjects(e)) != 0 {
 		t.Fatal("ordinary checkout")
+	}
+}
+
+func TestPlatformProjects(t *testing.T) {
+	t.Setenv("COMPOSE_FILE", "")
+	t.Setenv("HOST_PROJECT_PATH", "/wrong")
+	t.Setenv("E2E_COMPOSE_PROJECT_NAME", "inherited")
+	t.Setenv("CASELAW_API_DB_E2E_IMAGE_PREFIX", "inherited")
+	root := filepath.Join(os.TempDir(), "mugicrew-wt-123", "wt")
+	e := Entry{Request: Request{Owner: "first", Root: root, Dir: filepath.Join(root, "caselaw-project"), Argv: []string{projectHelper, ".", "--files", "a.sql"}}}
+	if fixtureClaim(Entry{Plan: &ProjectPlan{Shared: true}}) != sharedFixture {
+		t.Fatal("legacy preview lost its reservation")
+	}
+	for _, paths := range []string{"PGTAP_TEST_PATHS=/tests/a.sql", "'PGTAP_TEST_PATHS=/tests/a.sql /tests/b.sql'"} {
+		preview := "dry-run: env " + paths + " pnpm nx run caselaw-platform-api-db-e2e:test-current-schema\ndry-run:   test a.sql"
+		var err error
+		e.Plan, err = parseProjectPlan(e.Argv, preview)
+		if err != nil || fixtureClaim(e) != independent {
+			t.Fatal(err, e.Plan)
+		}
+		name := e.platformProject()
+		if name == "" || fixtureProjects(e)[filepath.Join(e.Dir, "apps/caselaw-platform-api-db-e2e")] != name {
+			t.Fatal("cleanup identity mismatch")
+		}
+		cmd := exec.Command("sh", "-ec", `test -z "${HOST_PROJECT_PATH+x}" && test "$TAR_OPTIONS" = --same-permissions && test "$CASELAW_API_DB_E2E_IMAGE_PREFIX" = "$E2E_COMPOSE_PROJECT_NAME" && printf %s "$E2E_COMPOSE_PROJECT_NAME"`)
+		cmd.Env = append(cmd.Environ(), "TAR_OPTIONS=--same-permissions")
+		e.configurePlatform(cmd)
+		if out, err := cmd.Output(); err != nil || string(out) != name {
+			t.Fatal("wrong fixture environment", err)
+		}
+		e.Attempt++
+		if e.platformProject() == name {
+			t.Fatal("reused namespace")
+		}
+		t.Setenv("COMPOSE_FILE", "other.yml")
+		if fixtureClaim(e) != sharedFixture {
+			t.Fatal("inherited Compose override")
+		}
+		t.Setenv("COMPOSE_FILE", "")
+		e.Plan, err = parseProjectPlan(e.Argv, preview+"\ndry-run: node --test b\ndry-run:   test b")
+		if err != nil || fixtureClaim(e) != sharedFixture {
+			t.Fatal("mixed preview", err)
+		}
 	}
 }
 

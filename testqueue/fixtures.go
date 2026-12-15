@@ -22,6 +22,13 @@ import (
 
 // Only private E2E projects of this checkout can qualify. A shared dev
 // project or an arbitrary Compose override never belongs to the queue.
+func (e Entry) platformProject() string {
+	if e.Plan == nil || !e.Plan.Platform || len(e.Argv) == 0 || e.Argv[0] != projectHelper || os.Getenv("COMPOSE_FILE") != "" {
+		return ""
+	}
+	return "mugi-" + e.Request.id()[:24]
+}
+
 func fixtureProjects(e Entry) map[string]string {
 	if !git.IsTempWorktree(e.Root) || e.Root != filepath.Clean(e.Root) || filepath.Dir(filepath.Dir(e.Root)) != os.TempDir() || filepath.Dir(e.Dir) != e.Root || filepath.Clean(e.Dir) != e.Dir {
 		return nil
@@ -35,7 +42,9 @@ func fixtureProjects(e Entry) map[string]string {
 			projects[dir] = fmt.Sprintf("%s-%x", app, digest[:12])
 		}
 	case "caselaw-project":
-		if helperPrefix(e.Argv) == 4 {
+		if name := e.platformProject(); name != "" {
+			projects[filepath.Join(e.Dir, "apps/caselaw-platform-api-db-e2e")] = name
+		} else if helperPrefix(e.Argv) == 4 {
 			name := strings.TrimPrefix(e.Argv[3], "E2E_COMPOSE_PROJECT_NAME=")
 			if name == strings.ReplaceAll(e.Owner, ".", "-")+"-pgtap" {
 				projects[filepath.Join(e.Dir, "apps/caselaw-platform-api-db-e2e")] = name

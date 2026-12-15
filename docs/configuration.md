@@ -318,8 +318,12 @@ verified owning checkout. It keeps the original arguments for execution.
 Focused checks use light slots by default. Full suites, builds, migrations,
 browser stacks and Corpus schema batches use heavy slots. Class controls
 capacity only. A reviewed plan still determines which checks can run.
-Project's tracked `scripts/ci/*.bats` groups run through `test-shell` one
-group at a time. They can overlap database work.
+Tracked Project CI Bats groups can overlap database work and each other
+when their files are disjoint. A direct Project helper selecting just the
+Platform pgTAP target uses a request-specific Compose project and image prefix.
+The helper still runs head and base serially. PACER and Browse stacks own
+their own names and use heavy capacity. Mixed and unknown database jobs
+retain their shared reservation.
 
 For Project, the dispatcher runs the checkout's `test-run.sh --dry-run` before
 admission. Slots and fixture locks follow the selected jobs. A focused pgTAP

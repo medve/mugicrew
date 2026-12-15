@@ -91,10 +91,10 @@ func fixtureClaim(e Entry) byte {
 		return ciShell
 	}
 	if StackName(e.Argv) != "" {
-		return sharedFixture
+		return independent // Each approved stack owns a random Compose project and image prefix.
 	}
 	if e.Plan != nil {
-		if e.Plan.Shared {
+		if e.Plan.Shared && e.platformProject() == "" {
 			return sharedFixture
 		}
 		return independent
@@ -173,6 +173,9 @@ func isolatedCorpus(r Request) bool {
 // A mixed or legacy test-shell group can hold a shared lock and still
 // include the same Bats files as a CI-only group.
 func (e Entry) conflicts(other Entry) bool {
+	if e.fixture == ciShell && other.fixture == ciShell {
+		return slices.ContainsFunc(e.Argv[1:], func(file string) bool { return slices.Contains(other.Argv[1:], file) })
+	}
 	return fixtureConflict(e.fixture, other.fixture) ||
 		e.fixture == ciShell && strings.Contains(strings.Join(other.Argv, " "), "test-shell") ||
 		other.fixture == ciShell && strings.Contains(strings.Join(e.Argv, " "), "test-shell")

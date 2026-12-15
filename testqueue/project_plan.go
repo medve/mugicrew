@@ -56,6 +56,7 @@ type ProjectPlan struct {
 	Unmapped []string `json:"unmapped,omitempty"`
 	Heavy    string   `json:"heavy,omitempty"`
 	Shared   bool     `json:"shared,omitempty"`
+	Platform bool     `json:"platform_pgtap,omitempty"`
 }
 
 const projectHelper = "tools/dev-helpers/test-run.sh"
@@ -108,6 +109,10 @@ func parseProjectPlan(args []string, output string) (*ProjectPlan, error) {
 				return nil, fmt.Errorf("empty job in Project selection")
 			}
 			jobStart = len(p.Tests)
+			// Only the single Platform job gets a private Compose namespace.
+			// Mixed requests and older previews keep the shared reservation.
+			p.Platform = jobStart == 0 && strings.HasPrefix(row, "env ") &&
+				strings.HasSuffix(row, " pnpm nx run caselaw-platform-api-db-e2e:test-current-schema")
 			switch {
 			case strings.HasPrefix(row, "env ") && strings.HasSuffix(row, ":test-current-schema"):
 				pgtap, p.Shared = true, true

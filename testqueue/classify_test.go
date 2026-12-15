@@ -197,6 +197,11 @@ func TestProjectShellSharesOnlyItsOwnFixture(t *testing.T) {
 	}
 	group := e
 	group.fixture = claim
+	disjoint := group
+	disjoint.Argv = []string{"scripts/ci/bin/test-shell", "scripts/ci/different.bats"}
+	if group.conflicts(disjoint) || !group.conflicts(group) {
+		t.Fatal("only overlapping files must wait")
+	}
 	e.fixture = sharedFixture
 	for _, bad := range []string{"scripts/ci/link.bats", "scripts/ci/missing.bats", "../../outside.bats", "apps/db/test.bats", "--jobs"} {
 		e.Argv = []string{"scripts/ci/bin/test-shell", file, bad}
