@@ -269,7 +269,7 @@ func pollJira(prev SprintBoard, keys []string, gap bool) SprintBoard {
 		b.Gaps = append(b.Gaps, "follow-up file")
 	}
 	var self string
-	for _, t := range ts {
+	for _, t := range slices.Concat(ts, prev.Tickets) {
 		if t.Revision.Assignment != "" {
 			self = t.Revision.Assignment
 			break
@@ -278,6 +278,9 @@ func pollJira(prev SprintBoard, keys []string, gap bool) SprintBoard {
 	keys = slices.DeleteFunc(keys, func(k string) bool {
 		return slices.ContainsFunc(ts, func(t jira.SprintTicket) bool { return t.Key == k })
 	})
+	if self == "" && len(keys) > 0 {
+		b.Gaps = append(b.Gaps, "Jira mention identity unavailable")
+	}
 	b.Tracked, err = jira.ReadTracked(ctx, b.Project, keys, prev.Tracked, prev.At, self)
 	if err != nil {
 		b.Gaps = append(b.Gaps, "tracked Jira issues")
@@ -356,7 +359,13 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 	if err != nil {
 		b.Error = "stages-read-incomplete"
 	}
+	byID := map[string]bd.Bead{}
+	for _, x := range open {
+		byID[x.ID] = x
+	}
+	b.checkWatches(l.CommonDir, byID, s.board)
 	if b.Error != "" {
+		s.board.Watches, s.board.StaleWatches = b.Watches, b.StaleWatches
 		slog.Warn("sprint.unavailable", "cause", b.Error)
 		s.board.Error = b.Error
 		s.order, s.boost = nil, nil
@@ -364,10 +373,6 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 			slog.Warn("sprint.save_failed")
 		}
 		return
-	}
-	byID := map[string]bd.Bead{}
-	for _, x := range open {
-		byID[x.ID] = x
 	}
 	progress := map[string]int{}
 	b.Stages = map[string]Observation{}
@@ -398,7 +403,7 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 		slog.Warn("sprint.graph_unavailable")
 	}
 	b.findIdle(rows, byID, s.board)
-	b.checkWatches(l.CommonDir, byID, s.board)
+
 	b.route(l.CommonDir, open)
 	for i, t := range b.Tickets {
 		var old jira.SprintTicket

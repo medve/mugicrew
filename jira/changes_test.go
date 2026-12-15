@@ -40,3 +40,25 @@ esac`), 0700); err != nil {
 		}
 	}
 }
+
+func TestIncompleteTrackedReadIsDiscarded(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "acli"), []byte(`#!/bin/sh
+case "$*" in
+ *"workitem search"*) echo '[{"key":"EX-1","fields":{"status":{"name":"On Hold"},"priority":{"name":"High"},"issuetype":{"name":"Bug"}}}]';;
+ *"workitem view"*) [ -z "$BROKEN" ] || exit 1
+ echo '{"key":"EX-1","fields":{"status":{"name":"On Hold"},"issuelinks":[],"comment":{"total":0,"comments":[]}}}';;
+esac`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	for _, keys := range [][]string{{"EX-1", "EX-2"}, {"EX-1"}} {
+		if len(keys) == 1 {
+			t.Setenv("BROKEN", "1")
+		}
+		rows, err := ReadTracked(context.Background(), "EX", keys, nil, time.Time{}, "")
+		if err == nil || rows != nil {
+			t.Fatal(rows, err)
+		}
+	}
+}

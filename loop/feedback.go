@@ -39,10 +39,15 @@ func trackedKeys(prev SprintBoard, open []bd.Bead, followups string) ([]string, 
 	gap := false
 	if followups != "" {
 		data, err := os.ReadFile(followups)
-		gap = err != nil
+		gap = err != nil || len(strings.TrimSpace(string(data))) == 0
+		if gap {
+			for _, t := range prev.Tracked {
+				keys = append(keys, t.Key)
+			}
+		}
 		re := regexp.MustCompile("\\b" + regexp.QuoteMeta(prev.Project) + "-[0-9]+\\b")
 		for line := range strings.SplitSeq(string(data), "\n") {
-			if strings.HasPrefix(line, "- [ ] ") {
+			if strings.HasPrefix(strings.TrimSpace(line), "- [ ] ") {
 				keys = append(keys, re.FindAllString(line, -1)...)
 			}
 		}
@@ -57,7 +62,7 @@ func (b *SprintBoard) changes(prev SprintBoard) {
 	for _, t := range slices.Concat(prev.Tickets, prev.Tracked) {
 		old[t.Key] = t
 	}
-	for _, ts := range [][]jira.SprintTicket{b.Tickets, b.Tracked} {
+	for group, ts := range [][]jira.SprintTicket{b.Tickets, b.Tracked} {
 		for i, t := range ts {
 			before := old[t.Key]
 			delete(old, t.Key)
@@ -81,8 +86,14 @@ func (b *SprintBoard) changes(prev SprintBoard) {
 				if t.Status != before.Status {
 					add("status", "", t.Updated+t.Status, false)
 				}
-			} else if before.Key == "" && !prev.At.IsZero() && slices.ContainsFunc(b.Tickets, func(x jira.SprintTicket) bool { return x.Key == t.Key }) {
-				add("entered-scope", "", t.Updated+b.At.String(), false)
+			}
+			wasAssigned := slices.ContainsFunc(prev.Tickets, func(x jira.SprintTicket) bool { return x.Key == t.Key })
+			if !prev.At.IsZero() && wasAssigned != (group == 0) {
+				kind := "entered-scope"
+				if wasAssigned {
+					kind = "left-scope"
+				}
+				add(kind, "", t.Updated+b.At.String(), false)
 			}
 			if r.Gap {
 				b.Gaps = append(b.Gaps, t.Key+" comments")
@@ -131,7 +142,7 @@ func sameKeys(a, b []string) bool {
 // Receipts are separate from the loop-owned board. A reply to one revision
 // cannot clear a subsequent edit, even if the loop was polling during ack.
 func Acknowledge(common, id, evidence string) error {
-	if !regexp.MustCompile("^[a-f0-9]{24}$").MatchString(id) || !regexp.MustCompile("^[A-Za-z0-9][A-Za-z0-9.:/#_-]{2,180}$").MatchString(evidence) {
+	if !regexp.MustCompile("^[a-f0-9]{24}$").MatchString(id) || !regexp.MustCompile("^(jira|chat|bead|mr|ci|review):[A-Za-z0-9][A-Za-z0-9.:/#_-]{1,150}$").MatchString(evidence) {
 		return fmt.Errorf("expected change ID and one receipt reference (no message text)")
 	}
 	board, err := ReadBoard(common)
@@ -141,11 +152,33 @@ func Acknowledge(common, id, evidence string) error {
 	if !slices.ContainsFunc(board.Pending, func(c Change) bool { return c.ID == id }) {
 		return fmt.Errorf("change not pending")
 	}
-	return os.WriteFile(receipt(common, id), []byte(evidence), 0600)
+	path := receipt(common, id)
+	f, err := os.CreateTemp(filepath.Dir(path), "receipt-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(evidence)
+	closeErr := f.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if err = os.Link(f.Name(), path); err != nil {
+		if prior, e := os.ReadFile(path); e == nil && string(prior) == evidence {
+			return nil
+		}
+	}
+	return err
 }
 func receipt(common, id string) string { return filepath.Join(common, "mugicrew", "handled-"+id) }
 
 func (b *SprintBoard) route(common string, open []bd.Bead) {
+	b.routeWith(common, open, bd.Comments, bd.AddComment)
+}
+func (b *SprintBoard) routeWith(common string, open []bd.Bead, read func(string) ([]bd.Comment, error), write func(string, string) error) {
 	owners := map[string][]string{}
 	for _, x := range open {
 		if x.Kind == contract.KindInitiative && x.ExternalRef != "" {
@@ -160,9 +193,10 @@ func (b *SprintBoard) route(common string, open []bd.Bead) {
 	}
 	// Keep the main loop bounded even on the first day of a busy sprint.
 	budget := 4
-	var pending []Change
+	var pending, retry []Change
+	incomplete := len(b.Gaps) > 0
 	for _, c := range b.Pending {
-		if raw, err := os.ReadFile(receipt(common, c.ID)); err == nil && len(raw) > 0 {
+		if raw, err := os.ReadFile(receipt(common, c.ID)); err == nil && len(raw) > 0 && !incomplete {
 			slog.Info("sprint.handled", "ticket", c.Ticket, "change", c.ID, "receipt", string(raw))
 			b.handled = append(b.handled, c.ID)
 			continue
@@ -176,8 +210,13 @@ func (b *SprintBoard) route(common string, open []bd.Bead) {
 			if !c.Delivered && budget > 0 {
 				budget--
 				note := fmt.Sprintf("Jira %s %s %s (change %s). Check the source and latest decisions before continuing. Flag requests for the user to the orchestrator. Preserve all holds and permissions.", c.Ticket, c.Kind, c.Comment, c.ID)
-				if existing, err := bd.Comments(c.Owner); err == nil {
-					c.Delivered = slices.ContainsFunc(existing, func(x bd.Comment) bool { return x.Text == note }) || bd.AddComment(c.Owner, note) == nil
+				if existing, err := read(c.Owner); err == nil {
+					c.Delivered = slices.ContainsFunc(existing, func(x bd.Comment) bool { return x.Text == note }) || write(c.Owner, note) == nil
+				}
+				if !c.Delivered {
+					retry = append(retry, c)
+					b.Gaps = append(b.Gaps, c.Ticket+" owner delivery")
+					continue
 				}
 			}
 		} else {
@@ -186,12 +225,14 @@ func (b *SprintBoard) route(common string, open []bd.Bead) {
 		}
 		pending = append(pending, c)
 	}
-	b.Pending = pending
+	b.Pending = append(pending, retry...)
 }
 
 func (b *SprintBoard) checkWatches(common string, byID map[string]bd.Bead, prev SprintBoard) {
 	events, _, _, _, err := eventlog.ReadNewest(filepath.Join(common, "mugicrew", "events.jsonl"), 2048)
 	if err != nil {
+		b.Watches = prev.Watches
+		b.StaleWatches = prev.StaleWatches
 		b.Gaps = append(b.Gaps, "MR watch events")
 		return
 	}

@@ -1,6 +1,7 @@
 package loop
 
 import (
+	"fmt"
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
@@ -37,8 +38,17 @@ func TestHeldCommentEditSurvivesRestartAndPriorAck(t *testing.T) {
 	if Acknowledge(dir, id, "") == nil || Acknowledge(dir, "../../bad", "msg-23") == nil {
 		t.Fatal("invalid ack")
 	}
-	if err := Acknowledge(dir, id, "chat-23"); err != nil {
+	if err := Acknowledge(dir, id, "chat:23"); err != nil {
 		t.Fatal(err)
+	}
+	if Acknowledge(dir, id, "bead:other") == nil {
+		t.Fatal("receipt overwritten")
+	}
+	blocked := prev
+	blocked.Gaps = []string{"EX-1 comments"}
+	blocked.route(dir, nil)
+	if len(blocked.Pending) != 1 {
+		t.Fatal("ack consumed during gap")
 	}
 	edited := board("c")
 	edited.changes(prev)
@@ -53,7 +63,7 @@ func TestHeldCommentEditSurvivesRestartAndPriorAck(t *testing.T) {
 	}
 }
 func TestFollowUpWithoutAssignmentAndPartialComments(t *testing.T) {
-	prev := SprintBoard{Project: "EX", Tickets: []jira.SprintTicket{{Key: "EX-1", Status: "On Hold", Revision: jira.Revision{Assignment: "1", Description: "a", Links: "a", Comments: map[string]jira.CommentRevision{"1": {Updated: "before"}}}}}}
+	prev := SprintBoard{Project: "EX", At: time.Now(), Tickets: []jira.SprintTicket{{Key: "EX-1", Status: "On Hold", Revision: jira.Revision{Assignment: "1", Description: "a", Links: "a", Comments: map[string]jira.CommentRevision{"1": {Updated: "before"}}}}}}
 	path := filepath.Join(t.TempDir(), "followups")
 	if err := os.WriteFile(path, []byte("- [ ] EX-2 | check EX-3\n- [x] EX-4\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -64,12 +74,12 @@ func TestFollowUpWithoutAssignmentAndPartialComments(t *testing.T) {
 	}
 	b := SprintBoard{Tracked: []jira.SprintTicket{{Key: "EX-1", Status: "On Hold", Revision: jira.Revision{Description: "b", Assignment: "2", Links: "b", Gap: true}}}}
 	b.changes(prev)
-	if len(b.Pending) != 3 || len(b.Gaps) != 1 || len(b.Tracked[0].Revision.Comments) != 1 || len(b.Tickets) > 0 {
+	if len(b.Pending) != 4 || len(b.Gaps) != 1 || len(b.Tracked[0].Revision.Comments) != 1 || len(b.Tickets) > 0 {
 		t.Fatal(b)
 	}
 	next := SprintBoard{Tracked: []jira.SprintTicket{{Key: "EX-1", Status: "On Hold", Revision: jira.Revision{Description: "b", Assignment: "2", Links: "b", Comments: map[string]jira.CommentRevision{"1": {Updated: "after"}, "2": {Updated: "now"}}}}}}
 	next.changes(b)
-	if len(next.Pending) != 5 {
+	if len(next.Pending) != 6 {
 		t.Fatal(next.Pending)
 	}
 }
@@ -83,5 +93,40 @@ func TestWatchOnlyActualReadsAdvance(t *testing.T) {
 	}
 	if v := watchTimes(now, beads, prior, []eventlog.Event{{Time: now, Bead: "w", Msg: "mrwatch.observed"}}); v["w"] != now {
 		t.Fatal(v)
+	}
+}
+
+func TestOwnerDeliverySurvivesUnavailableOwner(t *testing.T) {
+	dir := t.TempDir()
+	b := SprintBoard{Tickets: []jira.SprintTicket{{Key: "EX-2", Parent: "EX-1"}}}
+	for i := range 5 {
+		b.Pending = append(b.Pending, Change{Ticket: "EX-2", ID: fmt.Sprint(i)})
+	}
+	owner := []bd.Bead{{ID: "root", ExternalRef: "jira-EX-1", Kind: contract.KindInitiative}}
+	read := func(string) ([]bd.Comment, error) { return nil, nil }
+	writes := 0
+	write := func(id, note string) error {
+		writes++
+		if id != "root" {
+			t.Fatal(id)
+		}
+		if writes <= 4 {
+			return os.ErrPermission
+		}
+		return nil
+	}
+	b.routeWith(dir, owner, read, write)
+	if writes != 4 || len(b.Gaps) != 4 || b.Pending[0].ID != "4" {
+		t.Fatal(b)
+	}
+	b.Gaps = nil
+	b.routeWith(dir, owner, read, write)
+	b.routeWith(dir, owner, read, write)
+	if !b.Pending[0].Delivered || len(b.Pending) != 5 || writes != 9 {
+		t.Fatal(b, writes)
+	}
+	b.routeWith(dir, owner, read, write)
+	if writes != 9 {
+		t.Fatal("duplicate delivery")
 	}
 }

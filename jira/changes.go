@@ -29,7 +29,7 @@ type comment struct {
 }
 type commentPage struct {
 	Total    *int
- StartAt int
+	StartAt  int
 	Comments []comment
 }
 
@@ -62,8 +62,10 @@ func mentions(body json.RawMessage, account string) bool {
 }
 
 func allComments(ctx context.Context, key string, page commentPage) (comments []comment, ok bool) {
-	if page.Total==nil||page.StartAt!=0||page.Comments==nil{return nil,false}
- if len(page.Comments) == *page.Total {
+	if page.Total == nil || page.StartAt != 0 || page.Comments == nil {
+		return nil, false
+	}
+	if len(page.Comments) == *page.Total {
 		return page.Comments, true
 	}
 	raw, err := exec.CommandContext(ctx, "acli", "jira", "workitem", "comment", "list", "--key", key, "--json", "--paginate").Output()
@@ -73,7 +75,7 @@ func allComments(ctx context.Context, key string, page commentPage) (comments []
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	for dec.More() {
 		var p commentPage
-		if dec.Decode(&p) != nil || p.Total==nil||*p.Total != *page.Total|| (len(p.Comments)>0 && p.StartAt!=len(comments)) {
+		if dec.Decode(&p) != nil || p.Total == nil || *p.Total != *page.Total || (len(p.Comments) > 0 && p.StartAt != len(comments)) {
 			return nil, false
 		}
 		comments = append(comments, p.Comments...)
@@ -114,10 +116,20 @@ func ReadTracked(ctx context.Context, project string, keys []string, prior []Spr
 			return nil, fmt.Errorf("invalid tracked key")
 		}
 	}
-	if self==""{self="unknown"}
- rows,err:=readIssues(ctx, project, prior, last, nil, keys, self)
- if err!=nil{return nil,err}
- if len(rows)!=len(keys){return nil,fmt.Errorf("tracked Jira read incomplete")}
- for _,row:=range rows{if !slices.Contains(keys,row.Key){return nil,fmt.Errorf("unexpected tracked Jira key")}}
- return rows,nil
+	if self == "" {
+		self = "unknown"
+	}
+	rows, err := readIssues(ctx, project, prior, last, nil, keys, self)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) != len(keys) {
+		return nil, fmt.Errorf("tracked Jira read incomplete")
+	}
+	for _, row := range rows {
+		if !slices.Contains(keys, row.Key) {
+			return nil, fmt.Errorf("unexpected tracked Jira key")
+		}
+	}
+	return rows, nil
 }
