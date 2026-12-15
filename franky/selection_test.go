@@ -110,6 +110,17 @@ func TestVerificationSelection(t *testing.T) {
 	add("apps/connect-corpus-image/connect/pacerprep/probe_test.go")
 	check("job", "test-corpus-go.sh connect")
 	check("other", "")
+	add("apps/connect-corpus-image/connect/pacerprep/testdata/fixture.html")
+	check("job", mixedConnectAdvice)
+	head, err := git.Repo(dir).Head("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, method := range []string{"@affected", "corpus-connect"} {
+		if argv, err := plannedCommand(git.Repo(dir), method, head); argv != nil || err == nil || !strings.Contains(err.Error(), mixedConnectAdvice) {
+			t.Fatal(method, argv, err)
+		}
+	}
 	add("apps/caselaw-corpus-api-db/src/V1.sql")
 	add("apps/connect-corpus-image/connect/pacerprep/check.go")
 	check("job", "pgtap_scope/scope.py")
