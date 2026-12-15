@@ -319,9 +319,12 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		}
 		if len(plan) > 0 {
 			prompt += planPrompt(plan)
-		} else if cut == "" {
+		}
+		if cut == "" {
 			prompt += verificationSelection(bead.ID)
-			prompt += "\nFor a committed Project diff or a Corpus connect-only Go diff, use queue-test with \"check\":\"@affected\" instead of command. It runs test-run.sh --files or test-corpus-go.sh connect. Keep regression proof, affected service checks and final gates separate. Submit an explicit focused command for other scopes.\n"
+			if len(plan) == 0 {
+				prompt += "\nFor a committed CaseLaw Project diff, queue-test with \"check\":\"@affected\" runs test-run.sh --files. Keep regression proof and final gates separate. Use explicit focused commands for other scopes.\n"
+			}
 		}
 	}
 	if bead.Kind == contract.KindCritique {

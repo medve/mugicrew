@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -50,6 +51,8 @@ const (
 	corpusRepo  = "caselaw-group/caselaw-corpus"
 )
 
+const mixedConnectAdvice = `The cumulative diff is mixed. Do not submit @affected or corpus-connect. For the connect module only, use queue-test with "command":["bash","scripts/test-corpus-go.sh","connect"]. Verify affected services, other changes and required final gates separately.`
+
 func selectionFor(repo git.Repo, id string) string {
 	project, err := repo.ForgeProject()
 	if err != nil || project.Host != "gitlab.com" {
@@ -82,7 +85,9 @@ func selectionFor(repo git.Repo, id string) string {
 			}
 		}
 		if onlyConnect(paths) {
-			hint = "Only connect Go files changed. Use bash scripts/test-corpus-go.sh connect and affected integration services. Skip make test-db unless the Spec or an explicit gate requires it."
+			hint = "Only connect Go files changed. Use queue-test with @affected for bash scripts/test-corpus-go.sh connect and affected integration services. Skip make test-db unless the Spec or an explicit gate requires it."
+		} else if slices.ContainsFunc(paths, corpusConnectPath) {
+			hint = strings.TrimSpace(mixedConnectAdvice + " " + hint)
 		}
 	} else if len(paths) <= 12 {
 		for _, p := range paths {
@@ -157,7 +162,10 @@ func plannedCommand(repo git.Repo, method, head string) ([]string, error) {
 		return args, nil
 	case "corpus-connect":
 		if !onlyConnect(paths) {
-			return nil, fmt.Errorf("corpus-connect requires only connect Go changes")
+			if slices.ContainsFunc(paths, corpusConnectPath) {
+				return nil, fmt.Errorf("%s", mixedConnectAdvice)
+			}
+			return nil, fmt.Errorf("corpus-connect requires connect Go changes")
 		}
 		return connectCommand(), nil
 	case "corpus-db":
