@@ -82,7 +82,7 @@ func TestPlanCutAndCombined(t *testing.T) {
 	if err := os.Chmod(helper, 0755); err != nil {
 		t.Fatal(err)
 	}
-	for _, mapped := range []string{"", "dry-run:   test module:one"} {
+	for _, mapped := range []string{"", "dry-run: pnpm nx run one:test\ndry-run:   test module:one"} {
 		t.Setenv("MAPPED", mapped)
 		if ok, err := hasModuleSuite(repo, base); err != nil || ok != (mapped != "") {
 			t.Fatal("unexpected mapper preview", ok, err)
@@ -137,12 +137,12 @@ func TestDiagnosticScope(t *testing.T) {
 	cmd := strings.Fields("tools/dev-helpers/test-run.sh . --files one.ts two.ts --base pinned")
 	v := verification{commands: [][]string{cmd, {"scripts/ci/bin/test-shell", "a.bats", "b.bats"}, {"make", "test-db"}}}
 	for _, line := range []string{"tools/dev-helpers/test-run.sh . --files two.ts", "scripts/ci/bin/test-shell a.bats"} {
-		if !v.diagnostic(strings.Fields(line)) {
+		if !v.diagnostic(strings.Fields(line), nil, "") {
 			t.Fatal(line)
 		}
 	}
 	for _, line := range []string{"custom-light", "make test-db", "tools/dev-helpers/test-run.sh . --files unknown.ts", "tools/dev-helpers/test-run.sh . --files --full", "tools/dev-helpers/test-run.sh . --files pinned", "scripts/ci/bin/test-shell other.bats"} {
-		if v.diagnostic(strings.Fields(line)) {
+		if v.diagnostic(strings.Fields(line), nil, "") {
 			t.Fatal(line)
 		}
 	}
@@ -287,5 +287,47 @@ func TestProjectReceiptNextAction(t *testing.T) {
 	r.Results[key] = contract.CheckReceipt{Alternate: true}
 	if !strings.Contains(v.receiptGuidance(r), "QUEUE COMPLETE") {
 		t.Fatal("queued skipped files again")
+	}
+}
+
+func TestUnchangedCheckNeedsRepair(t *testing.T) {
+	cmd := []string{"make", "test-api"}
+	prev := contract.CheckReceipt{ID: strings.Repeat("a", 64), Attempt: 1}
+	v := verification{commands: [][]string{cmd}}
+	r := &contract.LocalTestReceipt{Head: "same", Results: map[string]contract.CheckReceipt{contract.CommandKey(cmd): prev}}
+	report := buildResult{Status: "queue-test", Head: r.Head, Attempt: 2}
+	var y *contract.LocalTestYield
+	for _, detail := range []string{"", "retry", "aaaaaaaa: retry", "bbbbbbbb: restarted the database"} {
+		report.Detail = detail
+		if err := v.next(report, r); err == nil || errors.As(err, &y) {
+			t.Fatal("replayed unchanged command", detail)
+		}
+	}
+	report.Detail = "aaaaaaaa: restored the local database"
+	if !errors.As(v.next(report, r), &y) || y.Attempt != 2 || y.RetryReason != report.Detail {
+		t.Fatal(y)
+	}
+	prev.Passed = true
+	r.Results[contract.CommandKey(cmd)] = prev
+	if err := v.next(report, r); err == nil || errors.As(err, &y) {
+		t.Fatal("repeated passed check", err)
+	}
+}
+
+func TestStaleDiagnosticDoesNotBlockRepair(t *testing.T) {
+	cmd := strings.Fields("tools/dev-helpers/test-run.sh . --files a b")
+	subset := strings.Fields("tools/dev-helpers/test-run.sh . --files b")
+	v := verification{commands: [][]string{cmd}}
+	r := &contract.LocalTestReceipt{Head: "same", Results: map[string]contract.CheckReceipt{
+		contract.CommandKey(cmd):    {ID: "parent", Attempt: 1, Completed: []string{"a"}, Remaining: subset},
+		contract.CommandKey(subset): {ID: "0123456789", Attempt: 1, Passed: true},
+	}}
+	if !strings.Contains(v.receiptGuidance(r), "attempt 2") {
+		t.Fatal(v.receiptGuidance(r))
+	}
+	report := buildResult{Status: "queue-test", Head: r.Head, Attempt: 2, Detail: "01234567: repaired the Docker socket"}
+	var y *contract.LocalTestYield
+	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, subset) || y.Attempt != 2 {
+		t.Fatal(y)
 	}
 }

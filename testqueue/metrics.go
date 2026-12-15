@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -102,8 +101,11 @@ func SuiteLabel(argv []string) string {
 	}
 	tool, args := filepath.Base(argv[0]), argv[1:]
 	if tool == "pnpm" {
-		if nx, ok := pnpmNx(args); ok {
-			tool, args = "nx", nx
+		if len(args) > 0 && args[0] == "exec" {
+			args = args[1:]
+		}
+		if len(args) > 0 && filepath.Base(args[0]) == "nx" {
+			tool, args = "nx", args[1:]
 		}
 	}
 	switch tool {
@@ -389,103 +391,3 @@ func HelperSummary(path string) string {
 }
 
 var helperResult = regexp.MustCompile(`^test-run: pass=[0-9]+ fail=[0-9]+ error=[0-9]+ skip=[0-9]+( base-red=[0-9]+ base-green=[0-9]+ base-unproven=[0-9]+ base-existing=[0-9]+)?$`)
-
-// Only documented source mapping misses may use alternate evidence.
-// Missing build descriptors and skipped tests are verification failures.
-func unmappedSources(argv []string, log string) []string {
-	var paths []string
-	if !scanSummary(log, func(line string) {
-		before, reason, ok := strings.Cut(line, "  # ")
-		fields := strings.Fields(before)
-		if !ok || len(fields) != 4 || fields[0] != "skip" || !slices.Contains(argv, fields[1]) {
-			return
-		}
-		switch reason {
-		case "no runner for this file type":
-			// The paired HTTP and upgrade runners cover this fixture together.
-			// Require explicit evidence for each input, never credit the skip.
-			const paired = "apps/caselaw-platform-api-e2e/pacer-paired/"
-			if file := fields[1]; filepath.Clean(file) == file && (file == paired+"manifest.sha256" ||
-				file == paired+"run-http.sh" ||
-				(strings.HasPrefix(file, paired+"cases/") && strings.HasSuffix(file, ".hurl")) ||
-				((strings.HasPrefix(file, paired+"sql/") || strings.HasPrefix(file, paired+"upgrade/")) && strings.HasSuffix(file, ".sql"))) {
-				break
-			}
-			switch filepath.Ext(fields[1]) {
-			case ".go", ".md", ".json", ".yaml", ".yml", ".txt", ".dockerignore", "":
-			case ".allowlist":
-				if !strings.HasPrefix(fields[1], ".caselaw/read-surface/") {
-					return
-				}
-			case ".sh":
-				if fields[1] != "apps/billing-delivery-worker/test-integration.sh" {
-					return
-				}
-			case ".hurl":
-				if !strings.HasPrefix(fields[1], "apps/caselaw-platform-api-e2e/src/") {
-					return
-				}
-			case ".sql":
-				if !strings.HasPrefix(fields[1], "clusters/") {
-					return
-				}
-			default:
-				return
-			}
-		case "no spec file found for this source file", "no test class found for this source file", "no unit test file found for this file", "no pgTAP file found for this file":
-		default:
-			return
-		}
-		if !slices.Contains(paths, fields[1]) {
-			paths = append(paths, fields[1])
-		}
-	}) {
-		return nil
-	}
-	return paths
-}
-
-// FailedFiles narrows a Project helper request only when every failing test
-// names an original file. Never construct executable arguments from log text.
-func FailedFiles(argv []string, dir, log string) []string {
-	i := helperPrefix(argv)
-	if len(argv) <= i || argv[i] != "tools/dev-helpers/test-run.sh" {
-		return nil
-	}
-	start, end, _ := projectFiles(argv[i:], dir)
-	files := argv[i+start : i+end]
-	if len(files) < 2 {
-		return nil
-	}
-	failed := map[string]bool{}
-	count := -1
-	ok := scanSummary(log, func(line string) {
-		if strings.HasPrefix(line, "fail  ") {
-			if f := strings.Fields(line); len(f) >= 3 {
-				failed[f[1]] = true
-			}
-		}
-		if helperResult.MatchString(line) {
-			fields := strings.Fields(line)
-			if count != -1 || fields[3] != "error=0" || fields[4] != "skip=0" {
-				count = 0
-				return
-			}
-			count, _ = strconv.Atoi(strings.TrimPrefix(fields[2], "fail="))
-		}
-	})
-	if !ok || count <= 0 || count != len(failed) || count >= len(files) {
-		return nil
-	}
-	result := append([]string{}, argv[:i+start]...)
-	for _, file := range files {
-		if failed[file] {
-			result = append(result, file)
-			delete(failed, file)
-		}
-	}
-	if len(failed) > 0 {
-		return nil
-	}
-	return append(result, argv[i+end:]...)
-}

@@ -373,6 +373,9 @@ func TestQueueWorkerRejectsInvalidIdentityRuntimeAndHelperCheckout(t *testing.T)
 			case "different helper checkout":
 				r.Argv[4] = foreign
 			}
+			if last, _ := q.Latest(owner); last.ID != "" {
+				r.RetryReason = last.ID + ": repaired the fixture runtime"
+			}
 			id, err := q.Submit(r)
 			if err != nil {
 				t.Fatal(err)
@@ -461,6 +464,10 @@ func TestWithdrawQueued(t *testing.T) {
 		t.Fatal("overwrote completed result")
 	}
 	req.Attempt++
+	if _, err := q.Submit(req); err == nil {
+		t.Fatal("unexplained retry")
+	}
+	req.RetryReason = id + ": restored missing runner dependency"
 	if _, err := q.Submit(req); err != nil {
 		t.Fatal(err)
 	}
@@ -483,8 +490,8 @@ func TestQueueOverlapsCorpusWithOnePlatformFixture(t *testing.T) {
 		wait := "while [ ! -e release ]; do sleep 0.02; done\n"
 		if owner == "corpus" {
 			repo = "caselaw-corpus"
-			argv = []string{"make", "test-db"}
-			projecttest.WriteFile(t, filepath.Join(dir, "Makefile"), "test-db:\n\t@"+wait)
+			projecttest.WriteFile(t, filepath.Join(dir, "apps/caselaw-corpus-api-db-e2e/.keep"), "")
+			projecttest.WriteFile(t, filepath.Join(dir, "scripts/local/e2e-compose-test.sh"), "cd ../..\n"+wait)
 		} else {
 			script := filepath.Join(dir, argv[0])
 			projecttest.WriteFile(t, script, "#!/bin/sh\n"+wait)
@@ -499,6 +506,9 @@ func TestQueueOverlapsCorpusWithOnePlatformFixture(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.WriteFile(filepath.Join(dir, "release"), nil, 0600) })
+		if owner == "corpus" {
+			argv = []string{"bash", "-ec", SchemaBatch, "schema", "-", strings.TrimSpace(string(head)), "--run", "pacerprep"}
+		}
 		if _, err = q.Submit(Request{Owner: owner, Dir: dir, Root: dir, Head: strings.TrimSpace(string(head)), Argv: argv, Runtime: "fixture-runtime", Attempt: 1}); err != nil {
 			t.Fatal(err)
 		}
@@ -621,7 +631,7 @@ func TestCheckResultsRejectIncompleteAndSuperseded(t *testing.T) {
 		unsupported := r
 		unsupported.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", file}
 		for _, c := range q.CheckResults([]Entry{entry(unsupported, "skip  "+file+"  0s  -  # no runner for this file type\ntest-run: pass=0 fail=0 error=0 skip=1")}, unsupported) {
-			if c.Passed || c.Alternate {
+			if c.Passed || c.Alternate != (filepath.Clean(file) == file) {
 				t.Fatal(c)
 			}
 		}

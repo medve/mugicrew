@@ -14,6 +14,7 @@ import (
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/testqueue"
 )
 
 // The cut follows this effort through retries. Never use HEAD^ or the
@@ -32,21 +33,7 @@ type verification struct {
 	database bool
 }
 
-// One invocation of the owning Compose runner migrates once and shares
-// the isolated stack with every selected service until its cleanup trap.
-const schemaBatch = `set -eu
-unset HOST_PROJECT_PATH PGTAP_FILES PGTAP_TEST_PATHS
-if [ "$1" != - ]; then
- scope=$(python3 scripts/pgtap_scope/scope.py --base "$1" --head "$2")
- test -n "$scope"
- if [ "$scope" != ALL ]; then
-   export PGTAP_FILES="$(printf '%s' "$scope" | tr '\n' ' ')"
- fi
-fi
-shift 2
-for arg do if [ "$arg" = prodshape ]; then python3 scripts/prod_shape/extract.py; fi; done
-cd apps/caselaw-corpus-api-db-e2e
-exec bash ../../scripts/local/e2e-compose-test.sh --up api-db "$@"`
+const schemaBatch = testqueue.SchemaBatch
 
 // Project owns file mapping. Its supported Bats runner takes files directly.
 func projectInputs(files []string) ([][]string, []string) {
@@ -94,15 +81,8 @@ func hasModuleSuite(repo git.Repo, base string) (bool, error) {
 	if argv == nil {
 		return false, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:], "--dry-run")...)
-	cmd.Dir = string(repo)
-	out, err := cmd.Output()
-	if err != nil {
-		return false, fmt.Errorf("preview project-full: %w", err)
-	}
-	return strings.Contains(string(out), "dry-run:   test "), nil
+	plan, err := testqueue.PreviewProject(string(repo), argv[1:])
+	return err == nil && len(plan.Tests) > 0, err
 }
 
 // Ask the fleet's own resolver for manifest ownership and reverse dependencies.
@@ -337,6 +317,40 @@ func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, 
 	return v, nil
 }
 
+// One retry rule for managed checks, diagnostics and explicit commands.
+func requestCheck(report buildResult, argv []string, prev contract.CheckReceipt) error {
+	if prev.Passed || prev.Alternate {
+		return invalidResult("reuse the completed check on this revision")
+	}
+	test := contract.LocalTest{Head: report.Head, Argv: argv, Attempt: 1}
+	if prev.Attempt > 0 {
+		if report.Status != "queue-test" || report.Attempt != prev.Attempt+1 || !contract.RetryExplained(prev.ID, report.Detail) {
+			return invalidResult(fmt.Sprintf("check %s requires repair before attempt %d. Include detail with the receipt ID and concrete repair", prev.ID, prev.Attempt+1))
+		}
+		test.Attempt, test.RetryReason = report.Attempt, report.Detail
+	}
+	return &contract.LocalTestYield{LocalTest: test}
+}
+
+func resultFor(r *contract.LocalTestReceipt, head string, argv []string) contract.CheckReceipt {
+	if r != nil && r.Head == head {
+		return r.Results[contract.CommandKey(argv)]
+	}
+	return contract.CheckReceipt{}
+}
+
+// CheckResults already applied every usable subset. A remaining command
+// may have an older diagnostic receipt that predates its current failure.
+func outstanding(r *contract.LocalTestReceipt, cmd []string) ([]string, contract.CheckReceipt) {
+	c := r.Results[contract.CommandKey(cmd)]
+	if len(c.Remaining) == 0 {
+		return cmd, c
+	}
+	cmd = c.Remaining
+	prev := r.Results[contract.CommandKey(cmd)]
+	return cmd, contract.CheckReceipt{ID: prev.ID, Attempt: prev.Attempt}
+}
+
 func (v verification) next(report buildResult, r *contract.LocalTestReceipt) error {
 	// Use previous failure locations as hints after a repair. Neither a changed
 	// head nor a successful diagnostic carries a full proof.
@@ -347,52 +361,36 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 			for _, name := range failed.Remaining {
 				diag = append(diag, "--run", name)
 			}
-			prev, ok := r.Results[contract.CommandKey(diag)]
-			if r.Head != report.Head || !ok || !prev.Passed {
-				if r.Head != report.Head || !ok || report.Status == "queue-test" && report.Attempt == prev.Attempt+1 {
-					return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: diag, Attempt: prev.Attempt + 1}}
-				}
-				return invalidResult("repair the failed service and request @plan for the remaining services")
+			prev := resultFor(r, report.Head, diag)
+			if !prev.Passed {
+				return requestCheck(report, diag, prev)
 			}
 		}
 		if len(r.Argv) > 6 && r.Argv[2] == schemaBatch && r.Exit != 0 && r.Argv[4] == "-" {
 			diag := slices.Clone(r.Argv)
 			diag[5] = report.Head
-			attempt := 1
-			if report.Head == r.Head {
-				attempt = r.Attempt + 1
-				if report.Status != "queue-test" || report.Attempt != attempt {
-					return invalidResult("service diagnostic failed; repair first")
-				}
-			}
-			return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: diag, Attempt: attempt}}
+			return requestCheck(report, diag, resultFor(r, report.Head, diag))
 		}
 	}
 	var unmatched *contract.CheckReceipt
 	for _, argv := range v.commands {
-		attempt := 1
-		if r != nil && r.Head == report.Head {
-			if result, ok := r.Results[contract.CommandKey(argv)]; ok {
-				if result.Passed || result.Alternate {
-					if result.Alternate && len(result.Unmapped) > 0 {
-						unmatched = &result
-					}
-					if report.Status == "verified" {
-						for _, file := range result.Unmapped {
-							if !slices.ContainsFunc(report.Checks, func(c buildCheck) bool { return c.Name == file && c.Status == "passed" && shortEvidence(c.Evidence) }) {
-								return invalidResult("missing separate verification for unmapped file " + file)
-							}
-						}
-					}
-					continue
+		if r == nil || r.Head != report.Head {
+			return requestCheck(report, argv, contract.CheckReceipt{})
+		}
+		argv, result := outstanding(r, argv)
+		if !result.Passed && !result.Alternate {
+			return requestCheck(report, argv, result)
+		}
+		if len(result.Unmapped) > 0 {
+			unmatched = &result
+		}
+		if report.Status == "verified" {
+			for _, file := range result.Unmapped {
+				if !slices.ContainsFunc(report.Checks, func(c buildCheck) bool { return c.Name == file && c.Status == "passed" && shortEvidence(c.Evidence) }) {
+					return invalidResult("missing separate verification for unmapped file " + file)
 				}
-				if report.Status != "queue-test" || report.Attempt != result.Attempt+1 {
-					return invalidResult(fmt.Sprintf("required check %s failed or lacked proof; repair first, then request @plan attempt %d for an environment retry", result.ID, result.Attempt+1))
-				}
-				attempt = report.Attempt
 			}
 		}
-		return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: argv, Attempt: attempt}}
 	}
 	if report.Status == "queue-test" {
 		if unmatched != nil {
@@ -415,12 +413,12 @@ func needsPlatformNx(dir string, paths []string) bool {
 
 func (v verification) receiptGuidance(r *contract.LocalTestReceipt) string {
 	for _, cmd := range v.commands {
-		c, ok := r.Results[contract.CommandKey(cmd)]
-		if !ok {
-			return fmt.Sprintf("\nNext automatic check: %s. Submit @plan attempt 1 for this command.\n", cmd[0])
+		cmd, c := outstanding(r, cmd)
+		if c.Attempt == 0 && !c.Passed && !c.Alternate {
+			return fmt.Sprintf("\nNext automatic check: %s. Submit @plan attempt 1 for the outstanding scope.\n", cmd[0])
 		}
 		if !c.Passed && !c.Alternate {
-			return fmt.Sprintf("\nCheck %s lacks proof. After repairing the environment request @plan attempt %d on this HEAD.\n", c.ID, c.Attempt+1)
+			return fmt.Sprintf("\nCheck %s lacks proof. After repairing the environment request @plan attempt %d with detail naming this receipt and the repair.\n", c.ID, c.Attempt+1)
 		}
 	}
 	return "\nQUEUE COMPLETE for this HEAD. Do not submit queue-test again. No further command is available through @plan, including Go and promtool. Verify alternate evidence directly for skipped paths and finish with build_result verified or hold.\n"
@@ -429,7 +427,7 @@ func (v verification) receiptGuidance(r *contract.LocalTestReceipt) string {
 func managedPrompt(plan []bd.PlannedCheck) string {
 	var out strings.Builder
 	out.WriteString(`
-Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed only if a focused retry is explicitly offered in the current receipt. Otherwise after an environment repair on the same HEAD use @plan with the failed attempt plus one. For diagnostics use the focused retry when offered or submit a subset of files from a planned Project or Bats command for diagnostics. Other requests resolve to the next planned check. Do not launch a broad suite yourself. Read each result and address failures. After an observed service failure use @plan for the failed and remaining services. A diagnostic does not replace a mandatory final gate. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. For Go code and test files cite an executed approved check covering each path. If none is available, report a verification gap. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
+Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed only if a focused retry is explicitly offered in the current receipt. On unchanged HEAD the engine keeps passing tests. For a repeat after a real repair, request the next attempt with "detail":"<previous receipt ID>: <what you fixed and how>". For diagnostics use the focused retry when offered or submit a subset of files from a planned Project or Bats command for diagnostics. Other requests resolve to the next planned check. Do not launch a broad suite yourself. Read each result and address failures. After an observed service failure use @plan for the failed and remaining services. A diagnostic does not replace a mandatory final gate. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. For Go code and test files cite an executed approved check covering each path. If none is available, report a verification gap. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
 `)
 	for _, row := range plan {
 		fmt.Fprintf(&out, "%s %s — %s\n", row.ID, row.Method, row.Evidence)
@@ -446,7 +444,7 @@ func noLocalChecks(report buildResult) error {
 
 // Only a subset of an actual planned file list can be a diagnostic.
 // A resource classification is never permission to execute a command.
-func (v verification) diagnostic(argv []string) bool {
+func (v verification) diagnostic(argv []string, r *contract.LocalTestReceipt, head string) bool {
 	for _, cmd := range v.commands {
 		var prefix int
 		switch cmd[0] {
@@ -468,7 +466,8 @@ func (v verification) diagnostic(argv []string) bool {
 			continue
 		}
 		if !slices.ContainsFunc(argv[prefix:], func(s string) bool { return !slices.Contains(files, s) }) {
-			return true
+			// Once the parent command has run, @plan owns its remaining scope.
+			return resultFor(r, head, cmd).Attempt == 0
 		}
 	}
 	return false
@@ -551,10 +550,7 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 	if !enabled {
 		return nil, fmt.Errorf("reviewed local checks require the native queue")
 	}
-	if report.Status == "queue-test" && (report.Check == "@failed" || v.diagnostic(report.Command)) {
-		if receipt != nil && receipt.Head == report.Head && (receipt.Results[contract.CommandKey(report.Command)].Passed || receipt.Results[contract.CommandKey(report.Command)].Alternate) {
-			return nil, invalidResult("reuse the completed check on this revision")
-		}
+	if report.Status == "queue-test" && (report.Check == "@failed" || v.diagnostic(report.Command, receipt, report.Head)) {
 		return &v, nil
 	}
 	return &v, v.next(report, receipt)

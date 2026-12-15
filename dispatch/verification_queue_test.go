@@ -235,7 +235,19 @@ func TestPlannedCheckUsesQueueAndReturnsFocusedFailure(t *testing.T) {
 	dir, graph := planNativeBuild(t, cp, spec)
 	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
 	const helper = "tools/dev-helpers/test-run.sh"
-	projecttest.WriteFile(t, helper, "#!/bin/sh\nif [ $# -gt 3 ]; then echo 'fail  bad.spec.ts  1s  /tmp/fixture'; echo 'test-run: pass=1 fail=1 error=0 skip=0'; exit 1; fi\necho 'test-run: pass=1 fail=0 error=0 skip=0'\n")
+	projecttest.WriteFile(t, helper, `#!/bin/sh
+case "$*" in
+*--dry-run) echo 'dry-run: pnpm nx run app:test'; for file do case "$file" in *.ts) echo "dry-run:   test $file";; esac; done; exit 0;;
+esac
+if [ $# -gt 3 ]; then
+ echo 'pass  good.spec.ts  1s  /tmp/fixture'
+ echo 'fail  bad.spec.ts  1s  /tmp/fixture'
+ echo 'test-run: pass=1 fail=1 error=0 skip=0'
+ exit 1
+fi
+echo 'pass  bad.spec.ts  1s  /tmp/fixture'
+echo 'test-run: pass=1 fail=0 error=0 skip=0'
+`)
 	if err := os.Chmod(helper, 0755); err != nil {
 		t.Fatal(err)
 	}
@@ -309,7 +321,11 @@ func TestReviewedPlanControlsQueueAndIntegration(t *testing.T) {
 	dir, graph := planNativeBuild(t, cp, spec)
 	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
 	const helper = "tools/dev-helpers/test-run.sh"
-	projecttest.WriteFile(t, helper, "#!/bin/sh\necho 'test-run: pass=1 fail=0 error=0 skip=0'\n")
+	projecttest.WriteFile(t, helper, `#!/bin/sh
+case "$*" in *--dry-run) echo 'dry-run: pnpm nx run app:test'; echo 'dry-run:   test new.spec.ts'; exit 0;; esac
+echo 'pass  new.spec.ts  1s  /tmp/fixture'
+echo 'test-run: pass=1 fail=0 error=0 skip=0'
+`)
 	if err := os.Chmod(helper, 0755); err != nil {
 		t.Fatal(err)
 	}
