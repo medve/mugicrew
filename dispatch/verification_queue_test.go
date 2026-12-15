@@ -319,12 +319,17 @@ func TestReviewedPlanControlsQueueAndIntegration(t *testing.T) {
 	ctx := WithTestQueue(nil, common)
 	q := testqueue.AtCommon(common)
 	var head, prompt string
+	retry := false
 	worker := nativeBuildWorker{prompt: &prompt, runtime: "fixture-runtime", run: func() (contract.Result, error) {
 		if head == "" {
 			projecttest.WriteFile(t, "new.spec.ts", "fixture")
 			projecttest.Commit(t, ".")
 			head = readHead(t, ".", "HEAD")
 			return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"command":["unknown-light-check"],"attempt":1}`, head)}, nil
+		}
+		if !retry {
+			retry = true
+			return contract.Result{Output: "incomplete report"}, nil
 		}
 		return buildAttestation(head, "passed"), nil
 	}}
@@ -348,6 +353,10 @@ func TestReviewedPlanControlsQueueAndIntegration(t *testing.T) {
 		if e.Result != nil {
 			break
 		}
+	}
+	out, err = runNativeBuildIn(t, ctx, graph, worker, nil)
+	if err == nil || !graph.Bead(nativeBuildID).HasLabel(bd.VerificationRetryUsedLabel) {
+		t.Fatal("expected a bounded result retry", err)
 	}
 	out, err = runNativeBuildIn(t, ctx, graph, worker, nil)
 	if err != nil || out.TestWait || graph.Bead(nativeBuildID).Open() {

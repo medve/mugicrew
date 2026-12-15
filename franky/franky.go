@@ -355,6 +355,13 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 				return err
 			}
 			prompt += managedPrompt(plan)
+			if _, r := localVerification(ctx); r != nil && bd.ContextOf(spec) == "caselaw-project" {
+				if repo, err := effortRepo(bead.ID); err == nil {
+					if v, err := commandsFor(repo, bead, r.Head, plan, bd.CombinedOwner(bead)); err == nil {
+						prompt += v.receiptGuidance(r)
+					}
+				}
+			}
 		}
 	}
 	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)

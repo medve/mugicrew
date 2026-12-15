@@ -3,6 +3,7 @@ package franky
 import (
 	"context"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
@@ -241,6 +242,14 @@ func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, 
 			return v, nil
 		}
 		v.commands, live = projectInputs(live)
+		if needsPlatformNx(string(repo), live) {
+			for _, tool := range []string{"pg_prove", "hurl", "kyverno"} {
+				if _, err := exec.LookPath(tool); err != nil {
+					return v, fmt.Errorf("Project pgTAP requires the devcontainer: %w", err)
+				}
+			}
+			v.commands = append(v.commands, []string{"pnpm", "install", "--frozen-lockfile"})
+		}
 		if len(live) == 0 {
 			if methods["project-regression"] || methods["project-full"] {
 				v.combined = false
@@ -394,10 +403,33 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 	return nil
 }
 
+func needsPlatformNx(dir string, paths []string) bool {
+	if !slices.ContainsFunc(paths, func(p string) bool {
+		return strings.HasPrefix(p, "apps/caselaw-platform-api-db-e2e/src/") && strings.HasSuffix(p, ".sql")
+	}) {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(dir, "node_modules", ".bin", "nx"))
+	return os.IsNotExist(err)
+}
+
+func (v verification) receiptGuidance(r *contract.LocalTestReceipt) string {
+	for _, cmd := range v.commands {
+		c, ok := r.Results[contract.CommandKey(cmd)]
+		if !ok {
+			return fmt.Sprintf("\nNext automatic check: %s. Submit @plan attempt 1 for this command.\n", cmd[0])
+		}
+		if !c.Passed && !c.Alternate {
+			return fmt.Sprintf("\nCheck %s lacks proof. After repairing the environment request @plan attempt %d on this HEAD.\n", c.ID, c.Attempt+1)
+		}
+	}
+	return "\nQUEUE COMPLETE for this HEAD. Do not submit queue-test again. No further command is available through @plan, including Go and promtool. Verify alternate evidence directly for skipped paths and finish with build_result verified or hold.\n"
+}
+
 func managedPrompt(plan []bd.PlannedCheck) string {
 	var out strings.Builder
 	out.WriteString(`
-Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed after a repair or submit a subset of files from a planned Project or Bats command for diagnostics. Other requests resolve to the next planned check. Do not launch a broad suite yourself. Read each result and address failures. After an observed service failure use @plan for the failed and remaining services. A diagnostic does not replace a mandatory final gate. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. For Go code and test files cite an executed approved check covering each path. If none is available, report a verification gap. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
+Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed only if a focused retry is explicitly offered in the current receipt. Otherwise after an environment repair on the same HEAD use @plan with the failed attempt plus one. For diagnostics use the focused retry when offered or submit a subset of files from a planned Project or Bats command for diagnostics. Other requests resolve to the next planned check. Do not launch a broad suite yourself. Read each result and address failures. After an observed service failure use @plan for the failed and remaining services. A diagnostic does not replace a mandatory final gate. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. For Go code and test files cite an executed approved check covering each path. If none is available, report a verification gap. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
 `)
 	for _, row := range plan {
 		fmt.Fprintf(&out, "%s %s — %s\n", row.ID, row.Method, row.Evidence)

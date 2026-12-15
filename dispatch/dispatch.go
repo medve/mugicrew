@@ -602,6 +602,15 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 		}
 	}
 	if nativeBuild {
+		// A bounded retry of the result must see the same queue receipts.
+		// Keep only the clean registered checkout, never a modified revision.
+		if err != nil && initial.TestReceipt != nil && !b.HasLabel(bd.VerificationRetryUsedLabel) && e.intent.Close == nil && e.out.Limit == nil {
+			if cur, readErr := bd.Show(b.ID); readErr == nil && cur.Open() && !bd.Paused(cur) && cur.HasLabel(bd.VerificationRetryUsedLabel) {
+				if _, verifyErr := session.VerificationRepo(cur, wt, initial.TestReceipt.Head); verifyErr == nil {
+					teardown = func() {}
+				}
+			}
+		}
 		held, treeErr := finishBuildTree(b, wt, teardown, hold, e.out.Limit != nil)
 		if held && e.intent.Close != nil {
 			e.intent.Close = nil

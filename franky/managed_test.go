@@ -259,3 +259,29 @@ func TestManagedAlternateReceiptGuidance(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestProjectReceiptNextAction(t *testing.T) {
+	dir := t.TempDir()
+	files := []string{"apps/caselaw-platform-api-db-e2e/src/wallet.sql"}
+	if !needsPlatformNx(dir, files) || needsPlatformNx(dir, []string{"apps/worker/test.go"}) {
+		t.Fatal("wrong preparation scope")
+	}
+	projecttest.WriteFile(t, filepath.Join(dir, "node_modules/.bin/nx"), "fixture")
+	if needsPlatformNx(dir, files) {
+		t.Fatal("reinstall on prepared checkout")
+	}
+	v := verification{commands: [][]string{{"test"}}}
+	r := &contract.LocalTestReceipt{Results: map[string]contract.CheckReceipt{}}
+	if !strings.Contains(v.receiptGuidance(r), "attempt 1") {
+		t.Fatal("lost pending command")
+	}
+	key := contract.CommandKey(v.commands[0])
+	r.Results[key] = contract.CheckReceipt{Attempt: 1}
+	if !strings.Contains(v.receiptGuidance(r), "attempt 2") {
+		t.Fatal("lost environment retry")
+	}
+	r.Results[key] = contract.CheckReceipt{Alternate: true}
+	if !strings.Contains(v.receiptGuidance(r), "QUEUE COMPLETE") {
+		t.Fatal("queued skipped files again")
+	}
+}
