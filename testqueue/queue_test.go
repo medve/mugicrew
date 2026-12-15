@@ -574,8 +574,15 @@ func TestCheckResultsRejectIncompleteAndSuperseded(t *testing.T) {
 	check(false, entry(r, "skip  other.ts"+mixed))
 	check(false, entry(r, "skip  a.ts  0s  -  # integration test requires PostgreSQL\ntest-run: pass=1 fail=0 error=0 skip=1"))
 	for _, result := range q.CheckResults([]Entry{entry(r, "skip  a.ts"+mixed)}, r) {
-		if !result.Passed || len(result.Unmapped) != 1 || result.Unmapped[0] != "a.ts" {
+		if result.Passed || !result.Alternate || len(result.Unmapped) != 1 || result.Unmapped[0] != "a.ts" {
 			t.Fatal(result)
+		}
+	}
+	goFile := r
+	goFile.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", "fix.go"}
+	for _, c := range q.CheckResults([]Entry{entry(goFile, "skip  fix.go  0s  -  # no runner for this file type\ntest-run: pass=0 fail=0 error=0 skip=1")}, goFile) {
+		if c.Passed || !c.Alternate || len(c.Unmapped) != 1 {
+			t.Fatal(c)
 		}
 	}
 	passed := entry(r, success)

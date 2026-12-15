@@ -403,7 +403,7 @@ func unmappedSources(argv []string, log string) []string {
 		switch reason {
 		case "no runner for this file type":
 			switch filepath.Ext(fields[1]) {
-			case ".md", ".json", ".yaml", ".yml", ".txt", ".dockerignore", "":
+			case ".go", ".md", ".json", ".yaml", ".yml", ".txt", ".dockerignore", "":
 			case ".sql":
 				if !strings.HasPrefix(fields[1], "clusters/") {
 					return

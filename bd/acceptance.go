@@ -68,17 +68,6 @@ func AcceptanceIDs(body string) ([]string, error) {
 	return ids, nil
 }
 
-func SpecAcceptance(id string) ([]string, error) {
-	if id == "" {
-		return nil, nil
-	}
-	b, err := Show(id)
-	if err != nil {
-		return nil, err
-	}
-	return AcceptanceIDs(b.Description)
-}
-
 type PlannedCheck struct {
 	ID, Method, Evidence string
 }
@@ -176,20 +165,65 @@ func EffectivePlan(b Bead) ([]PlannedCheck, error) {
 	return ParsePlan(b.Description, raw != nil)
 }
 
-func SpecAcceptancePlan(id string) ([]string, []PlannedCheck, error) {
+// Published Specs stay immutable. A checkpoint can adopt reviewed checks for
+// its remaining work without changing any other checkpoint or its history.
+const Adoption = "verification_adoption_v1"
+
+type AdoptedPlan struct{ Base, Rows, Digest string }
+
+func (a AdoptedPlan) DigestFor(cp string, s Bead) string {
+	return PlanDigest(s, cp+"\x00"+a.Base+"\x00"+a.Rows)
+}
+
+func NativeContext(b Bead) bool {
+	name := ContextOf(b)
+	return name == "caselaw-project" || name == "caselaw-corpus"
+}
+
+func AdoptionRows(s Bead, rows string) ([]PlannedCheck, error) {
+	ids, err := AcceptanceIDs(s.Description)
+	if err != nil {
+		return nil, err
+	}
+	for _, line := range strings.Split(rows, "\n") {
+		if !strings.HasPrefix(line, "Verify ") && !strings.HasPrefix(line, "Acceptance IDs:") {
+			return nil, fmt.Errorf("invalid adoption row for %s", s.ID)
+		}
+	}
+	names, err := AcceptanceIDs(rows)
+	if err != nil || len(ids) > 0 && !slices.Equal(ids, names) {
+		return nil, fmt.Errorf("changed acceptance IDs for %s", s.ID)
+	}
+	return ParsePlan(rows, true)
+}
+
+func CheckpointPlan(cp, s Bead) ([]string, []PlannedCheck, error) {
+	if raw := cp.Metadata[Adoption]; raw != nil {
+		var a AdoptedPlan
+		if json.Unmarshal(raw, &a) != nil || a.Base == "" || a.Digest != a.DigestFor(cp.ID, s) {
+			return nil, nil, fmt.Errorf("stale verification adoption on %s", cp.ID)
+		}
+		plan, err := AdoptionRows(s, a.Rows)
+		ids, _ := AcceptanceIDs(a.Rows)
+		return ids, plan, err
+	}
+	ids, err := AcceptanceIDs(s.Description)
+	if err != nil {
+		return nil, nil, err
+	}
+	plan, err := EffectivePlan(s)
+	return ids, plan, err
+}
+
+func AcceptanceFor(cp Bead, id string) ([]string, []PlannedCheck, error) {
 	if id == "" {
 		return nil, nil, nil
 	}
-	b, err := Show(id)
+	s, err := Show(id)
 	if err != nil {
 		return nil, nil, err
 	}
-	ids, err := AcceptanceIDs(b.Description)
-	if err != nil {
-		return nil, nil, err
-	}
-	plan, err := EffectivePlan(b)
-	return ids, plan, err
+	return CheckpointPlan(cp, s)
 }
 
 const ReceiptPrefix = "Acceptance proof: "

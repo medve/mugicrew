@@ -1,11 +1,14 @@
 package franky
 
 import (
-	"encoding/json"
+	"context"
 	"fmt"
+	"os/exec"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
@@ -44,48 +47,87 @@ for arg do if [ "$arg" = prodshape ]; then python3 scripts/prod_shape/extract.py
 cd apps/caselaw-corpus-api-db-e2e
 exec bash ../../scripts/local/e2e-compose-test.sh --up api-db "$@"`
 
-// The Project mapper has no Go or Bats runner. Use the owning Nx target
-// and CI's file runner for those inputs, never the entire workspace.
-func projectInputs(repo git.Repo, head string, files []string) ([][]string, []string, error) {
-	var commands [][]string
-	var mapped, bats []string
-	seen := map[string]bool{}
+// Project owns file mapping. Its supported Bats runner takes files directly.
+func projectInputs(files []string) ([][]string, []string) {
+	var bats, mapped []string
 	for _, file := range files {
-		switch path.Ext(file) {
-		case ".bats":
+		if path.Ext(file) == ".bats" {
 			bats = append(bats, file)
-		case ".go":
-			dir := path.Dir(file)
-			for {
-				if seen[dir] {
-					break
-				}
-				raw, err := selectionGit(repo, "show", head+":"+path.Join(dir, "project.json"))
-				if err == nil {
-					var p struct {
-						Name    string
-						Targets map[string]json.RawMessage
-					}
-					if json.Unmarshal([]byte(raw), &p) != nil || !previewPath.MatchString(p.Name) || strings.Contains(p.Name, "/") || p.Targets["test"] == nil {
-						return nil, nil, fmt.Errorf("missing Nx test target for %s", file)
-					}
-					commands = append(commands, []string{"env", "GOFLAGS=-json", "pnpm", "nx", "run", p.Name + ":test", "--outputStyle=static", "--skip-nx-cache"})
-					seen[dir] = true
-					break
-				}
-				if dir == "." {
-					return nil, nil, fmt.Errorf("no owning Nx project for %s", file)
-				}
-				dir = path.Dir(dir)
-			}
-		default:
+		} else {
 			mapped = append(mapped, file)
 		}
 	}
 	if len(bats) > 0 {
-		commands = append(commands, append([]string{"scripts/ci/bin/test-shell"}, bats...))
+		return [][]string{append([]string{"scripts/ci/bin/test-shell"}, bats...)}, mapped
 	}
-	return commands, mapped, nil
+	return nil, mapped
+}
+
+// Ask the fleet's own resolver for manifest ownership and reverse dependencies.
+// Never execute the CI commands or infer a smaller scope after a resolver error.
+func affectedUnits(repo git.Repo, base string) ([]string, error) {
+	common, err := selectionGit(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return nil, err
+	}
+	planner := filepath.Join(strings.TrimSpace(common), "..", "..", "caselaw-ci", "scripts", "native", "affected.py")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "python3", "-B", planner, "--base", base)
+	cmd.Dir = string(repo)
+	data, err := cmd.Output()
+	if err != nil {
+		var detail []byte
+		if e, ok := err.(*exec.ExitError); ok {
+			detail = e.Stderr
+		}
+		return nil, fmt.Errorf("Corpus affected.py --base %s: %w %.400s", base, err, detail)
+	}
+	return strings.Fields(string(data)), nil
+}
+
+// The native schema unit includes several Go integrations. Only narrow
+// a pure module change when Go can resolve the actual test dependencies.
+func touchesService(repo git.Repo, paths []string, service string) bool {
+	const root = "apps/connect-corpus-image/connect/"
+	if service == "prodshape" {
+		return !onlyModule(paths)
+	}
+	if !onlyModule(paths) {
+		return true
+	}
+	pkg := "./" + service
+	if service != "historylock" && service != "verifiedciting" {
+		pkg += "/integration"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "go", "list", "-mod=vendor", "-deps", "-test", "-f", "{{.Dir}}", pkg)
+	cmd.Dir = filepath.Join(string(repo), root)
+	out, err := cmd.Output()
+	if err != nil || len(out) == 0 {
+		return true
+	}
+	dirs := strings.Split(string(out), "\n")
+	for _, p := range paths {
+		dir, _, _ := strings.Cut(p, "/testdata/")
+		if dir == p {
+			dir = path.Dir(p)
+		}
+		if slices.Contains(dirs, filepath.Join(string(repo), dir)) {
+			return true
+		}
+	}
+	return false
+}
+
+func onlyModule(paths []string) bool {
+	for _, p := range paths {
+		if !strings.HasPrefix(p, "apps/connect-corpus-image/connect/") || (!strings.HasSuffix(p, ".go") && !strings.Contains(p, "/testdata/")) || strings.Contains(p, "/vendor/") {
+			return false
+		}
+	}
+	return len(paths) > 0
 }
 
 func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, final bool) (verification, error) {
@@ -125,10 +167,7 @@ func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, 
 		if len(methods) == 0 {
 			return v, nil
 		}
-		v.commands, live, err = projectInputs(repo, head, live)
-		if err != nil {
-			return v, err
-		}
+		v.commands, live = projectInputs(live)
 		if len(live) == 0 {
 			if methods["project-regression"] || methods["project-full"] {
 				v.combined = false
@@ -166,10 +205,14 @@ func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, 
 	}
 	// Every local Corpus method runs the same named target regardless of
 	// slice size. Reuse an exact-tree pass when no combined gate remains.
+	units, err := affectedUnits(repo, from)
+	if err != nil {
+		return v, err
+	}
 	v.combined = true
 	v.database = methods["corpus-db"] || slices.ContainsFunc(all, sql)
 	if methods["corpus-connect"] || slices.ContainsFunc(all, corpusConnectPath) {
-		if final || slices.ContainsFunc(paths, func(p string) bool { return strings.HasPrefix(p, "apps/connect-corpus-image/connect/") }) {
+		if final || slices.Contains(units, "connect") {
 			v.commands = append(v.commands, connectCommand())
 		} else {
 			v.combined = false
@@ -191,9 +234,7 @@ func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, 
 			if !methods[service] {
 				continue
 			}
-			if final || slices.ContainsFunc(paths, func(p string) bool {
-				return strings.HasPrefix(p, "apps/") || strings.HasPrefix(p, "scripts/") || p == "Makefile"
-			}) {
+			if final || slices.Contains(units, "schema") && touchesService(repo, paths, service) {
 				runs = append(runs, "--run", service)
 			} else {
 				v.combined = false
@@ -218,7 +259,7 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 		attempt := 1
 		if r != nil && r.Head == report.Head {
 			if result, ok := r.Results[contract.CommandKey(argv)]; ok {
-				if result.Passed {
+				if result.Passed || result.Alternate {
 					if report.Status == "verified" {
 						for _, file := range result.Unmapped {
 							if !slices.ContainsFunc(report.Checks, func(c buildCheck) bool { return c.Name == file && c.Status == "passed" && shortEvidence(c.Evidence) }) {
@@ -227,6 +268,18 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 						}
 					}
 					continue
+				}
+				if result.Services != nil && len(result.Services.Completed) > 0 && len(result.Services.Remaining) > 0 {
+					diag := []string{"bash", "-ec", schemaBatch, "schema", "-", report.Head}
+					for _, service := range result.Services.Remaining {
+						diag = append(diag, "--run", service)
+					}
+					if prev, ok := r.Results[contract.CommandKey(diag)]; !ok || !prev.Passed {
+						if report.Status != "queue-test" || ok && report.Attempt != prev.Attempt+1 {
+							return invalidResult("repair the failed service and request @plan for the remaining services")
+						}
+						return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: diag, Attempt: prev.Attempt + 1}}
+					}
 				}
 				if report.Status != "queue-test" || report.Attempt != result.Attempt+1 {
 					return invalidResult(fmt.Sprintf("required check %s failed or lacked proof; repair first, then request @plan attempt %d for an environment retry", result.ID, result.Attempt+1))
@@ -245,7 +298,7 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 func managedPrompt(plan []bd.PlannedCheck) string {
 	var out strings.Builder
 	out.WriteString(`
-Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed after a repair or submit a subset of files from a planned Project or Bats command for diagnostics. Other requests resolve to the next planned check. Do not launch a broad suite yourself. Read each result and address failures. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
+Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed after a repair or submit a subset of files from a planned Project or Bats command for diagnostics. Other requests resolve to the next planned check. Do not launch a broad suite yourself. Read each result and address failures. After an observed service failure use @plan for the failed and remaining services. A diagnostic does not replace a mandatory final gate. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. For Go code and test files cite an executed approved check covering each path. If none is available, report a verification gap. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
 `)
 	for _, row := range plan {
 		fmt.Fprintf(&out, "%s %s — %s\n", row.ID, row.Method, row.Evidence)
@@ -298,10 +351,17 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 	if err != nil {
 		return nil, err
 	}
-	if spec.Metadata[bd.ReviewedPlan] == nil {
+	cp, err := bd.Show(b.Parent)
+	if err != nil {
+		return nil, err
+	}
+	if spec.Metadata[bd.ReviewedPlan] == nil && cp.Metadata[bd.Adoption] == nil {
+		if bd.NativeContext(spec) {
+			return nil, fmt.Errorf("missing reviewed plan for %s", cp.ID)
+		}
 		return nil, nil
 	}
-	plan, err := bd.EffectivePlan(spec)
+	_, plan, err := bd.CheckpointPlan(cp, spec)
 	if err != nil {
 		return nil, err
 	}
@@ -316,6 +376,11 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 		return nil, err
 	}
 	final := bd.CombinedOwner(b)
+	if !final && report.NoChange != nil {
+		// Integration verifies exact tree identity. Unchanged critiques cannot
+		// trigger the cumulative suite or supply its proof.
+		return &verification{}, nil
+	}
 	if !final {
 		base, err := repo.MergeBase(repo.Mainline(), report.Head)
 		if err != nil {
@@ -335,7 +400,7 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 	if err != nil {
 		return nil, err
 	}
-	if len(v.commands) == 0 && v.combined {
+	if len(v.commands) == 0 && v.combined && !final {
 		return nil, noLocalChecks(report)
 	}
 	enabled, receipt := localVerification(ctx)
@@ -343,7 +408,7 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 		return nil, fmt.Errorf("reviewed local checks require the native queue")
 	}
 	if report.Status == "queue-test" && (report.Check == "@failed" || v.diagnostic(report.Command)) {
-		if receipt != nil && receipt.Head == report.Head && receipt.Results[contract.CommandKey(report.Command)].Passed {
+		if receipt != nil && receipt.Head == report.Head && (receipt.Results[contract.CommandKey(report.Command)].Passed || receipt.Results[contract.CommandKey(report.Command)].Alternate) {
 			return nil, invalidResult("reuse the completed check on this revision")
 		}
 		return &v, nil

@@ -89,7 +89,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 				report.Command, err = focusedRetry(fresh.ID, report.Head, receipt)
 			}
 		} else if enabled && report.Check != "" {
-			report.Command, err = resolvePlannedCheck(fresh, report)
+			err = invalidResult("no pending planned check for this request")
 		}
 		switch {
 		case err != nil: // A missing plan never widens to an unfiltered suite.
@@ -197,12 +197,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 			return err
 		}
 	} else if report.FullSuite.Status == "deferred" {
-		if report.NoChange != nil || coverageOwner(fresh, specID) == "" {
-			return retryBuild(fresh, "invalid-verification-result", "no eligible successor, verify cumulative scope")
-		}
-		if err := bd.MarkDeferred(parent.ID, false); err != nil {
-			return err
-		}
+		return retryBuild(fresh, "invalid-verification-result", "deferred checks require a reviewed plan")
 	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
 		if (errors.Is(err, git.ErrVerificationStale) || errors.Is(err, git.ErrContended)) && !bd.Paused(fresh) {

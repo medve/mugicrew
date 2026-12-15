@@ -1513,3 +1513,51 @@ func TestProposedCorrectionNeedsNewReviewer(t *testing.T) {
 		t.Fatal("unbounded rewrite")
 	}
 }
+
+func TestAdoptPublishedSpec(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := exec.Command("git", "init", "-q").Run(); err != nil {
+		t.Fatal(err)
+	}
+	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Observe the changed field", Labels: []string{"context:caselaw-project"}}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: spec.ID}
+	b := bd.Bead{ID: "ws-b", Parent: cp.ID, Kind: contract.KindBuild, Status: "open"}
+	f := bdtest.New(t, spec, cp, bdtest.Claimed(b))
+	const rows = "Acceptance IDs: AC1\nVerify AC1 | project-files | field visible"
+	a := bd.AdoptedPlan{Rows: rows, Base: "base"}
+	h := &recordingHarness{}
+	h.lay = func() {
+		h.out = rows
+		if len(h.invs)%2 == 0 {
+			h.out = "wrong"
+		}
+	}
+	if _, err := Adopt(stubCtx{h}, b, cp, spec, "base"); err == nil || f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
+		t.Fatal("unbound approval")
+	}
+	h.lay = func() {
+		h.out = rows
+		if len(h.invs)%2 == 0 {
+			h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, spec)
+		}
+	}
+	got, err := Adopt(stubCtx{h}, b, cp, spec, "base")
+	if err != nil || len(h.invs) != 4 || !h.invs[2].ReadOnly || !h.invs[3].ReadOnly {
+		t.Fatal(err, h.invs)
+	}
+	if f.Bead(spec.ID).Description != spec.Description || got.Metadata[bd.Adoption] == nil {
+		t.Fatal(got)
+	}
+	ids, plan, err := bd.AcceptanceFor(got, spec.ID)
+	if err != nil || len(ids) != 1 || len(plan) != 1 {
+		t.Fatal(ids, plan, err)
+	}
+	spec.Description += "changed"
+	if _, _, err := bd.CheckpointPlan(got, spec); err == nil {
+		t.Fatal("accepted stale source")
+	}
+	if _, err := bd.AdoptionRows(bd.Bead{Description: "Acceptance IDs: A B"}, rows); err == nil {
+		t.Fatal("lost criterion")
+	}
+}

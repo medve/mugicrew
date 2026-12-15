@@ -55,20 +55,29 @@ func TestPlanCutAndCombined(t *testing.T) {
 	add("apps/service/work_test.go")
 	add("scripts/ci/alpha.bats")
 	mixed := check(false, plan)
-	if len(mixed.commands) != 3 || !slices.Equal(mixed.commands[0], []string{"env", "GOFLAGS=-json", "pnpm", "nx", "run", "service:test", "--outputStyle=static", "--skip-nx-cache"}) || !slices.Equal(mixed.commands[1], []string{"scripts/ci/bin/test-shell", "scripts/ci/alpha.bats"}) || slices.Contains(mixed.commands[2], "apps/service/work_test.go") {
+	if len(mixed.commands) != 2 || !slices.Equal(mixed.commands[0], []string{"scripts/ci/bin/test-shell", "scripts/ci/alpha.bats"}) || !slices.Contains(mixed.commands[1], "apps/service/work_test.go") {
 		t.Fatal(mixed)
 	}
 	run("branch", "-f", "checkpoint/cp", head())
 	run("update-ref", git.CutRef("job"), head())
 	add("apps/service/fix_test.go")
-	if v := check(false, plan); v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], mixed.commands[0]) {
+	if v := check(false, plan); v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], []string{"tools/dev-helpers/test-run.sh", ".", "--files", "apps/service/fix_test.go"}) {
 		t.Fatal(v)
 	}
 	run("update-ref", "-d", git.CutRef("job"))
-	if !slices.Contains(check(false, plan).commands[2], "old.ts") {
+	if !slices.Contains(check(false, plan).commands[1], "old.ts") {
 		t.Fatal("unknown cut lost scope")
 	}
 	run("remote", "set-url", "origin", "https://gitlab.com/caselaw-group/caselaw-corpus.git")
+	bin := t.TempDir()
+	for tool, script := range map[string]string{"python3": "[ \"$3\" = --base ] || exit 7; printf '%s\\n' schema connect", "go": "printf '%s\\n' \"$PWD/${@: -1}\" | sed 's|/\\./|/|;s|/integration$||'"} {
+		f := filepath.Join(bin, tool)
+		projecttest.WriteFile(t, f, "#!/bin/bash\n"+script+"\n")
+		if err := os.Chmod(f, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	add("apps/caselaw-corpus-api-db/src/V1.sql")
 	run("branch", "-f", "checkpoint/cp", head())
 	run("update-ref", git.CutRef("job"), head())
@@ -76,7 +85,7 @@ func TestPlanCutAndCombined(t *testing.T) {
 	add("apps/connect-corpus-image/connect/pacerprep/testdata/fix.html")
 	plan = []bd.PlannedCheck{{Method: "pacerprep"}, {Method: "pacerexec"}, {Method: "pacerprep"}}
 	v = check(false, plan)
-	if !v.database || v.combined || len(v.commands) != 2 || !slices.Equal(v.commands[0], connectCommand()) || !strings.HasSuffix(strings.Join(v.commands[1], " "), "--run pacerexec --run pacerprep") || slices.Contains(v.commands[1], "pgtap") {
+	if !v.database || v.combined || len(v.commands) != 2 || !slices.Equal(v.commands[0], connectCommand()) || !strings.HasSuffix(strings.Join(v.commands[1], " "), "--run pacerprep") || slices.Contains(v.commands[1], "pacerexec") || slices.Contains(v.commands[1], "pgtap") {
 		t.Fatal(v)
 	}
 	add("apps/caselaw-corpus-api-db/src/V2.sql")
@@ -163,5 +172,27 @@ func TestSchemaBatchSharesOneBootstrap(t *testing.T) {
 		if err != nil || string(out) != "bootstrap --up api-db --run pgtap --run pacerprep --run pacerexec ["+want+"]\n" {
 			t.Fatal(string(out), err)
 		}
+	}
+}
+
+func TestFailedServiceDoesNotReplaySQLOrPassFullGate(t *testing.T) {
+	full := []string{"make", "test-db"}
+	v := verification{commands: [][]string{full}, combined: true, database: true}
+	report := buildResult{Status: "queue-test", Head: "tree", Check: "@plan", Attempt: 2}
+	r := &contract.LocalTestReceipt{Head: "tree", Results: map[string]contract.CheckReceipt{
+		contract.CommandKey(full): {Attempt: 1, Services: &contract.ServiceProgress{Completed: []string{"pgtap", "historylock", "pacerexec", "reviewcopy"}, Remaining: []string{"pacerprep", "prodshape"}}},
+	}}
+	var y *contract.LocalTestYield
+	if !errors.As(v.next(report, r), &y) || y.Attempt != 1 || !slices.Equal(y.Argv[6:], []string{"--run", "pacerprep", "--run", "prodshape"}) {
+		t.Fatal(y)
+	}
+	r.Results[contract.CommandKey(y.Argv)] = contract.CheckReceipt{Passed: true}
+	report.Status = "verified"
+	if err := v.next(report, r); err == nil || errors.As(err, &y) {
+		t.Fatal("diagnostic accepted or automatically replayed", err)
+	}
+	report.Head = "other"
+	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, full) {
+		t.Fatal("stale diagnostic", y)
 	}
 }

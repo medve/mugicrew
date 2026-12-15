@@ -230,6 +230,7 @@ func testNativeBuildContinuesWithQueueReceipt(t *testing.T, runNow bool) {
 
 func TestPlannedCheckUsesQueueAndReturnsFocusedFailure(t *testing.T) {
 	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Acceptance IDs: AC1 AC2\nVerify AC1 | project-files | rejection on invalid input\nVerify AC2 | deployed | pending rollout"}
+	spec.Metadata = bd.Meta{bd.ReviewedPlan: []byte(fmt.Sprintf("%q", "base/"+bd.PlanDigest(spec, "base")))}
 	cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: spec.ID}
 	dir, graph := planNativeBuild(t, cp, spec)
 	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")

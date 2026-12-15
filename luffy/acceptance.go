@@ -13,7 +13,7 @@ func checkAcceptance(cp, a bd.Bead, spec string) error {
 	if cp.Kind != contract.KindCheckpoint {
 		return nil
 	}
-	ids, err := bd.SpecAcceptance(spec)
+	ids, _, err := bd.AcceptanceFor(cp, spec)
 	if err != nil {
 		return err
 	}

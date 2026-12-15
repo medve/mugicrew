@@ -129,7 +129,11 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 	if err != nil {
 		return err
 	}
-	ids, checks, err := bd.SpecAcceptancePlan(specID)
+	cp, err := bd.Show(bead.Parent)
+	if err != nil {
+		return err
+	}
+	ids, checks, err := bd.AcceptanceFor(cp, specID)
 	if err != nil {
 		return err
 	}
