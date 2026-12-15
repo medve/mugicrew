@@ -603,7 +603,21 @@ func TestCheckResultsRejectIncompleteAndSuperseded(t *testing.T) {
 			t.Fatal(c)
 		}
 	}
-	for _, file := range []string{"unrelated.hurl", "elsewhere.allowlist", "other/test-integration.sh"} {
+	const paired = "apps/caselaw-platform-api-e2e/pacer-paired/"
+	fixture := r
+	fixture.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files"}
+	var fixtureLog strings.Builder
+	for _, path := range []string{"manifest.sha256", "run-http.sh", "cases/absence.hurl", "sql/seed-common.sql", "upgrade/post-checks.sql"} {
+		fixture.Argv = append(fixture.Argv, paired+path)
+		fmt.Fprintf(&fixtureLog, "skip  %s  0s  -  # no runner for this file type\n", paired+path)
+	}
+	fixtureLog.WriteString("test-run: pass=0 fail=0 error=0 skip=5")
+	for _, c := range q.CheckResults([]Entry{entry(fixture, fixtureLog.String())}, fixture) {
+		if c.Passed || !c.Alternate || !slices.Equal(c.Unmapped, fixture.Argv[3:]) {
+			t.Fatal(c)
+		}
+	}
+	for _, file := range []string{"unrelated.hurl", "elsewhere.allowlist", "other/test-integration.sh", paired + "other.sh", paired + "sql/../../other.sql"} {
 		unsupported := r
 		unsupported.Argv = []string{"tools/dev-helpers/test-run.sh", ".", "--files", file}
 		for _, c := range q.CheckResults([]Entry{entry(unsupported, "skip  "+file+"  0s  -  # no runner for this file type\ntest-run: pass=0 fail=0 error=0 skip=1")}, unsupported) {
