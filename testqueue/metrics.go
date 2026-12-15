@@ -80,6 +80,9 @@ var validationCommand = regexp.MustCompile(`(?m)(?:^|[;&|])[ \t]*(?:exec[ \t]+)?
 // SuiteLabel returns a bounded command family or recognized test target.
 // Never use raw shell text, environment values, paths or unknown commands.
 func SuiteLabel(argv []string) string {
+	if name := StackName(argv); name != "" {
+		return name
+	}
 	if strings.Contains(strings.Join(argv, " "), "BILLING_QUOTA_GATE_INTEGRATION_DSN=") && strings.Contains(strings.Join(argv, " "), "go -C apps/billing-quota-gate test") {
 		return "go"
 	}

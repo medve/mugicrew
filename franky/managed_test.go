@@ -36,7 +36,11 @@ func TestPlanCutAndCombined(t *testing.T) {
 	add("fix.spec.ts")
 	plan := []bd.PlannedCheck{{Method: "project-regression"}, {Method: "project-files"}, {Method: "project-full"}}
 	check := func(final bool, plan []bd.PlannedCheck) verification {
-		v, err := commandsFor(repo, b, head(), plan, final)
+		project, err := repo.ForgeProject()
+		if err != nil {
+			t.Fatal(err)
+		}
+		v, err := scopedCommands(repo, project.Path(), b, base, head(), plan, final)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -127,7 +131,7 @@ func TestPlanCutAndCombined(t *testing.T) {
 		t.Fatal(plain)
 	}
 	for _, bad := range [][]bd.PlannedCheck{infra[:1], {{Method: "project-regression", Evidence: "make apply"}}, {{Method: "project-regression", Evidence: "make allow"}}, plan} {
-		if _, err := commandsFor(repo, b, head(), bad, false); err == nil {
+		if _, err := scopedCommands(repo, infraRepo, b, base, head(), bad, false); err == nil {
 			t.Fatal("unexpected infra plan", bad)
 		}
 	}

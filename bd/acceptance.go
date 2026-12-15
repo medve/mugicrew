@@ -29,10 +29,13 @@ func MarkDeferred(id string, corpus bool) error {
 	return AddLabel(id, DeferredSuite)
 }
 
-func RecordSuite(id, tree string, dbPassed bool) error {
-	labels := []string{SuiteTree + tree}
-	if dbPassed {
-		labels = append(labels, CorpusTree+tree)
+func RecordSuite(id, tree string, dbPassed bool, additional ...string) error {
+	var labels []string
+	for _, key := range append([]string{tree}, additional...) {
+		labels = append(labels, SuiteTree+key)
+		if dbPassed {
+			labels = append(labels, CorpusTree+key)
+		}
 	}
 	return core.AddLabels(id, labels...)
 }
@@ -231,7 +234,31 @@ func SuiteKey(cp Bead, tree string) string {
 	if json.Unmarshal(cp.Metadata[Adoption], &a) != nil {
 		return tree
 	}
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(tree+"/"+a.Digest)))
+	return ReviewedTree(tree, a.Digest)
+}
+
+// Keep the original tree label for Review. Only a plan-bound key can
+// suppress work in a later effort, even when the old tree label exists.
+func ReviewedTree(tree, digest string) string {
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(tree+"/"+digest)))
+}
+
+func ReusableSuite(cp, spec Bead, kids []Bead, base, tree string, database bool) bool {
+	if !cp.HasLabel(DeferredSuite) || database && !cp.HasLabel(DeferredCorpus) {
+		return false
+	}
+	key := SuiteKey(cp, tree)
+	if cp.Metadata[Adoption] != nil {
+		if !Adopted(cp, spec, base) {
+			return false
+		}
+	} else {
+		if !Reviewed(spec, base) {
+			return false
+		}
+		key = ReviewedTree(tree, PlanDigest(spec, base))
+	}
+	return combinedProof(cp, kids, key, tree) == nil
 }
 
 func AdoptionRows(s Bead, rows string) ([]PlannedCheck, error) {
