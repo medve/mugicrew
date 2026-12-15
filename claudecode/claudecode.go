@@ -55,8 +55,15 @@ func (b *Backend) runArgs(inv contract.Invocation) []string {
 	args := []string{
 		"-p", inv.Prompt,
 		"--output-format", "json",
-		"--permission-mode", "acceptEdits",
-		"--allowedTools", "Read,Grep,Glob,Bash,Write,Edit",
+	}
+	if inv.ReadOnly {
+		// Headless assessments have no human to review a tool permission prompt.
+		args = append(args, "--permission-mode", "dontAsk", "--tools", "Read,Grep,Glob,Bash",
+			"--allowedTools", "Read,Grep,Glob", "Bash(bd show:*)", "Bash(bd list:*)",
+			"Bash(bd children:*)", "Bash(acli jira workitem view:*)", "Bash(glab mr view:*)",
+			"Bash(git status:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git diff:*)")
+	} else {
+		args = append(args, "--permission-mode", "acceptEdits", "--allowedTools", "Read,Grep,Glob,Bash,Write,Edit")
 	}
 	if inv.SessionID != "" {
 		args = append(args, "--session-id", inv.SessionID)

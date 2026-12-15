@@ -194,8 +194,15 @@ func TestRecoveryOnlyRetriesChangedEligibleBuild(t *testing.T) {
 			t.Fatal(label)
 		}
 	}
-	if result := resumeChangedBuild(tk, r, open); result != "resumed "+build.ID {
-		t.Fatal(result)
+	l := &Loop{CommonDir: ".git"}
+	l.sprint.board = b
+	l.finishRecovery(recoveryResult{tk.Key, r.Episode, "source-unavailable"}, open, 0)
+	if !b.Recovery[tk.Key].Changed || b.Recovery[tk.Key].Result != "source-unavailable" {
+		t.Fatal("lost pending retry", b.Recovery)
+	}
+	l.finishRecovery(recoveryResult{tk.Key, r.Episode, "unenrolled"}, open, 0)
+	if got := b.Recovery[tk.Key].Result; got != "resumed "+build.ID {
+		t.Fatal(got)
 	}
 	fresh, _ := bd.Show(build.ID)
 	if bd.Paused(fresh) || !fresh.HasLabel("sprint:retried") {
@@ -204,5 +211,92 @@ func TestRecoveryOnlyRetriesChangedEligibleBuild(t *testing.T) {
 	f.Mutate(build.ID, func(x *bd.Bead) { x.Labels = append(x.Labels, "paused:not-built") })
 	if result := resumeChangedBuild(tk, r, open); strings.HasPrefix(result, "resumed") {
 		t.Fatal("repeat")
+	}
+}
+
+type recoveryContext struct{ fakeCtx }
+type recoveryHarness struct{ fakeHarness }
+
+func (recoveryContext) Harness() contract.Harness { return recoveryHarness{} }
+func (recoveryHarness) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
+	if !inv.ReadOnly || inv.BeadID != "EX-1" {
+		panic("wrong diagnosis scope")
+	}
+	return contract.Result{Output: `{"decision":"unfinished","source":"EX-1","next":"missing acceptance check"}`}, nil
+}
+
+func TestRecoveryDiagnoseThenRecheckBeforeFiling(t *testing.T) {
+	h := newProg(t, "[progression]\nenabled=true\nkinds=['signal']\nmax_priority=2\n")
+	l := h.l
+	l.Ctx = recoveryContext{}
+	l.CommonDir = ".git"
+	if err := os.MkdirAll(".git/mugicrew", 0700); err != nil {
+		t.Fatal(err)
+	}
+	tk := recoveryTicket()
+	id := episode(tk, nil)
+	b := SprintBoard{At: time.Now(), Tickets: []jira.SprintTicket{tk}, Recovery: map[string]Recovery{tk.Key: {Episode: id, Confirmed: true}}}
+	l.sprint.board = b
+	result := recoveryResult{tk.Key, id, "unenrolled"}
+	l.finishRecovery(result, nil, 0)
+	if l.sprint.advice == nil {
+		t.Fatal("no checkup")
+	}
+	a := <-l.sprint.advice
+	l.sprint.advice = nil
+	l.finishAdvice(a)
+	if b.Recovery[tk.Key].Result != "unfinished" {
+		t.Fatal(b.Recovery)
+	}
+	if open, err := bd.OpenList(); err != nil || len(open) > 0 {
+		t.Fatal("model filed work", open, err)
+	}
+	l.finishRecovery(result, nil, 0)
+	open, err := bd.OpenList()
+	if err != nil || len(open) != 1 || open[0].ExternalRef != "jira-EX-1" {
+		t.Fatal("no signal", open, err, b.Recovery)
+	}
+	h.progress()
+	if len(h.startedIDs()) != 1 {
+		t.Fatal("new Signal did not enter progression", h.startedIDs())
+	}
+}
+
+func TestRecoveryAmbiguousMRAndPriorQAGetDiagnosisOnly(t *testing.T) {
+	h := newProg(t, "[progression]\nenabled=true\nkinds=['signal']\nmax_priority=2\n")
+	l := h.l
+	l.Ctx = recoveryContext{}
+	l.CommonDir = ".git"
+	if err := os.MkdirAll(".git/mugicrew", 0700); err != nil {
+		t.Fatal(err)
+	}
+	tk := recoveryTicket()
+	tk.MRs = []string{"unconfirmed MR"}
+	tk.QAAction = "verification-signal"
+	id := episode(tk, nil)
+	l.sprint.board = SprintBoard{At: time.Now(), Tickets: []jira.SprintTicket{tk}, Recovery: map[string]Recovery{tk.Key: {Episode: id, Confirmed: true}}}
+	l.notify = make(chan struct{}, 1)
+	l.sprint.command = []string{"sh", "-ec", `test "$3" = native && echo unenrolled`, "sprint"}
+	if !l.startRecovery(nil) {
+		t.Fatal("prior QA signal suppressed diagnosis")
+	}
+	result := <-l.sprint.checking
+	select {
+	case <-l.notify:
+	case <-time.After(time.Second):
+		t.Fatal("drain not woken")
+	}
+	l.finishRecovery(result, nil, 0)
+	if l.sprint.advice == nil {
+		t.Fatal("missing checkup")
+	}
+	a := <-l.sprint.advice
+	l.sprint.advice = nil
+	l.finishAdvice(a)
+	if l.startRecovery(nil) {
+		t.Fatal("acted on ambiguous MR")
+	}
+	if open, err := bd.OpenList(); err != nil || len(open) > 0 {
+		t.Fatal(open, err)
 	}
 }

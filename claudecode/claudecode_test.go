@@ -743,3 +743,10 @@ func TestVerificationRuntimeRequiresProfileOptIn(t *testing.T) {
 		t.Fatalf("runtime = %q", got)
 	}
 }
+
+func TestReadOnlyHeadless(t *testing.T) {
+	args := New("sonnet").runArgs(contract.Invocation{ReadOnly: true, Prompt: "assess", BeadID: "EX-1"})
+	if !has(args, "dontAsk") || !has(args, "Bash(bd show:*)") || !has(args, "Read,Grep,Glob") || has(args, "Read,Grep,Glob,Bash,Write,Edit") || has(args, "acceptEdits") {
+		t.Fatal(args)
+	}
+}

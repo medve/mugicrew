@@ -391,6 +391,7 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 				action, err := qaRoute(t, open)
 				if err == nil && action == "verification-signal" {
 					t.QAAction = action
+					t.Idle = "" // the just-filed Signal appears in the next live graph
 				}
 			}
 			b.Tickets[i] = t

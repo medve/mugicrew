@@ -20,6 +20,7 @@ import (
 // both observations. An outage breaks continuity but does not buy another try.
 type Recovery struct {
 	Episode, Result, Tip, Build string
+	Changed                     bool
 	Confirmed                   bool
 	LastCheck                   time.Time
 	Attempts                    int
@@ -67,10 +68,13 @@ func (b *SprintBoard) observeRecovery(old SprintBoard, byID map[string]bd.Bead) 
 			}
 			tip, _ := newLiveView(tickEfforts).CheckpointTip(byID[bid].Parent)
 			if r.Build == bid && r.Tip != "" && tip != "" && r.Tip != tip && r.Confirmed {
+				r.Changed = true
 				r.Result = "checkpoint-changed"
 				r.Attempts = 0
 			}
-			r.Tip, r.Build = tip, bid
+			if tip != "" {
+				r.Tip, r.Build = tip, bid
+			}
 			break
 		}
 		b.Recovery[t.Key] = r
@@ -150,13 +154,13 @@ func (l *Loop) startRecovery(open []bd.Bead) bool {
 	})
 	for _, t := range tickets {
 		r := s.board.Recovery[t.Key]
-		if !r.Confirmed || r.Attempts >= 2 || t.Idle == "" || len(t.MRs) > 0 || t.QAAction == "verification-signal" {
+		if !r.Confirmed || r.Attempts >= 2 || t.Idle == "" {
 			continue
 		}
 		switch r.Result {
 		case "", "source-unavailable", "checkpoint-changed":
 		case "unfinished", "review-needed":
-			if t.Idle != "no-stage" {
+			if t.Idle != "no-stage" || len(t.MRs) > 0 {
 				continue
 			}
 		default:
@@ -170,7 +174,7 @@ func (l *Loop) startRecovery(open []bd.Bead) bool {
 			continue
 		}
 		mode := "ordinary"
-		if owner != "" || t.Idle != "no-stage" {
+		if owner != "" || t.Idle != "no-stage" || len(t.MRs) > 0 {
 			mode = "native"
 		}
 		r.LastCheck = time.Now()
@@ -182,7 +186,7 @@ func (l *Loop) startRecovery(open []bd.Bead) bool {
 		s.checking = make(chan recoveryResult, 1)
 		l.running.Add(1)
 		go func(ch chan recoveryResult) {
-			defer l.running.Add(-1)
+			defer l.sprintTaskDone()
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 			defer cancel()
 			out, err := exec.CommandContext(ctx, s.command[0], args...).Output()
@@ -244,13 +248,13 @@ func (l *Loop) finishRecovery(res recoveryResult, open []bd.Bead, inflight int) 
 	if !ok {
 		return
 	}
-	if r.Result == "checkpoint-changed" {
+	if r.Changed && len(t.MRs) == 0 {
 		r.Result = resumeChangedBuild(t, r, open)
 		l.recordRecovery(t.Key, r)
 		return
 	}
 	if r.Finding.Decision == "unfinished" || r.Finding.Decision == "review-needed" {
-		if t.Idle == "no-stage" && policy.Covers(contract.KindSignal) && len(policy.Labels) == 0 && len(policy.Initiatives) == 0 {
+		if len(t.MRs) == 0 && t.Idle == "no-stage" && policy.Covers(contract.KindSignal) && len(policy.Labels) == 0 && len(policy.Initiatives) == 0 {
 			r.Result = fileRecovery(t, r.Episode, owner)
 			l.recordRecovery(t.Key, r)
 		}

@@ -92,18 +92,21 @@ func (l *Loop) startAdvice(rows []StageRow, byID map[string]bd.Bead, ranks map[s
 	}
 }
 
+// Wake the drain even when a background delivery check is the last running task.
+func (l *Loop) sprintTaskDone() {
+	l.running.Add(-1)
+	select {
+	case l.notify <- struct{}{}:
+	default:
+	}
+}
+
 func (l *Loop) runAssessment(ctx contract.Ctx, inv contract.Invocation, a assessment) {
 	s := &l.sprint
 	s.advice = make(chan assessment, 1)
 	l.running.Add(1)
 	go func(ch chan assessment) {
-		defer func() {
-			l.running.Add(-1)
-			select {
-			case l.notify <- struct{}{}:
-			default:
-			}
-		}()
+		defer l.sprintTaskDone()
 
 		done := make(chan struct{})
 		inv.OnStart = func(pid int) {
