@@ -1544,7 +1544,7 @@ func TestAdoptPublishedSpec(t *testing.T) {
 			h.out = "wrong"
 		}
 	}
-	if _, err := Adopt(stubCtx{h}, b, cp, spec, base, repo); err == nil || f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
+	if _, err := Adopt(stubCtx{h}, b, cp, spec, base, repo, true); err == nil || f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
 		t.Fatal("unbound approval")
 	}
 	h.lay = func() {
@@ -1558,7 +1558,7 @@ func TestAdoptPublishedSpec(t *testing.T) {
 		go func() {
 			child := b
 			child.ID = fmt.Sprintf("ws-child-%d", i)
-			got, err := Adopt(stubCtx{h}, child, cp, spec, base, repo)
+			got, err := Adopt(stubCtx{h}, child, cp, spec, base, repo, true)
 			if err == nil && !bd.Adopted(got, spec, base) {
 				err = errors.New("sibling missed reviewed plan")
 			}
@@ -1571,6 +1571,9 @@ func TestAdoptPublishedSpec(t *testing.T) {
 		}
 	}
 	got := f.Bead(cp.ID)
+	if len(h.invs) < 3 || !strings.Contains(h.invs[2].Prompt, "verification plan rejected for ws-cp: wrong") {
+		t.Fatal("rejection lost between sibling sessions")
+	}
 	if len(h.invs) != 4 || !h.invs[2].ReadOnly || !h.invs[3].ReadOnly || strings.Contains(h.invs[2].Prompt, "corpus-db") {
 		t.Fatal("expected one scoped proposal and one independent review", len(h.invs))
 	}
@@ -1583,6 +1586,24 @@ func TestAdoptPublishedSpec(t *testing.T) {
 	}
 	if !got.HasLabel(bd.DeferredSuite) || !bd.Adopted(got, spec, base) || bd.Adopted(got, spec, "new") || bd.SuiteKey(got, "tree") == "tree" {
 		t.Fatal("adoption lacked a scoped gate")
+	}
+	full := bd.AdoptedPlan{Base: base, Rows: strings.Replace(rows, "project-files", "project-full", 1)}
+	full.Digest = full.DigestFor(cp.ID, spec)
+	if err := bd.WithLandLock(func(lock bd.Serializer) error {
+		return bd.SetMetadataUnder(cp.ID, bd.Adoption, full, lock)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	old := f.Bead(cp.ID)
+	repaired, err := Adopt(stubCtx{h}, b, old, spec, base, repo, false)
+	if err != nil || len(h.invs) != 6 || bd.SuiteKey(old, "tree") == bd.SuiteKey(repaired, "tree") || !strings.Contains(h.invs[4].Prompt, "produced no jobs") {
+		t.Fatal("unmapped suite was reused", err)
+	}
+	if _, err := Adopt(stubCtx{h}, b, old, spec, base, repo, false); err != nil || len(h.invs) != 6 {
+		t.Fatal("stale sibling replaced a valid correction", err)
+	}
+	if checks, err := bd.AdoptionRows(spec, rows+"\nVerify AC1 | project-files | second outcome"); err != nil || len(checks) != 2 {
+		t.Fatal("multiple obligations for one criterion were lost", err)
 	}
 	if err := bd.AddComment(spec.ID, "AMENDMENT (pivot): require an integration"); err != nil {
 		t.Fatal(err)

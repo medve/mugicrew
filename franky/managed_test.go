@@ -68,6 +68,26 @@ func TestPlanCutAndCombined(t *testing.T) {
 	if !slices.Contains(check(false, plan).commands[1], "old.ts") {
 		t.Fatal("unknown cut lost scope")
 	}
+	add("apps/db/src/V1.sql")
+	mixed = check(false, plan)
+	if mixed.combined || len(mixed.commands) != 2 || !slices.Contains(mixed.commands[1], "apps/db/src/V1.sql") {
+		t.Fatal(mixed)
+	}
+	full = check(true, plan)
+	if len(full.commands) != 3 || !slices.Contains(full.commands[1], "apps/db/src/V1.sql") || slices.Contains(full.commands[2], "apps/db/src/V1.sql") || !slices.Contains(full.commands[2], "--full") {
+		t.Fatal(full)
+	}
+	helper := filepath.Join(dir, "tools/dev-helpers/test-run.sh")
+	projecttest.WriteFile(t, helper, "#!/bin/sh\ncase \"$*\" in *sql*) exit 3;; *'--full --dry-run') echo \"$MAPPED\";; *) exit 4;; esac\n")
+	if err := os.Chmod(helper, 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, mapped := range []string{"", "dry-run:   test module:one"} {
+		t.Setenv("MAPPED", mapped)
+		if ok, err := hasModuleSuite(repo, base); err != nil || ok != (mapped != "") {
+			t.Fatal("unexpected mapper preview", ok, err)
+		}
+	}
 	run("remote", "set-url", "origin", "https://gitlab.com/caselaw-group/caselaw-corpus.git")
 	bin := t.TempDir()
 	for tool, script := range map[string]string{"python3": "[ \"$3\" = --base ] || exit 7; printf '%s\\n' schema connect", "go": "printf '%s\\n' \"$PWD/${@: -1}\" | sed 's|/\\./|/|;s|/integration$||'"} {

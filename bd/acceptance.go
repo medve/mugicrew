@@ -75,6 +75,10 @@ type PlannedCheck struct {
 // Legacy published Specs can have a partial plan. New ones must cover
 // every ID. A shared row expands to one obligation per criterion.
 func ParsePlan(body string, required bool) ([]PlannedCheck, error) {
+	return parsePlan(body, required, false)
+}
+
+func parsePlan(body string, required, adoption bool) ([]PlannedCheck, error) {
 	ids, err := AcceptanceIDs(body)
 	if err != nil {
 		return nil, err
@@ -120,6 +124,11 @@ func ParsePlan(body string, required bool) ([]PlannedCheck, error) {
 				return nil, fmt.Errorf("undeclared Verify ID %q", id)
 			}
 			key := id + "/" + method
+			// Older Specs can need several outcomes from one method. Keep
+			// each obligation for independent review. Execution groups methods.
+			if adoption {
+				key += "/" + proof
+			}
 			if prev, ok := seen[key]; ok {
 				if prev != proof {
 					if !required {
@@ -240,7 +249,7 @@ func AdoptionRows(s Bead, rows string) ([]PlannedCheck, error) {
 	if err != nil || len(ids) > 0 && !slices.Equal(ids, names) {
 		return nil, fmt.Errorf("changed acceptance IDs for %s", s.ID)
 	}
-	return ParsePlan(rows, true)
+	return parsePlan(rows, true, true)
 }
 
 func CheckpointPlan(cp, s Bead) ([]string, []PlannedCheck, error) {

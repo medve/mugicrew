@@ -330,8 +330,16 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 			if err != nil {
 				return err
 			}
-			if !bd.Adopted(cp, spec, base) {
-				cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo)
+			adopted := bd.Adopted(cp, spec, base)
+			full := true
+			if bd.ContextOf(spec) == "caselaw-project" && (!adopted || strings.Contains(string(cp.Metadata[bd.Adoption]), "project-full")) {
+				full, err = hasModuleSuite(repo, base)
+				if err != nil {
+					return err
+				}
+			}
+			if !adopted || !full {
+				cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo, full)
 				if err != nil {
 					return err
 				}

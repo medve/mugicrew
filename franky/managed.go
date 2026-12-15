@@ -63,6 +63,47 @@ func projectInputs(files []string) ([][]string, []string) {
 	return nil, mapped
 }
 
+// Full pgTAP belongs to CI. Keep SQL in the focused and baseline inputs.
+func moduleSuite(files []string) []string {
+	argv := []string{"tools/dev-helpers/test-run.sh", ".", "--files"}
+	for _, file := range files {
+		if !strings.HasSuffix(file, ".sql") {
+			argv = append(argv, file)
+		}
+	}
+	if len(argv) == 3 {
+		return nil
+	}
+	return append(argv, "--full")
+}
+
+// Ask the actual mapper before approving or reusing a module gate. In full
+// mode it discards unmapped inputs and can exit zero with no jobs at all.
+func hasModuleSuite(repo git.Repo, base string) (bool, error) {
+	head, err := repo.Head("HEAD")
+	if err != nil || head == base {
+		return true, err // no implementation yet
+	}
+	_, live, err := plannedPaths(repo, base, head)
+	if err != nil {
+		return false, err
+	}
+	_, mapped := projectInputs(live)
+	argv := moduleSuite(mapped)
+	if argv == nil {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, argv[0], append(argv[1:], "--dry-run")...)
+	cmd.Dir = string(repo)
+	out, err := cmd.Output()
+	if err != nil {
+		return false, fmt.Errorf("preview project-full: %w", err)
+	}
+	return strings.Contains(string(out), "dry-run:   test "), nil
+}
+
 // Ask the fleet's own resolver for manifest ownership and reverse dependencies.
 // Never execute the CI commands or infer a smaller scope after a resolver error.
 func affectedUnits(repo git.Repo, base string) ([]string, error) {
@@ -191,11 +232,12 @@ func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, 
 		}
 		v.commands = append(v.commands, args)
 		if methods["project-full"] {
-			if slices.ContainsFunc(paths, func(p string) bool { return strings.HasSuffix(p, ".sql") }) {
-				return v, fmt.Errorf("project-full cannot include SQL")
-			}
 			if final {
-				v.commands = append(v.commands, append(append([]string{"tools/dev-helpers/test-run.sh", ".", "--files"}, live...), "--full"))
+				suite := moduleSuite(live)
+				if suite == nil {
+					return v, fmt.Errorf("project-full needs a non-SQL module")
+				}
+				v.commands = append(v.commands, suite)
 			} else {
 				v.combined = false
 			}
