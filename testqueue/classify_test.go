@@ -15,14 +15,14 @@ import (
 func TestLightDefaultAndExpensiveOperations(t *testing.T) {
 	for want, cases := range map[Class][]string{
 		Light: {
-			"go test -race ./small", "pnpm nx run service:test", "custom-check --new-flag", "env UNKNOWN=1 bash scripts/test-corpus-go.sh connect", "go test ./pkg", "make check-search", "pnpm nx run billing-provisioner:test", "env GOFLAGS=-json pnpm nx run service:test --outputStyle=static --skip-nx-cache",
+			"cd apps/widget && env CGO_ENABLED=0 go test -mod=vendor ./...", "go test -race ./small", "pnpm nx run service:test", "custom-check --new-flag", "env UNKNOWN=1 bash scripts/test-corpus-go.sh connect", "go test ./pkg", "make check-search", "pnpm nx run billing-provisioner:test", "env GOFLAGS=-json pnpm nx run service:test --outputStyle=static --skip-nx-cache",
 			"tools/dev-helpers/test-run.sh . --files a.spec.ts b.spec.ts --base origin/master",
 			"tools/dev-helpers/test-run.sh . --files apps/caselaw-platform-api-db-e2e/src/guard.sql",
 			"env PGTAP_TEST_PATHS=/tests/a.sql pnpm nx run caselaw-platform-api-db-e2e:test-current-schema",
 			"pnpm nx run-many -t lint -p one,two", "env -C app bash local-test.sh",
 		},
 		Heavy: {
-			"pnpm nx run caselaw-web-app-e2e:e2e-bdd", "pnpm nx run scripts:search-completeness", "go test -race ./...",
+			"pnpm nx run caselaw-web-app-e2e:e2e-bdd", "pnpm nx run scripts:search-completeness", "go test -race ./...", "go test ./... && cd apps/widget",
 			"bash scripts/validate.sh", "pnpm nx test clusters", "pnpm nx run-many -t test -p service,clusters", "make test-db", "make test-api", "env PGTAP_FILES=a.sql make test-db", "make check build-go", "go test ./...", "pnpm nx affected -t test", "pnpm nx run-many -t test", "pnpm nx run web:build", "pnpm playwright test", "npx cypress run", "docker compose up", "docker buildx bake", "flyway migrate",
 			"tools/dev-helpers/test-run.sh . --files a.spec.ts --full", "tools/dev-helpers/test-run.sh . --files apps/db/src/V12__new.sql",
 			"pnpm nx run caselaw-platform-api-db-e2e:test-current-schema", "env -C app bash ../../scripts/local/e2e-compose-test.sh --up api-db --run hurl",
@@ -151,6 +151,9 @@ func TestGateOverlapOnlyWithSharedIntegration(t *testing.T) {
 		t.Fatal("standalone unit tests blocked")
 	}
 	t.Setenv("BILLING_QUOTA_GATE_INTEGRATION_DSN", "fixture")
+	if fixtureClaim(Entry{Request: Request{Argv: []string{"bash", "-c", "cd apps/billing-quota-gate && go test ./..."}}}) != sharedFixture {
+		t.Fatal("scoped Go still needs its integration DB lock")
+	}
 	for _, line := range []string{"nx run-many -t test,test-race", "nx affected --targets=test,test-race"} {
 		if !gateOverlap(strings.Fields(line)) || gateOverlap(strings.Fields(line+" --parallel=1")) {
 			t.Fatal(line)

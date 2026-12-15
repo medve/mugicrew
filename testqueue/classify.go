@@ -18,7 +18,8 @@ var (
 	browser  = regexp.MustCompile(`\b(playwright|cypress|selenium|webdriver|storybook-test|test-browser|e2e-bdd|web-app-e2e|search-completeness)\b`)
 	database = regexp.MustCompile(`\b(test-db|test-api|migrate|migrations?|flyway|liquibase|e2e-compose-test\.sh|pg_restore)\b|/(V[0-9_.]+|R)__[^/ ]+\.sql\b`)
 	build    = regexp.MustCompile(`\b(build(-go|-sql|-corpus|-all)?|bundle-all|buildx|docker-compose|compose (up|run))\b`)
-	wide     = regexp.MustCompile(`(^| )(--all|--full|affected|test-all|test-corpus-go|check-repository|train-critical)( |$)|\bvalidate\.sh\b|\bmake [^;&|]*\b(check|test)( |$)|\bgo test (.* )?\.\/\.\.\.( |$)`)
+	wide     = regexp.MustCompile(`(^| )(--all|--full|affected|test-all|test-corpus-go|check-repository|train-critical)( |$)|\bvalidate\.sh\b|\bmake [^;&|]*\b(check|test)( |$)`)
+	allGo    = regexp.MustCompile(`\bgo test (.* )?\.\/\.\.\.( |$)`)
 )
 
 func words(text string) []string {
@@ -26,13 +27,21 @@ func words(text string) []string {
 }
 
 func broadNx(args []string) bool {
-	return slices.Contains(args, "affected") || slices.Contains(args, "run-many") && (slices.Contains(args, "--all") || slices.ContainsFunc(args, func(a string) bool { return strings.ContainsAny(a, "*?") }) || !slices.Contains(args, "-p") && !slices.Contains(args, "--projects"))
+	if slices.Contains(args, "affected") {
+		return true
+	}
+	if !slices.Contains(args, "run-many") {
+		return false
+	}
+	unscoped := !slices.Contains(args, "-p") && !slices.Contains(args, "--projects")
+	return unscoped || slices.Contains(args, "--all") || slices.ContainsFunc(args, func(a string) bool { return strings.ContainsAny(a, "*?") })
 }
 
 func classify(r Request) (Class, string) {
 	raw := strings.Join(r.Argv, " ")
 	args := words(raw)
 	text := strings.Join(args, " ")
+	beforeGo, _, _ := strings.Cut(text, "go test ")
 	switch {
 	case browser.MatchString(text):
 		return Heavy, "browser"
@@ -40,6 +49,9 @@ func classify(r Request) (Class, string) {
 		return Heavy, "database"
 	case build.MatchString(text):
 		return Heavy, "build"
+	// From a single app directory ./... selects just that module.
+	case allGo.MatchString(text) && !strings.Contains(beforeGo, "cd apps/") && !strings.Contains(beforeGo, "-C apps/"):
+		return Heavy, "broad_suite"
 	case wide.MatchString(text) || broadNx(args) || (strings.Contains(text, "nx ") && slices.Contains(args, "clusters")):
 		return Heavy, "broad_suite"
 	case strings.Contains(text, "test-corpus-go.sh") && !strings.Contains(text, "test-corpus-go.sh "):
