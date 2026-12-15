@@ -205,7 +205,7 @@ func commandsFor(repo git.Repo, b bd.Bead, head string, plan []bd.PlannedCheck, 
 			switch row.Method {
 			case "manual", "ci", "deployed", "project-files":
 			case "project-regression":
-				if !strings.Contains(row.Evidence, "`make all`") {
+				if !strings.Contains(row.Evidence, "`make all`") && !strings.HasPrefix(row.Evidence+" ", "make all ") {
 					return v, fmt.Errorf("infra regression requires an explicit make all plan")
 				}
 				gate = true

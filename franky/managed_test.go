@@ -122,7 +122,11 @@ func TestPlanCutAndCombined(t *testing.T) {
 	if !v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], []string{"env", "CASELAW_CI_ROOT=" + filepath.Join(filepath.Dir(dir), "caselaw-ci"), "make", "all"}) {
 		t.Fatal(v)
 	}
-	for _, bad := range [][]bd.PlannedCheck{infra[:1], {{Method: "project-regression", Evidence: "make apply"}}, plan} {
+	infra[1].Evidence = "make all reports fmt, validate and every root test passing"
+	if plain := check(false, infra); len(plain.commands) != 1 || !slices.Equal(plain.commands[0], v.commands[0]) {
+		t.Fatal(plain)
+	}
+	for _, bad := range [][]bd.PlannedCheck{infra[:1], {{Method: "project-regression", Evidence: "make apply"}}, {{Method: "project-regression", Evidence: "make allow"}}, plan} {
 		if _, err := commandsFor(repo, b, head(), bad, false); err == nil {
 			t.Fatal("unexpected infra plan", bad)
 		}
