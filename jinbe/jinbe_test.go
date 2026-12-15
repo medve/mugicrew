@@ -3568,3 +3568,16 @@ func TestTrailerlessHoldReturnsNilOnceAlreadyFiled(t *testing.T) {
 		}
 	}
 }
+
+func TestCombinedVerificationHasOneOwner(t *testing.T) {
+	r := &jinbeSeamRec{claimCheckpoint: true}
+	stubJinbeSeams(t, r)
+	cp := openCheckpoint()
+	if err := verifyCombined(cp, "pin"); err != nil {
+		t.Fatal(err)
+	}
+	_ = verifyCombined(cp, "pin")
+	if len(r.spawned()) != 1 || r.spawned()[0].Kind != contract.KindCritique {
+		t.Fatal(r.spawned())
+	}
+}

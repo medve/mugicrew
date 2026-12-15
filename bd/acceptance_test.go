@@ -47,3 +47,19 @@ func TestProofMatchesSpec(t *testing.T) {
 		t.Fatal("accepted incomplete or stale evidence")
 	}
 }
+
+func TestCombinedSuiteNeedsNativeTreeWhenCorpusDeferred(t *testing.T) {
+	cp := Bead{ID: "cp", Labels: []string{DeferredCorpus, DeferredSuite}}
+	k := Bead{Kind: "critique", Status: "closed", Labels: []string{SuiteTree + "new", CorpusTree + "old"}}
+	check := func(want bool) {
+		t.Helper()
+		if err := combinedProof(cp, []Bead{k}, "new", "pin"); (err == nil) != want {
+			t.Fatal(k, err)
+		}
+	}
+	check(false)
+	k.Labels = append(k.Labels, CorpusTree+"new")
+	check(true)
+	k.Status = "open"
+	check(false)
+}

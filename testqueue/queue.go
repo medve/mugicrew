@@ -69,9 +69,10 @@ func (r Request) id() string {
 }
 
 type Result struct {
-	Exit  int    `json:"exit"` // -1 means the test could not complete
-	Log   string `json:"log"`
-	Error string `json:"error,omitempty"`
+	CorpusDB bool   `json:"corpus_db,omitempty"`
+	Exit     int    `json:"exit"` // -1 means the test could not complete
+	Log      string `json:"log"`
+	Error    string `json:"error,omitempty"`
 }
 
 type Rejection struct {
@@ -148,7 +149,7 @@ func (q Queue) submit(r Request, rejection Rejection) (string, error) {
 			return err
 		}
 		class, reason := classify(r)
-		entry := Entry{ID: id, Request: r, Class: class, ClassifierVersion: 6, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
+		entry := Entry{ID: id, Request: r, Class: class, ClassifierVersion: 7, ClassificationReason: reason, CommandSignature: commandSignature(r.Argv)}
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
 		}

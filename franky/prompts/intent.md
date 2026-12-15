@@ -66,6 +66,8 @@ for a failed command.
   `bash scripts/test-corpus-go.sh connect` and the affected
   pacerprep or pacerexec integration service. The module script already runs
   vet, tests and build. Reuse these results for the same revision and options.
+  For a full Corpus database gate submit ["make","test-db"] directly through
+  the queue. Only a successful unfiltered run can cover later repairs.
   Keep focused tests separate from `make test-db`. It runs six services
   even with PGTAP_FILES. For SQL feedback use the repository pgTAP scope
   and the affected service. Preserve the required final SQL integration.
