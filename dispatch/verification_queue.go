@@ -65,10 +65,18 @@ func verificationInput(b bd.Bead, q testqueue.Queue) (in intent, wt string, tear
 			ID: e.ID, Head: e.Head, Argv: e.Argv, Attempt: e.Attempt,
 			Exit: e.Result.Exit, Log: e.Result.Log, Error: e.Result.Error,
 		}
+		// A later focused check must not erase a gate for the same checkout.
+		for _, prior := range slices.Backward(entries) {
+			if prior.Owner == e.Owner && prior.Dir == e.Dir && prior.Head == e.Head && prior.Runtime == e.Runtime && slices.Equal(prior.Argv, []string{"make", "test-db"}) {
+				_, valid := q.HistoryEntry(prior)
+				in.TestReceipt.CorpusDB = valid && prior.Result.Exit == 0 && prior.Result.Error == "" && prior.Result.CorpusDB
+				break
+			}
+		}
 		if testqueue.SuiteLabel(e.Argv) == "test-run.sh" {
 			in.TestReceipt.Summary = testqueue.HelperSummary(e.Result.Log)
 			if e.Result.Exit == 1 {
-				in.TestReceipt.FailedCommand = testqueue.FailedFiles(e.Argv, e.Result.Log)
+				in.TestReceipt.FailedCommand = testqueue.FailedFiles(e.Argv, e.Dir, e.Result.Log)
 			}
 		}
 	}

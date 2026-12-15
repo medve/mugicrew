@@ -151,6 +151,7 @@ func promptTmpl(name, src string) *template.Template {
 // Checkpoint build.md's.
 // SpecID and Surgeries are independent: either, both or neither.
 type promptArgs struct {
+	Combined   bool
 	BeadID     string    // the Build, Critique or Conflict
 	Checkpoint string    // a Build's or Critique's Checkpoint, its effort's container
 	Base       string    // the SHA a Conflict, or a Base-pinned Critique, rebases onto
@@ -305,12 +306,20 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		base, _ = git.ParseBase(bead.Description)
 		_, replace = git.ParseTip(bead.Description)
 	}
-	prompt := implementPrompt(promptArgs{BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, Replace: base != "" && replace, SpecID: specID, Surgeries: surgeries})
+	prompt := implementPrompt(promptArgs{Combined: bd.CombinedOwner(bead), BeadID: bead.ID, Checkpoint: bead.Parent, Base: base, Replace: base != "" && replace, SpecID: specID, Surgeries: surgeries})
 	ids, plan, _ := bd.SpecAcceptancePlan(specID)
 	if enabled, _ := localVerification(ctx); enabled {
+		cut := corpusRepair(bead, "")
+		if cut != "" {
+			prompt += "\nIntermediate Corpus repair. Compare all committed edits since " + cut + ". If only connect Go changed, queue \"check\":\"@affected\" and run the affected integration services. Include passed checks named connect and integration with commands and outcomes. Keep all mandatory per-change gates. Defer only the repeated full database gate to the combined Checkpoint with full_suite status deferred and evidence naming make test-db. If scope changes or no other repair remains, verify cumulative scope.\n"
+		} else {
+			if cp, err := bd.Show(bead.Parent); err == nil && cp.HasLabel(bd.DeferredCorpus) {
+				prompt += "\nCombined Corpus verification required. Cover cumulative scope, including outstanding commands. Queue exactly [\"make\",\"test-db\"] on the final revision unless a successful native receipt already covers it. Do not defer.\n"
+			}
+		}
 		if len(plan) > 0 {
 			prompt += planPrompt(plan)
-		} else {
+		} else if cut == "" {
 			prompt += verificationSelection(bead.ID)
 			prompt += "\nFor a committed Project diff or a Corpus connect-only Go diff, use queue-test with \"check\":\"@affected\" instead of command. It runs test-run.sh --files or test-corpus-go.sh connect. Keep regression proof, affected service checks and final gates separate. Submit an explicit focused command for other scopes.\n"
 		}

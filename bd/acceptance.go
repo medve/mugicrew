@@ -2,6 +2,7 @@ package bd
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
@@ -9,8 +10,30 @@ import (
 	"strings"
 )
 
+const CorpusTree = "corpus-db-tree:"
+const DeferredCorpus = "suite:corpus-db"
+
+func CombinedOwner(b Bead) bool {
+	return b.Kind == contract.KindCritique && len(b.Metadata["combined_verification"]) > 0
+}
+
 const DeferredSuite = "suite:deferred"
 const ProofRequired = "acceptance:required"
+
+func MarkDeferred(id string, corpus bool) error {
+	if corpus {
+		return core.AddLabels(id, DeferredSuite, DeferredCorpus)
+	}
+	return AddLabel(id, DeferredSuite)
+}
+
+func RecordSuite(id, tree string, dbPassed bool) error {
+	labels := []string{SuiteTree + tree}
+	if dbPassed {
+		labels = append(labels, CorpusTree+tree)
+	}
+	return core.AddLabels(id, labels...)
+}
 
 func Protected(cp Bead) bool { return cp.HasLabel(DeferredSuite) || cp.HasLabel(ProofRequired) }
 
@@ -168,12 +191,21 @@ func CheckCombinedTree(cp Bead, repo git.Repo, pin string) error {
 	if err != nil {
 		return err
 	}
+	return combinedProof(cp, kids, tree, pin)
+}
+
+var ErrMissingSuite = errors.New("combined local suite missing")
+
+func combinedProof(cp Bead, kids []Bead, tree, pin string) error {
 	for _, k := range kids {
+		if cp.HasLabel(DeferredCorpus) && !k.HasLabel(CorpusTree+tree) {
+			continue
+		}
 		if k.Status == "closed" && (k.Kind == contract.KindBuild || k.Kind == contract.KindCritique || k.Kind == contract.KindConflict) && k.HasLabel(SuiteTree+tree) {
 			return nil
 		}
 	}
-	return fmt.Errorf("combined local suite missing for %s at %s", cp.ID, pin)
+	return fmt.Errorf("%w for %s at %s", ErrMissingSuite, cp.ID, pin)
 }
 
 func CheckPacketProof(body, pin string, ids []string, deferred bool) error {

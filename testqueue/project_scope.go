@@ -52,15 +52,43 @@ func projectScope(r Request) string {
 var baseSHA = regexp.MustCompile("^[0-9a-f]{40}$")
 var sqlFile = regexp.MustCompile("^[a-zA-Z0-9_][a-zA-Z0-9_.-]*[.]sql$")
 
-func platformFiles(a []string, dir string) bool {
+// projectFiles returns the original contiguous file range. The repository
+// accepts --base on either side. Never reorder the submitted command.
+func projectFiles(a []string, dir string) (start, end int, base string) {
 	const script = "tools/dev-helpers/test-run.sh"
-	if len(a) < 4 || (a[0] != script && a[0] != filepath.Join(dir, script)) || (a[1] != "." && a[1] != dir) || a[2] != "--files" {
+	if len(a) < 4 || (strings.TrimPrefix(a[0], "./") != script && a[0] != filepath.Join(dir, script)) || (a[1] != "." && a[1] != dir) {
+		return
+	}
+	start, end = 2, len(a)
+	if a[start] == "--base" {
+		base = a[start+1]
+		start += 2
+	} else if a[end-2] == "--base" {
+		base = a[end-1]
+		end -= 2
+	}
+	if start+1 >= end || a[start] != "--files" || (end-start != len(a)-2 && (base == "" || strings.HasPrefix(base, "-"))) {
+		return 0, 0, ""
+	}
+	start++
+	for _, f := range a[start:end] {
+		if f == "" || strings.HasPrefix(f, "-") {
+			return 0, 0, ""
+		}
+	}
+	return
+}
+
+func supportedBase(ref string) bool {
+	return ref == "" || baseSHA.MatchString(ref) || (comparisonBase.MatchString(ref) && filepath.Clean(ref) == ref && !strings.Contains(ref, ".."))
+}
+
+func platformFiles(a []string, dir string) bool {
+	start, end, base := projectFiles(a, dir)
+	if !supportedBase(base) {
 		return false
 	}
-	files := a[3:]
-	if n := len(files); n >= 2 && files[n-2] == "--base" && baseSHA.MatchString(files[n-1]) {
-		files = files[:n-2]
-	}
+	files := a[start:end]
 	// The helper adds the standard migration guards to the same schema job.
 	const src = "apps/caselaw-platform-api-db-e2e/src/"
 	limit := 6

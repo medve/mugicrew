@@ -51,6 +51,13 @@ other beads Franky runs separately.
 
 {{template "verification-scope" .}}
 
+{{if .Combined}}
+## Combined verification
+
+Never close this Critique yourself. Verify the entire Checkpoint. When the
+implementation is already present, return verified with no_change evidence
+naming a closed delivering sibling or its integration commit.
+{{else}}
 ## A Critique that needs no change
 
 If this is a filed Critique and, on reading the code, it is not needed or is
@@ -64,6 +71,7 @@ reason. The reason is relayed whole (up to 2000 characters) to whoever filed it:
 Use deferred: when the defect is valid but the work belongs elsewhere (the
 offshoot Signal you filed carries it). A Build is never closed this way.
 
+{{end}}
 ## A Critique you changed code for
 
 If this is a filed Critique and you changed code for it, leave a rationale
@@ -99,7 +107,7 @@ Checkpoint's changes.
 {{- end}}
 Do not run `mugicrew integrate` yourself.
 
-For a Build or changed Critique, end your final message with one JSON object and
+{{if not .Combined}}For a Build or changed Critique, {{end}}end your final message with one JSON object and
 nothing after it. Write it as plain text, not inside a code fence. A result that
 cannot be read, or has an unknown or missing field, is sent back to you once with
 the field named. The required fields, by result:

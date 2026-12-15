@@ -396,28 +396,15 @@ func webSpec(path string) bool {
 var comparisonBase = regexp.MustCompile("^(origin|checkpoint|chart|effort)/[a-zA-Z0-9_][a-zA-Z0-9_./-]*$")
 
 func focusedProjectHelper(argv []string, dir string) bool {
-	const script = "tools/dev-helpers/test-run.sh"
 	i, err := testHelperIndex(argv)
-	if err == nil && i >= 0 && len(argv) == i+6 && argv[i+4] == "--base" {
-		ref := argv[i+5]
-		if baseSHA.MatchString(ref) || (comparisonBase.MatchString(ref) && filepath.Clean(ref) == ref && !strings.Contains(ref, "..")) {
-			argv = argv[:i+4]
-		}
-	}
-	if err != nil || i < 0 || len(argv) != i+4 {
+	if err != nil || i < 0 || (i > 0 && argv[0] != "bash" && argv[0] != "/bin/bash") {
 		return false
 	}
-	path := filepath.Clean(argv[i])
-	if path != script && path != filepath.Join(dir, script) {
+	start, end, base := projectFiles(argv[i:], dir)
+	if end-start != 1 || !supportedBase(base) {
 		return false
 	}
-	if i > 0 && argv[0] != "bash" && argv[0] != "/bin/bash" {
-		return false
-	}
-	checkout, flag, file := argv[i+1], argv[i+2], argv[i+3]
-	if checkout != "." && checkout != dir || flag != "--files" {
-		return false
-	}
+	file := argv[i+start]
 	if path, ok := strings.CutPrefix(file, "apps/caselaw-web-app/"); ok {
 		return webSpec(path)
 	}

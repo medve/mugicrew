@@ -53,6 +53,9 @@ func resolvePlannedCheck(b bd.Bead, report buildResult) ([]string, error) {
 		return nil, invalidResult("planned checks require a Build or Critique")
 	}
 	if report.Check == "@affected" {
+		if corpusRepair(b, report.Head) != "" {
+			return connectCommand(), nil
+		}
 		repo, err := effortRepo(b.ID)
 		if err != nil {
 			return nil, err
@@ -74,6 +77,9 @@ func resolvePlannedCheck(b bd.Bead, report buildResult) ([]string, error) {
 		repo, err := effortRepo(b.ID)
 		if err != nil {
 			return nil, err
+		}
+		if row.Method == "corpus-connect" && corpusRepair(b, report.Head) != "" {
+			return connectCommand(), nil
 		}
 		cmd, err := plannedCommand(repo, row.Method, report.Head)
 		if err != nil {

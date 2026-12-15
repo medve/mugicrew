@@ -21,6 +21,7 @@ import (
 	"jayulabs.org/mugicrew/forge"
 	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/git/gittest"
+	"jayulabs.org/mugicrew/internal/projecttest"
 	"jayulabs.org/mugicrew/looplock"
 	"jayulabs.org/mugicrew/nami"
 	"jayulabs.org/mugicrew/promptguard"
@@ -3566,5 +3567,54 @@ func TestTrailerlessHoldReturnsNilOnceAlreadyFiled(t *testing.T) {
 		if err := hold(); err != nil {
 			t.Fatalf("call %d under the filed hold = %v, want nil", i+2, err)
 		}
+	}
+}
+
+func TestCombinedVerificationHasOneOwner(t *testing.T) {
+	dir := t.TempDir()
+	cp := openCheckpoint()
+	cp.Labels = []string{bd.DeferredSuite, bd.DeferredCorpus}
+	projecttest.Git(t, dir, "init", "-b", checkpointBranch(cp.ID), "--template=")
+	projecttest.WriteFile(t, filepath.Join(dir, "source"), "fixture")
+	projecttest.Commit(t, dir)
+	child := git.Repo(dir)
+	tree, err := child.Head("HEAD^{tree}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := repoDirOf
+	t.Cleanup(func() { repoDirOf = old })
+	repoDirOf = func(bd.Bead) (git.Repo, string) { return child, "child" }
+	r := &jinbeSeamRec{claimCheckpoint: true, kids: []bd.Bead{{ID: "prior", Kind: contract.KindBuild, Status: "closed", Labels: []string{bd.SuiteTree + tree}}}}
+	stubJinbeSeams(t, r)
+	for range 2 {
+		if err := reconcileCheckpoint(cp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(r.spawned()) != 1 || r.spawned()[0].Kind != contract.KindCritique {
+		t.Fatal(r.spawned())
+	}
+	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindCritique)
+	if err != nil || len(kids) != 1 || !bd.CombinedOwner(kids[0]) {
+		t.Fatal(kids, err)
+	}
+	id := kids[0].ID
+	r.rg.Mutate(id, func(k *bd.Bead) { k.Status = "closed" })
+	if err := reconcileCheckpoint(cp); !errors.Is(err, bd.ErrMissingSuite) || len(r.spawned()) != 1 {
+		t.Fatal("missing proof must block without another owner", err)
+	}
+	if err := bd.RecordSuite(id, tree, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := reconcileCheckpoint(cp); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.spawned()) != 2 || r.spawned()[1].Kind != contract.KindReview {
+		t.Fatal(r.spawned())
+	}
+	reviews, err := bd.ChildrenOfKind(cp.ID, contract.KindReview)
+	if err != nil || len(reviews) != 1 || string(reviews[0].Metadata["deferred_suite"]) != "true" {
+		t.Fatal(reviews, err)
 	}
 }

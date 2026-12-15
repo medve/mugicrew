@@ -1,6 +1,8 @@
 package franky
 
 import (
+	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/contract"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -115,4 +117,64 @@ func TestVerificationSelection(t *testing.T) {
 	check("job", "test-run.sh . --dry-run --files apps/caselaw-corpus-api-db/src/V1.sql")
 	add("file;unexpected")
 	check("job", "")
+}
+
+func TestRepairUsesEntireRecordedCut(t *testing.T) {
+	dir := t.TempDir()
+	repo := git.Repo(dir)
+	run := func(args ...string) { projecttest.Git(t, dir, args...) }
+	add := func(p string) {
+		projecttest.WriteFile(t, filepath.Join(dir, p), "fixture\n")
+		projecttest.Commit(t, dir)
+	}
+	run("init", "-b", "main", "--template=")
+	add("README")
+	old, _ := repo.Head("HEAD^{tree}")
+	add("db/migration.sql")
+	cut, _ := repo.Head("HEAD")
+	tree, _ := repo.Head("HEAD^{tree}")
+	run("branch", "checkpoint/ws")
+	run("checkout", "-b", "effort/ws.2")
+	b := bd.Bead{ID: "ws.2", Parent: "ws", Kind: contract.KindCritique}
+	kids := []bd.Bead{{ID: "ws.1", Parent: "ws", Status: "closed", Kind: contract.KindBuild, Labels: []string{bd.CorpusTree + tree}}, {ID: "ws.3", Parent: "ws", Status: "open", Kind: contract.KindCritique}}
+	check := func(want string) {
+		t.Helper()
+		head, _ := repo.Head("HEAD")
+		if got := repairCut(repo, b, kids, head); got != want {
+			t.Fatalf("cut %q want %q", got, want)
+		}
+	}
+	const src = "apps/connect-corpus-image/connect/"
+	add(src + "a.go")
+	check("")
+	run("update-ref", git.CutRef(b.ID), cut)
+	add(src + "b.go")
+	check(cut)
+	kids[1].Status = "closed"
+	check("")
+	kids[1].Status = "open"
+	kids[0].Labels = []string{bd.CorpusTree + old}
+	check("")
+	kids[0].Labels = []string{bd.CorpusTree + tree}
+	add("db/another.sql")
+	add(src + "c.go")
+	check("")
+	run("update-ref", git.CutRef(b.ID), "HEAD~1")
+	check("")
+}
+
+func TestCombinedOwnerAndFocusedEvidence(t *testing.T) {
+	prompt := implementPrompt(promptArgs{Combined: true, BeadID: "repair"})
+	if strings.Contains(prompt, "bd close repair") || !strings.Contains(prompt, "Never close this Critique yourself") {
+		t.Fatal("combined verifier could self-close")
+	}
+	result := buildResult{Head: "current", Checks: []buildCheck{{Name: "connect", Status: "passed"}, {Name: "integration", Status: "passed"}}}
+	ok := &contract.LocalTestReceipt{Head: "current"}
+	if !focusedPassed(result, ok) || focusedPassed(result, nil) || focusedPassed(result, &contract.LocalTestReceipt{Head: "current", Exit: 1}) || focusedPassed(result, &contract.LocalTestReceipt{Head: "old"}) {
+		t.Fatal("unexpected receipt acceptance")
+	}
+	result.Checks[1].Status = "not-applicable"
+	if focusedPassed(result, ok) {
+		t.Fatal("missing integration evidence")
+	}
 }

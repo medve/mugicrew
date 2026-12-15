@@ -167,6 +167,12 @@ func writeLimitMarker(b bd.Bead, wt string) error {
 	return errors.Join(err, f.Close())
 }
 
+// BuildRepo locates the repository that holds the integrated effort tree.
+func BuildRepo(b bd.Bead, wt string) (git.Repo, error) {
+	r, _, err := buildRepo(b, wt)
+	return r, err
+}
+
 func buildRepo(b bd.Bead, wt string) (git.Repo, Child, error) {
 	if kids := ProbeChildren(wt); len(kids) != 0 {
 		if len(kids) != 1 || kids[0].Effort != b.ID {

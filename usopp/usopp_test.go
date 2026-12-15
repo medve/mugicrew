@@ -926,3 +926,17 @@ func TestRunReviewRedispatchRewritesThePin(t *testing.T) {
 		t.Error("a re-dispatch at the same head must not write the description")
 	}
 }
+
+func TestLegacyDeferredReviewRequestsEmptyEvidence(t *testing.T) {
+	stubGit(t, "beefcafe")
+	f := reviewGraph(t)
+	ctxRepo(t, "")
+	f.Mutate("ws-rev", func(b *bd.Bead) { b.Metadata = bd.Meta{"deferred_suite": []byte("true")} })
+	h := &recordingHarness{}
+	if err := runReviewBead(t, h); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(h.invs[0].Prompt, `"evidence":{}`) {
+		t.Fatal("missing proof format for a legacy Spec")
+	}
+}

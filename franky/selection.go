@@ -76,16 +76,12 @@ func selectionFor(repo git.Repo, id string) string {
 	}
 	hint := ""
 	if name == corpusRepo {
-		onlyConnect := true
 		for _, p := range paths {
-			if !corpusConnectPath(p) {
-				onlyConnect = false
-			}
 			if corpusDBPath(p) {
 				hint = "For focused SQL feedback use python3 scripts/pgtap_scope/scope.py --base " + base + " --head HEAD. ALL requires full coverage. Never pass an empty filter. Keep mandatory final SQL integration."
 			}
 		}
-		if onlyConnect {
+		if onlyConnect(paths) {
 			hint = "Only connect Go files changed. Use bash scripts/test-corpus-go.sh connect and affected integration services. Skip make test-db unless the Spec or an explicit gate requires it."
 		}
 	} else if len(paths) <= 12 {
@@ -101,6 +97,8 @@ func selectionFor(repo git.Repo, id string) string {
 	}
 	return fmt.Sprintf("\nLocal mainline merge base %s to committed HEAD %s. Recheck scope after edits or rebase. %s\n", base, head, hint)
 }
+
+func connectCommand() []string { return []string{"bash", "scripts/test-corpus-go.sh", "connect"} }
 
 func corpusConnectPath(p string) bool {
 	return strings.HasPrefix(p, "apps/connect-corpus-image/connect/") && strings.HasSuffix(p, ".go")
@@ -158,12 +156,10 @@ func plannedCommand(repo git.Repo, method, head string) ([]string, error) {
 		}
 		return args, nil
 	case "corpus-connect":
-		for _, p := range paths {
-			if !corpusConnectPath(p) {
-				return nil, fmt.Errorf("corpus-connect requires only connect Go changes")
-			}
+		if !onlyConnect(paths) {
+			return nil, fmt.Errorf("corpus-connect requires only connect Go changes")
 		}
-		return []string{"bash", "scripts/test-corpus-go.sh", "connect"}, nil
+		return connectCommand(), nil
 	case "corpus-db":
 		for _, p := range live {
 			if corpusDBPath(p) && strings.HasSuffix(p, ".sql") {

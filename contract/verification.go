@@ -13,6 +13,7 @@ type LocalTestYield struct{ LocalTest }
 func (*LocalTestYield) Error() string { return "waiting for local verification" }
 
 type LocalTestReceipt struct {
+	CorpusDB      bool // Successful native unfiltered gate on this effort HEAD.
 	Summary       string
 	FailedCommand []string
 	ID            string

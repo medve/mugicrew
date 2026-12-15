@@ -2531,16 +2531,50 @@ func spawnReviewIfDue(cp bd.Bead) error {
 	case err != nil:
 		return err
 	}
+	if cp.HasLabel(bd.DeferredCorpus) {
+		pin, err := head("refs/heads/" + checkpointBranch(cp.ID))
+		if err != nil {
+			return err
+		}
+		if err = bd.CheckCombinedTree(cp, repo, pin); err != nil {
+			if !errors.Is(err, bd.ErrMissingSuite) {
+				return err
+			}
+			return verifyCombined(cp, pin)
+		}
+	}
 	carried, note, err := carryRenumber(cp, repo, base, head)
 	if err != nil || carried {
 		return err
 	}
 	rev := reviewSuccessor(cp.ID)
+	if cp.HasLabel(bd.DeferredSuite) {
+		rev.Metadata = `{"deferred_suite":true}`
+	}
 	rev.Serializer = bd.UnderClaim(cp.ID)
 	if note != "" {
 		rev.Description += "\n" + note
 	}
 	_, _, err = bd.SpawnChildIfAbsent(cp.ID, rev)
+	return err
+}
+
+// Only a drained checkpoint can acquire this owner. Never keep filing
+// replacements for a failed or withdrawn verification of the same revision.
+func verifyCombined(cp bd.Bead, pin string) error {
+	title := "Verify combined local suite at " + pin
+	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindCritique)
+	if err != nil {
+		return err
+	}
+	for _, k := range kids {
+		if bd.CombinedOwner(k) && string(k.Metadata["combined_verification"]) == strconv.Quote(pin) {
+			return fmt.Errorf("%w at %s, see %s", bd.ErrMissingSuite, pin, k.ID)
+		}
+	}
+	_, _, err = bd.SpawnChildIfAbsent(cp.ID, bd.Successor{
+		Kind: contract.KindCritique, Title: title, Serializer: bd.UnderClaim(cp.ID), Metadata: fmt.Sprintf(`{"combined_verification":%q}`, pin),
+		Description: "The combined local suite is missing. Verify the cumulative Checkpoint scope, including deferred checks. Report no_change with evidence when the implementation is already present. Report failed checks on this effort. Do not defer."})
 	return err
 }
 

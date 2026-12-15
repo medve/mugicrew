@@ -142,6 +142,7 @@ func run(path, log string, verifyRuntime func(string) error, metrics *runMetrics
 	if err := readJSON(path, &e); err == nil {
 		result.Exit, err = runCommand(e, path, out, verifyRuntime, metrics)
 		if err == nil {
+			result.CorpusDB = result.Exit == 0 && fullCorpusDB(e.Request)
 			return e, result
 		}
 		result.Error = err.Error()
@@ -150,6 +151,20 @@ func run(path, log string, verifyRuntime func(string) error, metrics *runMetrics
 	}
 	fmt.Fprintln(out, result.Error)
 	return e, result
+}
+
+// Only attest a direct, unfiltered repository gate. Older receipts carry
+// no attestation. Never infer success from a command signature or log text.
+func fullCorpusDB(r Request) bool {
+	if r.Runtime != "caselaw-workspace" || !slices.Equal(r.Argv, []string{"make", "test-db"}) {
+		return false
+	}
+	for _, key := range []string{"PGTAP_FILES", "PGTAP_TEST_PATHS", "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEFILES", "COMPOSE_FILE"} {
+		if os.Getenv(key) != "" {
+			return false
+		}
+	}
+	return caseLawRepo(r.Dir, "caselaw-corpus")
 }
 
 func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) error, metrics *runMetrics) (int, error) {
@@ -203,16 +218,12 @@ func preserveBaselineArchiveModes(cmd *exec.Cmd, argv []string) {
 		return
 	}
 	a := argv[helperPrefix(argv):]
-	n := len(a)
-	const script = "tools/dev-helpers/test-run.sh"
-	if n < 6 || a[2] != "--files" || a[n-2] != "--base" || a[n-1] == "" || strings.HasPrefix(a[n-1], "-") {
-		return
-	}
-	if helper := filepath.Clean(a[0]); helper != script && helper != filepath.Join(cmd.Dir, script) {
+	start, end, base := projectFiles(a, cmd.Dir)
+	if base == "" {
 		return
 	}
 	hasPlatformSQL := false
-	for _, file := range a[3 : n-2] {
+	for _, file := range a[start:end] {
 		// Project combines TypeScript and pgTAP in the same baseline archive.
 		if filepath.IsLocal(file) && !strings.HasPrefix(file, "-") && strings.HasSuffix(file, ".ts") {
 			continue

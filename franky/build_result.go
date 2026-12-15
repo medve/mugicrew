@@ -172,15 +172,30 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 			return holdBuild(fresh, "integration", "invalid-no-change-evidence", err.Error())
 		}
 	}
+	_, receipt := localVerification(ctx)
+	dbPassed := receipt != nil && receipt.Head == report.Head && receipt.CorpusDB && receipt.Exit == 0 && receipt.Error == ""
+	if bd.CombinedOwner(fresh) && (report.FullSuite.Status != "passed" || (parent.HasLabel(bd.DeferredCorpus) && !dbPassed)) {
+		return retryBuild(fresh, "invalid-verification-result", "combined verification requires a passing full suite and any outstanding native database gate")
+	}
 	if report.FullSuite.Status == "deferred" {
-		spec, _, err := bd.SpecOf(parent.ID)
-		if err != nil {
-			return err
+		corpus := corpusRepair(fresh, report.Head) != "" && !dbPassed
+		if corpus {
+			if !focusedPassed(report, receipt) {
+				return retryBuild(fresh, "invalid-verification-result", "deferral needs a successful current queue receipt and passed connect and integration checks")
+			}
+		} else {
+			spec, _, err := bd.SpecOf(parent.ID)
+			if err != nil {
+				return err
+			}
+			if coverageOwner(fresh, spec) == "" {
+				return retryBuild(fresh, "invalid-verification-result", "no eligible successor, verify cumulative scope")
+			}
 		}
-		if coverageOwner(fresh, spec) == "" || report.NoChange != nil {
-			return retryBuild(fresh, "invalid-verification-result", "no ordered successor for deferred coverage")
+		if report.NoChange != nil {
+			return retryBuild(fresh, "invalid-verification-result", "no-change cannot defer coverage")
 		}
-		if err := bd.AddLabel(parent.ID, bd.DeferredSuite); err != nil {
+		if err := bd.MarkDeferred(parent.ID, corpus); err != nil {
 			return err
 		}
 	}
@@ -190,8 +205,8 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		}
 		return holdBuild(fresh, "integration", "verified-integration", fmt.Sprintf("verified integration failed: %v", err))
 	}
-	if parent.HasLabel(bd.DeferredSuite) && report.FullSuite.Status == "passed" {
-		if err := recordSuite(fresh, wt, report.Head); err != nil {
+	if (parent.HasLabel(bd.DeferredSuite) || dbPassed) && report.FullSuite.Status == "passed" {
+		if err := recordSuite(fresh, wt, report.Head, dbPassed); err != nil {
 			return err
 		}
 	}
@@ -273,7 +288,7 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 			return err
 		}
 		if parent.HasLabel(bd.DeferredSuite) {
-			if err := recordSuite(fresh, wt, report.Head); err != nil {
+			if err := recordSuite(fresh, wt, report.Head, false); err != nil {
 				return err
 			}
 		}
@@ -367,10 +382,14 @@ func deferUnpublishedConflict(fresh bd.Bead, line string) (bool, error) {
 	return true, fmt.Errorf("Conflict %s: its rewrite is not on the Checkpoint; the integrate backstop settles the refusal or publication, and it closes only on a verified result", fresh.ID)
 }
 
-func recordSuite(b bd.Bead, wt, head string) error {
-	tree, err := git.Repo(wt).Head(head + "^{tree}")
+func recordSuite(b bd.Bead, wt, head string, dbPassed bool) error {
+	repo, err := session.BuildRepo(b, wt)
 	if err != nil {
 		return err
 	}
-	return bd.AddLabel(b.ID, bd.SuiteTree+tree)
+	tree, err := repo.Head(head + "^{tree}")
+	if err != nil {
+		return err
+	}
+	return bd.RecordSuite(b.ID, tree, dbPassed)
 }
