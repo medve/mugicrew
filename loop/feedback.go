@@ -194,8 +194,9 @@ func (b *SprintBoard) routeWith(common string, open []bd.Bead, read func(string)
 	// Keep the main loop bounded even on the first day of a busy sprint.
 	budget := 4
 	var pending, retry []Change
-	incomplete := len(b.Gaps) > 0
 	for _, c := range b.Pending {
+		assigned := slices.ContainsFunc(b.Tickets, func(t jira.SprintTicket) bool { return t.Key == c.Ticket })
+		incomplete := slices.Contains(b.Gaps, c.Ticket+" comments") || (!assigned && slices.Contains(b.Gaps, "tracked Jira issues"))
 		if raw, err := os.ReadFile(receipt(common, c.ID)); err == nil && len(raw) > 0 && !incomplete {
 			slog.Info("sprint.handled", "ticket", c.Ticket, "change", c.ID, "receipt", string(raw))
 			b.handled = append(b.handled, c.ID)
@@ -207,7 +208,7 @@ func (b *SprintBoard) routeWith(common string, open []bd.Bead, read func(string)
 				c.Owner = candidates[0]
 				c.Delivered = false
 			}
-			if !c.Delivered && budget > 0 {
+			if assigned && !c.Delivered && budget > 0 {
 				budget--
 				note := fmt.Sprintf("Jira %s %s %s (change %s). Check the source and latest decisions before continuing. Flag requests for the user to the orchestrator. Preserve all holds and permissions.", c.Ticket, c.Kind, c.Comment, c.ID)
 				if existing, err := read(c.Owner); err == nil {

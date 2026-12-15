@@ -54,7 +54,8 @@ before concluding there were no changes.
 Open initiatives with Jira references and an optional local checklist extend
 read-only observation beyond the assigned sprint. Set `followups` under
 `[sprint]` to the path of a Markdown file with unchecked `- [ ] EX-123` rows.
-These additional reads never admit tickets to dispatch or QA. A unique initiative
+These additional reads never admit tickets to dispatch or QA. Only assigned
+sprint tickets get automatic owner notes. A unique initiative
 for the ticket or Jira parent gets a reference to the change. Holds stay in place.
 Ambiguous owners and missing owners require inspection on `ps --board`.
 

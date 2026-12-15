@@ -51,6 +51,7 @@ func TestHeldCommentEditSurvivesRestartAndPriorAck(t *testing.T) {
 		t.Fatal("ack consumed during gap")
 	}
 	edited := board("c")
+	edited.Gaps = []string{"EX-2 comments", "MR watch events"}
 	edited.changes(prev)
 	edited.route(dir, nil)
 	if len(edited.Pending) != 1 || edited.Pending[0].ID == id {
@@ -128,5 +129,13 @@ func TestOwnerDeliverySurvivesUnavailableOwner(t *testing.T) {
 	b.routeWith(dir, owner, read, write)
 	if writes != 9 {
 		t.Fatal("duplicate delivery")
+	}
+}
+
+func TestTrackedOnlyNeverWrites(t *testing.T) {
+	b := SprintBoard{Tracked: []jira.SprintTicket{{Key: "EX-1"}}, Pending: []Change{{Ticket: "EX-1", Kind: "comment"}}}
+	b.routeWith(t.TempDir(), []bd.Bead{{ID: "x", ExternalRef: "jira-EX-1", Kind: contract.KindInitiative}}, nil, nil)
+	if len(b.Pending) != 1 || b.Pending[0].Owner != "x" || b.Pending[0].Delivered {
+		t.Fatal(b.Pending)
 	}
 }
