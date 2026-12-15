@@ -3613,4 +3613,8 @@ func TestCombinedVerificationHasOneOwner(t *testing.T) {
 	if len(r.spawned()) != 2 || r.spawned()[1].Kind != contract.KindReview {
 		t.Fatal(r.spawned())
 	}
+	reviews, err := bd.ChildrenOfKind(cp.ID, contract.KindReview)
+	if err != nil || len(reviews) != 1 || string(reviews[0].Metadata["deferred_suite"]) != "true" {
+		t.Fatal(reviews, err)
+	}
 }

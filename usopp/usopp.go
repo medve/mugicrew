@@ -145,9 +145,7 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 	prompt := contract.WithDecisionSources(reviewPrompt(args), bead.DecisionSourceIDs(specID)...)
 	if len(ids) > 0 {
 		prompt += "\nFor a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{\"AC1\":\"<reference and observed outcome>\"}}. Include exactly these IDs: " + strings.Join(ids, " ") + ". Use not-applicable followed by the repository reason only when no suite applies and none was deferred. Check the combined tree against the verified tree, commands, scope and environment. File a blocking Critique for any missing local coverage or missing criterion. Never run a full suite during Review."
-	} else if cp, err := bd.Show(bead.Parent); err != nil {
-		return err
-	} else if cp.HasLabel(bd.DeferredSuite) {
+	} else if string(bead.Metadata["deferred_suite"]) == "true" {
 		prompt += "\nVerify the combined suite receipt and file a blocking Critique for missing coverage. Never run a full suite during Review. For a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{}}.\n"
 	}
 	if focus != "" {

@@ -2548,6 +2548,9 @@ func spawnReviewIfDue(cp bd.Bead) error {
 		return err
 	}
 	rev := reviewSuccessor(cp.ID)
+	if cp.HasLabel(bd.DeferredSuite) {
+		rev.Metadata = `{"deferred_suite":true}`
+	}
 	rev.Serializer = bd.UnderClaim(cp.ID)
 	if note != "" {
 		rev.Description += "\n" + note
