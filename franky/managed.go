@@ -31,6 +31,7 @@ type verification struct {
 	continuation string
 	review       string
 	reused       bool
+	pending      bool
 	named        []namedCheck
 	commands     [][]string
 	needsNx      bool
@@ -163,7 +164,13 @@ func onlyModule(paths []string) bool {
 
 const infraRepo = "caselaw-group/caselaw-infra-repos"
 
-func scopedCommands(repo git.Repo, project string, b bd.Bead, base, head string, plan []bd.PlannedCheck, final bool) (verification, error) {
+func corpusSQL(p string) bool { return corpusDBPath(p) && strings.HasSuffix(p, ".sql") }
+
+func corpusDatabaseRequired(cp bd.Bead, plan []bd.PlannedCheck, all []string) bool {
+	return cp.HasLabel(bd.DeferredCorpus) || slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool { return c.Method == "corpus-db" }) || slices.ContainsFunc(all, corpusSQL)
+}
+
+func scopedCommands(repo git.Repo, project string, b, cp bd.Bead, base, head string, plan []bd.PlannedCheck, final bool) (verification, error) {
 	var v verification
 	from := base
 	if !final {
@@ -262,7 +269,6 @@ func scopedCommands(repo git.Repo, project string, b bd.Bead, base, head string,
 		}
 		return v, nil
 	}
-	sql := func(p string) bool { return corpusDBPath(p) && strings.HasSuffix(p, ".sql") }
 	all, err := repo.PathsBetween(base, head)
 	if err != nil {
 		return v, err
@@ -274,7 +280,7 @@ func scopedCommands(repo git.Repo, project string, b bd.Bead, base, head string,
 		return v, err
 	}
 	v.combined = true
-	v.database = methods["corpus-db"] || slices.ContainsFunc(all, sql)
+	v.database = corpusDatabaseRequired(cp, plan, all)
 	if methods["corpus-connect"] || slices.ContainsFunc(all, corpusConnectPath) {
 		if final || slices.Contains(units, "connect") {
 			v.commands = append(v.commands, connectCommand())
@@ -290,7 +296,7 @@ func scopedCommands(repo git.Repo, project string, b bd.Bead, base, head string,
 		}
 		scope := "-"
 		var runs []string
-		if slices.ContainsFunc(paths, sql) {
+		if slices.ContainsFunc(paths, corpusSQL) {
 			scope = from
 			runs = append(runs, "--run", "pgtap")
 		}
@@ -604,7 +610,19 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 			if err != nil {
 				return v, err
 			}
-			if v.reuse(repo, cp, spec, kids, plan, base, report.Head) {
+			tree, err := repo.Head(report.Head + "^{tree}")
+			if err != nil {
+				return v, err
+			}
+			if project.Path() == corpusRepo {
+				all, err := repo.PathsBetween(base, report.Head)
+				if err != nil {
+					return v, err
+				}
+				v.database = corpusDatabaseRequired(cp, plan, all)
+			}
+			v.reused, v.pending = bd.UnchangedSuite(cp, spec, kids, base, tree, v.database)
+			if v.reused || v.pending {
 				return v, nil
 			}
 		}
@@ -621,7 +639,7 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 			})
 		}
 	}
-	auto, err := scopedCommands(repo, project.Path(), b, base, report.Head, plan, final)
+	auto, err := scopedCommands(repo, project.Path(), b, cp, base, report.Head, plan, final)
 	if err != nil {
 		return v, err
 	}
@@ -670,14 +688,4 @@ func unchangedCritique(repo git.Repo, b bd.Bead, cut, head string) bool {
 	}
 	pin, err := repo.Head(git.BranchName("checkpoint", b.Parent))
 	return err == nil && pin == head
-}
-
-func (v *verification) reuse(repo git.Repo, cp, spec bd.Bead, kids []bd.Bead, plan []bd.PlannedCheck, base, head string) bool {
-	tree, err := repo.Head(head + "^{tree}")
-	db := slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool { return c.Method == "corpus-db" })
-	if err != nil || !bd.ReusableSuite(cp, spec, kids, base, tree, db) {
-		return false
-	}
-	v.reused = true
-	return true
 }

@@ -333,6 +333,10 @@ input needs separate evidence under its exact path. A missing runner,
 unexpected skip or empty mandatory baseline or full suite leaves proof open.
 
 On the same committed checkout and runtime, `@plan` reuses completed checks.
+An unchanged Critique keeps its assigned checks. When a reviewed checkpoint
+still requires combined verification, that stage owns the missing proof,
+including any inherited database gate. A rebase alone does not give the
+Critique the entire branch as its change set.
 After an explicit `@plan` request, a complete pass can advance to the next
 fixed command without a model turn. Each command still needs admission.
 A changed plan, revision, checkpoint or runtime, a failure or missing evidence

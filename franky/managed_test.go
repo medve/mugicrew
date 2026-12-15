@@ -40,7 +40,7 @@ func TestPlanCutAndCombined(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v, err := scopedCommands(repo, project.Path(), b, base, head(), plan, final)
+		v, err := scopedCommands(repo, project.Path(), b, bd.Bead{}, base, head(), plan, final)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,6 +102,10 @@ func TestPlanCutAndCombined(t *testing.T) {
 		}
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	cp := bd.Bead{Labels: []string{bd.DeferredSuite, bd.DeferredCorpus}}
+	if gate, err := scopedCommands(repo, corpusRepo, b, cp, base, head(), nil, true); err != nil || !gate.combined || !gate.database || len(gate.commands) != 1 || !slices.Equal(gate.commands[0], []string{"make", "test-db"}) {
+		t.Fatal("lost inherited database obligation", gate, err)
+	}
 	add("apps/caselaw-corpus-api-db/src/V1.sql")
 	run("branch", "-f", "checkpoint/cp", head())
 	run("update-ref", git.CutRef("job"), head())
@@ -135,7 +139,7 @@ func TestPlanCutAndCombined(t *testing.T) {
 		t.Fatal(plain)
 	}
 	for _, bad := range [][]bd.PlannedCheck{infra[:1], {{Method: "project-regression", Evidence: "make apply"}}, {{Method: "project-regression", Evidence: "make allow"}}, plan} {
-		if _, err := scopedCommands(repo, infraRepo, b, base, head(), bad, false); err == nil {
+		if _, err := scopedCommands(repo, infraRepo, b, bd.Bead{}, base, head(), bad, false); err == nil {
 			t.Fatal("unexpected infra plan", bad)
 		}
 	}
