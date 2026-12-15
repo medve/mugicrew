@@ -22,6 +22,13 @@ import (
 
 // Only private E2E projects of this checkout can qualify. A shared dev
 // project or an arbitrary Compose override never belongs to the queue.
+func (e Entry) platformProject() string {
+	if e.Plan == nil || !e.Plan.Platform || len(e.Argv) == 0 || e.Argv[0] != projectHelper || os.Getenv("COMPOSE_FILE") != "" {
+		return ""
+	}
+	return "mugi-" + e.Request.id()[:24]
+}
+
 func fixtureProjects(e Entry) map[string]string {
 	if !git.IsTempWorktree(e.Root) || e.Root != filepath.Clean(e.Root) || filepath.Dir(filepath.Dir(e.Root)) != os.TempDir() || filepath.Dir(e.Dir) != e.Root || filepath.Clean(e.Dir) != e.Dir {
 		return nil
@@ -35,7 +42,9 @@ func fixtureProjects(e Entry) map[string]string {
 			projects[dir] = fmt.Sprintf("%s-%x", app, digest[:12])
 		}
 	case "caselaw-project":
-		if helperPrefix(e.Argv) == 4 {
+		if name := e.platformProject(); name != "" {
+			projects[filepath.Join(e.Dir, "apps/caselaw-platform-api-db-e2e")] = name
+		} else if helperPrefix(e.Argv) == 4 {
 			name := strings.TrimPrefix(e.Argv[3], "E2E_COMPOSE_PROJECT_NAME=")
 			if name == strings.ReplaceAll(e.Owner, ".", "-")+"-pgtap" {
 				projects[filepath.Join(e.Dir, "apps/caselaw-platform-api-db-e2e")] = name
@@ -106,6 +115,24 @@ func armFixtures(e Entry, dir string, call dockerCall) func() {
 // Use the same lock as Corpus scripts/local/e2e-compose-test.sh. A direct
 // runner or a child that outlived its supervisor may still own the project.
 var corpusLockDir = fmt.Sprintf("/tmp/caselaw-corpus-e2e-locks-%d", os.Getuid())
+
+// Corpus isolates containers per checkout but serializes local Compose
+// runs per user. Leave capacity free during an external run. The runner
+// still owns the actual lock, including races after this snapshot.
+func (e Entry) waitingForCorpus() bool {
+	if e.Class != Heavy || e.fixture != independent || os.Getenv("GITLAB_CI") == "true" || !isolatedCorpus(e.Request) {
+		return false
+	}
+	f, err := os.OpenFile(filepath.Join(corpusLockDir, "local-harness"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil || !st.Mode().IsRegular() {
+		return false
+	}
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) == syscall.EWOULDBLOCK
+}
 
 func stopFixtures(ctx context.Context, e Entry, marker string, call dockerCall) {
 	var empty emptyProjects

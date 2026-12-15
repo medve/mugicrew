@@ -437,7 +437,7 @@ func (q Queue) PollWithAdmission(limits Limits, priority func(Entry) (int, bool)
 				continue
 			}
 			c.fixture = fixtureClaim(c.Entry)
-			if slices.ContainsFunc(active, c.Entry.conflicts) {
+			if slices.ContainsFunc(active, c.Entry.conflicts) || c.waitingForCorpus() {
 				continue
 			}
 			if admit != nil {

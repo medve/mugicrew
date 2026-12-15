@@ -318,8 +318,12 @@ verified owning checkout. It keeps the original arguments for execution.
 Focused checks use light slots by default. Full suites, builds, migrations,
 browser stacks and Corpus schema batches use heavy slots. Class controls
 capacity only. A reviewed plan still determines which checks can run.
-Project's tracked `scripts/ci/*.bats` groups run through `test-shell` one
-group at a time. They can overlap database work.
+Tracked Project CI Bats groups can overlap database work and each other
+when their files are disjoint. A direct Project helper selecting just the
+Platform pgTAP target uses a request-specific Compose project and image prefix.
+The helper still runs head and base serially. PACER and Browse stacks own
+their own names and use heavy capacity. Mixed and unknown database jobs
+retain their shared reservation.
 
 For Project, the dispatcher runs the checkout's `test-run.sh --dry-run` before
 admission. Slots and fixture locks follow the selected jobs. A focused pgTAP
@@ -366,7 +370,9 @@ actual exit, including for `--full` or `--background` checks.
 `mugicrew ps --stages` shows `local-test-queued` or `local-test-running`
 with the test class and a command summary. Queued rows show whether the class
 is disabled, its slots are full, a running test holds a conflicting fixture,
-or the request is awaiting admission. The holders column lists the running
+or the request is awaiting admission. `corpus-local-slot` means the project’s
+per-user Compose lock is busy. The check waits outside the heavy slot and
+the project runner still takes its own lock at launch. The holders column lists the running
 stage IDs that occupy the class slots or hold conflicting fixtures.
 The original stage continues with the exit, revision and log after the test
 finishes. Its named log and the saved request live under the Workspace's Git

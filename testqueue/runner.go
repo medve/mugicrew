@@ -198,6 +198,7 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir, cmd.Stdout, cmd.Stderr = e.Dir, out, out
 	preserveBaselineArchiveModes(cmd, argv)
+	e.configurePlatform(cmd)
 	cleanup := armFixtures(e, filepath.Dir(path), localDocker)
 	defer cleanup()
 	err = metrics.run(cmd)
@@ -212,6 +213,13 @@ func runCommand(e Entry, path string, out *os.File, verifyRuntime func(string) e
 		return exit.ExitCode(), nil
 	default:
 		return -1, err
+	}
+}
+
+func (e Entry) configurePlatform(cmd *exec.Cmd) {
+	if name := e.platformProject(); name != "" {
+		env := slices.DeleteFunc(cmd.Environ(), func(v string) bool { return strings.HasPrefix(v, "HOST_PROJECT_PATH=") })
+		cmd.Env = append(env, "E2E_COMPOSE_PROJECT_NAME="+name, "CASELAW_API_DB_E2E_IMAGE_PREFIX="+name)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 
 func TestMain(m *testing.M) {
 	if len(os.Args) == 3 && os.Args[1] == "fixture-poll" {
+		corpusLockDir = os.Args[2]
 		exe, err := os.Executable()
 		if err == nil {
 			err = (Queue{Dir: os.Args[2]}).Poll(Limits{Heavy: 1, Light: 2}, func(e Entry) (int, bool) {
@@ -34,7 +35,15 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	// A developer's local Compose run must not affect disposable queues.
+	dir, err := os.MkdirTemp("", "mugi-test-locks-*")
+	if err != nil {
+		panic(err)
+	}
+	corpusLockDir = dir
+	code := m.Run()
+	os.Remove(dir)
+	os.Exit(code)
 }
 
 func TestQueueRunsIndependentClassesAndAdoptsActiveSupervisor(t *testing.T) {

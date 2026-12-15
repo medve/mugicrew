@@ -61,8 +61,8 @@ if [[ $MODE != skip ]]; then echo "upgrade_in_place=ok post_checks=2 old_client=
 		argv := []string{"bash", "-ec", script, "run", runner, "HEAD"}
 		e := Entry{Request: Request{Argv: argv}}
 		e.classify()
-		if e.Class != Heavy || !fixtureConflict(fixtureClaim(e), sharedFixture) {
-			t.Fatal("missing stack reservation")
+		if e.Class != Heavy || fixtureClaim(e) != independent {
+			t.Fatal("private stack must use heavy capacity only")
 		}
 		for _, mode := range []string{"pass", "skip", "fail"} {
 			if mode == "fail" && runner != dir {

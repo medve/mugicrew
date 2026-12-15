@@ -49,6 +49,9 @@ func activities(entries []Entry, limits Limits) map[string]Activity {
 			default:
 				a.Wait = "awaiting-admission"
 				entry.fixture = fixtureClaim(entry)
+				if entry.waitingForCorpus() {
+					a.Wait = "corpus-local-slot"
+				}
 				for _, other := range running {
 					if entry.conflicts(other) {
 						a.Wait = "fixture-conflict"
