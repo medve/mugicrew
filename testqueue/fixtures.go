@@ -206,8 +206,10 @@ func observeServices(e Entry) func() *contract.ServiceProgress {
 	}
 }
 
+var schemaServices = []string{"pgtap", "historylock", "pacerexec", "reviewcopy", "pacerprep", "prodshape"}
+
 func serviceExits(raw string) *contract.ServiceProgress {
-	order := []string{"pgtap", "historylock", "pacerexec", "reviewcopy", "pacerprep", "prodshape"}
+	order := schemaServices
 	lines := strings.Split(strings.TrimSpace(raw), "\n")
 	for i, line := range lines {
 		name, code, _ := strings.Cut(line, " ")

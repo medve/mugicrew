@@ -38,6 +38,7 @@ import (
 var chartDest, _ = route.Route(bd.Bead{ID: "chart1", Kind: contract.KindChart})
 
 func TestMain(m *testing.M) {
+	verifyQueueRuntime = verifyTestSuiteRuntime
 	if len(os.Args) == 3 && os.Args[1] == testqueue.WorkerVerb {
 		if err := testqueue.RunWorker(os.Args[2], verifyTestSuiteRuntime); err != nil {
 			fmt.Fprintln(os.Stderr, err)

@@ -66,7 +66,7 @@ var (
 func schemaError(raw map[string]json.RawMessage) error {
 	fields := topFields
 	if string(raw["build_result"]) == `"queue-test"` {
-		fields = []string{"build_result", "head", "command", "check", "attempt", "handoff"}
+		fields = []string{"build_result", "head", "command", "check", "attempt", "detail", "handoff"}
 	}
 	if err := unknownField("the Build result", raw, fields); err != nil {
 		return err

@@ -1,0 +1,174 @@
+package testqueue
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/internal/projecttest"
+)
+
+func TestProjectSelectionBeforeAdmission(t *testing.T) {
+	dir := t.TempDir()
+	projecttest.Git(t, dir, "init", "-b", "effort/build", "--template=")
+	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
+	helper := filepath.Join(dir, projectHelper)
+	projecttest.WriteFile(t, helper, `#!/bin/sh
+case "$*" in
+ *--dry-run) printf '%s' "$PREVIEW";;
+ *) touch started; exit 1;;
+esac
+`)
+	if err := os.Chmod(helper, 0755); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.Commit(t, dir)
+	const name = "docker-compose.overlay.yml"
+	for _, tc := range []struct {
+		preview, option string
+		class           Class
+		fixture         byte
+		alternate       bool
+	}{
+		{"dry-run: skip " + name + "  # no runner for this file type", "", "", 0, true},
+		{"dry-run: skip " + name + "  # no runner for this file type", "--base main", "", 0, false},
+		{"", "--full", "", 0, false},
+		{"", "", "", 0, false}, // The native preview omits skip_all jobs.
+		{"dry-run: skip " + name + "  # no project.json above the file", "", "", 0, false},
+		{"dry-run:   test orphan", "", "", 0, false},
+		{"dry-run: pnpm nx run app:test -- docker-compose.overlay.yml\ndry-run:   test build.spec.ts", "", Light, independent, false},
+		{"dry-run: env PGTAP_TEST_PATHS=/tests/x.sql pnpm nx run app:test-current-schema\ndry-run:   test x.sql", "", Light, sharedFixture, false},
+		{"dry-run: env 'PGTAP_TEST_PATHS=/tests/a.sql /tests/b.sql' pnpm nx run app:test-current-schema\ndry-run:   test a\ndry-run:   test b", "", Light, sharedFixture, false},
+		{"dry-run: env 'ACTIVITY_SMOKE_TESTS=a.sql b.sql' bash apps/caselaw-activity-api-db/scripts/smoke.sh\ndry-run:   test a\ndry-run:   test b", "", Heavy, sharedFixture, false},
+		{"dry-run: env PGTAP_TEST_PATHS= pnpm nx run app:test-current-schema\ndry-run: node --test b\ndry-run:   test b", "", "", 0, false},
+		{"dry-run: pnpm nx run app:test\ndry-run:   test module:app", "--full", Heavy, independent, false},
+	} {
+		t.Run(tc.option+tc.preview, func(t *testing.T) {
+			t.Setenv("PREVIEW", tc.preview)
+			r := Request{Owner: "build", Root: dir, Dir: dir, Head: strings.Repeat("a", 40), Runtime: "fixture", Attempt: 1, Argv: append([]string{projectHelper, ".", "--files", name}, strings.Fields(tc.option)...)}
+			q := AtCommon(t.TempDir())
+			if _, err := q.SubmitLocal(r, func(string) error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			e, err := q.Latest(r.Owner)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.class != "" {
+				if e.Status != Queued || e.Class != tc.class || fixtureClaim(e) != tc.fixture {
+					t.Fatal(e)
+				}
+				return
+			}
+			c := q.CheckResults([]Entry{e}, r)[contract.CommandKey(r.Argv)]
+			if e.Status != Done || e.Result.Exit == 0 || c.Passed || c.Alternate != tc.alternate {
+				t.Fatal(e, c)
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Join(dir, "started")); !os.IsNotExist(err) {
+		t.Fatal("actual command started")
+	}
+}
+
+func TestProjectRepairPreservesCompletedAndUnmapped(t *testing.T) {
+	q := AtCommon(t.TempDir())
+	entry := func(files, tests, log string, exit int) Entry {
+		r := Request{Owner: "stage", Root: q.Dir, Dir: q.Dir, Head: strings.Repeat("a", 40), Runtime: "fixture", Attempt: 1, Argv: append([]string{projectHelper, ".", "--files"}, strings.Fields(files)...)}
+		path := q.path(r.id(), "output.log")
+		projecttest.WriteFile(t, path, log)
+		return Entry{Request: r, ID: r.id(), Status: Done, Plan: &ProjectPlan{Tests: strings.Fields(tests)}, Result: &Result{Log: path, Exit: exit}}
+	}
+	first := entry("a b .gitignore", "a b", "pass  a  1s  log\nerror  b  1s  log\nskip  .gitignore  0s  -  # no runner for this file type\ntest-run: pass=1 fail=0 error=1 skip=1", 1)
+	first.Plan.Unmapped = []string{".gitignore"}
+	key := contract.CommandKey(first.Argv)
+	result := func(entries ...Entry) contract.CheckReceipt {
+		return q.CheckResults(append([]Entry{first}, entries...), first.Request)[key]
+	}
+	c := result()
+	fixed := entry("b", "b", "pass  b  1s  log\ntest-run: pass=1 fail=0 error=0 skip=0", 0)
+	if !slices.Equal(c.Remaining, fixed.Argv) || !slices.Equal(c.Completed, []string{"a"}) || c.Alternate || c.Passed {
+		t.Fatal(c)
+	}
+	if c = result(fixed); !c.Alternate || c.Passed || len(c.Completed) != 2 || len(c.Remaining) != 0 || !slices.Equal(c.Unmapped, first.Plan.Unmapped) {
+		t.Fatal(c)
+	}
+	earlier := q.CheckResults([]Entry{fixed, first}, first.Request)[key]
+	if earlier.Alternate || earlier.Passed {
+		t.Fatal("a later failure lost to an earlier pass")
+	}
+	all := entry("source b c", "a b c", "pass  a  1s  log\nfail  b  1s  log\nfail  c  1s  log\ntest-run: pass=1 fail=2 error=0 skip=0", 1)
+	part := entry("b c", "b c", "fail  b  1s  log\npass  c  1s  log\ntest-run: pass=1 fail=1 error=0 skip=0", 1)
+	joined := q.CheckResults([]Entry{all, part, fixed}, first.Request)[contract.CommandKey(all.Argv)]
+	if !joined.Passed || !sameTests(joined.Completed, all.Plan.Tests) {
+		t.Fatal(joined)
+	}
+	for _, bad := range []Entry{entry("b", "b", "pass  other  1s  log\ntest-run: pass=1 fail=0 error=0 skip=0", 0), entry("b", "b", "skip  b  0s  -  # no runner for this file type\ntest-run: pass=0 fail=0 error=0 skip=1", 0)} {
+		if c = result(bad); c.Passed || c.Alternate {
+			t.Fatal(c)
+		}
+	}
+}
+
+func TestManagedSchemaFixture(t *testing.T) {
+	dir := t.TempDir()
+	projecttest.Git(t, dir, "init", "-b", "main", "--template=")
+	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-corpus.git")
+	head := strings.Repeat("a", 40)
+	cmd := []string{"bash", "-ec", SchemaBatch, "schema", "-", head, "--run", "pacerprep"}
+	claim := func(argv []string) byte {
+		e := Entry{Request: Request{Dir: dir, Head: head, Argv: argv}}
+		e.classify()
+		if e.Class != Heavy {
+			t.Fatal(e.Class)
+		}
+		return fixtureClaim(e)
+	}
+	if claim(cmd) != independent {
+		t.Fatal("isolated batch blocked")
+	}
+	for i, s := range map[int]string{2: SchemaBatch + "\ntrue", 4: "other", 5: "stale", 7: "custom"} {
+		changed := slices.Clone(cmd)
+		changed[i] = s
+		if claim(changed) != sharedFixture {
+			t.Fatal(i)
+		}
+	}
+	t.Setenv("COMPOSE_PROJECT_NAME", "override")
+	if claim(cmd) != sharedFixture {
+		t.Fatal("shared override escaped")
+	}
+}
+
+func TestFreshCheckoutCannotSilentlyReplaySameRevision(t *testing.T) {
+	q := AtCommon(t.TempDir())
+	r := Request{Owner: "build", Dir: q.Dir, Root: q.Dir, Runtime: "fixture", Head: strings.Repeat("a", 40), Argv: []string{"make", "test-db"}, Attempt: 1}
+	id, err := q.Submit(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeJSON(q.path(id, "result.json"), Result{Log: q.path(id, "output.log"), CorpusDB: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.Root = t.TempDir()
+	r.Dir = r.Root
+	rejected, err := q.Submit(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := q.Latest(r.Owner)
+	if err != nil || e.Status != Done || e.Result.Exit != -1 || !strings.Contains(e.Result.Error, id) {
+		t.Fatal(e, err)
+	}
+	r.Attempt++
+	r.RetryReason = rejected + ": original checkout no longer exists"
+	if _, err = q.Submit(r); err != nil {
+		t.Fatal(err)
+	}
+	if e, err = q.Latest(r.Owner); err != nil || e.Status != Queued {
+		t.Fatal(e, err)
+	}
+}

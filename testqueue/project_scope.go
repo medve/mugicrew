@@ -65,6 +65,12 @@ const (
 var stack = regexp.MustCompile(`(?i)\.sql\b|\b(docker|compose|pgtap|pg_prove|postgres|hurl|test-shell|test-current-schema|test-integration|e2e|test-db|test-api|test-runner|migrate|flyway|caselaw-activity)\b|PGTAP_|INTEGRATION_DSN=`)
 
 func fixtureClaim(e Entry) byte {
+	if e.Plan != nil {
+		if e.Plan.Shared {
+			return sharedFixture
+		}
+		return independent
+	}
 	text := strings.Join(e.Argv, " ")
 	args := words(text)
 	if broadNx(args) && (slices.Contains(args, "test") || slices.Contains(args, "test-race")) {
@@ -84,6 +90,24 @@ func fixtureClaim(e Entry) byte {
 	return sharedFixture
 }
 
+// One invocation of the owning Compose runner migrates once and shares
+// the isolated stack with every selected service until its cleanup trap.
+const SchemaBatch = `set -eu
+unset HOST_PROJECT_PATH PGTAP_FILES PGTAP_TEST_PATHS
+if [ "$1" != - ]; then
+ scope=$(python3 scripts/pgtap_scope/scope.py --base "$1" --head "$2")
+ test -n "$scope"
+ if [ "$scope" != ALL ]; then
+   export PGTAP_FILES="$(printf '%s' "$scope" | tr '\n' ' ')"
+ fi
+fi
+shift 2
+for arg do if [ "$arg" = prodshape ]; then python3 scripts/prod_shape/extract.py; fi; done
+cd apps/caselaw-corpus-api-db-e2e
+exec bash ../../scripts/local/e2e-compose-test.sh --up api-db "$@"`
+
+var commitID = regexp.MustCompile("^[0-9a-f]{40}([0-9a-f]{24})?$")
+
 func isolatedCorpus(r Request) bool {
 	text := strings.Join(r.Argv, " ")
 	for _, key := range []string{"COMPOSE_FILE", "COMPOSE_PROJECT_NAME", "E2E_COMPOSE_PROJECT_NAME", "CASELAW_API_DB_E2E_IMAGE_PREFIX", "MAKEFLAGS", "MAKEFILES", "GNUMAKEFLAGS", "MFLAGS"} {
@@ -92,6 +116,17 @@ func isolatedCorpus(r Request) bool {
 		}
 	}
 	a := r.Argv
+	if len(a) >= 8 && slices.Equal(a[:4], []string{"bash", "-ec", SchemaBatch, "schema"}) {
+		if a[5] != r.Head || (a[4] != "-" && !commitID.MatchString(a[4])) || len(a)%2 != 0 {
+			return false
+		}
+		for i := 6; i < len(a); i += 2 {
+			if a[i] != "--run" || !slices.Contains(schemaServices, a[i+1]) {
+				return false
+			}
+		}
+		return caseLawRepo(r.Dir, "caselaw-corpus")
+	}
 	if len(a) >= 3 && slices.Equal(a[:3], []string{"env", "-u", "HOST_PROJECT_PATH"}) {
 		a = a[3:]
 	}

@@ -13,12 +13,20 @@ type ServiceProgress struct {
 	Remaining []string `json:"remaining"`
 }
 type CheckReceipt struct {
+	Completed []string // Verified Project test IDs on this revision.
+	Remaining []string // Strictly narrower, directly selectable helper argv.
 	Services  *ServiceProgress
 	ID        string
 	Attempt   int
 	Passed    bool
-	Alternate bool     // Every input lacks a mapper. Separate evidence is mandatory.
+	Alternate bool     // Mapped work finished. Separate evidence remains mandatory.
 	Unmapped  []string // Require separate evidence for each unmatched source file.
+}
+
+// A reason is attached to a specific previous receipt, never to the stage.
+func RetryExplained(id, detail string) bool {
+	ref, reason, ok := strings.Cut(detail, ":")
+	return ok && len(ref) >= 8 && strings.HasPrefix(id, ref) && len(strings.Fields(reason)) >= 3 && len(detail) <= 512
 }
 
 func CommandKey(argv []string) string {
@@ -27,9 +35,10 @@ func CommandKey(argv []string) string {
 
 // LocalTest is a worker's request to run verification on its committed effort.
 type LocalTest struct {
-	Head    string
-	Argv    []string
-	Attempt int
+	RetryReason string
+	Head        string
+	Argv        []string
+	Attempt     int
 }
 
 // LocalTestYield ends a model turn without completing or failing its stage.

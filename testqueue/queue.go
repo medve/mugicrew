@@ -41,13 +41,14 @@ type Limits struct{ Heavy, Light int }
 // the controller worktree and Dir is its repository (possibly nested).
 // Attempt is incremented only for an intentional repeat of the same command.
 type Request struct {
-	Owner   string   `json:"owner"`
-	Head    string   `json:"head"`
-	Root    string   `json:"root"`
-	Dir     string   `json:"dir"`
-	Argv    []string `json:"argv"`
-	Attempt int      `json:"attempt"`
-	Runtime string   `json:"runtime,omitempty"`
+	Owner       string   `json:"owner"`
+	Head        string   `json:"head"`
+	Root        string   `json:"root"`
+	Dir         string   `json:"dir"`
+	Argv        []string `json:"argv"`
+	Attempt     int      `json:"attempt"`
+	Runtime     string   `json:"runtime,omitempty"`
+	RetryReason string   `json:"retry_reason,omitempty"`
 }
 
 func (r Request) validate() error {
@@ -64,6 +65,7 @@ func (r Request) validate() error {
 }
 
 func (r Request) id() string {
+	r.RetryReason = "" // Metadata must not create a second attempt.
 	data, _ := json.Marshal(r)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
@@ -82,7 +84,8 @@ type Rejection struct {
 }
 
 type Entry struct {
-	ID string `json:"id"`
+	Plan *ProjectPlan `json:"project_plan,omitempty"`
+	ID   string       `json:"id"`
 	Request
 	Class                Class  `json:"class"`
 	ClassificationReason string `json:"classification_reason,omitempty"`
@@ -108,16 +111,16 @@ func (q Queue) path(id, name string) string { return filepath.Join(q.Dir, id, na
 // Submit persists one request. Repeating the same request returns the existing
 // ID even across controller restarts. Pending entries stay in arrival order.
 func (q Queue) Submit(r Request) (string, error) {
-	return q.submit(r, Rejection{})
+	return q.submit(r, Rejection{}, nil)
 }
 
 // SubmitRejected records a known prerequisite failure for the original stage
 // without putting the test in line for a slot.
 func (q Queue) SubmitRejected(r Request, rejection Rejection) (string, error) {
-	return q.submit(r, rejection)
+	return q.submit(r, rejection, nil)
 }
 
-func (q Queue) submit(r Request, rejection Rejection) (string, error) {
+func (q Queue) submit(r Request, rejection Rejection, plan *ProjectPlan) (string, error) {
 	id := r.id()
 	if err := r.validate(); err != nil {
 		return "", err
@@ -128,6 +131,8 @@ func (q Queue) submit(r Request, rejection Rejection) (string, error) {
 			return err
 		}
 		newerReceipt := false
+		var prior Entry
+		var elsewhere string
 		for i := len(entries) - 1; i >= 0; i-- {
 			entry := entries[i]
 			if entry.Owner != r.Owner {
@@ -144,12 +149,30 @@ func (q Queue) submit(r Request, rejection Rejection) (string, error) {
 			if entry.Status != Done {
 				return errors.New("stage already has a pending test request")
 			}
+			if entry.Head == r.Head && entry.Runtime == r.Runtime && slices.Equal(entry.Argv, r.Argv) {
+				if entry.Root == r.Root && entry.Dir == r.Dir {
+					if entry.Attempt > prior.Attempt {
+						prior = entry
+					}
+				} else if entry.Result.Exit >= 0 && elsewhere == "" {
+					elsewhere = entry.ID
+				}
+			}
 			newerReceipt = true
+		}
+		// Another checkout invalidates proof without justifying a silent replay.
+		if prior.ID == "" && elsewhere != "" && rejection.Cause == "" {
+			rejection = Rejection{"unchanged_check", fmt.Sprintf("Request %s already ran on this revision in another checkout. Inspect it and explain why a fresh run is needed before retrying this receipt.", elsewhere)}
+		}
+		if prior.ID != "" && rejection.Cause == "" {
+			if r.Attempt != prior.Attempt+1 || !contract.RetryExplained(prior.ID, r.RetryReason) {
+				return errors.New("unchanged test requires the next attempt and a repair detail naming the previous receipt")
+			}
 		}
 		if err := os.MkdirAll(q.path(id, ""), 0700); err != nil {
 			return err
 		}
-		entry := Entry{ID: id, Request: r}
+		entry := Entry{ID: id, Request: r, Plan: plan}
 		entry.classify()
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
@@ -188,7 +211,9 @@ func (q Queue) Latest(owner string) (Entry, error) {
 // runtime, checkout, revision or command cannot complete this stage.
 func (q Queue) CheckResults(entries []Entry, r Request) map[string]contract.CheckReceipt {
 	out := map[string]contract.CheckReceipt{}
-	for _, e := range entries {
+	var pending []string
+	positions := map[string]int{}
+	for pos, e := range entries {
 		if e.Owner != r.Owner || e.Head != r.Head || e.Runtime != r.Runtime || e.Root != r.Root || e.Dir != r.Dir {
 			continue
 		}
@@ -197,8 +222,14 @@ func (q Queue) CheckResults(entries []Entry, r Request) map[string]contract.Chec
 			continue
 		}
 		_, valid := q.HistoryEntry(e)
-		var unmapped []string
-		alternate := false
+		if valid && (e.Plan != nil || e.Argv[0] == projectHelper) {
+			out[key] = projectReceipt(e, out[key])
+			positions[key] = pos
+			if len(out[key].Remaining) > 0 {
+				pending = append(pending, key)
+			}
+			continue
+		}
 		passed := valid && e.Result.Exit == 0 && e.Result.Error == ""
 		if passed {
 			if slices.Equal(e.Argv, []string{"make", "test-db"}) {
@@ -211,36 +242,35 @@ func (q Queue) CheckResults(entries []Entry, r Request) map[string]contract.Chec
 				counts, ok := readGoCounts(e.Result.Log)
 				passed = ok && counts.Passed > 0 && counts.Failed+counts.Skipped == 0
 			}
-			if e.Argv[0] == "tools/dev-helpers/test-run.sh" {
-				summary := HelperSummary(e.Result.Log)
-				passed = summary != "" && strings.Contains(summary, " fail=0 error=0 ")
-				empty := strings.HasPrefix(summary, "test-run: pass=0 ")
-				if passed && strings.Fields(summary)[4] != "skip=0" {
-					unmapped = unmappedSources(e.Argv, e.Result.Log)
-					passed = !slices.Contains(e.Argv, "--full") && strings.Fields(summary)[4] == fmt.Sprintf("skip=%d", len(unmapped))
-					if empty {
-						passed = passed && len(unmapped) == len(e.Argv)-3 && !slices.Contains(e.Argv, "--base")
-					}
-				}
-				if empty && len(unmapped) == 0 {
-					passed = false
-				}
-				if slices.Contains(e.Argv, "--base") {
-					passed = passed && strings.Contains(summary, " base-green=0 base-unproven=0 ") && !strings.Contains(summary, " base-red=0 ")
-				}
-				// A skip never proves a pass. Only identified unmapped inputs
-				// can be covered separately by file-specific evidence.
-				if passed && len(unmapped) > 0 {
-					alternate = true
-					passed = false
-				}
-			}
 		}
 		var services *contract.ServiceProgress
 		if valid && e.Result.Exit > 0 && e.Result.Error == "" {
 			services = e.Result.Services
 		}
-		out[key] = contract.CheckReceipt{Services: services, ID: e.ID, Attempt: e.Attempt, Passed: passed, Unmapped: unmapped, Alternate: alternate}
+		out[key] = contract.CheckReceipt{Services: services, ID: e.ID, Attempt: e.Attempt, Passed: passed}
+	}
+	// Only later, strictly narrower receipts may finish an earlier check.
+	for _, key := range slices.Backward(pending) {
+		c := out[key]
+		if len(c.Remaining) == 0 {
+			continue
+		}
+		nextKey := contract.CommandKey(c.Remaining)
+		if positions[nextKey] <= positions[key] {
+			continue
+		}
+		next := out[nextKey]
+		want := c.Remaining[3:]
+		if next.Passed && sameTests(next.Completed, want) {
+			c.Completed = append(c.Completed, want...)
+			c.Remaining = nil
+			c.Passed = len(c.Unmapped) == 0
+			c.Alternate = !c.Passed
+		} else if len(next.Remaining) > 0 && sameTests(append(slices.Clone(next.Completed), next.Remaining[3:]...), want) {
+			c.Completed = append(c.Completed, next.Completed...)
+			c.Remaining = next.Remaining
+		}
+		out[key] = c
 	}
 	return out
 }
@@ -302,6 +332,13 @@ func (q Queue) PollWithAdmission(limits Limits, priority func(Entry) (int, bool)
 			info, err := os.Stat(file)
 			if err != nil {
 				return err
+			}
+			if i, _ := testHelperIndex(e.Argv); i >= 0 && e.Plan == nil && caseLawRepo(e.Dir, "caselaw-project") {
+				if err := q.reject(*e, Rejection{"missing_preview", "Queued before Project selection was available. Resubmit with the next attempt to preview this checkout."}); err != nil {
+					return err
+				}
+				e.Status = Done
+				continue
 			}
 			e.classify()
 			if err := writeJSON(file, *e); err != nil {

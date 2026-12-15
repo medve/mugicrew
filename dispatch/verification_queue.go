@@ -138,9 +138,11 @@ func handOverVerification(path string, b bd.Bead, test contract.LocalTest, runti
 	if err != nil {
 		return err
 	}
-	r := testqueue.Request{Owner: b.ID, Head: test.Head, Root: wt, Dir: dir, Argv: test.Argv, Attempt: test.Attempt, Runtime: runtime}
+	r := testqueue.Request{Owner: b.ID, Head: test.Head, Root: wt, Dir: dir, Argv: test.Argv, Attempt: test.Attempt, Runtime: runtime, RetryReason: test.RetryReason}
 	return writeIntent(path, intent{Test: &r})
 }
+
+var verifyQueueRuntime = codex.VerifyVerificationRuntime
 
 func submitVerification(b bd.Bead, wt string, q testqueue.Queue, r testqueue.Request) error {
 	if q.Dir == "" {
@@ -160,10 +162,12 @@ func submitVerification(b bd.Bead, wt string, q testqueue.Queue, r testqueue.Req
 		_, err := q.SubmitRejected(r, rejected)
 		return err
 	}
-	id, err := q.Submit(r)
+	id, err := q.SubmitLocal(r, verifyQueueRuntime)
 	if err != nil {
 		return err
 	}
-	slog.Info("test_queue.queued", append(eventlog.BeadAttrs(b), "request", id, "head", r.Head)...)
+	if e, err := q.Latest(b.ID); err == nil && e.Status == testqueue.Queued {
+		slog.Info("test_queue.queued", append(eventlog.BeadAttrs(b), "request", id, "head", r.Head)...)
+	}
 	return nil
 }

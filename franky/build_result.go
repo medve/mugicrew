@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
-	"slices"
 	"strings"
 
 	"jayulabs.org/mugicrew/bd"
@@ -95,10 +94,12 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		case err != nil: // A missing plan never widens to an unfiltered suite.
 		case !enabled:
 			err = invalidResult("this dispatch has no local test queue")
-		case receipt != nil && receipt.Head == report.Head && slices.Equal(receipt.Argv, report.Command) && report.Attempt <= receipt.Attempt:
-			err = invalidResult("the test already ran on this revision; use its result or increment the attempt for an intentional repeat")
 		default:
-			return &contract.LocalTestYield{LocalTest: contract.LocalTest{Head: report.Head, Argv: report.Command, Attempt: report.Attempt}}
+			err = requestCheck(report, report.Command, resultFor(receipt, report.Head, report.Command))
+			var yield *contract.LocalTestYield
+			if errors.As(err, &yield) {
+				return yield
+			}
 		}
 	}
 	if started.Kind == contract.KindConflict {

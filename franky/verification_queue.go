@@ -39,7 +39,7 @@ Submit long checks from Verification scope (including diagnostic reruns and brow
 
     {"build_result":"queue-test","head":"<full git rev-parse HEAD>","command":["make","test-api"],"attempt":1}
 
-The dispatcher keeps the checkout and returns after the actual test exits. End the turn after submitting the request. Keep attempt at 1 for each new command or revision. Increment it only to deliberately repeat a completed test on the same revision with the same command, such as after repairing a local test environment. Queue time uses none of the verification retry budget. Required tests and the exact-HEAD verification contract still apply.
+The dispatcher keeps the checkout and returns after the actual test exits. End the turn after submitting the request. Keep attempt at 1 for each new command or revision. After a real repair, a repeat on the same revision requires the next attempt and "detail":"<previous receipt ID>: <what you fixed and how>". Queue time uses none of the verification retry budget. Required tests and the exact-HEAD verification contract still apply.
 `)
 	}
 	if receipt != nil {

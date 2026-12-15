@@ -315,36 +315,29 @@ with arrival order for ties. Each full hour since submission improves priority
 by one level up to P0. Holds still prevent dispatch. The queue applies scope rules in the
 verified owning checkout. It keeps the original arguments for execution.
 
-- Ordinary Corpus `check-*` targets in groups of up to six use light slots,
-  with exceptions for broad or service-backed checks. Aggregate `make check`,
-  builds, `test-db`, `test-api` and arbitrary Make options stay heavy.
-- Single-project Nx lint, compile and type checks normally use light slots.
-  Caddy lint builds a shared Docker tag. Clusters, scripts, integration and
-  end-to-end projects can start broad suites. These stay heavy. Selected
-  Billing Gate and alert-hygiene unit targets can run together within a
-  project. A shared Gate integration DSN requires separate requests or
-  `--parallel=1` for test and test-race. Output flags and the standard
-  devcontainer PATH do not change the scope. Multi-project runs stay heavy
-  except serial lint of up to two known database projects or two named
-  Manage frontend projects. Both `pnpm nx` and `pnpm exec nx` are recognized.
-- The Platform source check, up to three selected Project Bats files,
-  supported spec files, up to six platform pgTAP files plus the standard RLS and
-  tenant isolation guard pair, and the Billing Gate
-  module runner are light. The same fixture guard covers the documented
-  filtered schema target and the validated loopback Gate launcher.
-  Docker-based Platform checks stay heavy.
-- Unverified checkouts, opaque scripts and unknown execution modes stay heavy.
-  Use direct commands and separate short checks from full suites.
+Focused checks use light slots by default. Full suites, builds, migrations,
+browser stacks and Corpus schema batches use heavy slots. Class controls
+capacity only. A reviewed plan still determines which checks can run.
 
-The Manage web Plans Vitest directory with one or two workers uses a light
-slot. Classifier v5 also accepts a single supported Project spec with a
-comparison base. Full web tests and unrecognized flags remain heavy.
-Unsupported test-run.sh wrappers return a rejection receipt before queuing.
+For Project, the dispatcher runs the checkout's `test-run.sh --dry-run` before
+admission. Slots and fixture locks follow the selected jobs. A focused pgTAP
+selection of up to eight tests shares the database lock even in a light slot.
+Empty selections return immediately without starting a test. Each unmapped
+input needs separate evidence under its exact path. A missing runner,
+unexpected skip or empty mandatory baseline or full suite leaves proof open.
 
-Shared fixture checks wait for one another and for heavy commands with
-unknown isolation. They may overlap a known direct Corpus Make suite using
-its own Compose namespace. Each supervisor's run lock retains the isolation
-decision across dispatcher restarts. Use repository defaults for head/base
+On the same committed checkout and runtime, `@plan` reuses completed checks.
+After a partial failure it requests only directly selectable missing tests.
+A module suite and a base comparison retain their complete scope. Repeating
+a failed command requires the next attempt and a repair description such as
+`"detail":"0123abcd: restored the missing Docker socket"`, with at least the
+first eight characters of the previous receipt ID. Keep secrets out of details.
+
+A shared Billing Gate DSN requires separate test and test-race requests or
+`--parallel=1`. Shared fixtures can overlap the isolated Corpus Make targets
+and native schema batch when no Compose or image overrides are present.
+Each supervisor retains its lock decision across dispatcher restarts.
+Use repository defaults for head/base
 parallelism. The Project helper also supports the explicit local prefix
 `env -u HOST_PROJECT_PATH E2E_COMPOSE_PROJECT_NAME=amw-<stage>-pgtap`.
 Use a dedicated name, never the dev stack name.
