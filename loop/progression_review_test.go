@@ -538,7 +538,7 @@ func TestMergeByUrgency(t *testing.T) {
 	b := func(id string, p int, age time.Duration) bd.Bead {
 		return bd.Bead{ID: id, Priority: p, Created: t0.Add(age)}
 	}
-	got := mergeByUrgency(
+	got := new(sprintPoll).mergeByUrgency(
 		[]bd.Bead{b("a0", 0, 5), b("a2", 2, 0), b("a2b", 2, 1)},
 		[]bd.Bead{b("p0", 0, 3), b("p1", 1, 0), b("p2", 2, 0)}, eff)
 	var ids []string

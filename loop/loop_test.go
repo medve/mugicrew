@@ -645,7 +645,7 @@ func TestByEffectivePriority(t *testing.T) {
 		{"a missing parent uses own priority", []bd.Bead{mk("a", "k4", 2), mk("b", "gone", 1)}, "b,a"},
 		{"a parent cycle neither stalls nor errors", []bd.Bead{mk("a", "loopA", 2), mk("b", "k0", 2)}, "b,a"},
 	} {
-		if got := strings.Join(bd.IDs(byEffectivePriority(c.cands, open)), ","); got != c.want {
+		if got := strings.Join(bd.IDs(new(sprintPoll).byEffectivePriority(c.cands, open)), ","); got != c.want {
 			t.Errorf("%s: order %q, want %q", c.name, got, c.want)
 		}
 	}

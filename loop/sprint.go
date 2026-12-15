@@ -20,12 +20,14 @@ import (
 )
 
 type SprintBoard struct {
-	Project string
-	At      time.Time
-	Error   string
-	MRError bool
-	Tickets []jira.SprintTicket
-	Stages  map[string]Observation
+	Project    string
+	At         time.Time
+	Error      string
+	MRError    bool
+	GraphError bool
+	peers      []jira.SprintTicket
+	Tickets    []jira.SprintTicket
+	Stages     map[string]Observation
 }
 type Observation struct {
 	Ticket, Kind, Cause, Next, Episode, Assessment string
@@ -37,6 +39,7 @@ type sprintPoll struct {
 	pending chan SprintBoard
 	advice  chan assessment
 	order   map[string]int
+	boost   map[string]int
 }
 
 func boardFile(common string) string { return filepath.Join(common, "mugicrew", "sprint-board.json") }
@@ -46,7 +49,25 @@ func ReadBoard(common string) (b SprintBoard, err error) {
 		return b, err
 	}
 	err = json.Unmarshal(raw, &b)
+	if !b.Fresh() {
+		b.clearRanking()
+		for i := range b.Tickets {
+			b.Tickets[i].Idle = ""
+		}
+	}
 	return
+}
+func (b SprintBoard) Fresh() bool {
+	age := time.Since(b.At)
+	return b.Error == "" && age >= 0 && age <= 10*time.Minute
+}
+
+// Do not expose a stale dispatch recommendation via either board format.
+func (b SprintBoard) clearRanking() {
+	for i := range b.Tickets {
+		t := &b.Tickets[i]
+		t.Boost, t.Depth, t.BlockedCount, t.Inherited, t.Cycle = 0, 0, 0, "", false
+	}
 }
 func (b SprintBoard) save(common string) error {
 	data, err := json.Marshal(b)
@@ -70,34 +91,61 @@ func (b SprintBoard) save(common string) error {
 	return os.Rename(f.Name(), path)
 }
 
-// Adapted from Chris Green's harness rankSprint (b929051). Native priority
-// remains authoritative. Inherit urgency along Blocks edges before sorting.
-func rankTickets(ts []jira.SprintTicket) map[string]int {
+// Adapted from Chris Green's rankSprint (b929051). Follow each blocker
+// downstream once per root. Shared tails count once even in a diamond.
+func rankTickets(ts, peers []jira.SprintTicket) map[string]int {
 	priorities := []string{"Highest", "Critical", "Very High", "High", "Medium", "Low", "Very Low", "Lowest"}
 	p := map[string]int{}
-	dependents := map[string]bool{}
-	for _, t := range ts {
+	children := map[string][]string{}
+	for _, t := range slices.Concat(ts, peers) {
 		v := slices.Index(priorities, t.Priority)
 		if v < 0 {
 			v = len(priorities)
 		}
 		p[t.Key] = v
-		for _, d := range t.BlocksOn {
-			dependents[d] = true
+		for _, k := range t.BlocksOn {
+			children[k] = append(children[k], t.Key)
 		}
 	}
-	for range ts {
-		changed := false
-		for _, t := range ts {
-			for _, d := range t.BlocksOn {
-				if v, ok := p[d]; ok && p[t.Key] < v {
-					p[d] = p[t.Key]
-					changed = true
+	effective := map[string]int{}
+	for i := range ts {
+		t := &ts[i]
+		best := p[t.Key]
+		depth := map[string]int{}
+		var visit func(string) int
+		visit = func(k string) int {
+			if v, seen := depth[k]; seen {
+				if v < 0 {
+					t.Cycle = true
 				}
+				return v
 			}
+			depth[k] = -1
+			best = min(best, p[k])
+			n := 0
+			for _, child := range children[k] {
+				n = max(n, 1+visit(child))
+			}
+			depth[k] = n
+			return n
 		}
-		if !changed {
-			break
+		t.Cycle = false
+		t.Depth = visit(t.Key)
+		if t.Cycle {
+			t.Depth = 0
+		} // No finite longest chain.
+		t.BlockedCount = len(depth) - 1
+		effective[t.Key] = best
+		t.Inherited = ""
+		if best < p[t.Key] {
+			t.Inherited = priorities[best]
+		}
+		t.Boost = 0
+		if t.BlockedCount > 0 && actionable(*t) {
+			t.Boost = 2
+			if best <= slices.Index(priorities, "High") || t.Depth >= 2 || t.BlockedCount >= 2 {
+				t.Boost = 1
+			}
 		}
 	}
 	flag := func(x bool) int {
@@ -108,16 +156,18 @@ func rankTickets(ts []jira.SprintTicket) map[string]int {
 	}
 	num := func(k string) int { _, n, _ := strings.Cut(k, "-"); v, _ := strconv.Atoi(n); return v }
 	slices.SortStableFunc(ts, func(a, b jira.SprintTicket) int {
-		return cmp.Or(p[a.Key]-p[b.Key], flag(a.Return != "")-flag(b.Return != ""), flag(a.Bug)-flag(b.Bug), flag(dependents[a.Key])-flag(dependents[b.Key]), b.Progress-a.Progress, num(a.Key)-num(b.Key))
+		return cmp.Or(effective[a.Key]-effective[b.Key], flag(a.Return != "")-flag(b.Return != ""), flag(a.Bug)-flag(b.Bug), b.Depth-a.Depth, b.BlockedCount-a.BlockedCount, b.Progress-a.Progress, num(a.Key)-num(b.Key))
 	})
 	ranks := map[string]int{}
 	for i, t := range ts {
-		if t.Status != "On Hold" && len(t.BlocksOn) == 0 {
+		if actionable(t) {
 			ranks[t.Key] = i + 1
 		}
 	}
 	return ranks
 }
+
+func actionable(t jira.SprintTicket) bool { return t.Status != "On Hold" && len(t.BlocksOn) == 0 }
 
 // TicketOf only trusts explicit Jira references. A child may mention a dependency in its title.
 func TicketOf(b bd.Bead, byID map[string]bd.Bead) string {
@@ -142,21 +192,59 @@ func TicketOf(b bd.Bead, byID map[string]bd.Bead) string {
 	}
 	return ""
 }
-func (s *sprintPoll) reorder(bs []bd.Bead, priority func(bd.Bead) int) {
-	if len(s.order) == 0 || s.board.Error != "" || time.Since(s.board.At) > 10*time.Minute {
+
+// Project the latest complete board onto current lineage, including new
+// children and containers. Never write Jira priority into a Beads record.
+func (s *sprintPoll) bind(open []bd.Bead) {
+	s.order, s.boost = nil, nil
+	if !s.board.Fresh() || s.board.GraphError || len(s.board.Tickets) == 0 {
 		return
 	}
+	byID := map[string]bd.Bead{}
+	for _, b := range open {
+		byID[b.ID] = b
+	}
+	ranks := map[string]int{}
+	for i, t := range s.board.Tickets {
+		if actionable(t) {
+			ranks[t.Key] = i + 1
+		}
+	}
+	s.order, s.boost = map[string]int{}, map[string]int{}
+	for _, b := range open {
+		if n := ranks[TicketOf(b, byID)]; n != 0 {
+			s.order[b.ID] = n
+			s.boost[b.ID] = s.board.Tickets[n-1].Boost
+		}
+	}
+}
+
+func (s *sprintPoll) priority(id string, native int) int {
+	if target := s.boost[id]; target > 0 {
+		return min(native, target)
+	}
+	return native
+}
+
+func (s *sprintPoll) compare(a, b bd.Bead, native func(bd.Bead) int) int {
 	rank := func(b bd.Bead) int {
-		if n := s.order[b.ID]; n != 0 {
+		if n := s.order[b.ID]; n > 0 {
 			return n
 		}
 		return len(s.board.Tickets) + 1
 	}
-	slices.SortStableFunc(bs, func(a, b bd.Bead) int { return cmp.Or(priority(a)-priority(b), rank(a)-rank(b)) })
+	return cmp.Or(s.priority(a.ID, native(a))-s.priority(b.ID, native(b)), rank(a)-rank(b))
 }
+func (s *sprintPoll) reorder(bs []bd.Bead, priority func(bd.Bead) int) {
+	if len(s.order) == 0 {
+		return
+	}
+	slices.SortStableFunc(bs, func(a, b bd.Bead) int { return s.compare(a, b, priority) })
+}
+
 func pollJira(prev SprintBoard) SprintBoard {
 	b := SprintBoard{Project: prev.Project, At: time.Now().UTC()}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	ts, err := jira.ReadSprint(ctx, b.Project, prev.Tickets, prev.At)
 	if err != nil {
@@ -165,6 +253,8 @@ func pollJira(prev SprintBoard) SprintBoard {
 	}
 	b.Tickets = ts
 	b.MRError = jira.ReadMRs(ctx, ts) != nil
+	b.peers, err = jira.ReadPeers(ctx, b.Project, prev.peers, prev.At, ts)
+	b.GraphError = err != nil
 	return b
 }
 func (l *Loop) sweep(open []bd.Bead, inflight int) {
@@ -212,7 +302,7 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 	if b.Error != "" {
 		slog.Warn("sprint.unavailable", "cause", b.Error)
 		s.board.Error = b.Error
-		s.order = nil
+		s.order, s.boost = nil, nil
 		if err := s.board.save(l.CommonDir); err != nil {
 			slog.Warn("sprint.save_failed")
 		}
@@ -245,11 +335,12 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 	for i := range b.Tickets {
 		b.Tickets[i].Progress = progress[b.Tickets[i].Key]
 	}
-	ranks := rankTickets(b.Tickets)
-	s.order = map[string]int{}
-	for id, ob := range b.Stages {
-		s.order[id] = ranks[ob.Ticket]
+	ranks := rankTickets(b.Tickets, b.peers)
+	if b.GraphError {
+		b.clearRanking()
+		slog.Warn("sprint.graph_unavailable")
 	}
+	b.findIdle(rows, byID, s.board)
 	for i, t := range b.Tickets {
 		if t.Status == "In Testing" && slices.ContainsFunc(s.board.Tickets, func(old jira.SprintTicket) bool { return old.Key == t.Key && old.Status != "In Testing" }) {
 			var start time.Time
@@ -283,6 +374,7 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 		}
 	}
 	s.board = b
+	s.bind(open)
 	if err := s.board.save(l.CommonDir); err != nil {
 		slog.Warn("sprint.save_failed")
 		return
@@ -317,4 +409,61 @@ func observe(r StageRow, x bd.Bead, ticket string, old Observation, at time.Time
 		ob.Next = "observe"
 	}
 	return ob
+}
+
+// A ticket can have many stages. One live worker or a confirmed wait
+// anywhere in its chain explains why it hasn't advanced. A stalled sibling,
+// an unowned claim or a dependency on another idle stage does not.
+func (b *SprintBoard) findIdle(rows []StageRow, open map[string]bd.Bead, old SprintBoard) {
+	explained := map[string]bool{}
+	seen := map[string]bool{}
+	for _, r := range rows {
+		key := b.Stages[r.ID].Ticket
+		seen[key] = true
+		// waitOf classifies by the holder's kind, even if that holder
+		// has crashed. A sibling needs its own evidence below.
+		if r.Status == StatusAwaitingPrerequisite || strings.HasPrefix(r.Cause, "blocked-by-") {
+			for _, id := range r.Holders {
+				h, ok := open[id]
+				if !ok {
+					continue
+				}
+				other := TicketOf(h, open)
+				if other != "" && other != key || h.Kind == contract.KindLatch || h.Kind == contract.KindMRWatch {
+					explained[key] = true
+				}
+			}
+			continue
+		}
+		switch r.Status {
+		case StatusRunning, StatusResourceWait, StatusManualHold, StatusAwaitingExternalOwner:
+			explained[key] = true
+		case StatusAwaitingHumanDecision:
+			if r.Cause != "claim-at-rest" && r.Cause != "autolaunched-session-ended-open" && !strings.HasPrefix(r.Cause, "turn-ended-no-closing-line") {
+				explained[key] = true
+			}
+		}
+	}
+	for _, x := range open {
+		if bd.PausedBy(x, bd.PausedManual) {
+			explained[TicketOf(x, open)] = true
+		}
+	}
+	for i := range b.Tickets {
+		t := &b.Tickets[i]
+		t.Idle = ""
+		if b.MRError || t.Status != "In Progress" || len(t.BlocksOn) > 0 || explained[t.Key] {
+			continue
+		}
+		if t.MRWait {
+			continue
+		}
+		t.Idle = "no-active-stage"
+		if !seen[t.Key] {
+			t.Idle = "no-stage"
+		}
+		if !slices.ContainsFunc(old.Tickets, func(o jira.SprintTicket) bool { return o.Key == t.Key && o.Idle == t.Idle }) {
+			slog.Warn("sprint.idle", "bead", t.Key, "cause", t.Idle)
+		}
+	}
 }
