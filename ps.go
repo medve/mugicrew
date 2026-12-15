@@ -179,6 +179,15 @@ func printBoard(w io.Writer, asJSON bool) error {
 		return json.NewEncoder(w).Encode(b)
 	}
 	fmt.Fprintf(w, "Sprint %s · %s · age %s · Jira error %q · MR read failed %t\n", b.Project, b.At.UTC().Format(time.RFC3339), time.Since(b.At).Round(time.Minute), b.Error, b.MRError)
+	for _, gap := range b.Gaps {
+		fmt.Fprintln(w, "Coverage gap:", gap)
+	}
+	for _, c := range b.Pending {
+		fmt.Fprintf(w, "Pending %s %s comment=%s mention=%t owner=%s delivered=%t id=%s\n", c.Ticket, c.Kind, c.Comment, c.Mention, c.Owner, c.Delivered, c.ID)
+	}
+	for _, g := range b.StaleWatches {
+		fmt.Fprintf(w, "Check MR Watch %s %s no confirmed read since %s\n", g.ID, g.Ticket, g.Since.Format(time.RFC3339))
+	}
 	if b.GraphError {
 		fmt.Fprintln(w, "Sprint links incomplete. Native priorities apply.")
 	}
