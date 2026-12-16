@@ -43,26 +43,36 @@ func feedbackPrefix(s bd.Bead, base string) string {
 
 // Count only replies tied to this exact source and review base.
 func feedbackFor(id string, s bd.Bead, base string) (string, int, error) {
-	history, err := feedbackHistory(id, s, base)
+	history, _, err := feedbackHistory(id, s, base)
 	if len(history) == 0 {
 		return "", 0, err
 	}
 	return history[len(history)-1], len(history), nil
 }
 
-func feedbackHistory(id string, s bd.Bead, base string) ([]string, error) {
-	prefix := feedbackPrefix(s, base)
+// Only current feedback spends the retry budget. Keep older formats as advice.
+func feedbackHistory(id string, s bd.Bead, input string, earlier ...string) (current, advice []string, err error) {
+	prefix := feedbackPrefix(s, input)
+	for i, key := range earlier {
+		earlier[i] = feedbackPrefix(s, key)
+	}
 	notes, err := bd.Comments(id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var history []string
 	for _, n := range notes {
 		if note, ok := strings.CutPrefix(n.Text, prefix); ok {
-			history = append(history, note)
+			current = append(current, note)
+			continue
+		}
+		for _, old := range earlier {
+			if note, ok := strings.CutPrefix(n.Text, old); ok {
+				advice = append(advice, note)
+				break
+			}
 		}
 	}
-	return history, nil
+	return current, advice, nil
 }
 
 // Review the frozen input before any slice can be published, including
@@ -243,10 +253,11 @@ func retainedRows(ids []string, plan []bd.PlannedCheck) string {
 
 func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids []string, prior []bd.PlannedCheck) error {
 	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. %s\nSpec %s: %s\n%s", cp.ID, base, bd.PlanRepo(s), methodGuidance(s), s.ID, s.Title, s.Description), s)
-	input := base + string(cp.Metadata[bd.Adoption])
+	old := base + string(cp.Metadata[bd.Adoption])
+	input := old
 	slots, request := replacementSlots(bd.PlanRepo(s), prior)
 	var rows string
-	var previous []string
+	manifest, _ := bd.AcceptanceIDs(s.Description)
 	if len(ids) > 0 {
 		// Bind rejections to the fixed candidate and the actual editable slots.
 		// Legacy free-form proposals keep their original feedback and budget.
@@ -259,17 +270,10 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids
 		} else {
 			rows = retainedRows(ids, prior)
 		}
-		// Earlier formats supplied either a free-form plan or a fixed header.
-		for _, key := range []string{input, input + "\nAcceptance IDs: " + strings.Join(ids, " ")} {
-			notes, err := feedbackHistory(cp.ID, s, key)
-			if err != nil {
-				return err
-			}
-			previous = append(previous, notes...)
-		}
 		input += "\x00" + rows + "\x00" + request
+		manifest = ids
 	}
-	history, err := feedbackHistory(cp.ID, s, input)
+	history, previous, err := feedbackHistory(cp.ID, s, input, old, old+"\nAcceptance IDs: "+strings.Join(manifest, " "))
 	if err != nil {
 		return err
 	}

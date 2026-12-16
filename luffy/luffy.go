@@ -112,6 +112,17 @@ func (Luffy) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 		if err != nil {
 			return nil, err
 		}
+		if decisionPin == "" && a.HasLabel(registry.DecisionLabel) {
+			// A persistent note failure can exhaust the AFK retries with only the label.
+			pin, ok := git.ParseCommit(a.Description)
+			if !ok {
+				return nil, fmt.Errorf("approval %s carries no Commit: pin", a.ID)
+			}
+			if err := handOffDecision(a, pin, "The question was not saved. Reconstruct it from the diff and decisions with the human before proceeding."); err != nil {
+				return nil, err
+			}
+			decisionPin = pin
+		}
 		prompt = approvalPrompt(bead.ID, chart, specID != "", surgeries, a.HasLabel(registry.AutoApproveFailedLabel) && decisionPin == "", strategy == git.LandStrategyGitlab)
 		if decisionPin != "" {
 			prompt += fmt.Sprintf(decisionHITL, bead.ID, decisionPin, resolvedLine(decisionPin))
@@ -358,6 +369,9 @@ func handOffDecision(a bd.Bead, pin, reason string) error {
 	}
 	if err != nil {
 		return err
+	}
+	if a.HasLabel(registry.AutoApproveFailedLabel) {
+		return nil
 	}
 	return bd.AddLabel(a.ID, registry.AutoApproveFailedLabel)
 }

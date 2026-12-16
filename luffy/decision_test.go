@@ -123,3 +123,26 @@ func TestApprovalOrdinaryConcernsProceed(t *testing.T) {
 		t.Fatalf("approved work blocked by prose: %v closes=%v", err, r.closes)
 	}
 }
+
+func TestApprovalLabelOnlyFallback(t *testing.T) {
+	r := &afkRun{body: git.CommitPin(afkPin), out: "Decision required: Which scope applies?"}
+	stubAFK(t, r)
+	r.f.FailOn("AppendNotes", "ws-appr", errors.New("interrupted"))
+	for range 3 {
+		if err := runAFK(r); err == nil {
+			t.Fatal("missing handoff error")
+		}
+	}
+	r.f.Heal("AppendNotes", "ws-appr")
+	if err := bd.AddLabel("ws-appr", registry.AutoApproveFailedLabel); err != nil {
+		t.Fatal(err)
+	}
+	h := &stubHarness{}
+	if _, err := (Luffy{}).Launch(stubCtx{h}, contract.Bead{ID: "ws-appr", Kind: contract.KindApproval}); err != nil {
+		t.Fatal(err)
+	}
+	a := r.f.Bead("ws-appr")
+	if len(r.runs) != 1 || !strings.Contains(h.inv.Prompt, resolvedLine(afkPin)) || !strings.Contains(a.Notes, afkPin) || !a.HasLabel(registry.DecisionLabel) {
+		t.Fatal("label-only fallback lost the decision")
+	}
+}

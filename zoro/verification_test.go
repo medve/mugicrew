@@ -163,12 +163,18 @@ func testPartialPlan(t *testing.T, project string) {
 	b := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID}
 	bdtest.New(t, s, cp, bdtest.Claimed(b))
 	a := bd.AdoptedPlan{Base: base, Methods: true, Rows: "Acceptance IDs: A B\nVerify A | manual | pgTAP 32 and 34\nVerify B | ci | Hurl"}
+	if err := bd.AddComment(cp.ID, feedbackPrefix(s, base+"\nAcceptance IDs: A B")+"retain both suites"); err != nil {
+		t.Fatal(err)
+	}
 	if project == "caselaw-corpus" {
 		a.Rows = strings.Replace(a.Rows, "manual", "corpus-db", 1)
 	}
 	h := &recordingHarness{out: strings.Replace(a.Rows, "32 and 34", "32", 1)}
 	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || !strings.Contains(err.Error(), "restore required check") {
 		t.Fatal("dropped a known outcome", err)
+	}
+	if !strings.Contains(h.invs[0].Prompt, "retain both suites") {
+		t.Fatal("lost earlier feedback on partial plan")
 	}
 	h.lay = func() {
 		h.out = a.Rows
