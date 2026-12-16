@@ -183,9 +183,7 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo) (bd.B
 		if err != nil {
 			ids, plan = nil, nil
 		} else if current.Metadata[bd.Adoption] == nil && fresh.Metadata[bd.ReviewedPlan] == nil {
-			if !incompatible {
-				ids, plan = nil, nil
-			} else if _, err := bd.ParsePlan(fresh.Description, true); err != nil {
+			if _, err := bd.ParsePlan(fresh.Description, true); err != nil {
 				ids = nil // Keep known obligations while filling the missing rows.
 			}
 		}
@@ -261,10 +259,13 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids
 		} else {
 			rows = retainedRows(ids, prior)
 		}
-		var err error
-		previous, err = feedbackHistory(cp.ID, s, input)
-		if err != nil {
-			return err
+		// Earlier formats supplied either a free-form plan or a fixed header.
+		for _, key := range []string{input, input + "\nAcceptance IDs: " + strings.Join(ids, " ")} {
+			notes, err := feedbackHistory(cp.ID, s, key)
+			if err != nil {
+				return err
+			}
+			previous = append(previous, notes...)
 		}
 		input += "\x00" + rows + "\x00" + request
 	}

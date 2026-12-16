@@ -151,12 +151,21 @@ func TestAdoptKeepsUnchangedLegacyBudget(t *testing.T) {
 }
 
 func TestAdoptPartialLegacyPlan(t *testing.T) {
+	for _, project := range []string{"caselaw-manage", "caselaw-corpus"} {
+		t.Run(project, func(t *testing.T) { testPartialPlan(t, project) })
+	}
+}
+
+func testPartialPlan(t *testing.T, project string) {
 	repo, base := adoptionRepo(t)
-	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: A B\nVerify A | corpus-db | pgTAP 32 and 34"}
+	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:" + project}, Description: "Acceptance IDs: A B\nVerify A | corpus-db | pgTAP 32 and 34"}
 	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
 	b := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID}
 	bdtest.New(t, s, cp, bdtest.Claimed(b))
 	a := bd.AdoptedPlan{Base: base, Methods: true, Rows: "Acceptance IDs: A B\nVerify A | manual | pgTAP 32 and 34\nVerify B | ci | Hurl"}
+	if project == "caselaw-corpus" {
+		a.Rows = strings.Replace(a.Rows, "manual", "corpus-db", 1)
+	}
 	h := &recordingHarness{out: strings.Replace(a.Rows, "32 and 34", "32", 1)}
 	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || !strings.Contains(err.Error(), "restore required check") {
 		t.Fatal("dropped a known outcome", err)

@@ -1795,6 +1795,9 @@ func TestAdoptionCarriesRejectionsAcrossHeaderRepair(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := bd.AddComment(cp.ID, feedbackPrefix(spec, "base\nAcceptance IDs: AC1 AC8")+"keep pgTAP"); err != nil {
+		t.Fatal(err)
+	}
 	if err := bd.AddComment(cp.ID, feedbackPrefix(spec, "other")+"stale"); err != nil {
 		t.Fatal(err)
 	}
@@ -1813,7 +1816,7 @@ func TestAdoptionCarriesRejectionsAcrossHeaderRepair(t *testing.T) {
 		t.Fatal("retry budget bypassed", err)
 	}
 	p := h.invs[0].Prompt
-	if !strings.Contains(p, "missing AC8") || !strings.Contains(p, "missing AC1") || strings.Contains(p, "stale") || strings.Contains(p, "Acceptance IDs: A B") {
+	if !strings.Contains(p, "missing AC8") || !strings.Contains(p, "missing AC1") || !strings.Contains(p, "keep pgTAP") || strings.Contains(p, "stale") || strings.Contains(p, "Acceptance IDs: A B") {
 		t.Fatal(p)
 	}
 }
