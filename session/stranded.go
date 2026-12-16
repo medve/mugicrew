@@ -65,9 +65,8 @@ func strandedSignal(b bd.Bead, d route.Destination, dir string, r landedReads) (
 
 // Seams of the Remnant carry.
 var (
-	keptLine     = remnant.KeptLiner(func(ref string) (string, error) { return headIn(ref) }) // late-bound, so tests can stub headIn
-	landStrategy = git.LandStrategyName
-	headIn       = git.Head
+	keptLine = remnant.KeptLiner(func(ref string) (string, error) { return headIn(ref) }) // late-bound, so tests can stub headIn
+	headIn   = git.Head
 )
 
 // carryToRemnant appends b's Kept: and Child: lines to its landed container's Remnant
@@ -115,7 +114,7 @@ func remnantPending(container string) error {
 	if err != nil || !c.Open() || (c.Kind != contract.KindCheckpoint && c.Kind != contract.KindChart) {
 		return err
 	}
-	name, err := landStrategy()
+	name, err := git.LandStrategyName()
 	if err != nil || name != git.LandStrategyGitlab {
 		return err
 	}

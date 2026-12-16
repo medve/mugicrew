@@ -213,9 +213,9 @@ func stubBackstop(t *testing.T, g *bdtest.Fake, did *[]string, exit int, rebasin
 	t.Helper()
 	origI, origA, origD := integrateIn, abortRebase, deleteBranch
 	t.Cleanup(func() { integrateIn, abortRebase, deleteBranch = origI, origA, origD })
-	origF, origStrat, origT := landedFacts, landStrategy, trailerCount
-	t.Cleanup(func() { landedFacts, landStrategy, trailerCount = origF, origStrat, origT })
-	landStrategy = func() (string, error) { return git.LandStrategyLocal, nil }
+	origF, origStrat, origT := landedFacts, git.LandStrategyName, trailerCount
+	t.Cleanup(func() { landedFacts, git.LandStrategyName, trailerCount = origF, origStrat, origT })
+	git.LandStrategyName = func() (string, error) { return git.LandStrategyLocal, nil }
 	landedFacts = func(b bd.Bead, _ *Child) (strandedInfo, error) {
 		if sweep == "facts" {
 			return strandedInfo{}, errors.New("no facts")
@@ -567,7 +567,7 @@ func TestBackstopLandedBeforeRemnantPauses(t *testing.T) {
 			eventlogtest.Capture(t)
 			var did []string
 			g := backstopGraph(t, &did, 3, false, "in_progress", c.status, "")
-			landStrategy = func() (string, error) { return c.strategy, nil }
+			git.LandStrategyName = func() (string, error) { return c.strategy, nil }
 			g.Mutate("ws-cp", func(b *bd.Bead) { b.Kind, b.CloseReason = c.kind, "landed" })
 			for _, l := range c.landings {
 				l.Parent = "ws-cp"

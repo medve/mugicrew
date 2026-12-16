@@ -181,7 +181,6 @@ func checkpointSuccessor(spec bd.Bead) bd.Successor {
 // swaps them. The bd legs are no seams: tests seed a bdtest graph.
 var (
 	landedBase    = git.LandedBase
-	landStrategy  = git.LandStrategyName
 	fetchForge    = func() (string, error) { return git.FetchMainline(git.ForgeRemote()) }
 	cutBranch     = git.CutBranch
 	branchOutcome = deleteCheckpointBranch
@@ -237,7 +236,7 @@ func checkpointBase(spec bd.Bead) (string, error) {
 	if found && r == "" { // a Workspace Chart child skips the land-strategy read (ADR 0157)
 		return landedBase(baseTrailer(kind, id))
 	}
-	name, err := landStrategy()
+	name, err := git.LandStrategyName()
 	if err != nil {
 		return "", err
 	}
