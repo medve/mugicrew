@@ -1,0 +1,173 @@
+package zoro
+
+import (
+	"encoding/json"
+	"errors"
+	"os/exec"
+	"slices"
+	"strings"
+	"testing"
+
+	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/bd/bdtest"
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
+)
+
+func adoptionRepo(t *testing.T) (git.Repo, string) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if err := exec.Command("git", "init", "-qb", "main").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base").Run(); err != nil {
+		t.Fatal(err)
+	}
+	repo := git.Repo(dir)
+	base, err := repo.Head("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return repo, base
+}
+
+func rejectOldProposals(t *testing.T, cp, s bd.Bead, base, reason string) {
+	t.Helper()
+	for range 2 {
+		if err := bd.AddComment(cp.ID, feedbackPrefix(s, base+string(cp.Metadata[bd.Adoption]))+reason); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// CLW-3350. A grouped adoption has a manifest independent of first use in
+// Verify rows. A new base must not let a planner change AC10 to manual.
+func TestAdoptReviewedCorpusMappingOnNewBase(t *testing.T) {
+	repo, base := adoptionRepo(t)
+	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-corpus"}}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+	b := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID}
+	old := bd.AdoptedPlan{Base: "old", Methods: true, Rows: `Acceptance IDs: AC1 AC2 AC3 AC4 AC5 AC6 AC7 AC8 AC9 AC10
+Verify AC1 AC3 AC4 AC7 | corpus-db | focused pgTAP checks
+Verify AC2 AC5 AC6 AC8 | corpus-db | other database outcomes
+Verify AC1 AC3 AC4 AC6 AC8 | ci | integration
+Verify AC9 | deployed | release check
+Verify AC10 | corpus-check | final local gate`}
+	old.Digest = old.DigestFor(cp.ID, s)
+	raw, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp.Metadata = bd.Meta{bd.Adoption: raw}
+	f := bdtest.New(t, s, cp, bdtest.Claimed(b))
+	rejectOldProposals(t, cp, s, base, "restore required check AC10/corpus-check")
+
+	h := &recordingHarness{out: "PLAN APPROVED " + old.Digest}
+	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || !bd.Adopted(f.Bead(cp.ID), s, "old") {
+		t.Fatal("accepted stale review or lost previous mapping", err)
+	}
+	next := old
+	next.Base = base
+	h.out = "PLAN APPROVED " + next.DigestFor(cp.ID, s)
+	got, err := Adopt(stubCtx{h}, b, cp, s, base, repo)
+	if err != nil || !bd.Adopted(got, s, base) || len(h.invs) != 2 {
+		t.Fatal("expected one independent review per attempt", err, len(h.invs))
+	}
+	for _, inv := range h.invs {
+		if !inv.ReadOnly || !strings.HasSuffix(inv.Prompt, old.Rows) || !strings.Contains(inv.Prompt, base) {
+			t.Fatal("review did not receive the exact prior mapping on the new base")
+		}
+	}
+}
+
+// CLW-3772. A pre-method Manage Spec assigns unsupported Corpus and Project
+// runners. Several checks will share manual with existing review obligations.
+func TestAdoptManageOnlyReplacesUnsupportedMethods(t *testing.T) {
+	repo, base := adoptionRepo(t)
+	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: `Acceptance IDs: AC1 AC2 AC3 AC4 AC5 AC6 AC7 AC8
+Verify AC1 | corpus-db | pgTAP 32 and 34 and case one
+Verify AC2 | corpus-db | pgTAP 32 and 34 and case two
+Verify AC3 | corpus-db | pgTAP 32 and 34 and case three
+Verify AC4 | corpus-db | pgTAP case four
+Verify AC8 | corpus-db | pgTAP 32 and 34 and type comparison
+Verify AC1 | corpus-api | CI Hurl one
+Verify AC2 | corpus-api | CI Hurl two
+Verify AC3 | corpus-api | CI Hurl three
+Verify AC8 | corpus-api | CI Hurl eight
+Verify AC5 | corpus-db | pgTAP case five
+Verify AC6 | project-full | web specs
+Verify AC7 | project-files | sibling web specs
+Verify AC8 | project-files | final validate.sh
+Verify AC1 | manual | review one
+Verify AC2 | manual | review two
+Verify AC3 | manual | review three
+Verify AC4 | manual | review four
+Verify AC5 | manual | review five
+Verify AC6 | manual | review six`}
+	review, err := json.Marshal("old/" + bd.PlanDigest(s, "old"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Metadata = bd.Meta{bd.ReviewedPlan: review}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+	b := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID}
+	f := bdtest.New(t, s, cp, bdtest.Claimed(b))
+	rejectOldProposals(t, cp, s, base, "missing pgTAP 32 and 34")
+	want := strings.NewReplacer("corpus-db", "manual", "corpus-api", "ci", "project-full", "manage-web", "project-files | sibling", "manage-web | sibling", "project-files", "manage-validate").Replace(s.Description)
+	next := bd.AdoptedPlan{Base: base, Methods: true, Rows: want}
+	h := &recordingHarness{out: strings.Replace(want, "pgTAP 32 and 34 and ", "", 1)}
+	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || len(h.invs) != 1 || f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
+		t.Fatal("allowed rewriting evidence", err)
+	}
+	h.lay = func() {
+		h.out = "1 manual\n2 manual\n3 manual\n4 manual\n5 manual\n6 ci\n7 ci\n8 ci\n9 ci\n10 manual\n11 manage-web\n12 manage-web\n13 manage-validate"
+		if len(h.invs) == 3 {
+			h.out = "PLAN APPROVED " + next.DigestFor(cp.ID, s)
+		}
+	}
+	got, err := Adopt(stubCtx{h}, b, cp, s, base, repo)
+	if err != nil || len(h.invs) != 3 || !strings.HasSuffix(h.invs[2].Prompt, want) || !bd.Adopted(got, s, base) {
+		t.Fatal("missing independent review of intact obligations", err)
+	}
+	ids, checks, err := bd.CheckpointPlan(got, s)
+	expected, _ := bd.AdoptionRows(s, want)
+	if err != nil || !slices.Equal(ids, strings.Fields("AC1 AC2 AC3 AC4 AC5 AC6 AC7 AC8")) || !slices.Equal(checks, expected) || len(checks) != 19 {
+		t.Fatal("lost compound outcomes or supported methods", err, checks)
+	}
+}
+
+func TestAdoptKeepsUnchangedLegacyBudget(t *testing.T) {
+	repo, base := adoptionRepo(t)
+	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Observe changes"}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+	b := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID}
+	bdtest.New(t, s, cp, bdtest.Claimed(b))
+	rejectOldProposals(t, cp, s, base, "missing coverage")
+	h := &recordingHarness{}
+	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); !errors.Is(err, ErrAdoptionExhausted) || len(h.invs) != 0 {
+		t.Fatal("unchanged free-form proposal got a new budget", err)
+	}
+}
+
+func TestAdoptPartialLegacyPlan(t *testing.T) {
+	repo, base := adoptionRepo(t)
+	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: A B\nVerify A | corpus-db | pgTAP 32 and 34"}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+	b := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID}
+	bdtest.New(t, s, cp, bdtest.Claimed(b))
+	a := bd.AdoptedPlan{Base: base, Methods: true, Rows: "Acceptance IDs: A B\nVerify A | manual | pgTAP 32 and 34\nVerify B | ci | Hurl"}
+	h := &recordingHarness{out: strings.Replace(a.Rows, "32 and 34", "32", 1)}
+	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || !strings.Contains(err.Error(), "restore required check") {
+		t.Fatal("dropped a known outcome", err)
+	}
+	h.lay = func() {
+		h.out = a.Rows
+		if len(h.invs) == 3 {
+			h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, s)
+		}
+	}
+	if got, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err != nil || !bd.Adopted(got, s, base) {
+		t.Fatal("could not complete a partial legacy plan", err)
+	}
+}

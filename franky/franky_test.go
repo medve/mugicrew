@@ -1247,3 +1247,44 @@ func TestCombinedVerificationResumesCorpusChecks(t *testing.T) {
 		t.Fatal("combined verification must reuse the running check and require a passing suite without a code delivery claim")
 	}
 }
+
+func TestExhaustedAdoptionHoldsOnlyAffectedBuild(t *testing.T) {
+	ctxRepo(t, "")
+	if err := exec.Command("git", "symbolic-ref", "HEAD", "refs/heads/main").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base").Run(); err != nil {
+		t.Fatal(err)
+	}
+	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: A\nVerify A | corpus-db | pgTAP 32 and 34"}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: spec.ID}
+	first := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID, Status: "open"}
+	sibling := first
+	sibling.ID = "ws-sibling"
+	f := bdtest.New(t, spec, cp, bdtest.Claimed(first), bdtest.Claimed(sibling))
+	h := &recordingHarness{text: "1 corpus-db"}
+	run := func(b bd.Bead) error {
+		work := buildAttempt{started: b}
+		_, err := work.currentPlan(stubCtx{h}, cp, spec)
+		return err
+	}
+	if err := run(first); err == nil || errors.Is(err, contract.ErrHeld) || bd.Paused(f.Bead(first.ID)) {
+		t.Fatal("first rejection should allow one correction", err)
+	}
+	if err := run(first); !errors.Is(err, contract.ErrHeld) || !bd.PausedBy(f.Bead(first.ID), bd.PausedNotBuilt) || bd.Paused(f.Bead(cp.ID)) || bd.Paused(f.Bead(sibling.ID)) {
+		t.Fatal("second rejection must hold only the affected Build", err)
+	}
+	if err := run(sibling); !errors.Is(err, contract.ErrHeld) || len(h.invs) != 2 {
+		t.Fatal("exhausted sibling was retried", err, len(h.invs))
+	}
+	comments, err := bd.Comments(cp.ID)
+	if err != nil || len(comments) != 2 {
+		t.Fatal("feedback duplicated", err)
+	}
+	for _, b := range []bd.Bead{first, sibling} {
+		notes, err := bd.Comments(b.ID)
+		if err != nil || len(notes) != 1 || !strings.Contains(notes[0].Text, "verification-plan") || !strings.Contains(notes[0].Text, "corpus-db") {
+			t.Fatal("expected a single actionable hold", b.ID, err, notes)
+		}
+	}
+}
