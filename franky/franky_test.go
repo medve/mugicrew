@@ -269,7 +269,9 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"reproduce the failing check first", "required local coverage once", "only failed, missing or invalidated checks", "same HEAD and equivalent checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
 				"time flock --verbose /tmp/mugicrew-heavy.lock", "lock wait and total elapsed time",
-				`|| rc=$? tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
+				`|| rc=$? printf 'done: exit=%s\n' "$rc" } >"$log" 2>&1 tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
+				"Rejoin a running check", "request background execution up front", "7200000 ms", "Only exit 75", "under the same heavy lock",
+				"test-db.XXXXXXXX", "/tmp/mugicrew-test-db.mc-" + kind + ".*", "Never poll by process name",
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
 				"fleet `scripts/validate.sh` to CI", "`.caselaw/native-service.json`",
@@ -1236,5 +1238,12 @@ func TestTailTiesCritiquesWhenSessionClosesItsOwnBead(t *testing.T) {
 	}
 	if c := f.Bead("ws-new"); !slices.Contains(c.DiscoveredFrom, "ws-self") {
 		t.Errorf("the Draft must be discovered-from ws-self, got %+v", c)
+	}
+}
+
+func TestCombinedVerificationResumesCorpusChecks(t *testing.T) {
+	prompt := implementPrompt(promptArgs{Combined: true, BeadID: "mc-verify", VerificationRepo: "caselaw-corpus"})
+	if !strings.Contains(prompt, "Rejoin a running check") || !strings.Contains(prompt, "`full_suite.status` must be `passed`") || strings.Contains(prompt, "no_change") {
+		t.Fatal("combined verification must reuse the running check and require a passing suite without a code delivery claim")
 	}
 }

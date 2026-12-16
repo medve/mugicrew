@@ -283,13 +283,17 @@ func FinishBuildTree(b bd.Bead, wt string, teardown func(), s bd.Serializer, lim
 			return true, errors.Join(invalidClose, retainBuildTree(cur, wt, string(worker), false), headErr, savedErr)
 		}
 	}
+	resumable := limited && workerErr == nil && workerID == b.ID && git.IsTempWorktree(wt)
 	for _, path := range paths {
 		dirty, readErr := git.Dirty(path)
 		if readErr == nil && !dirty && !git.Repo(path).RebaseInProgress() {
 			continue
 		}
-		resumable := limited && workerID == b.ID && git.IsTempWorktree(wt)
 		return true, errors.Join(invalidClose, retainBuildTree(cur, wt, path, resumable), readErr)
+	}
+	// A verification child can still be using a clean checkout at the plan limit.
+	if resumable && cur.Unclosed() {
+		return true, errors.Join(invalidClose, retainBuildTree(cur, wt, string(worker), true))
 	}
 	teardown()
 	held = slices.ContainsFunc(bd.PausedCauses(cur), func(cause string) bool {

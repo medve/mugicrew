@@ -994,7 +994,6 @@ var (
 	repoLanded    = func(r git.Repo, trailer string) (string, error) { return r.LandedBase(trailer) }
 	repoTip       = func(r git.Repo) (string, error) { return r.ResolveProbeBase() }
 	repoFetch     = func(r git.Repo) (string, error) { return r.FetchMainline() }
-	landStrategy  = git.LandStrategyName
 	// fetchBeforeCut brings main current before a branch cut, under push and gitlab.
 	fetchBeforeCut = func(r git.Repo) error { return r.FetchMainlineBeforeCut() }
 	fetchForge     = func() (string, error) { return git.FetchMainline(git.ForgeRemote()) }
@@ -1016,6 +1015,6 @@ var stdout io.Writer = os.Stdout
 // anchorSeams binds the package seams for bd.Anchor. The Anchor: pin write is the
 // triaged Signal's claim-serialized SetDescription, the Spec being its successor.
 func anchorSeams(sigID string) bd.AnchorSeams {
-	return bd.AnchorSeams{Strategy: landStrategy, Show: bd.Show, SetDescription: bd.SetDescription, Under: bd.UnderClaim(sigID),
+	return bd.AnchorSeams{Strategy: git.LandStrategyName, Show: bd.Show, SetDescription: bd.SetDescription, Under: bd.UnderClaim(sigID),
 		Fetch: fetchForge, RepoFetch: repoFetch, Landed: repoLanded, Tip: repoTip}
 }

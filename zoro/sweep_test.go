@@ -45,7 +45,7 @@ func newSweepRig(t *testing.T, chart string) *sweepRig {
 	}
 	r := &sweepRig{f: bdtest.New(t, append(seeds, old)...), cuts: map[string]string{}}
 	// Local strategy: the pin is the tip; no Spec: trailer is on main.
-	swap(t, &landStrategy, func() (string, error) { return git.LandStrategyLocal, nil })
+	swap(t, &git.LandStrategyName, func() (string, error) { return git.LandStrategyLocal, nil })
 	swap(t, &repoLanded, func(git.Repo, string) (string, error) { return "", git.ErrNotLanded })
 	swap(t, &repoTip, func(git.Repo) (string, error) { return "tipsha", nil })
 	swap(t, &cutBranch, func(name, base string) (bool, error) {
@@ -463,7 +463,7 @@ func TestSweepSuccessorsCopyTheHeadsContext(t *testing.T) {
 func TestConfirmGitlabPinsCorrectedDirectSpec(t *testing.T) {
 	for _, chart := range []string{"", "ws-chart"} {
 		r := newSweepRig(t, chart)
-		swap(t, &landStrategy, func() (string, error) { return git.LandStrategyGitlab, nil })
+		swap(t, &git.LandStrategyName, func() (string, error) { return git.LandStrategyGitlab, nil })
 		swap(t, &fetchForge, func() (string, error) { return "forgesha", nil })
 		if err := Confirm("ws-pv", "", "corrected body", nil); err != nil {
 			t.Fatalf("Confirm: %v", err)
@@ -480,7 +480,7 @@ func TestConfirmGitlabPinsCorrectedDirectSpec(t *testing.T) {
 func TestConfirmGitlabPinsNestedCorrectedSpecInChild(t *testing.T) {
 	r := newSweepRig(t, "")
 	swap(t, &repoOf, func(bd.Bead) git.Repo { return "/ws/child" })
-	swap(t, &landStrategy, func() (string, error) { return git.LandStrategyGitlab, nil })
+	swap(t, &git.LandStrategyName, func() (string, error) { return git.LandStrategyGitlab, nil })
 	swap(t, &fetchForge, func() (string, error) { return "wssha", nil })
 	swap(t, &repoFetch, func(r git.Repo) (string, error) { return "childsha", nil })
 	if err := Confirm("ws-pv", "", "corrected body", nil); err != nil {

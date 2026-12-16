@@ -19,6 +19,7 @@ import (
 	"jayulabs.org/mugicrew/eventlog/eventlogtest"
 	"jayulabs.org/mugicrew/forge"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/internal/projecttest"
 	"jayulabs.org/mugicrew/promptguard"
 )
 
@@ -163,7 +164,7 @@ func newSignalGraph(t *testing.T, ft testing.TB, claimed bool) *fakeSignalGraph 
 	g.f = bdtest.New(ft, sig,
 		bd.Bead{ID: "ws-init", Kind: contract.KindInitiative, Status: "open", Title: "effort", Container: true},
 		bd.Bead{ID: "ws-closed-init", Kind: contract.KindInitiative, Status: "closed", Title: "done effort", Container: true})
-	swap(t, &landStrategy, func() (string, error) { return git.LandStrategyLocal, nil })
+	swap(t, &git.LandStrategyName, func() (string, error) { return git.LandStrategyLocal, nil })
 	swap(t, &repoLanded, func(_ git.Repo, tr string) (string, error) {
 		if g.trailers[tr] {
 			return "landedsha", nil
@@ -1170,7 +1171,7 @@ func TestFastLaneGitlabPinsFetchedMainline(t *testing.T) {
 	g := stubSignalSeams(t)
 	g.seed(bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "open", Title: "spec", CausedBy: "ws-sig", Description: "the spec body\n"})
 	fetches := 0
-	swap(t, &landStrategy, func() (string, error) { return git.LandStrategyGitlab, nil })
+	swap(t, &git.LandStrategyName, func() (string, error) { return git.LandStrategyGitlab, nil })
 	swap(t, &fetchForge, func() (string, error) { fetches++; return "forgesha", nil })
 	for i := 0; i < 2; i++ {
 		if err := reconcileSignal(openSignal(), ""); err != nil {
@@ -1190,7 +1191,7 @@ func TestFastLaneGitlabPinsFetchedMainline(t *testing.T) {
 func TestFastLaneNestedGitlabPinsChildTip(t *testing.T) {
 	g := stubSignalSeams(t)
 	g.seed(bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "open", Title: "spec", CausedBy: "ws-sig", Description: "the spec body\n"})
-	swap(t, &landStrategy, func() (string, error) { return git.LandStrategyGitlab, nil })
+	swap(t, &git.LandStrategyName, func() (string, error) { return git.LandStrategyGitlab, nil })
 	swap(t, &repoOf, func(bd.Bead) git.Repo { return "kid" })
 	swap(t, &fetchForge, func() (string, error) { t.Fatal("workspace fetch"); return "", nil })
 	swap(t, &repoFetch, func(r git.Repo) (string, error) { return "kid-tip", nil })
@@ -1287,5 +1288,40 @@ func TestSeedSpecRejectsWrongRepositoryMethod(t *testing.T) {
 	err := SeedSpec(openSignal(), "custom", "Acceptance IDs: A\nVerify A | project-files | changed files", "caselaw-corpus")
 	if err == nil || !strings.Contains(err.Error(), "project-files is unavailable for caselaw-corpus") {
 		t.Fatal(err)
+	}
+}
+
+func TestFastLaneAnchorUsesRuntimeStrategy(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	g := projecttest.Git
+	g(t, root, "init", "-b", "main")
+	g(t, root, "init", "--bare", "-b", "main", "remote.git")
+	g(t, root, "init", "-b", "main", "child")
+	projecttest.WriteFile(t, "child/file", "old")
+	projecttest.Commit(t, "child")
+	g(t, "child", "remote", "add", "origin", filepath.Join(root, "remote.git"))
+	g(t, "child", "push", "origin", "main")
+	g(t, root, "clone", "remote.git", "other")
+	projecttest.WriteFile(t, "other/file", "landed")
+	projecttest.Commit(t, "other")
+	g(t, "other", "push", "origin", "main")
+	want, err := git.Repo("other").Head("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// loop.init binds the strategy after package variables have been initialized.
+	swap(t, &git.LandStrategyName, func() (string, error) { return git.LandStrategyGitlab, nil })
+	s := anchorSeams("signal")
+	var body string
+	s.Show = func(string) (bd.Bead, error) { return bd.Bead{Description: body}, nil }
+	s.SetDescription = func(_ string, v string, _ bd.Serializer) error { body = v; return nil }
+	got, err := bd.Anchor(s, "child", "spec", "Spec: spec")
+	if err != nil || got != want {
+		t.Fatalf("anchor %s, want landed %s: %v", got, want, err)
+	}
+	g(t, "child", "remote", "remove", "origin")
+	if got, err := bd.Anchor(s, "child", "spec", "Spec: spec"); err != nil || got != want {
+		t.Fatalf("existing pin %s: %v", got, err)
 	}
 }

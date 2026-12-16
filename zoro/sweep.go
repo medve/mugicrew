@@ -273,7 +273,7 @@ func spawnCorrectedSpec(pivotID, cp, oldSpecID, title, body string) (string, err
 		return id, err
 	}
 	trailer := baseTrailer(contract.KindSpec, id)
-	_, err = bd.Anchor(bd.AnchorSeams{Strategy: landStrategy, Show: bd.Show, SetDescription: bd.SetDescription, Under: bd.UnderClaim(pivotID), Fetch: fetchForge, RepoFetch: repoFetch, Landed: repoLanded, Tip: repoTip}, repoOf(head), id, trailer)
+	_, err = bd.Anchor(bd.AnchorSeams{Strategy: git.LandStrategyName, Show: bd.Show, SetDescription: bd.SetDescription, Under: bd.UnderClaim(pivotID), Fetch: fetchForge, RepoFetch: repoFetch, Landed: repoLanded, Tip: repoTip}, repoOf(head), id, trailer)
 	return id, err
 }
 

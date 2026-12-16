@@ -1206,7 +1206,7 @@ func TestReconcileSpecNestedReadsAndCutsInTheChild(t *testing.T) {
 func TestCheckpointBaseDirectSpec(t *testing.T) {
 	for _, strat := range []string{git.LandStrategyLocal, git.LandStrategyGitlab} {
 		t.Run(strat, func(t *testing.T) {
-			swap(t, &landStrategy, func() (string, error) { return strat, nil })
+			swap(t, &git.LandStrategyName, func() (string, error) { return strat, nil })
 			bdtest.New(t) // no Chart: the Spec is caused-by nothing
 			swap(t, &repoOf, func(bd.Bead) git.Repo { return "" })
 			var trailer error
@@ -1230,7 +1230,7 @@ func TestCheckpointBaseDirectSpec(t *testing.T) {
 func TestCheckpointBaseNestedPinnedFetchesOnlyUnderGitlab(t *testing.T) {
 	for strat, want := range map[string]int{git.LandStrategyLocal: 0, git.LandStrategyGitlab: 1} {
 		t.Run(strat, func(t *testing.T) {
-			swap(t, &landStrategy, func() (string, error) { return strat, nil })
+			swap(t, &git.LandStrategyName, func() (string, error) { return strat, nil })
 			bdtest.New(t) // no Chart: the Spec is caused-by nothing
 			swap(t, &repoOf, func(bd.Bead) git.Repo { return "kid" })
 			swap(t, &repoLanded, func(git.Repo, string) (string, error) { t.Fatal("trailer read"); return "", nil })
@@ -1244,7 +1244,7 @@ func TestCheckpointBaseNestedPinnedFetchesOnlyUnderGitlab(t *testing.T) {
 }
 
 func TestCheckpointBaseNestedChartGitlabFetchesFirst(t *testing.T) {
-	swap(t, &landStrategy, func() (string, error) { return git.LandStrategyGitlab, nil })
+	swap(t, &git.LandStrategyName, func() (string, error) { return git.LandStrategyGitlab, nil })
 	bdtest.New(t,
 		bd.Bead{ID: "k-s", Kind: contract.KindSpec, Status: "open", CausedBy: "k-c"},
 		bd.Bead{ID: "k-c", Kind: contract.KindChart, Status: "closed", Description: "chart body"})
@@ -1262,7 +1262,7 @@ func TestCheckpointBaseNestedChartGitlabFetchesFirst(t *testing.T) {
 func TestCheckpointBaseChartPinThenTrailer(t *testing.T) {
 	for _, repo := range []git.Repo{"", "kid"} {
 		t.Run("repo="+string(repo), func(t *testing.T) {
-			swap(t, &landStrategy, func() (string, error) { return git.LandStrategyLocal, nil })
+			swap(t, &git.LandStrategyName, func() (string, error) { return git.LandStrategyLocal, nil })
 			f := bdtest.New(t,
 				bd.Bead{ID: "ws-s", Kind: contract.KindSpec, Status: "open", CausedBy: "ws-c"},
 				bd.Bead{ID: "ws-c", Kind: contract.KindChart, Status: "closed"})
@@ -1462,7 +1462,7 @@ func TestLaunchRemnantOfAChartIsRefused(t *testing.T) {
 // Under push a nested Checkpoint's cut fetches the child first, helper-free; the
 // gitlab seam is never used.
 func TestCheckpointBaseNestedFetchesUnderPush(t *testing.T) {
-	swap(t, &landStrategy, func() (string, error) { return git.LandStrategyPush, nil })
+	swap(t, &git.LandStrategyName, func() (string, error) { return git.LandStrategyPush, nil })
 	bdtest.New(t)
 	swap(t, &repoOf, func(bd.Bead) git.Repo { return "kid" })
 	swap(t, &repoFetch, func(git.Repo) (string, error) { t.Fatal("gitlab fetch under push"); return "", nil })
