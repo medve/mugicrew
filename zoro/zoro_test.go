@@ -1489,14 +1489,14 @@ func TestCorpusCorrectionFeedback(t *testing.T) {
 	})
 	s := f.Bead("ws-spec")
 	h := &recordingHarness{out: "Verify A B | project-paired | wrong stack"}
-	const reason = "project-paired is unavailable for caselaw-corpus"
+	const reason = `replace legacy method "project-paired"`
 	if err := reviewPlan(stubCtx{h}, s, "base"); err == nil || !strings.Contains(err.Error(), reason) {
 		t.Fatal(err)
 	}
-	if p := h.invs[0].Prompt; strings.Contains(p, "project-paired") || !strings.Contains(p, "corpus-db") {
+	if p := h.invs[0].Prompt; strings.Contains(p, "project-paired") || !strings.Contains(p, "make test-db") {
 		t.Fatal(p)
 	}
-	h.out = "Verify A B | corpus-db | prove one record"
+	h.out = "Verify A B | local | pgTAP proves one record"
 	if err := reviewPlan(stubCtx{h}, s, "base"); err != errPlanCorrected || !strings.Contains(h.invs[1].Prompt, reason) {
 		t.Fatal(err, h.invs[1].Prompt)
 	}
@@ -1557,19 +1557,29 @@ func TestProposedCorrectionNeedsNewReviewer(t *testing.T) {
 }
 
 func TestOverlappingCorrectionRows(t *testing.T) {
-	s := bd.Bead{Description: "Acceptance IDs: A B C"}
-	rows := "Verify A B | project-regression | lint\nVerify B C | project-regression | test\nVerify B | ci | check pipeline"
-	got, err := correctionRows(s, rows)
-	if err != nil || got != "Verify A | project-regression | lint\nVerify B | project-regression | lint AND test\nVerify C | project-regression | test\nVerify B | ci | check pipeline" {
-		t.Fatal(got, err)
-	}
-	if _, err := bd.ParsePlan(s.Description+"\n"+got, true); err != nil {
-		t.Fatal(err)
-	}
+	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
+	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A B C\nVerify A B C | manual | vague" })
+	s := f.Bead("ws-spec")
+	rows := "Verify A B | local | lint\nVerify B C | local | test\nVerify B | ci | check pipeline"
 	for _, bad := range []string{"Verify A B | ci | partial", rows + "\nVerify X | ci | extra", rows + "\nVerify A | unknown | unsupported"} {
-		if _, err := correctionRows(s, bad); err == nil {
+		if err := correctPlan(s, "base", bad); err == nil || f.Bead(s.ID).Description != s.Description {
 			t.Fatal(bad)
 		}
+	}
+	if err := correctPlan(s, "base", rows); err != errPlanCorrected || f.Bead(s.ID).Description != "Acceptance IDs: A B C\n"+rows {
+		t.Fatal("changed or merged distinct outcomes", err)
+	}
+}
+
+func TestContradictionReachesReviewBeforeSlicing(t *testing.T) {
+	rec := &specSeamRec{}
+	f := stubSpecSeams(t, rec, "chart", true, nil)
+	rows := "Verify A | local | check roots\nVerify A | local | skip roots"
+	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A\n" + rows })
+	h := &recordingHarness{out: "Blocker: conflicting requirements for root checks"}
+	err := reconcileSpec(stubCtx{h}, f.Bead("ws-spec"))
+	if err == nil || !strings.Contains(err.Error(), "conflicting requirements") || len(rec.cuts) != 0 || len(h.invs) != 1 || !h.invs[0].ReadOnly || !strings.Contains(h.invs[0].Prompt, rows) || !f.Bead("ws-spec").Open() {
+		t.Fatal("review blocker must prevent slicing", err)
 	}
 }
 
@@ -1686,7 +1696,6 @@ func TestInvalidPlanStopsBeforeIndependentReview(t *testing.T) {
 	}{
 		{"wrong repository", "Verify A | project-regression | check changed behavior", "verification method project-regression is unavailable for caselaw-infra-repos"},
 		{"unknown criterion", "Verify B | infra-check | check roots", `undeclared Verify ID "B"`},
-		{"conflicting checks", "Verify A | infra-check | check roots\nVerify A | infra-check | skip roots", "conflicting outcomes for A/infra-check"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			spec := bd.Bead{

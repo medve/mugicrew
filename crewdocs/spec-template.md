@@ -49,21 +49,20 @@ The testing decisions that were settled. Include:
 - Prior art for the tests (similar types of tests already in the codebase)
 
 Declare the in-scope criterion IDs on a plain line such as `Acceptance IDs: AC1 AC2`.
-Cover every ID with a verification method and observable outcome. Group IDs before the first pipe when they share a check. Add a separate row for each additional method. For example,
-`Verify AC1 | project-files | the checked files satisfy the repository rules`.
-Choose one method per row and describe the expected outcome in prose.
+Use one row per observable outcome. Group IDs only when they share that check.
+The same ID and mode may have several rows. Each is required.
 
-- Project uses `project-files` for affected inputs, `project-regression` for changed tests that must fail on the base and `project-full` for required non-SQL module suites.
-- Name any required final stack directly with `project-paired` for PACER paired HTTP, `project-upgrade` for its in-place upgrade or `project-browse` for the forwarding probe.
-- Use `project-worker-integration` only for Billing delivery worker's `test-integration` target. Keep Go unit, race and lint evidence separate.
-- Corpus uses `corpus-connect`, `corpus-db` (required for SQL changes), `corpus-api`, `corpus-check` for the repository check, and service methods `pacerprep`, `pacerexec`, `historylock`, `reviewcopy`, `prodshape`.
-- Manage uses `manage-web` for affected web spec files and `manage-validate` for required final repository validation. Name Manage's CI gates using `ci`, and name the authorized disposable database runner and scope for any required local database evidence.
-- Infrastructure uses `infra-check` for the offline validation suite.
-- Use `manual`, `ci` or `deployed` for manual, CI or deployed evidence.
+`Verify AC1 | local | Account component spec shows the saved rate after reload`
+`Verify AC1 | local | Account component spec shows the default after clearing the rate`
 
-Distinguish focused slice checks from required final coverage. Name the final slice responsible for any broad run and explain why it is necessary. Keep shell commands out of Verify lines. Record the owner of
-each criterion in the slice decisions and keep manual, CI-only, and deployed
-checks pending until observed.
+Choose `local` for runnable checks, `manual` for inspection, `ci` for pipeline jobs
+or `deployed` for checks on an environment. Read the owning repository's
+instructions and verify the target exists. Name the test, job or evidence
+source, scope and expected result. Keep shell commands out of Verify lines.
+
+Assign focused checks to the changing slice. Explain any required broad check
+and assign it once to the final combined change. Name the owner of pending
+checks. Keep them pending until observed.
 
 ## Out of Scope
 

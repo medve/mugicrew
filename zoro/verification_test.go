@@ -138,15 +138,23 @@ Verify AC6 | manual | review six`}
 }
 
 func TestAdoptKeepsUnchangedLegacyBudget(t *testing.T) {
-	repo, base := adoptionRepo(t)
-	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Observe changes"}
-	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
-	b := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID}
-	bdtest.New(t, s, cp, bdtest.Claimed(b))
-	rejectOldProposals(t, cp, s, base, "missing coverage")
-	h := &recordingHarness{}
-	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); !errors.Is(err, ErrAdoptionExhausted) || len(h.invs) != 0 {
-		t.Fatal("unchanged free-form proposal got a new budget", err)
+	for name, body := range map[string]string{
+		"no rows":              "Observe changes",
+		"newly supported mode": "Acceptance IDs: A\nVerify A | local | run tests",
+		"distinct results":     "Acceptance IDs: A\nVerify A | ci | lint\nVerify A | ci | unit tests",
+	} {
+		t.Run(name, func(t *testing.T) {
+			repo, base := adoptionRepo(t)
+			s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: body}
+			cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+			b := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID}
+			bdtest.New(t, s, cp, bdtest.Claimed(b))
+			rejectOldProposals(t, cp, s, base, "missing coverage")
+			h := &recordingHarness{}
+			if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); !errors.Is(err, ErrAdoptionExhausted) || len(h.invs) != 0 {
+				t.Fatal("unchanged free-form proposal got a new budget", err)
+			}
+		})
 	}
 }
 

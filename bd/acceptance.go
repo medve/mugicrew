@@ -68,13 +68,24 @@ type PlannedCheck struct {
 	ID, Method, Evidence string
 }
 
-// Legacy published Specs can have a partial plan. New ones must cover
-// every ID. A shared row expands to one obligation per criterion.
-func ParsePlan(body string, required bool) ([]PlannedCheck, error) {
-	return parsePlan(body, required, false)
+// New Specs and corrections use the same four modes in every repository.
+// Read published plans with ParsePlan so their original names and digests survive.
+func ValidateNewPlan(body string) error {
+	plan, err := ParsePlan(body, true)
+	if err != nil {
+		return err
+	}
+	for _, c := range plan {
+		if legacyRepo(c.Method) != "" {
+			return fmt.Errorf("replace legacy method %q with local, manual, ci or deployed and name the check in the outcome", c.Method)
+		}
+	}
+	return nil
 }
 
-func parsePlan(body string, required, adoption bool) ([]PlannedCheck, error) {
+// A shared row expands to one obligation per criterion. Multiple observations
+// can use the same mode. Only exact duplicates are redundant.
+func ParsePlan(body string, required bool) ([]PlannedCheck, error) {
 	ids, err := AcceptanceIDs(body)
 	if err != nil {
 		return nil, err
@@ -83,7 +94,7 @@ func parsePlan(body string, required, adoption bool) ([]PlannedCheck, error) {
 		return nil, errors.New("missing Acceptance IDs")
 	}
 	var plan []PlannedCheck
-	seen := map[string]string{}
+	seen := map[PlannedCheck]bool{}
 	for _, line := range strings.Split(body, "\n") {
 		raw, ok := strings.CutPrefix(strings.TrimSpace(line), "Verify ")
 		if !ok {
@@ -97,9 +108,7 @@ func parsePlan(body string, required, adoption bool) ([]PlannedCheck, error) {
 			return nil, fmt.Errorf("expected Verify <IDs> | method | outcome, got %q", line)
 		}
 		method, proof := strings.TrimSpace(parts[1]), strings.TrimSpace(parts[2])
-		switch method {
-		case "infra-check", "manage-web", "manage-validate", "project-paired", "project-upgrade", "project-browse", "project-worker-integration", "corpus-check", "project-files", "project-regression", "project-full", "corpus-connect", "corpus-db", "corpus-api", "pacerprep", "pacerexec", "historylock", "reviewcopy", "prodshape", "manual", "ci", "deployed":
-		default:
+		if method != "local" && method != "manual" && method != "ci" && method != "deployed" && legacyRepo(method) == "" {
 			if !required {
 				continue
 			}
@@ -119,24 +128,11 @@ func parsePlan(body string, required, adoption bool) ([]PlannedCheck, error) {
 				}
 				return nil, fmt.Errorf("undeclared Verify ID %q", id)
 			}
-			key := id + "/" + method
-			// Older Specs can need several outcomes from one method. Keep
-			// each obligation for independent review. Execution groups methods.
-			if adoption {
-				key += "/" + proof
+			check := PlannedCheck{id, method, proof}
+			if !seen[check] {
+				seen[check] = true
+				plan = append(plan, check)
 			}
-			if prev, ok := seen[key]; ok {
-				if prev != proof {
-					if !required {
-						plan = slices.DeleteFunc(plan, func(c PlannedCheck) bool { return c.ID == id && c.Method == method })
-						continue
-					}
-					return nil, fmt.Errorf("conflicting outcomes for %s", key)
-				}
-				continue
-			}
-			seen[key] = proof
-			plan = append(plan, PlannedCheck{id, method, proof})
 		}
 	}
 	if required {
@@ -297,7 +293,7 @@ func AdoptionRows(s Bead, rows string) ([]PlannedCheck, error) {
 	if err != nil || len(ids) > 0 && !slices.Equal(ids, names) {
 		return nil, fmt.Errorf("changed acceptance IDs for %s", s.ID)
 	}
-	return parsePlan(rows, true, true)
+	return ParsePlan(rows, true)
 }
 
 func CheckpointPlan(cp, s Bead) ([]string, []PlannedCheck, error) {
@@ -452,25 +448,25 @@ func HasLocalMethod(plan []PlannedCheck) bool {
 	return slices.ContainsFunc(plan, func(c PlannedCheck) bool { return c.Method != "manual" && c.Method != "ci" && c.Method != "deployed" })
 }
 
-// ValidatePlanMethods checks repository support before publication or review. The method
-// chooses the runner. Evidence describes what the reviewer should observe.
+// Only old plans encoded a repository in the method name. Use this mapping
+// to repair incompatible rows without rewriting a valid published plan.
+func legacyRepo(method string) string {
+	switch method {
+	case "infra-check":
+		return "caselaw-infra-repos"
+	case "manage-web", "manage-validate":
+		return "caselaw-manage"
+	case "project-files", "project-full", "project-paired", "project-upgrade", "project-browse", "project-worker-integration", "project-regression":
+		return "caselaw-project"
+	case "corpus-check", "corpus-connect", "corpus-db", "corpus-api", "pacerprep", "pacerexec", "historylock", "reviewcopy", "prodshape":
+		return "caselaw-corpus"
+	}
+	return ""
+}
+
 func ValidatePlanMethods(repo string, plan []PlannedCheck) error {
 	for _, row := range plan {
-		switch row.Method {
-		case "manual", "ci", "deployed":
-			continue
-		}
-		want := "caselaw-corpus"
-		if strings.HasPrefix(row.Method, "project-") {
-			want = "caselaw-project"
-		}
-		if row.Method == "infra-check" {
-			want = "caselaw-infra-repos"
-		}
-		if row.Method == "manage-web" || row.Method == "manage-validate" {
-			want = "caselaw-manage"
-		}
-		if repo != "" && repo != want {
+		if want := legacyRepo(row.Method); want != "" && repo != "" && repo != want {
 			return fmt.Errorf("verification method %s is unavailable for %s", row.Method, repo)
 		}
 	}

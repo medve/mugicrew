@@ -127,9 +127,6 @@ func slicingPrompt(specID string) string {
 
 func sliceSpec(ctx contract.Ctx, spec bd.Bead) (bool, error) {
 	prompt := slicingPrompt(spec.ID)
-	if spec.Metadata[bd.ReviewedPlan] != nil && !bd.ExplicitMethods(bd.Bead{}, spec) {
-		prompt += "\nFor this legacy plan only, assign each required local operation once with Queue: @<operation>:<first criterion> in its owning Build. Operations are paired, upgrade, browse and check."
-	}
 	inv, err := contract.NewInvocation(spec.ID, contexts.Focus(prompt, spec))
 	if err != nil {
 		return false, err

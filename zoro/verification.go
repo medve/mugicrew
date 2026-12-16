@@ -14,27 +14,18 @@ import (
 )
 
 func methodGuidance(s bd.Bead) string {
-	var methods, scope string
+	const modes = "For new checks use local (runnable here), manual (inspection), ci (pipeline) or deployed (environment). Name the actual project target or evidence source, scope and expected result. Keep separate observations in separate rows, even for the same ID and mode. Check the target exists in the owning repository."
 	switch bd.PlanRepo(s) {
 	case "caselaw-corpus":
-		methods = "corpus-check, corpus-connect, corpus-db, corpus-api, historylock, pacerexec, reviewcopy, pacerprep, prodshape"
-		scope = "Use corpus-check for the local repository check. Use corpus-db for the final database gate on SQL changes. Name the affected integration services separately for focused work."
+		return modes + " Name the affected services. Separate focused pgTAP from the final make test-db for SQL changes."
 	case "caselaw-infra-repos":
-		methods, scope = "infra-check", "Use infra-check for offline validation of all roots."
+		return modes + " Keep the required offline validation of all roots."
 	case "caselaw-manage":
-		methods = "manage-web, manage-validate"
-		scope = "Use manage-web for changed or sibling web component specs and manage-validate for the required final scripts/validate.sh gate. For required local pgTAP, migrate-check and regenerated API-type comparison, use manual with the authorized disposable database runner and exact suites, baseline and expected type diff. Retain independent review and documentation observations under manual. Record separate CI outcomes for test-pg (fresh database), the Manage review-app pipeline (runtime Hurl, API type drift and upgrade from the merge-base), node-validate and flux-bundle-validate (repository and overlays), and browser-e2e (mocked Playwright features). Preserve prior evidence for the same revision and scope. Check syntax and runtime separately and keep CI checks pending until observed."
+		return modes + " Check affected web specs, final scripts/validate.sh and applicable disposable database checks (pgTAP, migrate-check and API type comparison). Keep test-pg, review-app Hurl, type drift and upgrade, node-validate, flux-bundle-validate and browser-e2e in CI."
 	case "caselaw-project":
-		methods = "project-files, project-regression, project-paired, project-upgrade, project-browse, project-worker-integration"
-		scope = "Use project-paired for PACER paired HTTP, project-upgrade for its in-place upgrade and project-browse for the forwarding probe only when required. Use project-worker-integration only for the Billing delivery worker test-integration target. Use project-files for affected files including SQL. Use project-regression for required red-on-base evidence. The helper cannot run Go. Retain each remaining Go check under manual with executed evidence from an authorized runner, or ci for CI-owned checks. Require the owner and outcome."
-		methods += ", project-full"
-		scope += " Use project-full only for a required module suite supported by the helper outside SQL and Go."
-	case "":
-		return "Use the Spec template methods supported by the target repository."
-	default:
-		return "Use manual, ci or deployed with an explicit owner and outcome."
+		return modes + " Use test-run.sh for affected files and regression evidence. Name required integration services separately. Use the authorized Go runner where the helper cannot run Go."
 	}
-	return "The only allowed method names are " + methods + ", manual, ci, deployed. " + scope
+	return modes
 }
 
 func feedbackPrefix(s bd.Bead, base string) string {
@@ -90,11 +81,11 @@ func reviewPlan(ctx contract.Ctx, s bd.Bead, base string) error {
 	}
 	digest := bd.PlanDigest(s, base)
 	pass := "PLAN APPROVED " + digest
-	prompt := fmt.Sprintf(`Independently review verification for Spec %s against base %s. Read its source decisions and repository targets. Verify every criterion has an observable outcome, scoped checks for each change and the necessary combined gates. Check regression inputs, database integration, UI evidence and manual or CI owners where applicable. Reject incompatible methods, missing checks, or unjustified broad runs. Do not edit anything. Return exactly %s on approval. For test-plan defects only, return a corrected complete set of Verify rows from the Spec template, one per line. For requirements or authority conflicts return the exact blocker.
+	prompt := fmt.Sprintf(`Independently review verification for Spec %s against base %s. Read its source decisions and repository targets. Verify every criterion has an observable outcome, scoped checks for each change and the necessary combined gates. Check regression inputs, database integration, UI evidence and manual or CI owners where applicable. Reject targets from the wrong repository, missing checks, or unjustified broad runs. Do not edit anything. Return exactly %s on approval. For test-plan defects only, return a corrected complete set of Verify rows from the Spec template, one per line. For requirements or authority conflicts return the exact blocker.
 
 %s
 
-%s Keep shell commands out of evidence. For obligations owned by another repository use manual, ci or deployed with the owner and expected outcome.
+%s Keep shell commands out of evidence. Name the owner of external checks. Preserve the scope of older named methods.
 Assess the plan as a whole. Request changes only for material omissions, conflicts or incorrect checks, not phrasing. Each ID and method pair can require several observations; all are mandatory. Reject contradictory obligations.
 Output protocol: return only the approval line, only the complete corrected Verify rows, or only the blocker. For corrections start each line with Verify followed by criterion IDs, | method | and evidence. No preamble, headings, bullets, fences or closing text. Never mix a blocker with proposed rows.`, s.ID, base, pass, s.Description, methodGuidance(s))
 	feedback, attempts, err := feedbackFor(s.ID, s, base)
@@ -268,6 +259,20 @@ func retainedRows(ids []string, plan []bd.PlannedCheck) string {
 	return rows.String()
 }
 
+// An unreviewed Spec with these rows used to spend the partial-plan budget.
+// A more permissive reader must not buy more attempts for the same input.
+func usedPartialBudget(plan []bd.PlannedCheck) bool {
+	seen := map[[2]string]bool{}
+	for _, c := range plan {
+		pair := [2]string{c.ID, c.Method}
+		if c.Method == "local" || seen[pair] {
+			return true
+		}
+		seen[pair] = true
+	}
+	return false
+}
+
 func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids []string, prior []bd.PlannedCheck) error {
 	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. %s\nSpec %s: %s\n%s", cp.ID, base, bd.PlanRepo(s), methodGuidance(s), s.ID, s.Title, s.Description), s)
 	old := base + string(cp.Metadata[bd.Adoption])
@@ -294,6 +299,9 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids
 	if len(ids) > 0 && len(slots) > 0 {
 		earlier = append(earlier, input)
 		input += "\x00supplemental-verify-rows"
+	}
+	if cp.Metadata[bd.Adoption] == nil && s.Metadata[bd.ReviewedPlan] == nil && usedPartialBudget(prior) {
+		input = old
 	}
 	history, previous, err := feedbackHistory(cp.ID, s, input, earlier...)
 	if err != nil {
@@ -330,9 +338,9 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids
 		}
 		rows, err = readPlan(ctx, b.ID, source+`
 
-Prepare the verification portion for remaining work. Use existing IDs in order or assign IDs to the existing criteria if absent. Use one exact method token per row. Group IDs sharing the same check. Combine outcomes for a given ID and method in one row. Include the affected integration services in the outcomes. Reserve broad checks for the final gate. Return ONLY plain text rows in this format, without commentary, headings or Markdown:
+Prepare the verification portion for remaining work. Use existing IDs in order or assign IDs to the existing criteria if absent. Preserve existing supported methods. Group IDs only when they share the same check. Include the affected integration services in the outcomes. Reserve broad checks for the final gate. Return ONLY plain text rows in this format, without commentary, headings or Markdown:
 Acceptance IDs: A B
-Verify A B | manual | Describe the observable outcome here`)
+Verify A B | local | Name the target and observable outcome here`)
 		if err != nil {
 			return err
 		}
@@ -340,7 +348,7 @@ Verify A B | manual | Describe the observable outcome here`)
 		if cp.Metadata[bd.Adoption] != nil {
 			source += "\nPrior obligations: " + string(cp.Metadata[bd.Adoption])
 		}
-		answer, err := readPlan(ctx, b.ID, source+"\nReplace only the unsupported methods below. Keep every observation including all named suites. Return one line per slot, its number and one supported method separated by a space. Then append any missing required checks as Verify <existing IDs> | <method> | <outcome>, one row per distinct gate including CI jobs. Use all applicable IDs. Do not repeat the header or rewrite existing rows. If a check cannot be preserved, give the blocker instead."+request)
+		answer, err := readPlan(ctx, b.ID, source+"\nReplace only the unsupported methods below. Keep every observation including all named suites. Return one line per slot, its number and one mode (local, manual, ci or deployed) separated by a space. Then append any missing required checks as Verify <existing IDs> | <method> | <outcome>, one row per distinct gate including CI jobs. Use all applicable IDs. Do not repeat the header or rewrite existing rows. If a check cannot be preserved, give the blocker instead."+request)
 		if err != nil {
 			return err
 		}
@@ -428,35 +436,6 @@ Verify A B | manual | Describe the observable outcome here`)
 	})
 }
 
-// Keep every obligation for overlapping IDs without extending it to the other
-// IDs in a shared row. The resulting proposal still needs independent review.
-func correctionRows(s bd.Bead, rows string) (string, error) {
-	ids, err := bd.AcceptanceIDs(s.Description)
-	if err != nil {
-		return "", err
-	}
-	body := "Acceptance IDs: " + strings.Join(ids, " ") + "\n" + rows
-	if _, err := bd.ParsePlan(body, true); err == nil {
-		return rows, nil
-	}
-	checks, err := bd.AdoptionRows(s, body)
-	if err != nil {
-		return "", err
-	}
-	var lines []string
-	index := map[string]int{}
-	for _, c := range checks {
-		key := c.ID + " | " + c.Method
-		if i, ok := index[key]; ok {
-			lines[i] += " AND " + c.Evidence
-		} else {
-			index[key] = len(lines)
-			lines = append(lines, "Verify "+key+" | "+c.Evidence)
-		}
-	}
-	return strings.Join(lines, "\n"), nil
-}
-
 var errPlanCorrected = errors.New("corrected plan requires fresh review")
 
 // A proposed correction is never its own approval. Preserve approved scope
@@ -494,10 +473,7 @@ func writeCorrection(s bd.Bead, base, proposal string) error {
 	if len(rows) == 0 {
 		return reject(proposal)
 	}
-	correction, err := correctionRows(s, strings.Join(rows, "\n"))
-	if err != nil {
-		return reject(err.Error())
-	}
+	correction := strings.Join(rows, "\n")
 	if _, chart, err := bd.CausedBy(s.ID, contract.KindChart); err != nil {
 		return err
 	} else if !chart {
@@ -519,11 +495,7 @@ func writeCorrection(s bd.Bead, base, proposal string) error {
 	if !inserted {
 		updated += "\n" + correction
 	}
-	checks, err := bd.ParsePlan(updated, true)
-	if err != nil {
-		return reject(err.Error())
-	}
-	if err := bd.ValidatePlanMethods(bd.PlanRepo(s), checks); err != nil {
+	if err := bd.ValidateNewPlan(updated); err != nil {
 		return reject(err.Error())
 	}
 	if updated == s.Description {

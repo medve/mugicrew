@@ -13,10 +13,31 @@ func TestVerificationPlan(t *testing.T) {
 	if legacy, err := ParsePlan(body+"\nVerify unknown | unsupported | ignore\nVerify bad", false); err != nil || len(legacy) != 5 {
 		t.Fatal(legacy, err)
 	}
-	for _, bad := range []string{"", "Acceptance IDs: AC1", body + "\nVerify AC2 | ci | conflicting", body + "\nVerify AC1 | run shell | unsafe", body + "\nVerify AC5 | manual | missing", body + "\nVerify AC1 | ci |"} {
+	for _, bad := range []string{"", "Acceptance IDs: AC1", body + "\nVerify AC1 | run shell | unsafe", body + "\nVerify AC5 | manual | missing", body + "\nVerify AC1 | ci |"} {
 		if _, err := ParsePlan(bad, true); err == nil {
 			t.Fatal(bad)
 		}
+	}
+}
+
+func TestPlanModesAndIndependentOutcomes(t *testing.T) {
+	const body = "Acceptance IDs: A B\nVerify A B | local | first\nVerify B | local | second\nVerify B | local | first\nVerify B | ci | job A\nVerify B | ci | job B\nVerify A | manual | inspect\nVerify B | deployed | observe"
+	if err := ValidateNewPlan(body); err != nil {
+		t.Fatal(err)
+	}
+	for _, strict := range []bool{false, true} {
+		got, err := ParsePlan(body, strict)
+		if err != nil || len(got) != 7 || got[1].ID != "B" || got[2].Evidence != "second" || got[4].Evidence != "job B" || !HasLocalMethod(got) || HasLocalMethod(got[3:]) {
+			t.Fatal(got, err)
+		}
+	}
+	const old = "Acceptance IDs: A\nVerify A | corpus-db | pgTAP"
+	if ValidateNewPlan(old) == nil {
+		t.Fatal("new plans must use modes")
+	}
+	plan, err := ParsePlan(old, true)
+	if err != nil || len(plan) != 1 || plan[0].Method != "corpus-db" || ValidatePlanMethods("caselaw-corpus", plan) != nil || ValidatePlanMethods("caselaw-manage", plan) == nil {
+		t.Fatal("lost legacy method or repository check", plan, err)
 	}
 }
 

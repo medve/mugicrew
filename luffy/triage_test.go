@@ -1286,7 +1286,7 @@ func TestLatchVerbKeyDeployReachCarriesUntil(t *testing.T) {
 func TestSeedSpecRejectsWrongRepositoryMethod(t *testing.T) {
 	stubSignalSeams(t)
 	err := SeedSpec(openSignal(), "custom", "Acceptance IDs: A\nVerify A | project-files | changed files", "caselaw-corpus")
-	if err == nil || !strings.Contains(err.Error(), "project-files is unavailable for caselaw-corpus") {
+	if err == nil || !strings.Contains(err.Error(), "replace legacy method \"project-files\"") {
 		t.Fatal(err)
 	}
 }
