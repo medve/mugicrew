@@ -1,0 +1,20 @@
+# Opt-in Checkpoint rebase requests
+
+This amends ADR 0262 and ADR 0420 for the loop only. Worker CLI permissions
+and Chart filing stay unchanged. The human enables automatic filing through
+`progression.auto_rebase` alongside `progression.enabled`.
+
+A missing landed prerequisite or a verified `paused:behind-mainline` report
+from Build or Critique can request the existing pinned Conflict. Both stages
+use the structured result path in franky/build_result.go. An ordinary
+`paused:not-built` is insufficient. Respect scope, priority, blockers and holds.
+Skip active publication and busy Checkpoints. Require the base to contain the
+identified dependencies. Leave the native review and verification gates intact.
+
+The loop attempts at most one request per tick. It uses the landing poll
+interval for transient failures. An open Conflict or a previous requested
+Conflict on the same Checkpoint tip suppresses duplicate work across restarts.
+An unchanged failed attempt remains available for diagnosis. The normal
+edge-before-release rule links paused members to the rewrite. Only the
+behind-mainline label is eligible for release. Record the request in the
+Conflict body and in loop.auto_rebase.

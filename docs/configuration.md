@@ -159,6 +159,7 @@ unless `enabled = true`.
 [progression]
 enabled = true
 routine = true                # optional, defaults to false. Upgrade the loop before adding this key.
+auto_rebase = true            # optional, defaults to false. Requires a loop supporting this key.
 kinds = ["signal", "survey", "errand"]  # default ["signal", "survey"]; these three are the only kinds a policy can cover
 max_priority = 2              # launch P0 to P2 (effective priority); default 1 (P0 and P1)
 max_waiting = 3               # policy sessions idle on a decision at once; default 3
@@ -173,6 +174,11 @@ the table does not know, an empty `initiatives` or `labels` list or a kind outsi
 `signal`, `survey` and `errand` logs `config.unusable` and reads **off**. An unusable machine-local
 layer reads off too, even when the checked-in table enables the policy: it never falls
 through. Pivots, approvals, Remnants and Checkups stay outside the policy.
+
+With `enabled = true` and `auto_rebase = true`, the loop can file a native
+Checkpoint rebase when a required landed change is missing or a Build or
+Critique reports a verified mainline gap. Priority and initiative and label
+filters apply. Generic build failures never trigger it. See [ADR 0474](adr/0474-checkpoint-rebase.md).
 
 With `routine = true`, a Survey with no remaining questions submits its map
 to the normal Chart judge. The Survey policy also covers Grilling records

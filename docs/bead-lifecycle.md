@@ -554,7 +554,7 @@ Entries 15, 16, 17 in [Gaps](#gaps). Entry 15 is resolved by the Spec "Usopp and
 
 ## conflict
 
-A rebase conflict or numbered-file clash on a Checkpoint, or a human's requested rebase · owner Franky · leaf, a Checkpoint member (`GLOSSARY.md` Conflict; `bd.IsMember`).
+A rebase conflict or numbered-file clash on a Checkpoint, or a requested rebase · owner Franky · leaf, a Checkpoint member (`GLOSSARY.md` Conflict; `bd.IsMember`).
 
 ### Creation doors
 
@@ -564,8 +564,9 @@ A rebase conflict or numbered-file clash on a Checkpoint, or a human's requested
 | loop | D2 Jinbe's Landing hits a rebase conflict or number clash while landing (also the MR-open `conflictArm`), files the Conflict and closes the Landing `obsolete: conflict` | Jinbe | parent → Checkpoint; `discovered-from` the Landing; supersedes edge as D1 | `jinbe.landed`, `jinbe.conflictArm`, `jinbe.fileConflict`, `jinbe.spawnConflict` |
 | TUI key | D3 The New menu's `r` row files a requested rebase of the selected open Chart or Checkpoint | the human | parent → Checkpoint | `tui.rebaseRequest`, `tui.canRebase`, `rebase.Request` |
 | CLI verb | D4 `mugicrew rebase <id>` files the same requested rebase; refuses a crewmate session (`MUGICREW_EFFORT` or `MUGICREW_HITL_PANE` set) with exit 1, filing nothing | the human | parent → Checkpoint | `runRebase`, `rebase.Request` |
+| Loop | D5 Opt-in recovery for a missing mainline dependency | progression policy | parent → Checkpoint | `rebase.Automatic` |
 
-All four go through `bd.SpawnChildIfAbsent`, so at most one Conflict is open per Checkpoint whatever its variant. Franky's `conflict.md` prescribes a raw `bd create` only for a pivot.
+All five go through `bd.SpawnChildIfAbsent`, so at most one Conflict is open per Checkpoint whatever its variant. Franky's `conflict.md` prescribes a raw `bd create` only for a pivot.
 
 ### Closure outcomes
 

@@ -79,7 +79,7 @@ var Real = Seams{
 	Base:       func(r git.Repo) (string, error) { return r.ResolveProbeBase() },
 	Head:       func(r git.Repo, ref string) (string, error) { return r.Head(ref) },
 	IsAncestor: func(r git.Repo, a, b string) bool { return r.IsAncestor(a, b) },
-	Spawn:      bd.SpawnChildIfAbsent,
+	Spawn:      spawnRequested,
 	Members:    bd.ListChildren,
 	AddBlocker: bd.Blocks,
 	Unpause:    bd.Unpause,
@@ -99,6 +99,19 @@ func refuse(format string, a ...any) (Outcome, error) {
 // Request files a requested rebase on container id (Spec FR 1, 3–11, 19). A refusal is
 // an Outcome, not an error; an error is an infrastructure failure and files nothing.
 func Request(s Seams, id string) (Outcome, error) {
+	return request(s, id, "", nil)
+}
+
+// Automatic uses the same native Conflict, restricted to the observed Checkpoint tip.
+func Automatic(s Seams, id, tip string, required []string) (Outcome, error) {
+	if tip == "" {
+		return refuse("missing checkpoint tip")
+	}
+	return request(s, id, tip, required)
+}
+
+func request(s Seams, id, observed string, required []string) (Outcome, error) {
+	auto := observed != ""
 	c, err := s.Show(id)
 	if err != nil {
 		if bd.IsNotFound(err) {
@@ -111,6 +124,9 @@ func Request(s Seams, id string) (Outcome, error) {
 	}
 	if !c.Open() {
 		return refuse("%s is closed", id)
+	}
+	if auto && (c.Kind != contract.KindCheckpoint || c.Status != "open" || bd.Paused(c)) {
+		return refuse("checkpoint is not open for automatic rebase")
 	}
 	repo, _ := s.Repo(c)
 	branch := git.BranchName(string(c.Kind), c.ID)
@@ -154,10 +170,32 @@ func Request(s Seams, id string) (Outcome, error) {
 		}
 		return out, nil
 	}
+	if auto {
+		if tip != observed {
+			return refuse("checkpoint moved")
+		}
+		for _, sha := range required {
+			if sha == "" || !s.IsAncestor(repo, sha, base) {
+				return refuse("mainline lacks dependency %s", sha)
+			}
+		}
+		if gitlab {
+			mr, err := s.FindOpenMR(repo, branch)
+			if err != nil {
+				return Outcome{}, err
+			}
+			if mr != nil {
+				return refuse("open MR %s", mr.WebURL)
+			}
+		}
+	}
 	succ := bd.Successor{Kind: contract.KindConflict, Title: nami.RequestedCheckpointTitle(c.ID), Description: nami.RequestedCheckpointBody(c.ID, base, tip)}
 	if c.Kind == contract.KindChart {
 		succ = bd.Successor{Kind: contract.KindChartConflict, Title: nami.RequestedChartTitle(c.Title),
 			Description: nami.ChartConflictBody(c.ID, base, tip, nami.ConflictRequested, nil)}
+	}
+	if auto {
+		succ.Description += "\nFiled by: loop.auto_rebase"
 	}
 	childID, created, err := s.Spawn(c.ID, succ)
 	if err != nil {
@@ -182,7 +220,7 @@ func Request(s Seams, id string) (Outcome, error) {
 			return Outcome{}, err
 		}
 	}
-	if gitlab {
+	if gitlab && !auto {
 		mr, err := s.FindOpenMR(repo, branch)
 		switch {
 		case err != nil:
@@ -221,3 +259,13 @@ func edgeBehindMainline(s Seams, checkpoint, rebaseID string) ([]string, error) 
 // MemberPauseHint is the callers' follow-up for an AlreadyOnMain Checkpoint with
 // MembersMayBePaused.
 const MemberPauseHint = "a Build still paused behind-mainline: bd label remove it"
+
+// Serialize the check and create across the CLI, TUI and loop.
+func spawnRequested(parent string, s bd.Successor) (id string, created bool, err error) {
+	err = git.WithLandLock(func() error {
+		var e error
+		id, created, e = bd.SpawnChildIfAbsent(parent, s)
+		return e
+	})
+	return
+}

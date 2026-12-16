@@ -6,6 +6,7 @@ package forge
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -597,6 +598,12 @@ func callField(p Project, method, endpoint, field, text string, fields ...string
 	args = append(args, strings.TrimSuffix(path, "/"))
 	var stderr bytes.Buffer
 	cmd := exec.Command("glab", args...)
+	if method == "GET" && strings.HasPrefix(endpoint, "merge_requests?") {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		cmd = exec.CommandContext(ctx, "glab", args...)
+		cmd.WaitDelay = time.Second
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a loop's Ctrl-C drains; it must not kill a Forge write mid-flight (ADR 0050)
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

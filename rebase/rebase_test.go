@@ -262,3 +262,29 @@ func TestPushFetchesBeforeLandedRead(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomaticRequiresStablePinAndNoPublication(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*Seams)
+		want   Result
+	}{
+		{"verified", func(*Seams) {}, Filed},
+		{"missing dependency", func(s *Seams) { s.IsAncestor = func(git.Repo, string, string) bool { return false } }, Refused},
+		{"open MR", func(s *Seams) { s.FindOpenMR = func(git.Repo, string) (*forge.MR, error) { return &forge.MR{}, nil } }, Refused},
+		{"moved", func(s *Seams) { s.Head = func(git.Repo, string) (string, error) { return "moved", nil } }, Refused},
+		{"current", func(s *Seams) { s.IsAncestor = func(git.Repo, string, string) bool { return true } }, AlreadyOnMain},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := new(rec)
+			s := fake(open(contract.KindCheckpoint), r)
+			s.Strategy = func() (string, error) { return git.LandStrategyGitlab, nil }
+			s.IsAncestor = func(_ git.Repo, a, b string) bool { return a == "dependency" && b == "base1" }
+			tc.change(&s)
+			out, err := Automatic(s, "mc-c", "tip1", []string{"dependency"})
+			if err != nil || out.Result != tc.want || (r.parent != "") != (tc.want == Filed) {
+				t.Fatalf("%+v %v", out, err)
+			}
+		})
+	}
+}

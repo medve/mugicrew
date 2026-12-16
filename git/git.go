@@ -1482,11 +1482,28 @@ func (r Repo) fetchFF(remote string) (string, error) {
 }
 
 func (r Repo) fetchFFFor(remote, strategy string) (string, error) {
-	main := r.mainline()
 	tracking, err := r.fetchTracking(remote, strategy)
 	if err != nil {
 		return "", err
 	}
+	return r.fastForwardTracking(remote, tracking)
+}
+
+// FetchForAutoRebase bounds only the loop’s GitLab read. Landing retains its normal fetch policy.
+func (r Repo) FetchForAutoRebase() error {
+	_, err := withLandLock(func() (string, error) {
+		remote := r.ForgeRemote()
+		tracking, err := r.fetchTrackingWithin(remote, LandStrategyGitlab, fetchDeadline)
+		if err != nil {
+			return "", err
+		}
+		return r.fastForwardTracking(remote, tracking)
+	})
+	return err
+}
+
+func (r Repo) fastForwardTracking(remote, tracking string) (string, error) {
+	main := r.mainline()
 	forge, err := r.run("rev-parse", tracking+"^{commit}")
 	if err != nil {
 		return "", err

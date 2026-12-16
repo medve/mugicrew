@@ -65,7 +65,8 @@ const DefaultInterval = 15 * time.Second
 // shutdown reads (ADR 0050 §2), and its hold and failure counts only decide when
 // to write a pause to bd (ADR 0055 §4, ADR 0078); every tick still re-derives from bd.
 type Loop struct {
-	sprint sprintPoll
+	rebaseCurrent map[string]string // tick-owned: already on mainline at this Checkpoint tip
+	sprint        sprintPoll
 	// ObserveCapacity receives counts already computed by the scheduler.
 	ObserveCapacity func(agents, capacity int)
 	Ctx             contract.Ctx
@@ -947,6 +948,7 @@ func (l *Loop) candidates(ready, known []bd.Bead) ([]bd.Bead, error) {
 	var out []bd.Bead
 	l.pruneChecked(ready)
 	limited := l.limitHeld()
+	var behind []bd.Bead
 	for _, b := range ready {
 		// Judge needs the full ready set, but evaluating an ineligible model
 		// task would spawn bd children and dependency reads for no dispatch.
@@ -963,9 +965,15 @@ func (l *Loop) candidates(ready, known []bd.Bead) ([]bd.Bead, error) {
 			}
 			continue
 		}
+		if v.Cause == CauseBehindMainline {
+			behind = append(behind, b)
+		}
 		if v.Runnable {
 			out = append(out, b)
 		}
+	}
+	if !limited {
+		l.rebaseBehind(behind, known, out, view)
 	}
 	return out, nil
 }
@@ -1010,7 +1018,7 @@ func (l *Loop) clearHolds(open []bd.Bead) {
 func (l *Loop) pruneChecked(ready []bd.Bead) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	retention := max(l.JiraPoll, l.GitlabPoll, l.LandingPoll)
+	retention := max(l.JiraPoll, l.GitlabPoll, l.LandingPoll, time.Minute)
 	for id, checked := range l.checked {
 		if now().Sub(checked) >= retention && !slices.ContainsFunc(ready, func(b bd.Bead) bool { return b.ID == id }) {
 			delete(l.checked, id)
@@ -1041,9 +1049,13 @@ func (l *Loop) paceNotDue(b bd.Bead) bool {
 	default:
 		return false
 	}
+	return l.recentlyChecked(b.ID, poll)
+}
+
+func (l *Loop) recentlyChecked(id string, poll time.Duration) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	at, ok := l.checked[b.ID]
+	at, ok := l.checked[id]
 	return ok && now().Sub(at) < poll
 }
 
@@ -1133,12 +1145,16 @@ func (l *Loop) stampChecked(b bd.Bead) {
 	if b.Kind != contract.KindLatch && b.Kind != contract.KindRollback && !b.Kind.PacedLeaf() {
 		return
 	}
+	l.markChecked(b.ID)
+}
+
+func (l *Loop) markChecked(id string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.checked == nil {
 		l.checked = map[string]time.Time{}
 	}
-	l.checked[b.ID] = now()
+	l.checked[id] = now()
 }
 
 // PauseAfter is how many consecutive foreign holds, or failed efforts, pause a
