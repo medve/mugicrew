@@ -188,6 +188,11 @@ func testPartialPlan(t *testing.T, project string) {
 }
 
 func TestAdoptSupplementalGates(t *testing.T) {
+	t.Run("recover blank separators", func(t *testing.T) { supplementalGates(t, false) })
+	t.Run("retain substantive rejections", func(t *testing.T) { supplementalGates(t, true) })
+}
+
+func supplementalGates(t *testing.T, exhausted bool) {
 	repo, base := adoptionRepo(t)
 	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: A B\nVerify A | corpus-db | pgTAP\nVerify A | ci | Hurl\nVerify B | project-full | component"}
 	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
@@ -206,13 +211,29 @@ func TestAdoptSupplementalGates(t *testing.T) {
 	}
 	const methods = "1 manual\n2 manage-web"
 	const extra = "\nVerify A | ci | test-pg\nVerify B | ci | browser"
+	for range 2 {
+		if err := bd.AddComment(cp.ID, feedbackPrefix(s, old+"\x00supplemental-verify-rows")+`expected slot and replacement method, got ""`); err != nil {
+			t.Fatal(err)
+		}
+	}
 	h := &recordingHarness{out: methods + "\nVerify C | ci | unrelated"}
+	if exhausted {
+		for _, note := range []string{"missing CI coverage", "missing API checks"} {
+			if err := bd.AddComment(cp.ID, feedbackPrefix(s, old+"\x00supplemental-verify-rows")+note); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); !errors.Is(err, ErrAdoptionExhausted) || len(h.invs) != 0 {
+			t.Fatal("substantive rejections should still stop dispatch", err)
+		}
+		return
+	}
 	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || !strings.Contains(err.Error(), "undeclared") || len(h.invs) != 1 {
 		t.Fatal("unexpected review", err)
 	}
 	want := bd.AdoptedPlan{Base: base, Rows: strings.NewReplacer("corpus-db", "manual", "project-full", "manage-web").Replace(s.Description) + extra, Methods: true}
 	h.lay = func() {
-		h.out = methods + extra
+		h.out = methods + "\n \t\r\n" + extra
 		if len(h.invs) == 3 {
 			h.out = "PLAN APPROVED " + want.DigestFor(cp.ID, s)
 		}
@@ -229,7 +250,7 @@ func TestAdoptSupplementalGates(t *testing.T) {
 }
 
 func TestSupplementCannotHideMissingOrCollapsedChecks(t *testing.T) {
-	for _, answer := range []string{"1 manual\nVerify A | ci | extra", "1 ci\nAcceptance IDs: A", "Verify A | ci | extra", "1 ci\n1 manual"} {
+	for _, answer := range []string{"\n \t\n", "1 manual\nVerify A | ci | extra", "1 ci\nAcceptance IDs: A", "Verify A | ci | extra", "1 ci\n1 manual"} {
 		prior := []bd.PlannedCheck{{ID: "A", Method: "corpus-db", Evidence: "pgTAP"}, {ID: "A", Method: "manual", Evidence: "pgTAP"}}
 		if _, err := replaceMethods(prior, map[string]int{"1": 0}, answer); err == nil {
 			t.Fatal("accepted", answer)
