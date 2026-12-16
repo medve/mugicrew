@@ -247,6 +247,10 @@ func projectNxFixture(t *testing.T, dir string) {
 	}
 }
 
+func readyReport(head, repair string) contract.Result {
+	return contract.Result{Output: fmt.Sprintf(`{"build_result":"ready","head":%q,"checks":[{"name":"focused","status":"passed","evidence":"observed expected rejection"}],"build_check":{"status":"not-applicable","evidence":"fixture"},"self_review":{"status":"passed","evidence":"reviewed diff"},"detail":%q}`, head, repair)}
+}
+
 func TestPlannedCheckUsesQueueAndReturnsFocusedFailure(t *testing.T) {
 	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Acceptance IDs: AC1 AC2\nVerify AC1 | project-files | rejection on invalid input\nVerify AC2 | deployed | pending rollout"}
 
@@ -297,7 +301,7 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 				projecttest.WriteFile(t, "bad.spec.ts", "fixture")
 				projecttest.Commit(t, ".")
 				head = readHead(t, ".", "HEAD")
-				return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"check":"AC1","attempt":1}`, head)}, nil
+				return readyReport(head, ""), nil
 			}
 			if !strings.Contains(prompt, "test-run: pass=1 fail=1") || !strings.Contains(prompt, "Exit: 1") {
 				t.Fatalf("missing failure receipt: %s", prompt)
@@ -305,7 +309,7 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 			projecttest.WriteFile(t, "bad.spec.ts", "repaired")
 			projecttest.Commit(t, ".")
 			head = readHead(t, ".", "HEAD")
-			return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"check":"@failed","attempt":1}`, head)}, nil
+			return readyReport(head, ""), nil
 		}
 		out, err := runNativeBuildIn(t, ctx, graph, worker, nil)
 		if err != nil || !out.TestWait {
@@ -340,7 +344,7 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 }
 
 func TestReviewedPlanControlsQueueAndIntegration(t *testing.T) {
-	for _, mode := range []string{"chain", "repaired-critique", "retained", "recreated", "changed-runtime"} {
+	for _, mode := range []string{"chain", "repaired-critique", "retained", "recreated", "changed-runtime", "changed-scope", "legacy", "hold", "malformed"} {
 		t.Run(mode, func(t *testing.T) { testReviewedPlanResume(t, mode) })
 	}
 }
@@ -387,8 +391,12 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 	q := testqueue.AtCommon(common)
 	var head, prompt string
 	var repairID string
-	retry := false
+	calls := 0
 	worker := nativeBuildWorker{prompt: &prompt, runtime: "fixture-runtime", run: func() (contract.Result, error) {
+		calls++
+		if !strings.Contains(prompt, `"build_result":"ready"`) || strings.Contains(prompt, "@plan") || strings.Contains(prompt, "queue-test") {
+			t.Fatal("expected a single evidence handoff")
+		}
 		if head == "" {
 			if chain {
 				projecttest.WriteFile(t, "scripts/ci/demo.bats", "fixture")
@@ -396,26 +404,27 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 			projecttest.WriteFile(t, "new.spec.ts", "fixture")
 			projecttest.Commit(t, ".")
 			head = readHead(t, ".", "HEAD")
-			if chain {
-				return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"check":"@plan","attempt":1}`, head)}, nil
+			if mode == "malformed" {
+				return contract.Result{Output: "incomplete report"}, nil
 			}
-			return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"command":["unknown-light-check"],"attempt":1}`, head)}, nil
 		}
+		detail := ""
 		if repairID != "" {
-			id := repairID
+			detail = repairID + ": restored missing fixture file"
 			repairID = ""
-			return contract.Result{Output: fmt.Sprintf(`{"build_result":"queue-test","head":%q,"check":"@plan","attempt":2,"detail":"%s: restored missing fixture file"}`, head, id)}, nil
 		}
-		if !retry {
-			retry = true
+		if calls > 1 && !repaired && mode != "malformed" {
 			return contract.Result{Output: "incomplete report"}, nil
 		}
-		if strings.Contains(prompt, "AUTOMATIC QUEUE COMPLETE") != (mode != "changed-runtime") {
-			t.Fatalf("wrong verification guidance after %s", mode)
-		}
-		return buildAttestation(head, "passed"), nil
+		return readyReport(head, detail), nil
 	}}
 	out, err := runNativeBuildIn(t, ctx, graph, worker, nil)
+	if mode == "malformed" {
+		if err == nil || !graph.Bead(nativeBuildID).HasLabel(bd.VerificationRetryUsedLabel) {
+			t.Fatal("expected a bounded result retry", err)
+		}
+		out, err = runNativeBuildIn(t, ctx, graph, worker, nil)
+	}
 	if err != nil || !out.TestWait {
 		t.Fatal(out, err)
 	}
@@ -460,8 +469,8 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 			}
 		}
 		out, err = runNativeBuildIn(t, ctx, graph, worker, nil)
-		if retry || err != nil || !out.TestWait {
-			t.Fatal("expected next check without worker", out, err, retry)
+		if calls != want-1 || err != nil || !out.TestWait {
+			t.Fatal("expected next check without worker", out, err, calls)
 		}
 		e, err = q.Latest(nativeBuildID)
 	}
@@ -469,24 +478,36 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 		t.Fatal(e, err)
 	}
 	runQueued()
-	out, err = runNativeBuildIn(t, ctx, graph, worker, nil)
-	if err == nil || !graph.Bead(nativeBuildID).HasLabel(bd.VerificationRetryUsedLabel) {
-		t.Fatal("expected a bounded result retry", err)
-	}
-	if mode != "retained" {
+	switch mode {
+	case "recreated":
 		if err := git.RemoveWorktree(e.Root); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if mode == "changed-runtime" {
+	case "changed-runtime":
 		worker.runtime = "other-runtime"
+	case "changed-scope":
+		graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Description = "Additional acceptance requirement" })
+	case "legacy":
+		if err := os.Remove(filepath.Join(q.Dir, e.ID, "request.json")); err != nil {
+			t.Fatal(err)
+		}
+	case "hold":
+		graph.Mutate(nativeCPID, func(b *bd.Bead) { b.Labels = []string{"paused:manual"} })
 	}
 	out, err = runNativeBuildIn(t, ctx, graph, worker, nil)
-	if mode == "changed-runtime" {
-		if err == nil && !out.TestWait || !graph.Bead(nativeBuildID).Open() {
-			t.Fatal("another runtime used the original evidence", out, err)
+	switch mode {
+	case "changed-runtime", "changed-scope", "legacy", "hold":
+		if !graph.Bead(nativeBuildID).Open() || mode != "hold" && calls != 2 {
+			t.Fatal("published stale result or failed to ask for fresh evidence", calls, err)
 		}
 		return
+	}
+	expected := 1
+	if repaired || mode == "malformed" {
+		expected++
+	}
+	if calls != expected {
+		t.Fatalf("worker calls %d, want %d, err=%v", calls, expected, err)
 	}
 	if err != nil || out.TestWait || graph.Bead(nativeBuildID).Open() {
 		t.Fatal(out, err)

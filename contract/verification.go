@@ -36,6 +36,7 @@ func CommandKey(argv []string) string {
 
 // LocalTest is a worker's request to run verification on its committed effort.
 type LocalTest struct {
+	Report       string // Pending worker evidence, never proof of a passing suite.
 	Continuation string // Recomputed from the reviewed plan, checkout and command order.
 	RetryReason  string
 	Head         string
@@ -49,6 +50,7 @@ type LocalTestYield struct{ LocalTest }
 func (*LocalTestYield) Error() string { return "waiting for local verification" }
 
 type LocalTestReceipt struct {
+	Report        string
 	Continuation  string
 	Results       map[string]CheckReceipt
 	CorpusDB      bool // Successful native unfiltered gate on this effort HEAD.

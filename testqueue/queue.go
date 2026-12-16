@@ -41,6 +41,7 @@ type Limits struct{ Heavy, Light int }
 // the controller worktree and Dir is its repository (possibly nested).
 // Attempt is incremented only for an intentional repeat of the same command.
 type Request struct {
+	Report       string   `json:"report,omitempty"`
 	Continuation string   `json:"continuation,omitempty"`
 	Owner        string   `json:"owner"`
 	Head         string   `json:"head"`
@@ -103,7 +104,7 @@ func (q Queue) duplicate(e Entry) bool {
 }
 
 func (r Request) id() string {
-	r.Continuation, r.RetryReason = "", "" // Metadata must not create a second attempt.
+	r.Report, r.Continuation, r.RetryReason = "", "", "" // Metadata must not create a second attempt.
 	data, _ := json.Marshal(r)
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
@@ -215,6 +216,8 @@ func (q Queue) submit(r Request, rejection Rejection, plan *ProjectPlan) (string
 		if err := writeJSON(q.path(id, "request.json"), entry); err != nil {
 			return err
 		}
+		// Keep worker evidence only in the immutable request, out of the hot queue index.
+		entry.Report = ""
 		if _, err := testHelperIndex(r.Argv); err != nil && rejection.Cause == "" {
 			rejection = Rejection{Cause: "unsupported_helper", Message: err.Error()}
 		}
@@ -225,6 +228,18 @@ func (q Queue) submit(r Request, rejection Rejection, plan *ProjectPlan) (string
 		}
 		return writeJSON(filepath.Join(q.Dir, "queue.json"), append(entries, entry))
 	})
+}
+
+// Report loads the original handoff only for a matching, completed request.
+// Missing evidence (including older queue entries) needs a worker.
+func (q Queue) Report(e Entry) string {
+	var saved Entry
+	if e.Continuation == "" || e.Status != Done || e.Request.id() != e.ID ||
+		readJSON(q.path(e.ID, "request.json"), &saved) != nil || saved.ID != e.ID ||
+		saved.Request.id() != e.ID || saved.Continuation != e.Continuation {
+		return ""
+	}
+	return saved.Report
 }
 
 func (q Queue) Entries() (entries []Entry, err error) {

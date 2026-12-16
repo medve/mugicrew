@@ -2430,6 +2430,26 @@ func TestLimitedEffortHoldsDispatchUntilReset(t *testing.T) {
 	}
 }
 
+func TestLimitedPollSkipsModelGraphReads(t *testing.T) {
+	cp := bd.Bead{ID: "cp", Kind: contract.KindCheckpoint, Status: "open"}
+	critique := bd.Bead{ID: "cr", Kind: contract.KindCritique, Parent: cp.ID, Status: "open"}
+	graph := stubLoopReads(t, cp, critique)
+	l := &Loop{limitedUntil: now().Add(time.Hour)}
+	if d := l.dispatchInterval(); d != time.Minute {
+		t.Fatal(d)
+	}
+	before := len(graph.Calls())
+	got, err := l.candidates([]bd.Bead{critique}, []bd.Bead{cp})
+	if err != nil || len(got) != 0 || len(graph.Calls()) != before {
+		t.Fatal(got, err, graph.Calls()[before:])
+	}
+	l.limitedUntil = time.Time{}
+	got, err = l.candidates([]bd.Bead{critique}, []bd.Bead{cp})
+	if err != nil || len(got) != 1 || len(graph.Calls()) == before || l.dispatchInterval() != DefaultInterval {
+		t.Fatal(got, err, graph.Calls()[before:])
+	}
+}
+
 func TestLimitedHoldDispatchesOnlyMechanicalCandidates(t *testing.T) {
 	g := seedParents(t, bd.Bead{Parent: "mc-c"})
 	notLanded(t)

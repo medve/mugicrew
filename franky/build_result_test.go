@@ -61,7 +61,7 @@ func TestBuildHandoffRequiresAcceptedVerificationAndPublication(t *testing.T) {
 				return nil
 			}
 			wantOpen := tc.stale || tc.publishFails
-			err := completeBuild(nil, b, b, tc.line, contract.Result{}, "")
+			err := completeBuild(nil, b, b, tc.line, "", nil)
 			if gotOpen := f.Bead(b.ID).Open(); gotOpen != wantOpen || (err != nil) != wantOpen {
 				t.Fatalf("completeBuild = %v, open = %v, want open = %v", err, gotOpen, wantOpen)
 			}
@@ -248,7 +248,7 @@ func TestParseBuildResultNamesTheBadField(t *testing.T) {
 		"hold without detail":           {`{"build_result":"hold"}`, `a hold result needs "detail"`},
 		"hold with retry cause":         {`{"build_result":"hold","cause":"local-check","detail":"d"}`, `a hold result's optional "cause" must be technical-repair`},
 		"retry with hold cause":         {`{"build_result":"retry","cause":"technical-repair","detail":"d"}`, `"cause" must be test-environment`},
-		"unknown status":                {`{"build_result":"done"}`, `"build_result" must be queue-test, verified, retry, hold or behind-mainline (got "done")`},
+		"unknown status":                {`{"build_result":"done"}`, `"build_result" must be queue-test, ready, verified, retry, hold or behind-mainline (got "done")`},
 		"nested build_check not object": {strings.Replace(verifiedLine(""), `"build_check":{"status":"passed","evidence":"ok"}`, `"build_check":"passed"`, 1), `"build_check" must be an object`},
 	} {
 		t.Run(name, func(t *testing.T) {

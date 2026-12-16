@@ -54,11 +54,12 @@ func validBuildCheck(check *buildCheck) bool {
 	return check != nil && (check.Status == "passed" || check.Status == "not-applicable") && shortEvidence(check.Evidence)
 }
 
+var errWorkerNeeded = errors.New("saved evidence no longer covers this effort")
+
 // completeBuild leaves holds with the original effort and hands off a successful
 // close only after publishing the verified Git tree. Run-now can repair existing
 // retryable pauses, but a pause added while the worker ran always takes priority.
-func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res contract.Result, specID string) error {
-	line = buildResultLine(res.Output, line)
+func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line, specID string, saved *contract.LocalTestReceipt) error {
 	for _, cause := range bd.PausedCauses(fresh) {
 		if cause == bd.PausedManual || cause == bd.PausedAbandoned || !bd.PausedBy(started, cause) {
 			return fmt.Errorf("Build is held by paused:%s", cause)
@@ -67,43 +68,20 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	if cause, err := bd.PausedAncestor(fresh, bd.Show); err != nil || cause != "" {
 		return errors.Join(err, fmt.Errorf("Build has an inherited hold %q", cause))
 	}
-	if res.Exit != 0 || res.Signal != "" || res.Summary.IsError {
-		return errors.New("Build provider did not finish successfully")
-	}
 	report, err := parseBuildResult(line)
+	if saved != nil && (err != nil || report.Status != "ready" || report.Head != saved.Head) {
+		return errWorkerNeeded
+	}
 	cause := "verification-gap"
 	if err != nil {
 		cause = "invalid-verification-result"
 	}
 	var managed *verification
-	if err == nil && (report.Status == "verified" || report.Status == "queue-test") {
-		managed, err = enforcePlan(ctx, fresh, specID, report)
+	if err == nil {
+		managed, err = verifyReport(ctx, fresh, specID, line, &report, saved)
 		var yield *contract.LocalTestYield
-		if errors.As(err, &yield) {
-			return yield
-		}
-	}
-	if err == nil && report.Status == "queue-test" {
-		enabled, receipt := localVerification(ctx)
-		if enabled && report.Check == "@failed" {
-			if receipt == nil || len(receipt.FailedCommand) == 0 {
-				err = invalidResult("no focused retry available for this receipt")
-			} else {
-				report.Command, err = focusedRetry(fresh.ID, report.Head, receipt)
-			}
-		} else if enabled && report.Check != "" {
-			err = invalidResult("no pending planned check for this request")
-		}
-		switch {
-		case err != nil: // A missing plan never widens to an unfiltered suite.
-		case !enabled:
-			err = invalidResult("this dispatch has no local test queue")
-		default:
-			err = requestCheck(report, report.Command, resultFor(receipt, report.Head, report.Command))
-			var yield *contract.LocalTestYield
-			if errors.As(err, &yield) {
-				return yield
-			}
+		if errors.As(err, &yield) || errors.Is(err, errWorkerNeeded) {
+			return err
 		}
 	}
 	if started.Kind == contract.KindConflict {
@@ -190,7 +168,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 	if bd.CombinedOwner(fresh) && (report.FullSuite.Status != "passed" || (parent.HasLabel(bd.DeferredCorpus) && !dbPassed)) {
 		return retryBuild(fresh, "verification-gap", "combined verification requires a passing full suite and any outstanding native database gate")
 	}
-	if managed != nil {
+	if managed != nil && !managed.manual {
 		if managed.combined {
 			if report.FullSuite.Status != "passed" || (managed.database && !dbPassed) {
 				return retryBuild(fresh, "verification-gap", "combined verification must pass")
@@ -242,6 +220,66 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line string, res co
 		}
 	}
 	return bd.CloseWithHandoffOnPublish(ctx, fresh.ID, finishReason(fresh), verifiedBuildHandoff(report))
+}
+
+// verifyReport owns the boundary between worker evidence and controller receipts.
+func verifyReport(ctx contract.Ctx, fresh bd.Bead, specID, line string, report *buildResult, saved *contract.LocalTestReceipt) (*verification, error) {
+	var managed *verification
+	var err error
+	if report.Status == "ready" || report.Status == "verified" || report.Status == "queue-test" {
+		managed, err = enforcePlan(ctx, fresh, specID, *report)
+		var yield *contract.LocalTestYield
+		if saved != nil {
+			proof := saved.Results[contract.CommandKey(saved.Argv)]
+			if managed == nil || managed.continuation == "" || saved.Continuation != managed.binding(line) ||
+				proof.ID != saved.ID || !proof.Passed || len(proof.Remaining) != 0 ||
+				(err != nil && (!errors.As(err, &yield) || yield.Attempt != 1)) {
+				return nil, errWorkerNeeded
+			}
+		}
+		if errors.As(err, &yield) {
+			if report.Status == "ready" && managed != nil && managed.continuation != "" {
+				yield.Report = line
+				yield.Continuation = managed.binding(line)
+			}
+			return nil, yield
+		}
+		if err == nil && report.Status == "ready" {
+			switch {
+			case managed == nil:
+				err = invalidResult("ready requires a reviewed plan")
+			case managed.combined && len(managed.commands) == 0:
+				err = invalidResult("combined verification requires a nonempty suite")
+			case managed.combined:
+				report.FullSuite = &buildCheck{Status: "passed", Evidence: fmt.Sprintf("%d reviewed commands covered on %s", len(managed.commands), report.Head)}
+			case managed.manual:
+				report.FullSuite = &buildCheck{Status: "not-applicable", Evidence: "No automatic suite for this scope"}
+			default:
+				report.FullSuite.Evidence = "Combined verification belongs to the Checkpoint"
+			}
+		}
+	}
+	if err == nil && report.Status == "queue-test" {
+		enabled, receipt := localVerification(ctx)
+		if enabled && report.Check == "@failed" {
+			if receipt == nil || len(receipt.FailedCommand) == 0 {
+				err = invalidResult("no focused retry available for this receipt")
+			} else {
+				report.Command, err = focusedRetry(fresh.ID, report.Head, receipt)
+			}
+		} else if enabled && report.Check != "" {
+			err = invalidResult("no pending planned check for this request")
+		}
+		switch {
+		case err != nil: // A missing plan never widens to an unfiltered suite.
+		case !enabled:
+			err = invalidResult("this dispatch has no local test queue")
+		default:
+			err = requestCheck(*report, report.Command, resultFor(receipt, report.Head, report.Command))
+		}
+	}
+
+	return managed, err
 }
 
 func verifiedBuildHandoff(report buildResult) bd.Handoff {
@@ -303,7 +341,7 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 // did not write itself.
 var retryAdvice = map[string]string{
 	"invalid-no-change-evidence": " Name in the no_change evidence a closed sibling Build that delivered the scope and whose trailer is on the Checkpoint, or a commit that is on the Checkpoint but not on mainline and carries that sibling's trailer; or drop the claim and verify your own change.",
-	"checkpoint-moved":           " Re-sync onto the current Checkpoint tip, use @plan for outstanding checks and report the new HEAD. If the Checkpoint already holds this slice's whole scope, report verified with no_change evidence naming the delivering commit or closed sibling Build.",
+	"checkpoint-moved":           " Re-sync onto the current Checkpoint tip, report the new HEAD with focused evidence. If the Checkpoint already holds this slice's whole scope, report verified with no_change evidence naming the delivering commit or closed sibling Build.",
 	"unbound-verification":       " Report the HEAD that is committed, clean and, for a Conflict, already published by mugicrew integrate.",
 }
 

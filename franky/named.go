@@ -1,7 +1,6 @@
 package franky
 
 import (
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -36,7 +35,7 @@ func deliveryWorker(scope string) []string {
 }
 
 // Legacy assignments are the only exception to final ownership. Resolve
-// them before generating guidance or accepting a named queue request.
+// them once from the reviewed plan.
 func (v verification) assigned(b bd.Bead) ([][]string, error) {
 	var ids []string
 	for line := range strings.SplitSeq(b.Description, "\n") {
@@ -191,67 +190,4 @@ func operation(repo git.Repo, method, base string) ([]string, error) {
 
 func (v verification) owns(c namedCheck) bool {
 	return slices.ContainsFunc(v.commands, func(cmd []string) bool { return slices.Equal(cmd, c.argv) })
-}
-
-func (v verification) request(report buildResult, r *contract.LocalTestReceipt) error {
-	for _, c := range v.named {
-		prev := resultFor(r, report.Head, c.argv)
-		if report.Status == "queue-test" && report.Check == c.id {
-			if !v.owns(c) && prev.Attempt == 0 {
-				return invalidResult("shared check is deferred to the combined owner")
-			}
-			return requestCheck(report, c.argv, prev)
-		}
-		if report.Status == "verified" && prev.Attempt > 0 && !prev.Passed {
-			return invalidResult(fmt.Sprintf("check %s lacks passing evidence for %s", c.id, prev.ID))
-		}
-	}
-	if report.Status == "queue-test" {
-		if strings.Contains(report.Check, ":") {
-			return invalidResult("check is not offered by the reviewed plan")
-		}
-		if len(v.commands) > 0 && !v.reused && (report.Check == "@failed" || v.diagnostic(report.Command, r, report.Head)) {
-			return nil
-		}
-	}
-	return v.next(report, r)
-}
-
-func (v verification) guidance(r *contract.LocalTestReceipt) string {
-	var out strings.Builder
-	if v.pending {
-		out.WriteString("\nThis Critique has no changes. The final suite is deferred to the combined owner. Run only assigned checks here. Cite delivery evidence for no_change.\n")
-		if len(v.commands) == 0 {
-			out.WriteString("Do not request @plan for this unchanged revision.\n")
-		}
-	} else if v.reused {
-		out.WriteString("\nClosed sibling already verified this Checkpoint tree and reviewed plan. Retain that proof. For a verification gap, keep the Critique open, run the outstanding check and return verified with no_change citing a closed delivering sibling or integration commit. Hold if blocked.\n")
-	}
-	for i, c := range v.named {
-		if !v.owns(c) && (r == nil || r.Results[contract.CommandKey(c.argv)].ID == "") {
-			continue
-		}
-		if !slices.ContainsFunc(v.named[:i], func(other namedCheck) bool { return slices.Equal(c.argv, other.argv) }) {
-			if r != nil {
-				if proof := r.Results[contract.CommandKey(c.argv)]; proof.Passed {
-					fmt.Fprintf(&out, "\nReuse %s from receipt %s. Do not request it again.", c.id, proof.ID)
-					continue
-				}
-			}
-			fmt.Fprintf(&out, "\nFor this evidence only, use queue-test check %s once for the whole row.", c.id)
-		}
-	}
-	if len(v.commands) > 0 && (r != nil || v.reused || v.pending) {
-		if r == nil {
-			r = &contract.LocalTestReceipt{}
-		}
-		for _, cmd := range v.commands {
-			if proof := r.Results[contract.CommandKey(cmd)]; proof.Alternate {
-				files, _ := json.Marshal(proof.Unmapped)
-				fmt.Fprintf(&out, "\nSeparate proof required for skips in receipt %s. Provide one checks entry per exact name with actual evidence, or hold for missing proof. Names: %s\n", proof.ID, files)
-			}
-		}
-		out.WriteString(v.receiptGuidance(r))
-	}
-	return out.String()
 }

@@ -11,6 +11,7 @@ package franky
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -153,6 +154,7 @@ func promptTmpl(name, src string) *template.Template {
 // SpecID and Surgeries are independent: either, both or neither.
 type promptArgs struct {
 	VerificationRepo string
+	Managed          bool
 	Combined         bool
 	BeadID           string    // the Build, Critique or Conflict
 	Checkpoint       string    // a Build's or Critique's Checkpoint, its effort's container
@@ -321,8 +323,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	} else if bd.PlanRepo(spec) == "caselaw-manage" {
 		args.VerificationRepo = "caselaw-manage"
 	}
-	prompt := implementPrompt(args)
-	managed := false
+	var scope string
 	if enabled, _ := localVerification(ctx); enabled && specID != "" {
 		cp, err := bd.Show(bead.Parent)
 		if err != nil {
@@ -334,37 +335,24 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 				return err
 			}
 		}
-		managed = cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil
-		if managed {
+		args.Managed = cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil
+		if args.Managed {
 			_, plan, err := bd.CheckpointPlan(cp, spec)
 			if err != nil {
 				return err
 			}
-			prompt += managedPrompt(plan)
-			if repo, err := effortRepo(bead.ID); err == nil {
-				head, _ := repo.Head("HEAD")
-				_, r := localVerification(ctx)
-				if r != nil && r.Head != head {
-					r = nil
-				}
-				preview := buildResult{Head: head}
-				if r != nil {
-					preview.Status = "queue-test"
-				}
-				v, err := resolveChecks(repo, bead, cp, spec, plan, preview)
-				if err != nil {
+			scope = managedPrompt(plan)
+			_, r := localVerification(ctx)
+			if bead.Open() && r != nil && r.Report != "" && r.Exit == 0 && r.Error == "" && !bd.Paused(bead) {
+				if err := finishSession(ctx, bead, bead, r.Report, specID, r); !errors.Is(err, errWorkerNeeded) {
 					return err
-				} else if next := v.resume(r); next != nil && !bd.Paused(bead) {
-					if paused, err := bd.PausedAncestor(bead, bd.Show); err == nil && paused == "" {
-						return next
-					}
 				}
-				prompt += v.guidance(r)
 			}
 		}
 	}
+	prompt := implementPrompt(args) + scope
 	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)
-	prompt = withLocalVerification(ctx, prompt, managed)
+	prompt = withLocalVerification(ctx, prompt, args.Managed)
 	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
@@ -441,6 +429,7 @@ func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string, star
 	if err != nil {
 		return err
 	}
+
 	// The tie runs even when the session closed its own bead (open=false):
 	// dispatch still publishes that bead's Drafts after a nil return.
 	if err := bd.TieDrafts(fresh.ID, contract.KindCritique); err != nil {
@@ -449,6 +438,14 @@ func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string, star
 	if !open {
 		return nil
 	}
+	if res.Exit != 0 || res.Signal != "" || res.Summary.IsError {
+		return errors.New("Build provider did not finish successfully")
+	}
+	return finishSession(ctx, started, fresh, buildResultLine(res.Output, line), specID, nil)
+}
+
+// A saved report has already passed the provider exit and draft checks.
+func finishSession(ctx contract.Ctx, started, fresh bd.Bead, line, specID string, saved *contract.LocalTestReceipt) error {
 	if bd.PausedBy(fresh, bd.PausedManual) || bd.PausedBy(fresh, bd.PausedAbandoned) {
 		return fmt.Errorf("effort %s is paused", fresh.ID)
 	}
@@ -459,7 +456,7 @@ func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string, star
 		if fresh.Kind != started.Kind || fresh.Parent != started.Parent {
 			return fmt.Errorf("Build %s changed kind or Checkpoint while running", fresh.ID)
 		}
-		return completeBuild(ctx, started, fresh, line, res, specID)
+		return completeBuild(ctx, started, fresh, line, specID, saved)
 	}
 	return finish(fresh)
 }
