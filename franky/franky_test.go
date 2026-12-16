@@ -266,7 +266,10 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 			}
 			flat := strings.Join(strings.Fields(prompt), " ")
 			for _, want := range []string{
-				"reproduce the failing check first", "required local coverage once", "flock /tmp/mugicrew-heavy.lock", "Run ordinary checks directly", "only failed, missing or invalidated checks", "same HEAD and equivalent checks",
+				"reproduce the failing check first", "required local coverage once", "only failed, missing or invalidated checks", "same HEAD and equivalent checks",
+				"Run ordinary checks directly by default, including Corpus `make check-repository`",
+				"time flock --verbose /tmp/mugicrew-heavy.lock", "lock wait and total elapsed time",
+				`|| rc=$? tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
 				"fleet `scripts/validate.sh` to CI", "`.caselaw/native-service.json`",
