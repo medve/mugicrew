@@ -398,9 +398,9 @@ func surgerySlot(hasSpec bool, surgeries []bd.Bead) string {
 		fmt.Fprintf(&lines, "\n    Surgery: %s — %s", s.ID, s.Title)
 	}
 	if hasSpec {
-		return " After the Spec, list the Surgeries on this Checkpoint under the heading \"Surgeries on this Checkpoint:\", one line each:\n" + lines.String() + "\n\nso an approver who did not dictate the code reads its intent."
+		return " After the Spec, list the Surgeries on this Checkpoint under the heading \"Surgeries on this Checkpoint:\", one line each:\n" + lines.String() + "\n\nRead each listed Surgery with `bd show <id>` and `bd comments <id> --json` to check its full intent."
 	}
-	return " On this surgery Checkpoint, open the packet with these lines, one per Surgery:\n" + lines.String() + "\n\nso an approver who did not dictate the code reads its intent."
+	return " On this surgery Checkpoint, open the packet with these lines, one per Surgery:\n" + lines.String() + "\n\nRead each listed Surgery with `bd show <id>` and `bd comments <id> --json` to check its full intent."
 }
 
 // fellBackLine is the history line a HITL session adds when the Approval fell

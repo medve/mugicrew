@@ -452,7 +452,7 @@ func TestLaunchApprovalNamesSurgeries(t *testing.T) {
 		t.Errorf("Spec'd Checkpoint: lines follow the Spec, they do not open the packet:\n%s", p)
 	}
 	for _, spec := range []string{"", "ws-spec"} {
-		if p := launch(spec, nil); strings.Contains(p, "so an approver who did not dictate the code reads its intent.") || strings.Contains(p, "%!") {
+		if p := launch(spec, nil); strings.Contains(p, "Read each listed Surgery") || strings.Contains(p, "%!") {
 			t.Errorf("no Surgeries (spec %q) must leave the packet unchanged:\n%s", spec, p)
 		}
 	}
