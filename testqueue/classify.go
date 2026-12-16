@@ -31,7 +31,11 @@ func broadNx(args []string) bool {
 }
 
 func classify(r Request) (Class, string) {
-	if StackName(r.Argv) != "" {
+	switch StackName(r.Argv) {
+	case "browse-controls":
+		return Light, "unit"
+	case "":
+	default:
 		return Heavy, "database"
 	}
 	raw := strings.Join(r.Argv, " ")

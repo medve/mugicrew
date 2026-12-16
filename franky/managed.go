@@ -651,10 +651,27 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 			if err != nil {
 				return v, err
 			}
+			for _, c := range v.named {
+				if testqueue.StackName(c.argv) == "browse-probe" {
+					if err := pinBrowse(b, c.argv); err != nil {
+						return v, err
+					}
+				}
+			}
 		}
 		v.commands, err = v.assigned(b)
 		if err != nil {
 			return v, err
+		}
+	} else if project.Path() == projectRepo {
+		v.named, err = assignedBrowse(repo, b, base, plan)
+		if err != nil {
+			return v, err
+		}
+		for _, c := range v.named {
+			if !v.owns(c) {
+				v.commands = append(v.commands, c.argv)
+			}
 		}
 	}
 	if !bd.HasLocalMethod(plan) && project.Path() != corpusRepo || report.Status == "queue-test" && strings.Contains(report.Check, ":") {
@@ -687,10 +704,10 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 				return v, nil
 			}
 		}
-		if report.NoChange != nil || report.Status == "" {
+		if report.Status == "" || report.NoChange != nil && (!explicit || len(v.named) == 0) {
 			return v, nil
 		}
-		if err == nil && cut == base && len(v.named) == 0 {
+		if err == nil && cut == base && (len(v.named) == 0 || explicit) {
 			kids, err := bd.ListChildren(b.Parent)
 			if err != nil {
 				return v, err
@@ -706,7 +723,7 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	}
 	auto.named = v.named
 	auto.commands = append(auto.commands, v.commands...)
-	if !bd.CombinedOwner(b) && len(auto.named) > 0 {
+	if !final && len(auto.named) > 0 {
 		auto.combined = false
 	}
 	// The final suite owns each explicit operation once, even when several
@@ -723,7 +740,14 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 		if err != nil {
 			return v, err
 		}
-		auto.commands = append(auto.commands, cmd)
+		if method == "project-browse" {
+			if err := pinBrowse(b, cmd); err != nil {
+				return v, err
+			}
+		}
+		if !slices.ContainsFunc(auto.commands, func(other []string) bool { return slices.Equal(other, cmd) }) {
+			auto.commands = append(auto.commands, cmd)
+		}
 	}
 	if cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
 		auto.review = bd.SuiteDigest(spec, base)

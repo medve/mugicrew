@@ -111,6 +111,54 @@ func legacyChecks(repo git.Repo, project, base string, plan []bd.PlannedCheck) (
 	return checks, nil
 }
 
+// A Build can opt into a fixed Browse variant for a reviewed project-browse
+// row. An assignment selects the operation, never arguments from plan prose.
+func assignedBrowse(repo git.Repo, b bd.Bead, base string, plan []bd.PlannedCheck) ([]namedCheck, error) {
+	var checks []namedCheck
+	var browse []string
+	for line := range strings.SplitSeq(b.Description, "\n") {
+		id, ok := strings.CutPrefix(strings.TrimSpace(line), "Queue: @")
+		if !ok {
+			continue
+		}
+		name, row, _ := strings.Cut(id, ":")
+		switch name {
+		case "browse-probe", "browse-missing-relation", "browse-controls":
+		default:
+			continue
+		}
+		if !slices.ContainsFunc(plan, func(check bd.PlannedCheck) bool {
+			return check.ID == row && check.Method == "project-browse"
+		}) {
+			return nil, invalidResult("unavailable check in the reviewed plan: @" + id)
+		}
+		if slices.ContainsFunc(checks, func(check namedCheck) bool { return check.id == "@"+id }) {
+			continue
+		}
+		var argv []string
+		if name == "browse-controls" {
+			argv = []string{"bash", "-ec", testqueue.BrowseControls, name, testqueue.BrowseSeed, "placement-and-redaction"}
+		} else {
+			if browse == nil {
+				var err error
+				browse, err = operation(repo, "project-browse", base)
+				if err != nil {
+					return nil, err
+				}
+				if err := pinBrowse(b, browse); err != nil {
+					return nil, err
+				}
+			}
+			argv = slices.Clone(browse)
+			if name == "browse-missing-relation" {
+				argv[3] = name
+			}
+		}
+		checks = append(checks, namedCheck{id: "@" + id, argv: argv})
+	}
+	return checks, nil
+}
+
 func operation(repo git.Repo, method, base string) ([]string, error) {
 	switch method {
 	case "corpus-check":

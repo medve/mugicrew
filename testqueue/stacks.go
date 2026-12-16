@@ -44,56 +44,6 @@ case "$1" in
   *) exit 2 ;;
 esac`
 
-// search-local prints a bearer token. Keep both streams out of receipts,
-// mint a private test key and publish only to a random loopback port.
-const BrowseStack = `set -euo pipefail
-git ls-files --error-unmatch -- ` + BrowseProbe + ` >/dev/null
-test ! -L ` + BrowseProbe + `
-project=$(openssl rand -hex 10)
-work=$(mktemp -d)
-dir="$work/apps/caselaw-corpus-api-e2e"
-export COMPOSE_PROJECT_NAME="browse-$project"
-export CASELAW_API_DB_E2E_IMAGE_PREFIX="$COMPOSE_PROJECT_NAME"
-export HOST_PROJECT_PATH="$work" CORPUS_API_PORT=127.0.0.1:0
-started=false
-cleanup() {
-  if "$started"; then
-    bash "$dir/search-local.sh" down >/dev/null 2>&1 || { echo "cleanup failed: $COMPOSE_PROJECT_NAME"; exit 1; }
-  fi
-  rm -rf "$work"
-}
-trap cleanup EXIT
-git -C "$1" archive "$2" | tar -xp -C "$work"
-echo "Corpus $2 project $COMPOSE_PROJECT_NAME"
-[[ ! -L "$work/apps" && ! -L "$dir" && -f "$dir/search-local.sh" && ! -L "$dir/search-local.sh" && ! -L "$dir/seed.sql" ]]
-if [[ ! -e "$dir/seed.sql" ]]; then
-  echo "Preparing probe-only startup seed"
-  test ! -L ` + BrowseSeed + `
-  git show HEAD:` + BrowseSeed + ` > "$dir/seed.sql"
-fi
-test -s "$dir/seed.sql"
-JWT_SECRET=$(openssl rand -hex 32)
-export JWT_SECRET
-started=true
-bash "$dir/search-local.sh" up 2>&1 | awk '
-  /^==> Fresh stack/ { phase="build" }
-  /^==> Running Flyway/ { phase="migrations" }
-  /^==> Ensuring/ { phase="role" }
-  /^==> Seeding/ { phase="seed" }
-  /^==> Starting PostgREST/ { phase="PostgREST" }
-  END { print "Last Corpus startup phase:", phase ? phase : "initialization" }
-' || { echo "Corpus startup failed"; exit 1; }
-dc=(docker compose -f "$dir/docker-compose.yml" -f "$dir/docker-compose.local.yml")
-[[ $(docker inspect -f '{{.State.Status}}:{{.State.ExitCode}}' "$("${dc[@]}" ps -aq api-db)") == exited:0 ]]
-addr=$("${dc[@]}" port corpus-api 3000)
-[[ $addr =~ ^127\.0\.0\.1:[0-9]+$ ]]
-pg=$("${dc[@]}" ps -q postgres)
-test -n "$pg"
-BROWSE_PROBE_API="http://$addr" BROWSE_PROBE_POSTGRES_CONTAINER="$pg" BROWSE_PROBE_JWT_SECRET="$JWT_SECRET" \
-  bash ` + BrowseProbe + ` | tee "$work/probe.log"
-grep -q '^--- PASS: TestBrowseForwardingProbe ' "$work/probe.log"
-grep -Eq ' rows=[1-9][0-9]* ' "$work/probe.log"`
-
 func StackName(argv []string) string {
 	if len(argv) != 6 || argv[0] != "bash" || argv[1] != "-ec" {
 		return ""
@@ -101,8 +51,12 @@ func StackName(argv []string) string {
 	switch {
 	case argv[2] == WorkerStack && argv[4] == DeliveryWorker && (argv[5] == "integration" || argv[5] == "pacer"):
 		return "delivery-worker-integration"
-	case argv[2] == BrowseStack:
+	case argv[2] == BrowseStack && argv[3] == "browse":
 		return "browse-probe"
+	case argv[2] == BrowseStack && argv[3] == "browse-missing-relation":
+		return "browse-missing-relation"
+	case argv[2] == BrowseControls && argv[3] == "browse-controls" && argv[4] == BrowseSeed && argv[5] == "placement-and-redaction":
+		return "browse-controls"
 	case argv[2] == PacerStack && argv[4] == PacerPair:
 		return "pacer-pair"
 	case argv[2] == PacerStack && argv[4] == PacerUpgrade:
