@@ -227,6 +227,9 @@ func replaceMethods(plan []bd.PlannedCheck, slots map[string]int, answer string)
 	var extra strings.Builder
 	for _, line := range strings.Split(answer, "\n") {
 		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
 		if strings.HasPrefix(line, "Verify ") {
 			extra.WriteString("\n" + line)
 			continue
@@ -295,6 +298,13 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids
 	history, previous, err := feedbackHistory(cp.ID, s, input, earlier...)
 	if err != nil {
 		return err
+	}
+	// Older parsers charged blank separators against the replacement budget.
+	// Keep every substantive rejection and the original retry limit.
+	if len(ids) > 0 && len(slots) > 0 {
+		history = slices.DeleteFunc(history, func(note string) bool {
+			return note == `expected slot and replacement method, got ""`
+		})
 	}
 	exhausted := func(why string) error {
 		return fmt.Errorf("%w on %s after two rejections. Resolve the recorded feedback before resuming on a corrected Spec, adoption or base. %s", ErrAdoptionExhausted, cp.ID, why)
