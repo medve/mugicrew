@@ -326,3 +326,23 @@ func TestCleanLimitedBuildKeepsChildWorkingDirectory(t *testing.T) {
 		t.Fatalf("cleanup: %v", err)
 	}
 }
+
+func TestBehindReportWithStaleLocalMain(t *testing.T) {
+	dir := t.TempDir()
+	run := func(args ...string) { t.Helper(); projecttest.Git(t, dir, args...) }
+	run("init", "-b", "main", "--template=")
+	run("config", "user.email", "local@example.test")
+	run("config", "user.name", "local")
+	run("commit", "--allow-empty", "-m", "base")
+	run("checkout", "-b", "work")
+	run("commit", "--allow-empty", "-m", "landed change")
+	run("update-ref", "refs/remotes/origin/main", "HEAD")
+	prev := git.LandStrategyName
+	t.Cleanup(func() { git.LandStrategyName = prev })
+	git.LandStrategyName = func() (string, error) { return git.LandStrategyGitlab, nil }
+	for tip, want := range map[string]bool{"main": false, "work": true} {
+		if got, err := checkpointContainsMainline(git.Repo(dir), tip); err != nil || got != want {
+			t.Fatalf("%s: %v %v", tip, got, err)
+		}
+	}
+}

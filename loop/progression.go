@@ -43,6 +43,7 @@ const (
 // Progression is the resolved [progression] policy and where it came from.
 type Progression struct {
 	Enabled     bool
+	AutoRebase  bool
 	Routine     bool            // Route settled work through its existing owner and review, including Chart MR feedback.
 	Kinds       []contract.Kind // the covered kinds, a subset of ProgressionKinds
 	MaxPriority int             // launch a bead whose effective priority is at most this (P0 is 0)
@@ -109,6 +110,7 @@ func readProgression(path string) (Progression, cfglayer.State) {
 	var cfg struct {
 		Progression *struct {
 			Enabled     *bool
+			AutoRebase  bool `toml:"auto_rebase"`
 			Routine     bool
 			Kinds       *[]string
 			MaxPriority *int `toml:"max_priority"`
@@ -126,7 +128,7 @@ func readProgression(path string) (Progression, cfglayer.State) {
 	if c == nil {
 		return Progression{}, cfglayer.Missing
 	}
-	p := Progression{Routine: c.Routine, MaxPriority: DefaultProgressionMaxPriority, MaxWaiting: DefaultProgressionMaxWaiting, MaxTurnMin: DefaultProgressionMaxTurnMin}
+	p := Progression{AutoRebase: c.AutoRebase, Routine: c.Routine, MaxPriority: DefaultProgressionMaxPriority, MaxWaiting: DefaultProgressionMaxWaiting, MaxTurnMin: DefaultProgressionMaxTurnMin}
 	p.Kinds = slices.Clone(DefaultProgressionKinds)
 	bad := func(what string, v any) (Progression, cfglayer.State) {
 		slog.Warn("config.unusable", "path", path, "progression", what, "value", fmt.Sprint(v))

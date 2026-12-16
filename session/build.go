@@ -220,7 +220,7 @@ func HoldBuildBehindMainline(b bd.Bead, detail string) error {
 	tip, err := containerTip(repo, git.BranchName("checkpoint", b.Parent))
 	var in bool
 	if err == nil {
-		in, err = containsCommit(repo, tip, repo.Mainline())
+		in, err = checkpointContainsMainline(repo, tip)
 	}
 	if err != nil || in {
 		return errors.Join(HoldBuild(b, "behind-unverifiable", "behind-mainline", "could not verify that the Checkpoint is behind mainline: "+detail), err)
@@ -585,4 +585,27 @@ func hexOnly(s string) bool {
 
 func deliveredClose(reason string) bool {
 	return reason == bd.BuiltReason || reason == bd.ResolvedReason || reason == bd.CompletedReason || strings.HasPrefix(reason, "accepted:")
+}
+
+// When local mainline still looks integrated, check the tracked upstream
+// before downgrading a structured behind-mainline report to a generic hold.
+// Never treat a diverged tracking ref as a usable base.
+func checkpointContainsMainline(repo git.Repo, tip string) (bool, error) {
+	main := repo.Mainline()
+	in, err := containsCommit(repo, tip, main)
+	if err != nil || !in {
+		return in, err
+	}
+	strategy, err := git.LandStrategyName()
+	if err != nil || strategy == git.LandStrategyLocal {
+		return in, err
+	}
+	upstream, err := repo.Head("refs/remotes/" + repo.ForgeRemote() + "/" + main)
+	if err != nil {
+		return in, err
+	}
+	if ff, err := containsCommit(repo, upstream, main); err != nil || !ff {
+		return in, err
+	}
+	return containsCommit(repo, tip, upstream)
 }

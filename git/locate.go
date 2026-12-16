@@ -33,6 +33,9 @@ func (r Repo) FetchTrackingPush(remote string) (string, error) {
 // credential helper, any other strategy runs helper-free with prompts disabled.
 // A remote that gives no answer (git exit 128) is *RemoteNoAnswer.
 func (r Repo) fetchTracking(remote, strategy string) (string, error) {
+	if strategy == LandStrategyGitlab {
+		return r.fetchTrackingWithin(remote, strategy, 0)
+	}
 	return r.fetchTrackingWithin(remote, strategy, fetchDeadline)
 }
 
@@ -40,8 +43,13 @@ func (r Repo) fetchTracking(remote, strategy string) (string, error) {
 func (r Repo) fetchTrackingWithin(remote, strategy string, deadline time.Duration) (string, error) {
 	tracking := "refs/remotes/" + remote + "/" + r.mainline()
 	refspec := "+refs/heads/" + r.mainline() + ":" + tracking
-	if strategy == LandStrategyGitlab { // unchanged from before push: no deadline, no no-answer wrap
-		if _, err := r.runForge(remote, "fetch", "--quiet", remote, refspec); err != nil {
+	if strategy == LandStrategyGitlab {
+		if deadline == 0 {
+			_, err := r.runForge(remote, "fetch", "--quiet", remote, refspec)
+			return tracking, err
+		}
+		u, _ := r.run("config", "--get", "remote."+remote+".url")
+		if _, err := r.runWithin(deadline, GlabHelperEnv(u), "fetch", "--quiet", remote, refspec); err != nil {
 			return "", err
 		}
 		return tracking, nil

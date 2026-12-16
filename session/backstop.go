@@ -319,7 +319,7 @@ func behindMainline(b bd.Bead, kid *Child, treeDir string) (note string, behind 
 	if err != nil || tip == "" {
 		return "", false
 	}
-	in, err := containsCommit(repo, tip, repo.Mainline())
+	in, err := checkpointContainsMainline(repo, tip)
 	if err != nil {
 		return "", false
 	}
