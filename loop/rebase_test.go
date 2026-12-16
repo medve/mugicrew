@@ -87,3 +87,13 @@ func TestLoopRebaseUsesNativeConflictOnce(t *testing.T) {
 		t.Fatalf("member %+v", got)
 	}
 }
+
+func TestRebasePacingDoesNotChangeWatchRetention(t *testing.T) {
+	l := &Loop{}
+	l.markChecked("rebase:cp")
+	l.markChecked("watch")
+	l.pruneChecked(nil)
+	if len(l.checked) != 1 || l.checked["rebase:cp"].IsZero() {
+		t.Fatalf("checked %v", l.checked)
+	}
+}

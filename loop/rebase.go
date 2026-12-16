@@ -36,8 +36,16 @@ func (l *Loop) rebaseBehind(behind, known, runnable []bd.Bead, view View) {
 			continue
 		}
 		tip, required := rebaseTarget(b, env, view)
-		if tip == "" || l.rebaseCurrent[b.Parent] == tip {
+		if tip == "" {
 			continue
+		}
+		if previous, ok := l.rebaseCurrent[b.Parent]; ok {
+			repo, _ := rebase.Real.Repo(env.Open[b.Parent])
+			base, err := rebase.Real.Base(repo)
+			if err != nil || previous == tip+":"+base {
+				continue
+			}
+			delete(l.rebaseCurrent, b.Parent)
 		}
 		l.markChecked(key)
 		seams := rebase.Real
@@ -47,7 +55,7 @@ func (l *Loop) rebaseBehind(behind, known, runnable []bd.Bead, view View) {
 			if l.rebaseCurrent == nil {
 				l.rebaseCurrent = map[string]string{}
 			}
-			l.rebaseCurrent[b.Parent] = tip
+			l.rebaseCurrent[b.Parent] = tip + ":" + out.Base
 		}
 		if err != nil {
 			slog.Warn("loop.auto_rebase_failed", "bead", b.ID, "checkpoint", b.Parent, "err", err)

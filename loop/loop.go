@@ -1018,8 +1018,11 @@ func (l *Loop) clearHolds(open []bd.Bead) {
 func (l *Loop) pruneChecked(ready []bd.Bead) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	retention := max(l.JiraPoll, l.GitlabPoll, l.LandingPoll, time.Minute)
+	retention := max(l.JiraPoll, l.GitlabPoll, l.LandingPoll)
 	for id, checked := range l.checked {
+		if strings.HasPrefix(id, "rebase:") && now().Sub(checked) < time.Minute {
+			continue
+		}
 		if now().Sub(checked) >= retention && !slices.ContainsFunc(ready, func(b bd.Bead) bool { return b.ID == id }) {
 			delete(l.checked, id)
 		}
