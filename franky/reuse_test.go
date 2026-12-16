@@ -299,11 +299,11 @@ func TestNamedManualOnly(t *testing.T) {
 	report.Status = "verified"
 	ctx := queuedVerificationCtx{}
 	var y *contract.LocalTestYield
-	if _, err := enforcePlan(ctx, b, spec.ID, report); !errors.As(err, &y) {
+	if _, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, b, report); !errors.As(err, &y) {
 		t.Fatal("skipped assigned verification", err)
 	}
 	ctx.receipt = contract.LocalTestReceipt{Head: head, Results: map[string]contract.CheckReceipt{contract.CommandKey(y.Argv): {Passed: true, Attempt: 1}}}
-	if v, err := enforcePlan(ctx, b, spec.ID, report); v == nil || !v.manual || err != nil {
+	if v, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, b, report); v == nil || !v.manual || err != nil {
 		t.Fatal("manual receipt became a deferred gate", err)
 	}
 	adopted := bd.AdoptedPlan{Base: head, Methods: true, Rows: "Acceptance IDs: AC9\nVerify AC9 | project-browse | forwarding probe"}
@@ -355,18 +355,18 @@ func TestNamedManualOnly(t *testing.T) {
 	f.Seed(deferred)
 	sibling := b
 	sibling.Description = ""
-	if v, err := enforcePlan(queuedVerificationCtx{}, sibling, spec.ID, report); err != nil || v == nil || v.combined {
+	if v, err := (buildAttempt{specID: spec.ID}).enforcePlan(queuedVerificationCtx{}, sibling, report); err != nil || v == nil || v.combined {
 		t.Fatal("manual evidence certified a deferred gate", err)
 	}
-	if _, err := enforcePlan(queuedVerificationCtx{}, final, spec.ID, report); !errors.As(err, &y) {
+	if _, err := (buildAttempt{specID: spec.ID}).enforcePlan(queuedVerificationCtx{}, final, report); !errors.As(err, &y) {
 		t.Fatal("deferred owner skipped Browse", err)
 	}
-	if v, err := enforcePlan(ctx, final, spec.ID, report); err != nil || v == nil || !v.combined {
+	if v, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, final, report); err != nil || v == nil || !v.combined {
 		t.Fatal("owner proof lost", err)
 	}
 	f.Seed(cp)
 	b.Description = "Queue: @browse:AC8"
-	if _, err := enforcePlan(ctx, b, spec.ID, report); err == nil {
+	if _, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, b, report); err == nil {
 		t.Fatal("unknown assignment ignored")
 	}
 	b.Description = ""
@@ -374,7 +374,7 @@ func TestNamedManualOnly(t *testing.T) {
 		spec.Labels = []string{label}
 		review()
 		f.Seed(spec)
-		if v, err := enforcePlan(queuedVerificationCtx{}, b, spec.ID, report); v == nil || !v.manual || err != nil {
+		if v, err := (buildAttempt{specID: spec.ID}).enforcePlan(queuedVerificationCtx{}, b, report); v == nil || !v.manual || err != nil {
 			t.Fatal("unrelated Build inherited another owner's check", err)
 		}
 	}
@@ -384,7 +384,7 @@ func TestNamedManualOnly(t *testing.T) {
 	a.Digest = a.DigestFor(cp.ID, spec)
 	cp.Metadata[bd.Adoption], _ = json.Marshal(a)
 	f.Seed(cp, spec)
-	if _, err := enforcePlan(ctx, b, spec.ID, report); err == nil || !strings.Contains(err.Error(), "verification base") {
+	if _, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, b, report); err == nil || !strings.Contains(err.Error(), "verification base") {
 		t.Fatal("stale manual plan accepted", err)
 	}
 
@@ -406,7 +406,7 @@ func TestNamedManualOnly(t *testing.T) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	report.Head, _ = repo.Head("HEAD")
 	ctx.receipt = contract.LocalTestReceipt{Head: report.Head, Results: map[string]contract.CheckReceipt{contract.CommandKey([]string{"make", "-j", "check"}): {ID: "failed-result", Attempt: 1}}}
-	if _, err := enforcePlan(ctx, b, spec.ID, report); err == nil || !strings.Contains(err.Error(), "failed-result") {
+	if _, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, b, report); err == nil || !strings.Contains(err.Error(), "failed-result") {
 		t.Fatal("lost failed check", err)
 	}
 }

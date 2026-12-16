@@ -477,7 +477,8 @@ Reviewed verification plan. The controller runs the selected checks on your subm
 	return out.String()
 }
 
-func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult) (*verification, error) {
+func (a buildAttempt) enforcePlan(ctx contract.Ctx, b bd.Bead, report buildResult) (*verification, error) {
+	specID := a.specID
 	if specID == "" || b.Kind == contract.KindConflict {
 		return nil, nil
 	}
@@ -488,6 +489,9 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 	cp, err := bd.Show(b.Parent)
 	if err != nil {
 		return nil, err
+	}
+	if a.scope != "" && a.scope != verificationScope(b, cp, spec) {
+		return nil, invalidResult("task or reviewed plan changed during implementation; review the new scope")
 	}
 	if spec.Metadata[bd.ReviewedPlan] == nil && cp.Metadata[bd.Adoption] == nil {
 		if bd.NativeContext(spec) {
@@ -550,7 +554,7 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	// Include named-only assignments and unchanged Critiques. Never carry
 	// worker evidence across a different target, plan or command sequence.
 	if tip, err := repo.Head(git.BranchName("checkpoint", b.Parent)); err == nil {
-		binding := []string{b.ID, string(b.Kind), b.Parent, b.Description, b.Title, spec.ID, spec.Description, report.Head, tip, v.review, string(cp.Metadata[bd.Adoption]), string(spec.Metadata[bd.ReviewedPlan]), fmt.Sprint(v.combined, v.database, v.reused, v.pending)}
+		binding := []string{verificationScope(b, cp, spec), report.Head, tip, v.review, fmt.Sprint(v.combined, v.database, v.reused, v.pending)}
 		for _, argv := range v.commands {
 			binding = append(binding, contract.CommandKey(argv))
 		}

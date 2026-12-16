@@ -61,7 +61,7 @@ func TestBuildHandoffRequiresAcceptedVerificationAndPublication(t *testing.T) {
 				return nil
 			}
 			wantOpen := tc.stale || tc.publishFails
-			err := completeBuild(nil, b, b, tc.line, "", nil)
+			err := (buildAttempt{started: b}).completeBuild(nil, b, tc.line)
 			if gotOpen := f.Bead(b.ID).Open(); gotOpen != wantOpen || (err != nil) != wantOpen {
 				t.Fatalf("completeBuild = %v, open = %v, want open = %v", err, gotOpen, wantOpen)
 			}

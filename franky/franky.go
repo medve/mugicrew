@@ -292,6 +292,23 @@ func intentOf(checkpointID string) (specID string, surgeries []bd.Bead, err erro
 	return specID, surgeries, err
 }
 
+// buildAttempt keeps the inputs seen by the worker across the verification
+// boundary. A queued result re-enters the same finish path under a fresh claim.
+type buildAttempt struct {
+	started       bd.Bead
+	specID, scope string
+	saved         *contract.LocalTestReceipt
+}
+
+func verificationScope(b, cp, spec bd.Bead) string {
+	return contract.CommandKey([]string{
+		b.ID, string(b.Kind), b.Parent, b.Title, b.Description,
+		cp.CausedBy, spec.ID, spec.Description, bd.PlanRepo(spec),
+		string(cp.Metadata[bd.Adoption]), string(spec.Metadata[bd.ReviewedPlan]),
+		fmt.Sprint(bd.CombinedOwner(b), cp.HasLabel(bd.DeferredSuite), cp.HasLabel(bd.DeferredCorpus)),
+	})
+}
+
 // runImplement is the build/critique handler: fork the implement agent over the
 // bead (it authors + commits its slice to the Checkpoint branch, roll-forward
 // commit-only-if-dirty inside the agent), then drive the graph. An errored Run
@@ -323,8 +340,9 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	} else if bd.PlanRepo(spec) == "caselaw-manage" {
 		args.VerificationRepo = "caselaw-manage"
 	}
+	work := buildAttempt{started: bead, specID: specID}
 	var scope string
-	if enabled, _ := localVerification(ctx); enabled && specID != "" {
+	if enabled, r := localVerification(ctx); enabled && specID != "" {
 		cp, err := bd.Show(bead.Parent)
 		if err != nil {
 			return err
@@ -342,11 +360,15 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 				return err
 			}
 			scope = managedPrompt(plan)
-			_, r := localVerification(ctx)
+			work.scope = verificationScope(bead, cp, spec)
 			if bead.Open() && r != nil && r.Report != "" && r.Exit == 0 && r.Error == "" && !bd.Paused(bead) {
-				if err := finishSession(ctx, bead, bead, r.Report, specID, r); !errors.Is(err, errWorkerNeeded) {
+				work.saved = r
+				err := work.finishSession(ctx, bead, r.Report)
+				if !errors.Is(err, errWorkerNeeded) {
 					return err
 				}
+				scope += "\nReview the retained work before submitting again. " + err.Error() + "\n"
+				work.saved = nil
 			}
 		}
 	}
@@ -357,7 +379,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	if err != nil {
 		return err
 	}
-	return runAndFinish(ctx, inv, specID, bead)
+	return work.runAndFinish(ctx, inv)
 }
 
 // A changed merge base invalidates the review. Reuse the ordinary adoption
@@ -417,14 +439,14 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 	if err != nil {
 		return err
 	}
-	return runAndFinish(ctx, inv, specID, bead)
+	return (buildAttempt{started: bead, specID: specID}).runAndFinish(ctx, inv)
 }
 
 // runAndFinish is the tail both handlers share: run the session (a bead closed
 // out from under it is done, FR49), then tie the Critiques it drafted to its bead
 // (discovered-from, before anything publishes), then raise a pivot the agent filed —
 // else finish.
-func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string, started bd.Bead) error {
+func (a buildAttempt) runAndFinish(ctx contract.Ctx, inv contract.Invocation) error {
 	fresh, line, res, open, err := bd.RunSession(ctx, inv, bd.Show)
 	if err != nil {
 		return err
@@ -441,22 +463,23 @@ func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string, star
 	if res.Exit != 0 || res.Signal != "" || res.Summary.IsError {
 		return errors.New("Build provider did not finish successfully")
 	}
-	return finishSession(ctx, started, fresh, buildResultLine(res.Output, line), specID, nil)
+	return a.finishSession(ctx, fresh, buildResultLine(res.Output, line))
 }
 
 // A saved report has already passed the provider exit and draft checks.
-func finishSession(ctx contract.Ctx, started, fresh bd.Bead, line, specID string, saved *contract.LocalTestReceipt) error {
+func (a buildAttempt) finishSession(ctx contract.Ctx, fresh bd.Bead, line string) error {
+	started := a.started
 	if bd.PausedBy(fresh, bd.PausedManual) || bd.PausedBy(fresh, bd.PausedAbandoned) {
 		return fmt.Errorf("effort %s is paused", fresh.ID)
 	}
-	if raised, err := bd.RaiseIfPivoted(ctx, fresh, specID); err != nil || raised {
+	if raised, err := bd.RaiseIfPivoted(ctx, fresh, a.specID); err != nil || raised {
 		return err
 	}
 	if session.BuildKind(started.Kind) || started.Kind == contract.KindConflict {
 		if fresh.Kind != started.Kind || fresh.Parent != started.Parent {
 			return fmt.Errorf("Build %s changed kind or Checkpoint while running", fresh.ID)
 		}
-		return completeBuild(ctx, started, fresh, line, specID, saved)
+		return a.completeBuild(ctx, fresh, line)
 	}
 	return finish(fresh)
 }

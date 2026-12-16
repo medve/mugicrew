@@ -59,7 +59,15 @@ var errWorkerNeeded = errors.New("saved evidence no longer covers this effort")
 // completeBuild leaves holds with the original effort and hands off a successful
 // close only after publishing the verified Git tree. Run-now can repair existing
 // retryable pauses, but a pause added while the worker ran always takes priority.
-func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line, specID string, saved *contract.LocalTestReceipt) error {
+func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string) error {
+	started, saved := a.started, a.saved
+	// Never spend the repair allowance on a replay of the same handoff.
+	retry := func(cause, detail string) error {
+		if saved != nil {
+			return fmt.Errorf("%w: %s", errWorkerNeeded, withAdvice(detail, retryAdviceFor(cause, detail)))
+		}
+		return retryBuild(fresh, cause, detail)
+	}
 	for _, cause := range bd.PausedCauses(fresh) {
 		if cause == bd.PausedManual || cause == bd.PausedAbandoned || !bd.PausedBy(started, cause) {
 			return fmt.Errorf("Build is held by paused:%s", cause)
@@ -78,7 +86,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line, specID string
 	}
 	var managed *verification
 	if err == nil {
-		managed, err = verifyReport(ctx, fresh, specID, line, &report, saved)
+		managed, err = a.verifyReport(ctx, fresh, line, &report)
 		var yield *contract.LocalTestYield
 		if errors.As(err, &yield) || errors.Is(err, errWorkerNeeded) {
 			return err
@@ -93,7 +101,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line, specID string
 		if bd.Paused(fresh) {
 			return err
 		}
-		return retryBuild(fresh, cause, err.Error())
+		return retry(cause, err.Error())
 	}
 	if report.Status == "hold" || report.Status == "retry" || report.Status == "behind-mainline" {
 		slog.Info("agent.stall", append(eventlog.BeadAttrs(fresh), "status", report.Status, "cause", report.Cause)...)
@@ -103,7 +111,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line, specID string
 		if bd.Paused(fresh) {
 			return fmt.Errorf("local verification still pending: %s", report.Detail)
 		}
-		return retryBuild(fresh, report.Cause, report.Detail)
+		return retry(report.Cause, report.Detail)
 	case "hold":
 		if report.Cause == "technical-repair" {
 			return holdBuild(fresh, "technical-repair", report.Cause, report.Detail)
@@ -117,7 +125,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line, specID string
 	}
 	if started.Kind == contract.KindConflict {
 		if report.FullSuite.Status == "deferred" {
-			return retryBuild(fresh, "verification-gap", "a conflict cannot defer coverage")
+			return retry("verification-gap", "a conflict cannot defer coverage")
 		}
 		return completeConflict(fresh, report)
 	}
@@ -152,13 +160,13 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line, specID string
 		_, hasBase := git.ParseBase(fresh.Description)
 		_, hasTip := git.ParseTip(fresh.Description)
 		if fresh.Kind == contract.KindCritique && hasBase && hasTip {
-			return retryBuild(fresh, "verification-gap", "a pinned Critique rewrite cannot report no_change: the rewrite is the work")
+			return retry("verification-gap", "a pinned Critique rewrite cannot report no_change: the rewrite is the work")
 		}
 		// The claim must name where the scope lives, and that place must exist on the
 		// Checkpoint, before the tree comparison in Git is allowed to publish nothing.
 		if err := verifyNoChangeEvidence(fresh, wt, report.NoChange.Evidence); err != nil {
 			if !bd.Paused(fresh) {
-				return retryBuild(fresh, "invalid-no-change-evidence", err.Error())
+				return retry("invalid-no-change-evidence", err.Error())
 			}
 			return holdBuild(fresh, "integration", "invalid-no-change-evidence", err.Error())
 		}
@@ -166,12 +174,12 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line, specID string
 	_, receipt := localVerification(ctx)
 	dbPassed := receipt != nil && receipt.Head == report.Head && receipt.CorpusDB && receipt.Exit == 0 && receipt.Error == ""
 	if bd.CombinedOwner(fresh) && (report.FullSuite.Status != "passed" || (parent.HasLabel(bd.DeferredCorpus) && !dbPassed)) {
-		return retryBuild(fresh, "verification-gap", "combined verification requires a passing full suite and any outstanding native database gate")
+		return retry("verification-gap", "combined verification requires a passing full suite and any outstanding native database gate")
 	}
 	if managed != nil && !managed.manual {
 		if managed.combined {
 			if report.FullSuite.Status != "passed" || (managed.database && !dbPassed) {
-				return retryBuild(fresh, "verification-gap", "combined verification must pass")
+				return retry("verification-gap", "combined verification must pass")
 			}
 		} else {
 			report.FullSuite.Status = "deferred"
@@ -180,7 +188,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line, specID string
 			return err
 		}
 	} else if report.FullSuite.Status == "deferred" {
-		return retryBuild(fresh, "verification-gap", "deferred checks require a reviewed plan")
+		return retry("verification-gap", "deferred checks require a reviewed plan")
 	}
 	if managed != nil && len(report.Checks) > 0 {
 		if err := bd.SetMetadataUnder(fresh.ID, "verification_checks", struct {
@@ -192,7 +200,7 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line, specID string
 	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
 		if (errors.Is(err, git.ErrVerificationStale) || errors.Is(err, git.ErrContended)) && !bd.Paused(fresh) {
-			return retryBuild(fresh, "checkpoint-moved", err.Error())
+			return retry("checkpoint-moved", err.Error())
 		}
 		return holdBuild(fresh, "integration", "verified-integration", fmt.Sprintf("verified integration failed: %v", err))
 	}
@@ -223,11 +231,12 @@ func completeBuild(ctx contract.Ctx, started, fresh bd.Bead, line, specID string
 }
 
 // verifyReport owns the boundary between worker evidence and controller receipts.
-func verifyReport(ctx contract.Ctx, fresh bd.Bead, specID, line string, report *buildResult, saved *contract.LocalTestReceipt) (*verification, error) {
+func (a buildAttempt) verifyReport(ctx contract.Ctx, fresh bd.Bead, line string, report *buildResult) (*verification, error) {
+	saved := a.saved
 	var managed *verification
 	var err error
 	if report.Status == "ready" || report.Status == "verified" || report.Status == "queue-test" {
-		managed, err = enforcePlan(ctx, fresh, specID, *report)
+		managed, err = a.enforcePlan(ctx, fresh, *report)
 		var yield *contract.LocalTestYield
 		if saved != nil {
 			proof := saved.Results[contract.CommandKey(saved.Argv)]

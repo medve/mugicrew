@@ -344,7 +344,7 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 }
 
 func TestReviewedPlanControlsQueueAndIntegration(t *testing.T) {
-	for _, mode := range []string{"chain", "repaired-critique", "retained", "recreated", "changed-runtime", "changed-scope", "legacy", "hold", "malformed"} {
+	for _, mode := range []string{"chain", "repaired-critique", "retained", "recreated", "changed-runtime", "changed-scope", "legacy", "hold", "malformed", "invalid-delivery", "during-worker", "during-plan"} {
 		t.Run(mode, func(t *testing.T) { testReviewedPlanResume(t, mode) })
 	}
 }
@@ -355,8 +355,13 @@ func testReviewedPlanResume(t *testing.T, mode string) {
 	dir, graph := planNativeBuild(t, cp, spec)
 	repaired := mode == "repaired-critique"
 	chain := mode == "chain" || repaired
-	if repaired {
-		graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Kind = contract.KindCritique })
+	if repaired || mode == "invalid-delivery" {
+		graph.Mutate(nativeBuildID, func(b *bd.Bead) {
+			b.Kind = contract.KindCritique
+			if mode == "invalid-delivery" {
+				b.Metadata = bd.Meta{"combined_verification": []byte("true")}
+			}
+		})
 	}
 	projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
 	projectNxFixture(t, dir)
@@ -404,7 +409,16 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 			projecttest.WriteFile(t, "new.spec.ts", "fixture")
 			projecttest.Commit(t, ".")
 			head = readHead(t, ".", "HEAD")
-			if mode == "malformed" {
+			switch mode {
+			case "invalid-delivery":
+				res := readyReport(head, "")
+				res.Output = strings.Replace(res.Output, "{", `{"no_change":{"evidence":"invented delivery"},`, 1)
+				return res, nil
+			case "during-worker":
+				graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Description = "Additional criterion" })
+			case "during-plan":
+				graph.Mutate(spec.ID, func(b *bd.Bead) { b.Description += "\nUpdated plan" })
+			case "malformed":
 				return contract.Result{Output: "incomplete report"}, nil
 			}
 		}
@@ -413,12 +427,25 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 			detail = repairID + ": restored missing fixture file"
 			repairID = ""
 		}
+		if calls > 1 && mode == "invalid-delivery" {
+			if !strings.Contains(prompt, "no_change") || graph.Bead(nativeBuildID).HasLabel(bd.VerificationRetryUsedLabel) {
+				t.Fatal("replayed invalid claim without repair opportunity")
+			}
+			return readyReport(head, ""), nil
+		}
 		if calls > 1 && !repaired && mode != "malformed" {
 			return contract.Result{Output: "incomplete report"}, nil
 		}
 		return readyReport(head, detail), nil
 	}}
 	out, err := runNativeBuildIn(t, ctx, graph, worker, nil)
+	if mode == "during-worker" || mode == "during-plan" {
+		entries, readErr := q.Entries()
+		if err == nil || readErr != nil || len(entries) != 0 || !graph.Bead(nativeBuildID).Open() || !strings.Contains(err.Error(), "scope") {
+			t.Fatal("accepted scope drift", out, err, readErr)
+		}
+		return
+	}
 	if mode == "malformed" {
 		if err == nil || !graph.Bead(nativeBuildID).HasLabel(bd.VerificationRetryUsedLabel) {
 			t.Fatal("expected a bounded result retry", err)
@@ -503,7 +530,7 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 		return
 	}
 	expected := 1
-	if repaired || mode == "malformed" {
+	if repaired || mode == "malformed" || mode == "invalid-delivery" {
 		expected++
 	}
 	if calls != expected {
