@@ -156,9 +156,9 @@ func TestReviewPromptShowsVerificationPlan(t *testing.T) {
 	if p := reviewPrompt(args); strings.Contains(p, "these planned checks") {
 		t.Fatal("legacy Spec shows verification plan instructions")
 	}
-	args.Checks = []bd.PlannedCheck{{ID: "AC3", Method: "ci", Evidence: "the integration job passes"}}
+	args.Checks = []bd.PlannedCheck{{ID: "AC3", Method: "ci", Evidence: "the integration job passes"}, {ID: "AC3", Method: "ci", Evidence: "type check passes"}}
 	p := reviewPrompt(args)
-	for _, want := range []string{`AC3 | ci | "the integration job passes"`, "as pending with their owner and next step"} {
+	for _, want := range []string{`AC3 | ci | "the integration job passes"`, `AC3 | ci | "type check passes"`, "every distinct outcome", "as pending with their owner and next step"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("review prompt missing %q", want)
 		}

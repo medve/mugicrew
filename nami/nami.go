@@ -1068,11 +1068,7 @@ func reconcileChart(ctx contract.Ctx, chart bd.Bead) error {
 		// the effort so its tail deletes the Draft and the loop re-dispatches (ADR 0059 §6).
 		return fmt.Errorf("speccing session left Spec %s on its placeholder body", specID)
 	}
-	plan, err := bd.ParsePlan(spec.Description, true)
-	if err == nil {
-		err = bd.ValidatePlanMethods(bd.PlanRepo(spec), plan)
-	}
-	if err != nil {
+	if err := bd.ValidateNewPlan(spec.Description); err != nil {
 		return fmt.Errorf("new Spec %s needs a valid verification plan: %w", specID, err)
 	}
 	if chart.Open() {

@@ -40,7 +40,7 @@ Break the work into **tracer-bullet** Builds.
 - A completed Build is demoable or verifiable on its own.
 - Each Build is sized to fit in a single fresh context window.
 - Any prefactoring is sequenced first.
-- The final suite owns named verification methods. Keep CI-only work in CI.
+- Assign focused checks to the slice that changes the behavior. Assign any required broad check once to the final combined change. Keep CI-only work in CI.
 
 </vertical-slice-rules>
 

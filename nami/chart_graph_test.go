@@ -702,7 +702,7 @@ func TestWrongMethodLeavesAuthoringChartOpen(t *testing.T) {
 	chart.Labels = append(chart.Labels, "context:caselaw-corpus")
 	f := chartGraph(t, chart)
 	err := reconcileChart(stubCtx{&authoringHarness{f: f, wrongMethod: true}}, chart)
-	if err == nil || !strings.Contains(err.Error(), "project-files is unavailable for caselaw-corpus") || !f.Bead(chart.ID).Open() {
+	if err == nil || !strings.Contains(err.Error(), "replace legacy method \"project-files\"") || !f.Bead(chart.ID).Open() {
 		t.Fatal(err)
 	}
 }
