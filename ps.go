@@ -187,8 +187,13 @@ func printBoard(w io.Writer, asJSON bool) error {
 		fmt.Fprintln(w, "Sprint links incomplete. Native priorities apply.")
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "TICKET\tPRIORITY\tBLOCKS\tDEPTH\tBOOST\tJIRA\tSTAGE\tCAUSE\tAGE\tNEXT\tASSESSMENT")
+	fmt.Fprintln(tw, "TICKET\tPRIORITY\tBLOCKS\tDEPTH\tBOOST\tJIRA\tSTAGE\tCAUSE\tAGE\tNEXT")
 	ids := slices.Sorted(maps.Keys(b.Stages))
+	for _, id := range ids {
+		if ob := b.Stages[id]; ob.Next == "review decision" {
+			fmt.Fprintf(w, "Decision %s %s %s %s\n", id, ob.Kind, ob.Ticket, ob.Cause)
+		}
+	}
 	for _, t := range b.Tickets {
 		next := ""
 		priority, depth, boost := t.Priority, fmt.Sprint(t.Depth), "-"
@@ -200,6 +205,9 @@ func printBoard(w io.Writer, asJSON bool) error {
 		}
 		if t.Boost > 0 {
 			boost = fmt.Sprintf("P%d", t.Boost)
+		}
+		if t.Owner != "" {
+			next = "owned by " + t.Owner
 		}
 		if t.Idle != "" {
 			next = "IDLE " + t.Idle
@@ -219,7 +227,7 @@ func printBoard(w io.Writer, asJSON bool) error {
 			if ob.Ticket != t.Key {
 				continue
 			}
-			fmt.Fprintf(tw, "\t\t\t\t\t\t%s\t%s\t%s\t%s\t%s\n", id+" "+ob.Kind, ob.Cause, time.Since(ob.Since).Round(time.Minute), ob.Next, ob.Assessment)
+			fmt.Fprintf(tw, "\t\t\t\t\t\t%s\t%s\t%s\t%s\n", id+" "+ob.Kind, ob.Cause, time.Since(ob.Since).Round(time.Minute), ob.Next)
 		}
 		for _, m := range t.MRs {
 			fmt.Fprintf(tw, "\t\t\t\t\t\t%s\n", m)

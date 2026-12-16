@@ -421,6 +421,20 @@ func MarkVerificationIncomplete(b bd.Bead) {
 	}
 }
 
+// BuildHold is the typed portion of the existing verification report. A
+// consumer can only resume against its own recorded prerequisite.
+type BuildHold struct{ Reason, Repair string }
+
+const HoldKey = "mugicrew_build_hold"
+
+func HoldOf(b bd.Bead) BuildHold {
+	var h BuildHold
+	if json.Unmarshal(b.Metadata[HoldKey], &h) != nil {
+		return BuildHold{}
+	}
+	return h
+}
+
 // HoldBuild pauses b not-built and leaves one actionable record: its first line is
 // "Not built: <detail>" (the form the Not built readers match), followed by
 // cause, evidence, attempted action, outcome, the exact remaining blocker and the

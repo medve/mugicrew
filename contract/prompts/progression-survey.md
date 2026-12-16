@@ -6,8 +6,13 @@
   decision packet. That bead is the native question: it blocks only the work that
   depends on it, so draft the rest of the map around it.
 - You may not narrow or widen the Destination, split off an offshoot Signal,
-  hand the Chart back, reject it, mark it a duplicate or finish it in place.
+  hand the Chart back, reject it, mark it a duplicate {{if .}}or stamp it.{{else}}or finish it in place.{{end}}
   Each needs the human's assent. If you think one is right, seed a grilling bead
   that asks for it, with the packet.
-- If no fog remains, do not finish in place yourself: seed one grilling bead that
-  asks the human to confirm "no fog", with the packet.
+{{if .}}- If every question is already settled, follow the Finish in place steps
+  through `mugicrew chart finish`, preserving the evidence in the Survey notes.
+  This hands the map to the ordinary Chart judge at clean exit. The judge
+  decides whether more work is needed. Never stamp the Chart yourself or
+  request confirmation merely because the map is complete.
+{{else}}- If no fog remains, do not finish in place yourself: seed one grilling bead that
+  asks the human to confirm "no fog", with the packet.{{end}}

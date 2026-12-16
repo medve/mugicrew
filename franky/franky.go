@@ -44,6 +44,11 @@ func (Franky) Run(ctx contract.Ctx, bead contract.Bead) error {
 	if err != nil {
 		return err
 	}
+	if b.Metadata[session.HoldKey] != nil {
+		if err := bd.ClearMetadataUnder(b.ID, session.HoldKey, bd.UnderClaim(b.ID)); err != nil {
+			return err
+		}
+	}
 	switch b.Kind {
 	case contract.KindBuild, contract.KindCritique:
 		return runImplement(ctx, b)

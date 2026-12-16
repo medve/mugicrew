@@ -75,6 +75,8 @@ func editSection(body, section, line string, drop bool) (string, bool, error) {
 	return strings.Join(slices.Insert(lines, head+2, line, ""), "\n"), true, nil
 }
 
+const SurveyReviewLabel = "survey:review"
+
 // FinishChart is `mugicrew chart finish <chart> --survey <survey>` (ADR 0357): the
 // guarded stamp of a Chart whose Survey found no fog. Under the land lock it
 // re-reads the beads and refuses, loudly and writing nothing, unless the Survey is
@@ -134,6 +136,14 @@ func FinishChart(chartID, surveyID string) error {
 		}
 		if decided, _ := section("Decisions-so-far"); !namesID(decided, surveyID) {
 			return fmt.Errorf("chart finish: no ## Decisions-so-far line names survey %s; mugicrew chart append one first", surveyID)
+		}
+		// A policy launch has no human assent. The Survey may finish its map,
+		// but only the ordinary Chart judge may stamp it.
+		if survey.HasLabel("progression:launched") {
+			if chart.HasLabel(contract.LabelDefogged) {
+				return fmt.Errorf("chart finish: check the existing stamp with its owner")
+			}
+			return core.AddLabels(surveyID, SurveyReviewLabel)
 		}
 		if chart.HasLabel(contract.LabelDefogged) {
 			return nil

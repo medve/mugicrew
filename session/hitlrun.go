@@ -170,6 +170,9 @@ func surveyDone(s bd.Bead) (bool, string, error) {
 	}
 	fog := slices.ContainsFunc(drafts, func(d bd.Bead) bool { return d.Parent == s.Parent })
 	if !fog {
+		if s.HasLabel(bd.SurveyReviewLabel) && !chart.HasLabel(contract.LabelDefogged) {
+			return true, "mapped: " + chart.ID, nil
+		}
 		return chart.HasLabel(contract.LabelDefogged), bd.DefoggedReason + " " + chart.ID, nil
 	}
 	if !chart.HasLabel(contract.LabelDefogged) {

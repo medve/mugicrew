@@ -41,6 +41,7 @@ type buildResult struct {
 	NoChange   *noChangeClaim `json:"no_change,omitempty"`
 	Handoff    *bd.Handoff    `json:"handoff,omitempty"`
 	Cause      string         `json:"cause,omitempty"`
+	Repair     string         `json:"repair,omitempty"`
 	Detail     string         `json:"detail,omitempty"`
 }
 
@@ -83,10 +84,12 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		}
 		return retryBuild(fresh, report.Cause, report.Detail)
 	case "hold":
+		h := session.BuildHold{Reason: "needs-human"}
 		if report.Cause == "technical-repair" {
-			return holdBuild(fresh, "technical-repair", report.Cause, report.Detail)
+			h = session.BuildHold{Reason: report.Cause, Repair: report.Repair}
 		}
-		return holdBuild(fresh, "needs-human", "hold", report.Detail)
+		metaErr := bd.SetMetadataUnder(fresh.ID, session.HoldKey, h, bd.UnderClaim(fresh.ID))
+		return errors.Join(holdBuild(fresh, h.Reason, report.Status, report.Detail), metaErr)
 	case "behind-mainline":
 		if started.Kind == contract.KindConflict {
 			return holdBuild(fresh, "needs-human", "behind-mainline", report.Detail)

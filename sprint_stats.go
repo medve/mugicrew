@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"jayulabs.org/mugicrew/bd"
@@ -65,6 +66,13 @@ func sprintMetrics(w io.Writer, path string, events []eventlog.Event, since time
 				}
 			case "sprint.qa_return":
 				m.QAReturns++
+			case "sprint.stage":
+				if e.Raw["status"] == string(loop.StatusAwaitingHumanDecision) && !strings.HasPrefix(cause, "blocked-by-") {
+					m.NeedsDecision++
+					if e.Raw["kind"] == "grilling" {
+						m.Grilling++
+					}
+				}
 			case "sprint.assessed":
 				if cause == "decision-record-open" {
 					m.Grilling++

@@ -32,6 +32,7 @@ type SprintTicket struct {
 	Cycle                 bool
 	Boost                 int // Dispatch ceiling. Zero leaves the native priority alone.
 	Idle                  string
+	Owner                 string `json:",omitempty"`
 	// Include done links for cache invalidation when a blocker reopens.
 	Linked []string
 	Blocks []string

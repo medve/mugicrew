@@ -44,17 +44,8 @@ func TestSweepNoRepeat(t *testing.T) {
 	r := StageRow{Kind: "grilling", Stage: Stage{Cause: "decision-record-open", Status: StatusAwaitingHumanDecision}}
 	x := bd.Bead{Updated: now}
 	ob := observe(r, x, "EX-1", Observation{}, now)
-	ob.Assessment = "supported"
-	if observe(r, x, "EX-1", ob, now.Add(time.Hour)).Assessment == "" || assessmentKind(r) == "" {
-		t.Fatal("repeated work")
-	}
-	x.Updated = now.Add(time.Hour)
-	if observe(r, x, "EX-1", ob, x.Updated).Assessment != "" {
-		t.Fatal("stale advice")
-	}
-	r.Cause = "paused:manual"
-	if assessmentKind(r) != "" {
-		t.Fatal("manual pause touched")
+	if next := observe(r, x, "EX-1", ob, now.Add(time.Hour)); next.Next != "review decision" || next.Since != now {
+		t.Fatal(next)
 	}
 }
 
@@ -200,6 +191,7 @@ func TestSprintPromotionAcrossDispatchPaths(t *testing.T) {
 }
 
 func TestSprintIdleEvidence(t *testing.T) {
+	bdtest.New(t)
 	tests := []struct {
 		name  string
 		stage Stage
