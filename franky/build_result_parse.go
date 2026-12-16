@@ -65,9 +65,6 @@ var (
 // the fields that are allowed there, so the worker's retry can fix exactly that.
 func schemaError(raw map[string]json.RawMessage) error {
 	fields := topFields
-	if string(raw["build_result"]) == `"queue-test"` {
-		fields = []string{"build_result", "head", "command", "check", "attempt", "detail", "handoff"}
-	}
 	if err := unknownField("the Build result", raw, fields); err != nil {
 		return err
 	}
@@ -164,18 +161,7 @@ func parseBuildResult(line string) (buildResult, error) {
 		return report, invalidResult(err.Error())
 	}
 	switch report.Status {
-	case "queue-test":
-		if !verifiedCommit.MatchString(report.Head) || report.Attempt < 1 || (report.Check == "") == (len(report.Command) == 0) || (len(report.Command) > 0 && report.Command[0] == "") {
-			return report, invalidResult(`a queue-test result needs the full "head", either a planned "check" ID or a nonempty "command" argv array, and a positive "attempt"`)
-		}
-	case "ready", "verified":
-		if report.Status == "ready" {
-			if report.FullSuite != nil {
-				return report, invalidResult("the controller owns full_suite for ready work")
-			}
-			// A worker can attest its own work, never a pending queue result.
-			report.FullSuite = &buildCheck{Status: "deferred", Evidence: "Pending reviewed checks"}
-		}
+	case "verified":
 		if !verifiedCommit.MatchString(report.Head) {
 			return report, invalidResult(`"head" must be the full 40- or 64-character output of git rev-parse HEAD`)
 		}
@@ -191,7 +177,7 @@ func parseBuildResult(line string) (buildResult, error) {
 				return report, invalidResult(p)
 			}
 		}
-		if report.Cause != "" || (report.Status != "ready" && report.Detail != "") {
+		if report.Cause != "" || report.Detail != "" {
 			return report, invalidResult(`"cause" and "detail" belong to retry and hold results, not a verified one`)
 		}
 		if report.NoChange != nil && !shortEvidence(report.NoChange.Evidence) {
@@ -240,7 +226,7 @@ func parseBuildResult(line string) (buildResult, error) {
 			return report, invalidResult(fmt.Sprintf(`a %s result has no "cause"`, report.Status))
 		}
 	default:
-		return report, invalidResult(fmt.Sprintf(`"build_result" must be queue-test, ready, verified, retry, hold or behind-mainline (got %q)`, report.Status))
+		return report, invalidResult(fmt.Sprintf(`"build_result" must be verified, retry, hold or behind-mainline (got %q)`, report.Status))
 	}
 	return report, nil
 }

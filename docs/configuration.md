@@ -292,139 +292,28 @@ pnpm/yarn global, npx, unknown and from-source builds always read off. The
 Release notice opt-outs (`MUGICREW_RELEASE_NOTICE=0`, `[release] notice = false`)
 turn it off too, and `MUGICREW_EFFORT` plays no part.
 
-## Local verification queue
+## Local verification
 
-Build, Critique and Conflict workers in an operator-approved named container
-can yield a local test to the native loop. The loop and test supervisor must run
-in that container. Other profiles continue to run verification in their worker
-turns. The queue is shared by worktrees of the same Workspace.
-Claude profiles opt in through `MUGICREW_TEST_CONTAINER_RUNTIME` in the profile env.
-Codex profiles use `MUGICREW_CODEX_CONTAINER_RUNTIME`. Both name the approved
-container and require the same runtime identity check.
+Spec assigns acceptance criteria, focused checks and any required final
+coverage. Build and Critique run the repository's tools directly, repair
+failures in the same session and report evidence on the committed tree.
+Review checks this evidence against the combined change. Run broad checks
+only where the project or reviewed plan requires them.
 
-```toml
-[test_queue]
-heavy = 1
-light = 2
-```
+On Linux the worker prefixes a clearly heavy command with
+`flock /tmp/mugicrew-heavy.lock`. This cooperative limit covers one command
+at a time across worktrees sharing /tmp. Ordinary checks run directly.
+The engine does not intercept commands. Use the repository's own cleanup.
 
-Set either limit in the Workspace configuration or its machine-local override.
-The next test start uses the new limits, and active tests run to completion.
-Zero holds new starts for that class. Queued tests use effective stage priority
-with arrival order for ties. Each full hour since submission improves priority
-by one level up to P0. Holds still prevent dispatch. The queue applies scope rules in the
-verified owning checkout. It keeps the original arguments for execution.
-
-Focused checks use light slots by default. Full suites, builds, migrations,
-browser stacks and Corpus schema batches use heavy slots. Class controls
-capacity only. A reviewed plan still determines which checks can run.
-Tracked Project CI Bats groups can overlap database work and each other
-when their files are disjoint. A direct Project helper selecting just the
-Platform pgTAP target uses a request-specific Compose project and image prefix.
-The helper still runs head and base serially. PACER, Browse and delivery worker stacks own
-their own names and use heavy capacity. Mixed and unknown database jobs
-retain their shared reservation.
-
-For Project, the dispatcher runs the checkout's `test-run.sh --dry-run` before
-admission. Slots and fixture locks follow the selected jobs. A focused pgTAP
-selection of up to eight tests shares the database lock even in a light slot.
-Empty selections return immediately without starting a test. Each unmapped
-input needs separate evidence under its exact path. A missing runner,
-unexpected skip or empty mandatory baseline or full suite leaves proof open.
-
-On the same stage, repository, commit and runtime, the queue reuses completed
-native checks across clean worktrees. Dependency setup stays local. Pending
-Platform pgTAP and CI runtime Bats checks use Project's `scripts/worktree-refresh.sh`
-when their dependencies are absent. Browse uses Project's committed prerequisite
-SQL only if the private Corpus archive lacks its own seed.
-An unchanged Critique keeps its assigned checks. When a reviewed checkpoint
-still requires combined verification, that stage owns the missing proof,
-including any inherited database gate. A rebase alone does not give the
-Critique the entire branch as its change set.
-
-With a reviewed plan, a Build or Critique worker runs focused tests, commits
-and returns one `ready` report with acceptance evidence and self-review.
-Franky selects the required commands. Each gets normal queue admission.
-The report travels with the saved request. A matching pass advances the
-remaining checks or finishes the usual verified integration without another
-model session. A changed target, plan, revision or runtime invalidates the
-handoff. Missing evidence and failures need a worker. Older requests without
-a report still supply their test results. Conflicts and workers without a
-reviewed plan retain explicit test requests.
+Drain outstanding tests with the previous version before upgrading.
+Old `[test_queue]` settings are ignored. Existing deferred Checkpoints
+retain their combined evidence requirement. Historical queue records remain
+available. New verification events count reported checks, not command
+executions, elapsed test time or lock waits.
 
 While the model quota is exhausted, the loop skips eligibility checks for
 model tasks and polls at most once a minute, waking at the end of the hold.
-Mechanical stages and the local test queue remain active.
-
-After a runner error the queue requests only directly selectable missing tests.
-A changed test passing on the base requires a corrected regression test or
-reviewed scope. Project can report startup errors as failures.
-A module suite and a base comparison retain their complete scope. Repeating
-a failed command requires the next attempt and a repair description such as
-`"detail":"0123abcd: restored the missing Docker socket"`, with at least the
-first eight characters of the previous receipt ID. Keep secrets out of details.
-
-A shared Billing Gate DSN requires separate test and test-race requests or
-`--parallel=1`. Shared fixtures can overlap the isolated Corpus Make targets
-and native schema batch when no Compose or image overrides are present.
-Each supervisor retains its lock decision across dispatcher restarts.
-Use repository defaults for head/base
-parallelism. The Project helper also supports the explicit local prefix
-`env -u HOST_PROJECT_PATH E2E_COMPOSE_PROJECT_NAME=amw-<stage>-pgtap`.
-Use a dedicated name, never the dev stack name.
-
-Known Corpus adapter checks and uncached Nx migration lint can return a
-missing dependency receipt before waiting. Cacheable Nx runs stay eligible.
-Before a launch, a changed checkout or incompatible Checkpoint can
-return a stale revision receipt to the owning stage. No check passes on a
-rejection. Re-submit after repairing the prerequisite or updating the revision.
-Run focused checks directly while editing.
-
-For a constrained CaseLaw `test-run.sh --base` check, prefix the queued argument
-array with `"env", "TEST_RUN_BASE_SERIAL=1"` to run head and base in sequence.
-The queue binds the helper to the retained checkout and waits for the helper's
-actual exit, including for `--full` or `--background` checks.
-
-`mugicrew ps --stages` shows `local-test-queued` or `local-test-running`
-with the test class and a command summary. Queued rows show whether the class
-is disabled, its slots are full, a running test holds a conflicting fixture,
-or the request is awaiting admission. `corpus-local-slot` means the project’s
-per-user Compose lock is busy. The check waits outside the heavy slot and
-the project runner still takes its own lock at launch. The holders column lists the running
-stage IDs that occupy the class slots or hold conflicting fixtures.
-The original stage continues with the exit, revision and log after the test
-finishes. Its named log and the saved request live under the Workspace's Git
-common directory in `mugicrew/test-queue`. A manual hold still controls whether
-the stage can continue.
-
-### Inspect test classification
-
-Run `mugicrew stalls tests --limit 100` to inspect completed checks when
-the stall journal is enabled. Group by `event`, `detail.command_signature` and
-`detail.classification_reason`. Compare `detail.wait_ms` and `detail.wall_ms`
-separately and check the exit status before treating a short run as cheap.
-
-For new requests, compare matching `classifier_version` values. Use
-`started_at` with the completion timestamp to inspect overlaps and
-`fixture` to distinguish independent, shared and broad work. A false
-`process_started` means the runner never started the command. Exclude these
-receipts and early failures when estimating typical runtime. Historical
-records may have only `elapsed_ms`. CPU and peak RSS cover the local process
-and collected child usage. Docker services and detached workloads require
-the existing host load measurements, which include other activity too.
-
-The queue records the decision at submission. The signature groups equivalent
-command shapes using known targets and flags. It omits environment values,
-paths and shell bodies. Unknown arguments collapse to `<other>`.
-The original request ID still identifies the precise invocation.
-
-| Reason | Decision |
-| --- | --- |
-| `default` | Light. No expensive operation matched. |
-| `project` | Light. The Project preview selected focused work. |
-| `database`, `browser`, `broad_suite` | Heavy. Database work, browser stacks or broad suites. |
-
-Earlier requests keep their original class and may lack both fields.
+Mechanical stages remain active.
 
 ## Poll intervals
 
@@ -485,27 +374,13 @@ work or waiting in between. It does not establish resolution or QA success.
 A missing end means no matching outcome was observed in the selected history.
 The collector keeps only the first clean end following an observed engine
 event on a stage. Rotation can remove the original failure from replay.
-Older dispatch events lack the test-wait flag and may include queue handoffs.
+Historical queue handoffs marked with test_wait do not count as successful efforts.
 
 `mugicrew stats --since 24h --by kind` includes TOKEN_REPORTS, the number of
 ended sessions reporting input tokens over all ended sessions. For Codex exec,
 IN excludes CACHE_R and OUT includes any reasoning tokens reported in output.
 A missing report is not evidence of zero usage. Interactive sessions and old
 events may lack counters. Do not infer subscription usage or price from them.
-
-### Local test cleanup
-
-Use the repository cleanup trap first. The queue also checks private Corpus
-Compose projects derived from the checkout path and Platform pgTAP projects
-explicitly named after the stage. It records empty projects before launch,
-including a check for stopped containers. After success or failure, it stops
-only matching running IDs on the local Docker socket. Corpus cleanup takes
-the same lock as its runner. The queue never deletes a volume or container.
-
-After a crash, the daily background maintenance pass with the stalls journal
-enabled retries marked projects only after the owner closed, its checkout
-disappeared and the run lock is free. A retained checkout, pre-existing
-project, unknown override or untracked direct launch needs its own cleanup.
 
 ### Monitoring overhead
 
@@ -519,12 +394,12 @@ or confirms the pane is gone. If another server replaced the socket while
 the original still exists, the idle dashboard suspends polling until input.
 Detaching normally leaves the dashboard available.
 
-The scheduler publishes four counts in memory. Its dispatch path never waits
+The scheduler publishes agent occupancy and capacity in memory. Its dispatch path never waits
 for journal SQL or reads a test log. A background collector samples at most
 once per minute during active work, storing a summary after 15 minutes.
 The summary shows peak occupied agent slots, the last configured capacity,
-peak running and pending tests, high resource readings and minimum available
-memory. Peaks need not coincide. Pending requests may include paused owners.
+high resource readings and minimum available
+memory. Peaks need not coincide.
 For active host CPU samples, `host_cpu_samples` counts valid readings,
 `host_cpu_mean_pct` is their arithmetic mean and `host_cpu_over_90_pct` is the
 percentage above 90%. Missing readings contribute to neither measure.
@@ -538,12 +413,11 @@ counts child CPU charged on exit and can include earlier work. These figures
 overlap. Do not sum them. For attribution during a spike compare host cgroup
 usage deltas and container statistics over the same interval.
 
-Each completed queued run has one measurement. The suite label is derived
-from recognized command shapes. No raw commands or test output enter the
+Historical queued runs have one measurement each. No raw commands or test output enter the
 journal. CPU and peak RSS reflect OS process accounting, excluding separate
 services. Missing test totals mean no single recognized complete summary.
 Historical elapsed times use existing timestamps. No retroactive CPU estimate.
-Direct shell and GitLab CI runs are outside the queue.
+For direct checks, use reported_checks in Checkpoint statistics or ReportedChecks in sprint statistics. These count reported entries including not-applicable items.
 
 For a single complete pg_prove summary, `tests` counts assertions including
 TODO and skipped cases. Recognized Jest, Vitest and direct Go JSON summaries

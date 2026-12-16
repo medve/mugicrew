@@ -732,18 +732,6 @@ func TestRunReportsTheSessionPid(t *testing.T) {
 	}
 }
 
-func TestVerificationRuntimeRequiresProfileOptIn(t *testing.T) {
-	t.Setenv("MUGICREW_TEST_CONTAINER_RUNTIME", "unexpected-host-env")
-	var profile contract.LocalVerificationRuntime = New("fixture")
-	if profile.VerificationRuntime() != "" {
-		t.Fatal("unconfigured Claude profile delegated execution")
-	}
-	profile = &Backend{Env: map[string]string{"MUGICREW_TEST_CONTAINER_RUNTIME": "caselaw-workspace"}}
-	if got := profile.VerificationRuntime(); got != "caselaw-workspace" {
-		t.Fatalf("runtime = %q", got)
-	}
-}
-
 func TestReadOnlyHeadless(t *testing.T) {
 	args := New("sonnet").runArgs(contract.Invocation{ReadOnly: true, Prompt: "assess", BeadID: "EX-1"})
 	if !has(args, "dontAsk") || !has(args, "Bash(bd show:*)") || !has(args, "Read,Grep,Glob") || has(args, "Read,Grep,Glob,Bash,Write,Edit") || has(args, "acceptEdits") {

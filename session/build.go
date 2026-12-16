@@ -1,6 +1,7 @@
 package session
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -74,23 +75,15 @@ func integrateVerified(b bd.Bead, wt, head string, noChange bool) error {
 	return err
 }
 
-// ResumeLimitedBuildTree adopts only a registered controller checkout left by a
-// plan-limited Build. Dispatch admits it under the same claim and profile gate
-// as a fresh cut; the marker cannot make a foreign or manual checkout runnable.
-func ResumeLimitedBuildTree(b bd.Bead) (string, func(), error) {
-	return resumeBuildTree(b, func(wt string) bool { return hasLimitMarker(b, wt) })
-}
-
-// ResumeVerificationTree adopts the specific controller checkout saved with a
-// completed test request. The worktree registry still proves its ownership.
-func ResumeVerificationTree(b bd.Bead, saved string) (string, func(), error) {
-	return resumeBuildTree(b, func(wt string) bool { return wt == saved })
-}
-
-func resumeBuildTree(b bd.Bead, matches func(string) bool) (string, func(), error) {
-	cp, err := bd.Show(b.Parent)
-	if err != nil {
-		return "", nil, err
+// ResumeBuildTree adopts only a registered effort retained on quota hold or
+// by a completed job from before the direct-test cutover.
+func ResumeBuildTree(b bd.Bead) (string, func(), error) {
+	var cp bd.Bead
+	if len(declaredRepos(".")) > 0 {
+		var err error
+		if cp, err = bd.Show(b.Parent); err != nil {
+			return "", nil, err
+		}
 	}
 	repo, childDir := contexts.RepoDirOf(cp)
 	branch := git.EffortBranch(b.ID)
@@ -107,7 +100,7 @@ func resumeBuildTree(b bd.Bead, matches func(string) bool) (string, func(), erro
 			wt = filepath.Dir(wt)
 		}
 	}
-	if !git.IsTempWorktree(wt) || filepath.Join(wt, childDir) != holder.Path || !matches(wt) {
+	if !git.IsTempWorktree(wt) || filepath.Join(wt, childDir) != holder.Path {
 		return "", nil, nil
 	}
 	owner, err := git.CommonDirOf(".")
@@ -116,6 +109,11 @@ func resumeBuildTree(b bd.Bead, matches func(string) bool) (string, func(), erro
 	}
 	common, err := git.CommonDirOf(wt)
 	if err != nil || common != owner {
+		return "", nil, err
+	}
+	// The old worker could yield a test after resuming a quota hold.
+	legacy, err := legacyCheckout(common, b.ID, wt)
+	if err != nil || (!legacy && !hasLimitMarker(b, wt)) {
 		return "", nil, err
 	}
 	return wt, func() {
@@ -129,15 +127,34 @@ func resumeBuildTree(b bd.Bead, matches func(string) bool) (string, func(), erro
 	}, nil
 }
 
-// VerificationRepo returns the repository of a committed verification request,
-// including the declared nested repository when the Workspace hosts it.
-func VerificationRepo(b bd.Bead, wt, head string) (string, error) {
-	r, _, err := buildRepo(b, wt)
-	if err != nil {
-		return "", err
+// Read old queue data only for a retained worktree, never on a loop tick.
+func legacyCheckout(common, owner, root string) (bool, error) {
+	dir := filepath.Join(common, "mugicrew", "test-queue")
+	data, err := os.ReadFile(filepath.Join(dir, "queue.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
 	}
-	_, err = r.VerifyEffortHead(b.ID, head)
-	return string(r), err
+	if err != nil {
+		return false, err
+	}
+	var history []struct{ ID, Owner, Root string }
+	if err := json.Unmarshal(data, &history); err != nil {
+		return false, err
+	}
+	for _, e := range slices.Backward(history) {
+		if e.Owner != owner {
+			continue
+		}
+		if e.Root != root || len(e.ID) != 64 || filepath.Base(e.ID) != e.ID {
+			return false, nil
+		}
+		_, err := os.Stat(filepath.Join(dir, e.ID, "result.json"))
+		if err != nil {
+			return false, fmt.Errorf("retained test %s for %s has no completion record, drain it with the previous release: %w", e.ID, owner, err)
+		}
+		return true, nil
+	}
+	return false, nil
 }
 
 func limitMarkerPath(wt string) string {

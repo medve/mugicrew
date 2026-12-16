@@ -107,7 +107,7 @@ fence and nothing after it, naming that final HEAD. Its fields are exactly the o
 below; `evidence` is where an explanation goes (there is no `reason` field):
 
 - When every required check has passed on that HEAD, return
-  `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<full suite result>"},"self_review":{"status":"passed","evidence":"<completed self-review>"}}`.
+  `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<required local scope and result>"},"self_review":{"status":"passed","evidence":"<completed self-review>"}}`.
   Use `not-applicable` with the concrete reason only when no such check applies.
   A check that did not run, failed, or ran on a different tree is not `passed`.
 - For an authorized recoverable local failure, return

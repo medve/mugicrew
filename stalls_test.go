@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
-	"jayulabs.org/mugicrew/testqueue"
 	"os"
 	"path/filepath"
 	"strings"
@@ -75,7 +74,7 @@ func TestQueueReceipt(t *testing.T) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	req := testqueue.Entry{ID: id, Class: testqueue.Heavy, Request: testqueue.Request{Owner: "x-1", Argv: []string{"bash", "scripts/validate.sh", "private"}}}
+	req := historicalTest{ID: id, Class: "heavy", Owner: "x-1", Argv: []string{"bash", "scripts/validate.sh", "private"}}
 	data, _ := json.Marshal(req)
 	if err := os.WriteFile(filepath.Join(dir, "request.json"), data, 0600); err != nil {
 		t.Fatal(err)

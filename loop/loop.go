@@ -67,7 +67,7 @@ const DefaultInterval = 15 * time.Second
 type Loop struct {
 	sprint sprintPoll
 	// ObserveCapacity receives counts already computed by the scheduler.
-	ObserveCapacity func(agents, capacity, running, waiting int)
+	ObserveCapacity func(agents, capacity int)
 	Ctx             contract.Ctx
 	Crew            map[string]contract.Crewmate
 	Interval        time.Duration
@@ -739,10 +739,6 @@ func (l *Loop) tick() error {
 	gone := func(b bd.Bead) bool { return retired[b.ID] }
 	ready, open = slices.DeleteFunc(ready, gone), slices.DeleteFunc(open, gone)
 	l.sprint.bind(open)
-	tests, err := l.pollTests(open, retired)
-	if err != nil {
-		slog.Error("test_queue.poll_failed", "error", err)
-	}
 	resume(ready)
 	resumeProfiles(l.Ctx, ready)
 	pauseContexts(ready, open, paused, inProgress)
@@ -755,9 +751,6 @@ func (l *Loop) tick() error {
 	inflight := CountInflight(inProgress, orphaned)
 	l.sweep(open, inflight)
 	cands = l.sprint.byEffectivePriority(cands, open)
-	cands = slices.DeleteFunc(cands, func(b bd.Bead) bool {
-		return tests[b.ID] != ""
-	})
 	held := map[string]bool{}
 	l.mu.Lock()
 	for _, b := range l.inflight {
@@ -779,13 +772,7 @@ func (l *Loop) tick() error {
 	cc := newContextCap(capRunning(inProgress, orphaned), open)
 	active, capacity := inflight+l.policyWorking(open), Pool(".")
 	if l.ObserveCapacity != nil {
-		running := 0
-		for _, status := range tests {
-			if status == "running" {
-				running++
-			}
-		}
-		l.ObserveCapacity(active, capacity, running, len(tests)-running)
+		l.ObserveCapacity(active, capacity)
 	}
 	picked := selectDispatchCapped(cands, capacity, active, held, cc)
 	l.noteContextWaits(cc, cands)
@@ -1128,16 +1115,10 @@ func (l *Loop) dispatch(b bd.Bead) {
 			l.wg.Done()
 		}()
 		defer hold.Release() // after every bd write on b (ADR 0154)
-		ctx := l.Ctx
-		if l.CommonDir != "" {
-			ctx = dispatch.WithTestQueue(ctx, l.CommonDir)
-		}
-		o, err := run(ctx, crew, b, os.Stdout, id, live)
+		o, err := run(l.Ctx, crew, b, os.Stdout, id, live)
 		l.stampChecked(b)
-		if !o.TestWait {
-			l.countHold(b, id, o)
-			l.countFailure(b, id, o, err)
-		}
+		l.countHold(b, id, o)
+		l.countFailure(b, id, o, err)
 		l.mu.Lock()
 		defer l.mu.Unlock()
 		delete(l.inflight, id)

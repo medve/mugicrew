@@ -32,27 +32,22 @@ the description holds what is needed and why.
 {{define "verification-scope" -}}
 ## Verification scope
 
-{{if .Managed -}}
-Use the project's focused runner during implementation. For Project use
-tools/dev-helpers/test-run.sh with --files and inspect --dry-run for scope.
-Use the owning repository's documented targets elsewhere. Reproduce failures,
-fix them here and check the affected behavior. Reuse matching evidence.
-Leave broad suites, migrations and disposable stacks to the reviewed plan.
-Keep CI, manual and deployed evidence distinct. Hold when a required check
-outside that plan cannot be performed. Never treat a skip as a pass.
-{{else -}}
-Use the owning repository's documented runners and the Spec and bead's required
-checks. Select tests through the documented repository mapping before expanding
-to a full suite. Start with affected cases and reproduce the failing check first during
-repair. Verify the fix with that check, then run the required local coverage once
-on the final committed HEAD. Reuse evidence only for the same HEAD and equivalent
-checks. Record what ran and its outcome. Leave CI-only checks pending and cite
-the repository policy in the `full_suite` evidence. Unexpected failures,
-skipped or empty runs leave required checks pending.
-`full_suite` means the required local scope. Before replaying a broad suite,
-identify the gate or uncovered risk in its evidence. An environment failure
-needs a setup repair before a retry. Never count a passing substep as a pass
-for a failed command.
+Run the repository's focused checks directly in this session. Start with this
+slice's changes. For a repair, reproduce the failing check first, fix it here
+and rerun only failed, missing or invalidated checks. Reuse evidence for the
+same HEAD and equivalent checks. Never count a passing substep as a pass
+for a failed command. Unexpected failures, skipped or empty runs leave
+required checks pending. Leave CI-only checks pending.
+
+`full_suite` describes the required local scope for this slice. A Build or
+Critique does not by itself require a broad run. If the repository or reviewed
+plan requires broad coverage, the final change runs that required local
+coverage once on the combined tree. Identify that requirement before running
+it and name any outstanding final check in the handoff.
+
+On Linux, prefix clearly heavy commands (migrations, full builds, broad suites
+or browser stacks) with the shared lock, e.g. `flock /tmp/mugicrew-heavy.lock make test-db`.
+Run ordinary checks directly. Use the repository's isolated fixtures and cleanup.
 
 {{if and (ne .VerificationRepo "caselaw-corpus") (ne .VerificationRepo "caselaw-manage") -}}
 - CaseLaw Project: follow `docs/agents/where-to-look.md` and its `test-run.sh`
@@ -63,7 +58,8 @@ for a failed command.
   If the helper cannot run a required check, use another documented runner only
   when authorized for this worktree under the existing guard rules. Otherwise
   record the verification gap. Lint only changed projects and follow repository
-  policy for CI build checks. Use `--dry-run` to inspect uncertain mappings.
+  policy for CI build checks. Preview with `--dry-run`. Skip empty selections,
+  identify any missing coverage and run only the relevant mapped checks.
   Exit 3 with `base=unproven` needs the base log and a working baseline.
   With `base=green`, check the regression test and reference revision.
 {{end -}}
@@ -75,28 +71,16 @@ for a failed command.
 - CaseLaw Ingest and Corpus: select checks from `.caselaw/native-service.json`
   and the owning repository's targets.
   Use the repository planner for affected units and reverse dependencies.
-  Submit independent Make targets directly. A CI unit mapping alone does not
-  require every local suite. For a Corpus PACER Go change, start with
-  `bash scripts/test-corpus-go.sh connect` and the affected
-  pacerprep or pacerexec integration service. The module script already runs
-  vet, tests and build. Reuse these results for the same revision and options.
-  For a full Corpus database gate submit ["make","test-db"] directly through
-  the queue. Only a successful unfiltered run can cover later repairs.
+  A CI unit mapping alone does not require every local suite. For Corpus PACER
+  Go changes use `bash scripts/test-corpus-go.sh connect` and the affected
+  integration service. The module script already runs vet, tests and build.
   Keep focused tests separate from `make test-db`. It runs six services
   even with PGTAP_FILES. For SQL feedback use the repository pgTAP scope
   and the affected service. Preserve the required final SQL integration.
-  Check the actual CI executor and local contract before a full
-  replay. Name the required gate or remaining uncertainty in the handoff. Run
-  mandatory full coverage once on the final revision and reuse valid receipts.
 {{end -}}
 {{if eq .VerificationRepo "caselaw-manage" -}}
-- Manage: use the reviewed plan and the Manage checkout's CLAUDE.md. The queue
-  runs changed web specs and existing sibling specs for manage-web, and runs scripts/validate.sh
-  for manage-validate at the combined gate. Use scripts/install.sh for Manage
-  dependencies inside caselaw-workspace. For required local database evidence,
-  look for the exact revision and scope of caselaw-manage-api-db:local-pgtap,
-  migrate-check and API type generation against disposable Postgres. If a
-  required result is missing and no authorized queued runner covers it, report
+- Manage: follow CLAUDE.md for affected web specs, required final validation
+  and disposable database checks. If a required result is missing, report
   that specific verification gap. Keep test-pg, review-app Hurl and types/upgrade,
   node-validate, flux-bundle-validate and browser-e2e checks pending until the
   relevant Manage CI job has run on the required revision.
@@ -111,8 +95,6 @@ tasks only. Use Node's `--test-concurrency` only with a repository-approved dire
 `node --test` command.
 {{- end}}
 
-{{- end}}
-
 {{define "verification-repair" -}}
 ## Hand off failed verification
 
@@ -121,7 +103,7 @@ Name the retained effort commit, the failed or missing check, the command and
 observed result or log, and the next action and its owner. Read the existing
 verification comments and retained work before repeating a check or filing work.
 
-- If this effort can fix the problem within its scope, use its native `retry`.
+- Repair local failures here first. Use native `retry` only if resuming later is necessary.
   Retry cleanup discards every Draft. Leave the evidence and the action on this
   bead so the retry can run directly from the retained work.
 - If a separate technical repair must happen before this effort can resume,

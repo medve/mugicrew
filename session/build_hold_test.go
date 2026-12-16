@@ -209,6 +209,18 @@ func TestFinishBuildTreeRecordsRecoveryOnlyWhenRetained(t *testing.T) {
 				if !held || err != nil || tornDown || bd.Paused(g.Bead(b.ID)) || !hasLimitMarker(b, wt) {
 					t.Fatalf("provider limit: held=%v err=%v teardown=%v labels=%v marker=%v", held, err, tornDown, g.Bead(b.ID).Labels, hasLimitMarker(b, wt))
 				}
+				if got, _, err := ResumeBuildTree(b); err != nil || got != wt {
+					t.Fatalf("quota resume %q: %v", got, err)
+				}
+				old := filepath.Join(repo, ".git", "mugicrew", "test-queue")
+				if err := os.MkdirAll(old, 0700); err != nil {
+					t.Fatal(err)
+				}
+				job, _ := json.Marshal([]map[string]string{{"owner": b.ID, "root": wt, "id": strings.Repeat("b", 64)}})
+				projecttest.WriteFile(t, filepath.Join(old, "queue.json"), string(job))
+				if got, _, err := ResumeBuildTree(b); err == nil || got != "" {
+					t.Fatal("quota marker overrode pending test")
+				}
 			} else if !held || !errors.Is(err, contract.ErrHeld) || tornDown || !bd.PausedBy(g.Bead(b.ID), bd.PausedNotBuilt) {
 				t.Fatalf("dirty checkout: held=%v err=%v teardown=%v labels=%v", held, err, tornDown, g.Bead(b.ID).Labels)
 			}
@@ -241,5 +253,27 @@ func TestFinishBuildTreeRecordsRecoveryOnlyWhenRetained(t *testing.T) {
 				t.Fatalf("handoff = %+v, want checkout %s, HEAD %s, owner %s, and recovery action %q", h, wt, head, b.ID, tc.next)
 			}
 		})
+	}
+}
+
+func TestLegacyCheckoutRequiresMatchingCompletedJob(t *testing.T) {
+	common := t.TempDir()
+	id := strings.Repeat("a", 64)
+	dir := filepath.Join(common, "mugicrew", "test-queue")
+	if err := os.MkdirAll(filepath.Join(dir, id), 0700); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.WriteFile(t, filepath.Join(dir, "queue.json"), `[{"id":"`+id+`","owner":"b","root":"/retained"}]`)
+	if ok, err := legacyCheckout(common, "b", "/retained"); ok || err == nil {
+		t.Fatal("adopted active checkout")
+	}
+	projecttest.WriteFile(t, filepath.Join(dir, id, "result.json"), `{"exit":1}`)
+	for _, tc := range []struct {
+		owner, root string
+		want        bool
+	}{{"b", "/retained", true}, {"other", "/retained", false}, {"b", "/other", false}} {
+		if ok, err := legacyCheckout(common, tc.owner, tc.root); err != nil || ok != tc.want {
+			t.Fatal(tc, ok, err)
+		}
 	}
 }

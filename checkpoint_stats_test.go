@@ -25,6 +25,7 @@ func TestCheckpointStatsWindow(t *testing.T) {
 		{Time: now, Bead: "r2", Msg: "session.failed", Raw: map[string]any{"cost_usd": json.Number("1.2")}},
 		{Time: now, Bead: "a", Msg: "effort.retry_scheduled"},
 		{Time: now, Bead: "a", Msg: "effort.failed"},
+		{Time: now, Bead: "a", Msg: "verification.completed", Raw: map[string]any{"checks": json.Number("3")}},
 		{Time: now, Bead: "a", Msg: "test_queue.completed", Raw: map[string]any{"exit": json.Number("2")}},
 		{Time: now, Bead: "unknown", Msg: "session.ended"},
 	}
@@ -36,7 +37,7 @@ func TestCheckpointStatsWindow(t *testing.T) {
 		t.Fatal(all)
 	}
 	r := report.Rows[0]
-	if r.Out != 10 || r.CostUSD != 1.2 || r.CostPartial != 1 || r.Sessions != 2 || len(r.Profiles) != 2 || r.FirstReview != "clean" || r.Reviews != 1 || r.Returns != 0 || r.ApprovalRework != 1 || r.Retries != 1 || r.FailedEfforts != 1 || r.FailedTests != 1 {
+	if r.Out != 10 || r.CostUSD != 1.2 || r.CostPartial != 1 || r.Sessions != 2 || len(r.Profiles) != 2 || r.FirstReview != "clean" || r.Reviews != 1 || r.Returns != 0 || r.ApprovalRework != 1 || r.Retries != 1 || r.FailedEfforts != 1 || r.FailedTests != 1 || r.ReportedChecks != 3 {
 		t.Fatalf("%+v", r)
 	}
 }

@@ -46,7 +46,6 @@ import (
 	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/selfexe"
 	"jayulabs.org/mugicrew/session"
-	"jayulabs.org/mugicrew/testqueue"
 )
 
 // effort is one dispatch's event-log identity: the minted id plus the common
@@ -60,7 +59,6 @@ type effort struct {
 	out      Outcome // how the cut went, set by worktreeRun
 	intent   intent  // what the effort's Go flow handed its publish
 	token    string  // the execution token this effort's claim carries (bd.ClaimKey); "" leaves it unfenced (fence.go)
-	queue    testqueue.Queue
 }
 
 // intent is what an effort's Go flow handed its publish through contract.Publisher
@@ -76,13 +74,6 @@ type intent struct {
 	// channel to the parent for it, as Limit is (ADR 0473 §3).
 	Held    bool
 	Handoff *bd.Handoff `json:",omitempty"`
-	// TestEnabled, TestReceipt and TestHistory are initial input from the dispatcher. A
-	// child that yields verification returns Test alone, before publishing.
-	TestRuntime string                           `json:",omitempty"`
-	TestEnabled bool                             `json:",omitempty"`
-	TestReceipt *contract.LocalTestReceipt       `json:",omitempty"`
-	TestHistory []contract.LocalTestHistoryEntry `json:",omitempty"`
-	Test        *testqueue.Request               `json:",omitempty"`
 }
 
 func (in intent) empty() bool { return in.Close == nil && len(in.Edges) == 0 }
@@ -102,14 +93,6 @@ func (c publishCtx) CloseOnPublish(reason string) {
 func (c publishCtx) HandoffOnPublish(h bd.Handoff) { c.in.Handoff = &h }
 
 func (c publishCtx) EdgeOnPublish(e contract.Edge) { c.in.Edges = append(c.in.Edges, e) }
-
-func (c publishCtx) VerificationQueue() (bool, *contract.LocalTestReceipt) {
-	return c.in.TestEnabled, c.in.TestReceipt
-}
-
-func (c publishCtx) VerificationHistory() []contract.LocalTestHistoryEntry {
-	return c.in.TestHistory
-}
 
 // Cut is how an effort's worktree cut went: what the loop's consecutive-hold count
 // reads (ADR 0055 §4). An effort with no tree to cut reports CutOK.
@@ -141,9 +124,6 @@ type Outcome struct {
 	// retry (ADR 0468): the bead stays open, unpaused and re-dispatchable, and the
 	// loop's failure count is untouched, because the retry is bounded by its own label.
 	VerifyRetry bool
-	// TestWait is a voluntary yield. The claim is released with the exact
-	// checkout and Drafts retained for the original stage's continuation.
-	TestWait bool
 	// Limit is set when the effort ended on a Plan usage limit hit (a limited
 	// effort, Spec D3): the loop holds claude dispatch to its reset.
 	Limit *contract.Limit
@@ -296,9 +276,6 @@ func (e *effort) started() {
 // signal that killed it) ride along when one ran.
 func (e *effort) finish(err error) {
 	attrs := append(e.attrs, "dur_ms", time.Since(e.start).Milliseconds())
-	if e.out.TestWait {
-		attrs = append(attrs, "test_wait", true)
-	}
 	if e.child { // an in-process bd/git exit is not the effort's
 		attrs = append(attrs, eventlog.ExitAttrs(err)...)
 	}
@@ -322,11 +299,6 @@ func (e *effort) finish(err error) {
 func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer, id string, inflight InflightFunc) (Outcome, error) {
 	e := newEffort(b, id)
 	e.inflight = inflight
-	if local, ok := ctx.(verificationContext); ok {
-		e.queue = local.queue
-		// Restore the original context so in-process stages retain optional interfaces such as Profiled.
-		ctx = local.Ctx
-	}
 	e.adopt(b)
 	defer effortTokens.Delete(id)
 	d, err := route.Route(b)
@@ -357,11 +329,6 @@ func Dispatch(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, out io.Writer
 		return e.out, err
 	}
 	if e.lost(b, "result") { // a newer execution holds the bead: apply nothing, release nothing (ADR 0470)
-		return e.out, nil
-	}
-	if e.out.TestWait {
-		e.finish(nil)
-		e.release(b)
 		return e.out, nil
 	}
 	if err == nil {
@@ -522,15 +489,10 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 	var wt string
 	var teardown func()
 	nativeBuild := effortTree && session.BuildKind(b.Kind)
-	var initial intent
 	if effortTree && (nativeBuild || b.Kind == contract.KindConflict) {
-		initial, wt, teardown, err = verificationInput(b, e.queue, d)
-		if err == nil && initial.Test != nil {
-			e.out.TestWait = true
-			e.release(b)
-			return true, nil
-		}
-	} else {
+		wt, teardown, err = session.ResumeBuildTree(b)
+	}
+	if wt == "" && err == nil {
 		wt, teardown, err = session.CutTree(b.ID, d)
 	}
 	if err != nil {
@@ -576,12 +538,7 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 	e.child = true
 	path := intentPath(e.id)
 	defer os.Remove(path)
-	if initial.TestEnabled || initial.TestReceipt != nil || len(initial.TestHistory) != 0 {
-		err = writeIntent(path, initial)
-	}
-	if err == nil {
-		err = reconcileInWorktree(wt, b.ID, e.id, out)
-	}
+	err = reconcileInWorktree(wt, b.ID, e.id, out)
 	if rerr := readIntent(path, &e.intent); err == nil { // a failed child may still hand over its Limit
 		err = rerr
 	}
@@ -592,22 +549,7 @@ var worktreeRun = func(b bd.Bead, d route.Destination, e *effort, out io.Writer)
 		}
 		return false, nil
 	}
-	if err == nil && e.intent.Test != nil && initial.TestEnabled {
-		if err = submitVerification(b, wt, e.queue, *e.intent.Test); err == nil {
-			e.out.TestWait = true
-			return false, nil
-		}
-	}
 	if nativeBuild {
-		// A bounded retry of the result must see the same queue receipts.
-		// Keep only the clean registered checkout, never a modified revision.
-		if err != nil && initial.TestReceipt != nil && !b.HasLabel(bd.VerificationRetryUsedLabel) && e.intent.Close == nil && e.out.Limit == nil {
-			if cur, readErr := bd.Show(b.ID); readErr == nil && cur.Open() && !bd.Paused(cur) && cur.HasLabel(bd.VerificationRetryUsedLabel) {
-				if _, verifyErr := session.VerificationRepo(cur, wt, initial.TestReceipt.Head); verifyErr == nil {
-					teardown = func() {}
-				}
-			}
-		}
 		held, treeErr := finishBuildTree(b, wt, teardown, hold, e.out.Limit != nil)
 		if held && e.intent.Close != nil {
 			e.intent.Close = nil
@@ -816,26 +758,13 @@ func Reconcile(ctx contract.Ctx, crew contract.Crewmate, b bd.Bead, path string)
 	ctx, err := Sessions(ctx, b)
 	var in intent
 	if path != "" {
-		if err == nil {
-			err = readIntent(path, &in)
-		}
-		if err == nil && (in.TestEnabled || in.TestReceipt != nil) {
-			runtime := verificationRuntime(ctx.Harness())
-			in.TestEnabled = in.TestEnabled && runtime != ""
-			if in.TestRuntime != runtime {
-				in.TestReceipt = nil
-			}
-		}
 		ctx = publishCtx{ctx, b.ID, &in}
 	}
 	if err == nil {
 		err = crew.Run(ctx, contract.Bead{ID: b.ID, Kind: b.Kind})
 	}
 	var le *contract.LimitError
-	var test *contract.LocalTestYield
-	if errors.As(err, &test) && path != "" && in.TestEnabled {
-		err = handOverVerification(path, b, test.LocalTest, verificationRuntime(ctx.Harness()))
-	} else if errors.As(err, &le) && path != "" { // handed over even though the run failed: Limit only
+	if errors.As(err, &le) && path != "" { // handed over even though the run failed: Limit only
 		in = intent{Limit: &le.Limit}
 		if werr := writeIntent(path, in); werr != nil {
 			err = errors.Join(err, werr)

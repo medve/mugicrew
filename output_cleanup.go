@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"time"
-
-	"jayulabs.org/mugicrew/testqueue"
 )
 
 // Only the fixed output file expires. Never follow a path from a receipt,
@@ -40,7 +38,7 @@ func expireOutputs(dir string, cutoff time.Time, query func(string) ([][]string,
 		if !oldRegular(root, log, cutoff) || !oldRegular(root, result, cutoff) {
 			continue
 		}
-		var req testqueue.Entry
+		var req historicalTest
 		var receipt struct {
 			Exit *int `json:"exit"`
 		}

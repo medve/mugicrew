@@ -89,7 +89,7 @@ func TestBuildHandoffRequiresAcceptedVerificationAndPublication(t *testing.T) {
 				t.Fatalf("got %d handoffs, want one", len(receipts))
 			}
 			h := receipts[0]
-			if h.Head != verifiedHead || !strings.Contains(h.Verification, "Full suite passed") || !strings.Contains(h.Verification, "ok") {
+			if h.Head != verifiedHead || !strings.Contains(h.Verification, "Local coverage passed") || !strings.Contains(h.Verification, "ok") {
 				t.Fatalf("receipt lacks accepted verification: %+v", h)
 			}
 			if tc.wantNext && (h.Next != "Review the query plan" || h.Owner != "ws-review") {
@@ -248,7 +248,7 @@ func TestParseBuildResultNamesTheBadField(t *testing.T) {
 		"hold without detail":           {`{"build_result":"hold"}`, `a hold result needs "detail"`},
 		"hold with retry cause":         {`{"build_result":"hold","cause":"local-check","detail":"d"}`, `a hold result's optional "cause" must be technical-repair`},
 		"retry with hold cause":         {`{"build_result":"retry","cause":"technical-repair","detail":"d"}`, `"cause" must be test-environment`},
-		"unknown status":                {`{"build_result":"done"}`, `"build_result" must be queue-test, ready, verified, retry, hold or behind-mainline (got "done")`},
+		"unknown status":                {`{"build_result":"done"}`, `"build_result" must be verified, retry, hold or behind-mainline (got "done")`},
 		"nested build_check not object": {strings.Replace(verifiedLine(""), `"build_check":{"status":"passed","evidence":"ok"}`, `"build_check":"passed"`, 1), `"build_check" must be an object`},
 	} {
 		t.Run(name, func(t *testing.T) {

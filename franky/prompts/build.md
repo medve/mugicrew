@@ -36,7 +36,7 @@ Then, in order:
    seams it says to take from the Spec and this bead.
 2. **Check as you go.** Run the focused checks under Verification scope below
    while editing.
-3. **Verify the committed tree.** Use the same scope for final verification.
+3. **Verify the committed tree.** Reuse matching results and check only remaining gaps.
 4. **Self-review.** Read crew doc code-review.md and run it over your change
    (fixed point: the branch HEAD before your work; {{if .SpecID}}Spec source: {{.SpecID}}{{else if .Surgeries}}intent source: the Surgeries above{{else}}no Spec source{{end}}), then
    fix what it finds in this slice. This self-pass is your churn-reducer, not
@@ -55,13 +55,13 @@ other beads Franky runs separately.
 ## Combined verification
 
 Never close this Critique yourself. Verify the entire Checkpoint. When the
-implementation is already present, return {{if .Managed}}ready{{else}}verified{{end}} with no_change evidence
+implementation is already present, return verified with no_change evidence
 naming a closed delivering sibling or its integration commit.
 {{else}}
 ## A Critique that needs no change
 
 {{if not .Replace}}A missing verification receipt is work. Keep that Critique open, run the
-requested focused check and return {{if .Managed}}ready{{else}}verified{{end}} with no_change evidence
+requested focused check and return verified with no_change evidence
 or hold with the unresolved failure.
 {{end}}
 If this is a filed Critique and, on reading the code, it is not needed or is
@@ -99,7 +99,7 @@ if the tree is dirty:
   with the bead id `{{.BeadID}}` and the type chosen by the change (feat, fix,
   refactor, test, docs, chore, …).
 
-{{if .Managed}}Finish the focused checks and self-review on the clean committed tree.{{else}}Run the final required checks on the clean committed tree.{{end}}
+Finish any remaining checks on the clean committed tree. Reuse valid evidence.
 {{- if .Replace}}
 This Critique replaces its pinned Checkpoint tip. Keep the intended rebase onto
 the bead's Base. Report a hold if the Checkpoint has moved off its Tip pin and
@@ -116,18 +116,14 @@ nothing after it. Write it as plain text, not inside a code fence. A result that
 cannot be read, or has an unknown or missing field, is sent back to you once with
 the field named. The required fields, by result:
 
-{{if .Managed}}
-- Return `ready` after focused tests, required manual evidence and self-review. The controller runs the reviewed automatic checks and records suite status before integration. Do not submit commands or claim a suite result.
-  `{"build_result":"ready","head":"<full git rev-parse HEAD>","checks":[{"name":"<AC or file>","status":"passed","evidence":"<command and result>"}],"build_check":{"status":"passed","evidence":"<build result>"},"self_review":{"status":"passed","evidence":"<review findings>"} }`
-  If a check or build does not apply, use `not-applicable` with a specific reason. After fixing a failed environment on unchanged HEAD, add `"detail":"<receipt ID>: <concrete repair>"`. A code fix needs a new commit.
-{{else}}
 - `verified`: `build_result`, `head` (the full 40-character `git rev-parse HEAD`),
   `checks` (one or more `{"name","status","evidence"}`), `build_check`,
   `full_suite` and `self_review` (each `{"status","evidence"}`). `status` is
   `passed` (or `not-applicable`, except for `self_review`), and `evidence` is the
-  command run and what it observed.{{if not .Replace}} `no_change` is optional.{{end}} There is
+  command run and what it observed. Only when the Checkpoint explicitly defers
+  combined coverage may an intermediate slice report `full_suite.status` as
+  `deferred` with the outstanding checks.{{if not .Replace}} `no_change` is optional.{{end}} There is
   no `reason` field: the explanation goes in `evidence`.
-{{end}}
 - `retry`, `hold` and `behind-mainline`: `build_result` and `detail`, plus `cause` for a
   retry or a hold on a separate technical repair.
   Keep detail under 1024 bytes. Name the blocker and next action. Cite saved
@@ -136,16 +132,14 @@ the field named. The required fields, by result:
 Before returning any result, commit scoped work worth retaining. Leave a rebase you
 cannot resolve in place and report the hold so the controller preserves it.
 
-{{if not .Managed}}
 - When every required check and review has passed on your committed HEAD, return
-  `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<acceptance check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<full suite result>"},"self_review":{"status":"passed","evidence":"<completed self-review and any other required review>"}}`.
+  `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<acceptance check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<required local scope and result>"},"self_review":{"status":"passed","evidence":"<completed self-review and any other required review>"}}`.
   Include each required acceptance check. Use `not-applicable` with the concrete
   reason only when no such check applies to the slice or repository. An expected
   negative assertion counts as passed
   only when the test ran and observed the expected result. A required check that
   did not run, failed unexpectedly, or ran against a different tree cannot count
   as passed.
-{{end}}
 - In a successful result, optionally add `"handoff":{"next":"<unfinished action>","owner":"<existing bead ID if known>"}`
   when the successor has a specific action beyond normal Checkpoint review.
   Include an `artifact`, `decisions`, or `research` string only if it points
