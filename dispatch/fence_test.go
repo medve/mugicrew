@@ -713,9 +713,16 @@ func sessionChild(t *testing.T, trapTerm bool) (*exec.Cmd, <-chan struct{}) {
 	t.Helper()
 	script := "sleep 60"
 	if trapTerm {
-		script = "trap '' TERM; while :; do sleep 1; done"
+		script = "trap '' TERM; read -r line"
 	}
 	cmd := exec.Command("sh", "-c", script)
+	if trapTerm {
+		// The second-signal test kills the test process before t.Cleanup.
+		// EOF then releases the child and any inherited file locks.
+		if _, err := cmd.StdinPipe(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
