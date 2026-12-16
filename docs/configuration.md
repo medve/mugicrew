@@ -184,7 +184,7 @@ An unscoped Signal policy can pick up unowned In Progress work after
 two consistent sprint observations and the existing delivery check.
 Intake alone grants no implementation permission.
 
-Use `mugicrew ps --board` to see the decision owners, including those
+Use `mugicrew ps --stages` to see the decision owners, including those
 without a Jira mapping. Their dependents wait on a prerequisite. Inspect
 the owner's notes, comments, and earlier decisions first. A routine Signal
 or Grilling records an unresolved question as `progression:decision`.

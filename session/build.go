@@ -65,6 +65,12 @@ func integrateVerified(b bd.Bead, wt, head string, noChange bool) error {
 			}
 		}
 	}
+	if bd.CombinedOwner(b) {
+		if pin != "" {
+			return errors.New("combined verification cannot replace a pinned tip")
+		}
+		return repo.VerifyCheckpointSuite(d.Container, b.ID, head)
+	}
 	subject := git.IntegrateSubject(string(b.Kind), b.ID, b.Title, subjectContext(b))
 	sha, retries, err := repo.IntegrateVerifiedBuild(d.Container, b.ID, subject, git.TrailerFor(string(b.Kind), b.ID), head, pin, base, noChange)
 	attrs := child.attrs()

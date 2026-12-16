@@ -189,11 +189,6 @@ func printBoard(w io.Writer, asJSON bool) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "TICKET\tPRIORITY\tBLOCKS\tDEPTH\tBOOST\tJIRA\tSTAGE\tCAUSE\tAGE\tNEXT")
 	ids := slices.Sorted(maps.Keys(b.Stages))
-	for _, id := range ids {
-		if ob := b.Stages[id]; ob.Next == "review decision" {
-			fmt.Fprintf(w, "Decision %s %s %s %s\n", id, ob.Kind, ob.Ticket, ob.Cause)
-		}
-	}
 	for _, t := range b.Tickets {
 		next := ""
 		priority, depth, boost := t.Priority, fmt.Sprint(t.Depth), "-"

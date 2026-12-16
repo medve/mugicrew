@@ -1,6 +1,9 @@
 package loop
 
 import (
+	"io"
+	"jayulabs.org/mugicrew/dispatch"
+	"jayulabs.org/mugicrew/liveness"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -219,7 +222,25 @@ func TestRecoveryOnlyRetriesChangedEligibleBuild(t *testing.T) {
 	if bd.Paused(fresh) || !fresh.HasLabel("sprint:retried") {
 		t.Fatal(fresh, b.Recovery)
 	}
-	f.Mutate(build.ID, func(x *bd.Bead) { x.Labels = append(x.Labels, "paused:failing") })
+	// Exercise the scheduler on the same graph, through dispatch to the effort boundary.
+	oldClaim, oldRun, oldTrees := claimBead, runEffort, effortTrees
+	t.Cleanup(func() { claimBead, runEffort, effortTrees = oldClaim, oldRun, oldTrees })
+	effortTrees = func() (map[string]string, bool) { return nil, true }
+	claimBead = func(x bd.Bead) (*liveness.Hold, error) { return nil, bd.Claim(x.ID) }
+	var ran string
+	runEffort = func(_ contract.Ctx, _ contract.Crewmate, x bd.Bead, _ io.Writer, _ string, _ dispatch.InflightFunc) (dispatch.Outcome, error) {
+		ran = x.ID
+		return dispatch.Outcome{}, nil
+	}
+	l.Crew = map[string]contract.Crewmate{"franky": idleCrew{}}
+	if err := l.tick(); err != nil {
+		t.Fatal(err)
+	}
+	l.wg.Wait()
+	if ran != build.ID {
+		t.Fatalf("resumed build did not reach dispatch, ran %q", ran)
+	}
+	f.Mutate(build.ID, func(x *bd.Bead) { x.Status = "open"; x.Assignee = ""; x.Labels = append(x.Labels, "paused:failing") })
 	if result := resumeChangedBuild(tk, r, open); strings.HasPrefix(result, "resumed") {
 		t.Fatal("repeat")
 	}

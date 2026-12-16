@@ -1,6 +1,7 @@
 package franky
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -126,7 +127,12 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return err
 	}
 	integrate := integrateVerifiedBuild
-	if report.NoChange != nil {
+	if bd.CombinedOwner(fresh) {
+		var pin string
+		if !parent.HasLabel(bd.DeferredSuite) || json.Unmarshal(fresh.Metadata["combined_verification"], &pin) != nil || !verifiedCommit.MatchString(pin) {
+			return errors.New("combined verification requires a valid Checkpoint assignment")
+		}
+	} else if report.NoChange != nil {
 		integrate = integrateVerifiedNoChange
 		// A pinned Critique rewrite is the work itself, like a Conflict's: the same
 		// invalid-result retry, never a hold.
@@ -197,7 +203,7 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			}
 		}
 	}
-	if report.NoChange != nil {
+	if report.NoChange != nil && !bd.CombinedOwner(fresh) {
 		// The acceptance stays visible beside the evidence it rested on.
 		if err := bd.AddComment(fresh.ID, "No change: "+strings.TrimSpace(report.NoChange.Evidence)); err != nil {
 			return err
@@ -305,7 +311,11 @@ func retryBuild(b bd.Bead, cause, detail string) error {
 	if err := bd.AddLabel(b.ID, bd.VerificationRetryUsedLabel); err != nil {
 		return holdBuild(b, "retry-unrecorded", cause, fmt.Sprintf("could not record a bounded verification retry: %v", err))
 	}
-	detail = withAdvice(detail, retryAdviceFor(cause, detail))
+	if cause == "checkpoint-moved" && bd.CombinedOwner(b) {
+		detail = withAdvice(detail, "Verify the outstanding suite at the current Checkpoint HEAD. Reuse applicable results.")
+	} else {
+		detail = withAdvice(detail, retryAdviceFor(cause, detail))
+	}
 	slog.Info("effort.retry_scheduled", append(eventlog.BeadAttrs(b), "cause", cause)...)
 	return errors.Join(fmt.Errorf("verification needs a native retry: %s", detail),
 		bd.AddComment(b.ID, "Verification retry: "+detail))

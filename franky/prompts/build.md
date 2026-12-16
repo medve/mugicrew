@@ -54,9 +54,10 @@ other beads Franky runs separately.
 {{if .Combined}}
 ## Combined verification
 
-Never close this Critique yourself. Verify the entire Checkpoint. When the
-implementation is already present, return verified with no_change evidence
-naming a closed delivering sibling or its integration commit.
+Never close this Critique yourself. Verify the outstanding checks on the
+exact current Checkpoint HEAD. Reuse applicable evidence. Do not commit.
+Return verified with the suite evidence. No sibling or no_change claim
+is needed. Report a failed check with its reproduction.
 {{else}}
 ## A Critique that needs no change
 
@@ -146,7 +147,7 @@ cannot resolve in place and report the hold so the controller preserves it.
   to existing evidence the successor needs. Keep each entry brief and omit
   unknown fields. Use evidence you already have. Franky records the verified
   revision and suite evidence from your report when it accepts the Build.
-{{- if not .Replace}}
+{{- if and (not .Replace) (not .Combined)}}
 - When the Checkpoint already contains this slice's whole scope (a sibling or
   an earlier commit delivered it) and your effort adds nothing, commit nothing
   and add `"no_change":{"evidence":"<where the scope already lives>"}` to the

@@ -465,9 +465,25 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 	if err != nil {
 		return err
 	}
+	before := a
 	a, outcome, _, open, err := bd.RunSession(ctx, inv, bd.Show)
 	if err != nil || !open {
 		return err // swept or closed during the run: done, no further writes
+	}
+	if parent.Kind == contract.KindCheckpoint {
+		body, err := retainProof(before, a)
+		if err != nil {
+			return err
+		}
+		if body != a.Description {
+			a.Description = body
+			if err := checkAcceptance(parent, a, specID); err != nil {
+				return err
+			}
+			if err := bd.SetDescription(a.ID, body, bd.UnderClaim(a.ID)); err != nil {
+				return err
+			}
+		}
 	}
 	if !strings.HasPrefix(outcome, approvedOutcome) {
 		return fmt.Errorf("luffy.Run: approval %s: final line %q is not an %s outcome", bead.ID, outcome, approvedOutcome)

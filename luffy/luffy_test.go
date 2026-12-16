@@ -167,6 +167,28 @@ func afkPacket(pin, history string) string {
 	return git.CommitPin(pin) + "\n\n## Summary\nbody\n\n### Approval History\nFirst Approval.\n" + history + "\n"
 }
 
+func TestRetainProof(t *testing.T) {
+	const receipt = bd.ReceiptPrefix + `{"head":"0123abc","suite":"passed tests","evidence":{}}`
+	before := bd.Bead{ID: "ap", Parent: "cp", Status: "in_progress", Assignee: "owner", Description: git.CommitPin(afkPin) + "\n" + receipt}
+	after := before
+	after.Description = afkPacket(afkPin, afkLine)
+	body, err := retainProof(before, after)
+	if err != nil || checkPacket(body, afkPin, "", afkLine) != nil || bd.CheckPacketProof(body, afkPin, nil, false) != nil {
+		t.Fatal(body, err)
+	}
+	for _, bad := range []string{afkPacket("feed123", afkLine), body + receipt, strings.Replace(body, "passed tests", "passed altered", 1)} {
+		a := after
+		a.Description = bad
+		if _, err := retainProof(before, a); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	after.Assignee = "other"
+	if _, err := retainProof(before, after); err == nil {
+		t.Fatal("changed claim")
+	}
+}
+
 // afkRun is the bdtest graph and harness an Approval Run drives: the Approval starts
 // open and claimed with only its pin (or initial); the session "writes" body, returns out
 // and fails with err.

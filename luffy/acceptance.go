@@ -2,12 +2,47 @@ package luffy
 
 import (
 	"fmt"
+	"strings"
+
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contexts"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
-	"strings"
 )
+
+// Review owns the receipt. The Approval writer owns the packet around it.
+// Carry the validated line forward only when the writer omitted it on the same pin.
+func retainProof(before, after bd.Bead) (string, error) {
+	receipt := func(body string) (string, error) {
+		var found string
+		for line := range strings.SplitSeq(body, "\n") {
+			if strings.HasPrefix(line, bd.ReceiptPrefix) {
+				if found != "" {
+					return "", fmt.Errorf("duplicate acceptance proof")
+				}
+				found = line
+			}
+		}
+		return found, nil
+	}
+	original, err := receipt(before.Description)
+	if err != nil {
+		return "", err
+	}
+	written, err := receipt(after.Description)
+	if err != nil {
+		return "", err
+	}
+	if original == written {
+		return after.Description, nil
+	}
+	pin, ok := git.ParseCommit(before.Description)
+	header, tail, split := strings.Cut(after.Description, "\n")
+	if written != "" || !ok || !split || header != git.CommitPin(pin) || before.ID != after.ID || before.Parent != after.Parent || before.Assignee != after.Assignee || before.Status != after.Status {
+		return "", fmt.Errorf("approval changed the reviewed proof, pin or claim")
+	}
+	return header + "\n" + original + "\n" + tail, nil
+}
 
 func checkAcceptance(cp, a bd.Bead, spec string) error {
 	if cp.Kind != contract.KindCheckpoint {
