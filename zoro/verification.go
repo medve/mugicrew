@@ -189,6 +189,28 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo) (bd.B
 	return bd.Show(cp.ID)
 }
 
+// Only a complete replacement posted after exhaustion can skip the author.
+// The latest proposal wins, even when invalid. It never skips review.
+func replacement(cp, s bd.Bead, input string) (string, error) {
+	notes, err := bd.Comments(cp.ID)
+	if err != nil {
+		return "", err
+	}
+	prefix := "Verification proposal " + bd.PlanDigest(s, input) + ":\n"
+	var rows string
+	rejections := 0
+	feedback := feedbackPrefix(s, input)
+	for _, n := range notes {
+		if strings.HasPrefix(n.Text, feedback) {
+			rejections++
+		}
+		if body, ok := strings.CutPrefix(n.Text, prefix); ok && rejections >= 2 {
+			rows = strings.TrimSpace(body)
+		}
+	}
+	return rows, nil
+}
+
 func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, keep []string) error {
 	scope := methodGuidance(s)
 	input := base + string(cp.Metadata[bd.Adoption])
@@ -214,28 +236,43 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, keep []string) err
 	if err != nil {
 		return err
 	}
-	if len(history) >= 2 {
-		return fmt.Errorf("verification plan needs a changed input on %s: %s", cp.ID, history[len(history)-1])
-	}
 	for _, note := range slices.Compact(append(previous, history...)) {
 		source += "\nPrevious rejection to address (advisory only): " + note
 	}
-	reject := func(problem error) error {
-		return errors.Join(problem, bd.AddComment(cp.ID, feedbackPrefix(s, input)+fmt.Sprintf("%.1600s", problem.Error())))
-	}
-	format := "Acceptance IDs: A B\nVerify A B | manual | Describe the observable outcome here"
-	if header != "" {
-		format = "The engine supplies " + header + ". Return only Verify rows, covering every listed ID. Example syntax for one row:\nVerify " + keep[0] + " | manual | Describe the observable outcome here"
-	}
-	rows, err := readPlan(ctx, b.ID, source+`
+	var rows string
+	reviewInput := input
+	if len(history) >= 2 {
+		rows, err = replacement(cp, s, input)
+		if err != nil {
+			return err
+		}
+		if rows == "" {
+			return fmt.Errorf("verification plan needs a changed input on %s: %s. Submit complete rows in a Checkpoint comment starting with Verification proposal %s:", cp.ID, history[len(history)-1], bd.PlanDigest(s, input))
+		}
+		reviewInput += "\x00proposal\x00" + rows
+		if why, count, err := feedbackFor(cp.ID, s, reviewInput); err != nil {
+			return err
+		} else if count > 0 {
+			return fmt.Errorf("verification proposal already rejected for %s: %s", cp.ID, why)
+		}
+	} else {
+		format := "Acceptance IDs: A B\nVerify A B | manual | Describe the observable outcome here"
+		if header != "" {
+			format = "The engine supplies " + header + ". Return only Verify rows, covering every listed ID. Example syntax for one row:\nVerify " + keep[0] + " | manual | Describe the observable outcome here"
+		}
+		rows, err = readPlan(ctx, b.ID, source+`
 
 Prepare the verification portion for remaining work. Use existing IDs in order or assign IDs to the existing criteria if absent. Use one exact method token per row. Group IDs sharing the same check. Combine outcomes for a given ID and method in one row. Include the affected integration services in the outcomes. Reserve broad checks for the final gate. Return ONLY plain text rows in this format, without commentary, headings or Markdown:
 `+format)
-	if err != nil {
-		return err
+		if err != nil {
+			return err
+		}
+		if ids, err := bd.AcceptanceIDs(rows); header != "" && err == nil && len(ids) == 0 {
+			rows = header + "\n" + rows
+		}
 	}
-	if ids, err := bd.AcceptanceIDs(rows); header != "" && err == nil && len(ids) == 0 {
-		rows = header + "\n" + rows
+	reject := func(problem error) error {
+		return errors.Join(problem, bd.AddComment(cp.ID, feedbackPrefix(s, reviewInput)+fmt.Sprintf("%.1600s", problem.Error())))
 	}
 	plan, err := bd.AdoptionRows(s, rows)
 	if err != nil {
@@ -288,6 +325,15 @@ Prepare the verification portion for remaining work. Use existing IDs in order o
 		}
 		if string(current.Metadata[bd.Adoption]) != string(cp.Metadata[bd.Adoption]) {
 			return fmt.Errorf("concurrent plan update on %s", cp.ID)
+		}
+		if reviewInput != input {
+			latest, err := replacement(cp, s, input)
+			if err != nil {
+				return err
+			}
+			if latest != rows {
+				return fmt.Errorf("verification proposal changed during review on %s", cp.ID)
+			}
 		}
 		// Review owns coverage of the adopted plan. Preserve existing combined obligations.
 		if !current.HasLabel(bd.ProofRequired) {

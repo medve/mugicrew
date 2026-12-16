@@ -1852,3 +1852,59 @@ func TestAdoptPriorRowsOnMovedBase(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestExhaustedAdoptionReviewsOnlyNewReplacement(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := exec.Command("git", "init", "-qb", "main").Run(); err != nil {
+		t.Fatal(err)
+	}
+	s := bd.Bead{ID: "ws-s", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: A\nVerify A | corpus-db | permissions"}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+	b := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open", Parent: cp.ID}
+	f := bdtest.New(t, s, cp, bdtest.Claimed(b))
+	h := &recordingHarness{out: "wrong flag"}
+	input := "base\nAcceptance IDs: A"
+	prefix := "Verification proposal " + bd.PlanDigest(s, input) + ":\n"
+	const rows = "Acceptance IDs: A\nVerify A | manual | pgTAP"
+	post := func(text string) {
+		t.Helper()
+		if err := bd.AddComment(cp.ID, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(want string, calls int) {
+		t.Helper()
+		err := propose(stubCtx{h}, b, cp, s, "base", []string{"A"})
+		if (want == "" && err != nil) || (want != "" && (err == nil || !strings.Contains(err.Error(), want))) || len(h.invs) != calls {
+			t.Fatalf("want %q, %d calls, got %v, %d calls", want, calls, err, len(h.invs))
+		}
+	}
+	post(feedbackPrefix(s, input) + "first")
+	post(prefix + rows)
+	post(feedbackPrefix(s, input) + "second")
+	post("Verification proposal stale:\n" + rows)
+	run("changed input", 0)
+	post(prefix + "Verify A | manual | missing header")
+	run("changed acceptance IDs", 0)
+	post(prefix + s.Description)
+	run("unavailable", 0)
+	post(prefix + rows)
+	run("wrong flag", 1)
+	post(prefix + rows + "\n")
+	run("already rejected", 1)
+	if f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
+		t.Fatal("published without approval")
+	}
+	post(prefix + rows + " 29")
+	a := bd.AdoptedPlan{Rows: rows + " 29", Base: "base", Methods: true}
+	h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, s)
+	h.lay = func() { post(prefix + rows + " 28 and 29") }
+	run("changed during review", 2)
+	h.lay = nil
+	a.Rows = rows + " 28 and 29"
+	h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, s)
+	run("", 3)
+	if !bd.Adopted(f.Bead(cp.ID), s, "base") || !strings.Contains(h.invs[2].Prompt, "Independently check") {
+		t.Fatal("fresh approval required")
+	}
+}
