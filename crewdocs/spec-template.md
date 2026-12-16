@@ -57,6 +57,7 @@ Choose one method per row and describe the expected outcome in prose.
 - Name any required final stack directly with `project-paired` for PACER paired HTTP, `project-upgrade` for its in-place upgrade or `project-browse` for the forwarding probe.
 - Use `project-worker-integration` only for Billing delivery worker's `test-integration` target. Keep Go unit, race and lint evidence separate.
 - Corpus uses `corpus-connect`, `corpus-db` (required for SQL changes), `corpus-api`, `corpus-check` for the repository check, and service methods `pacerprep`, `pacerexec`, `historylock`, `reviewcopy`, `prodshape`.
+- Manage uses `manage-web` for affected web spec files and `manage-validate` for required final repository validation. Name Manage's CI gates using `ci`, and name the authorized disposable database runner and scope for any required local database evidence.
 - Infrastructure uses `infra-check` for the offline validation suite.
 - Use `manual`, `ci` or `deployed` for evidence collected outside the queue.
 

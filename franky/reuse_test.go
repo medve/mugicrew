@@ -14,6 +14,7 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/internal/projecttest"
+	"jayulabs.org/mugicrew/testqueue"
 )
 
 func TestReturnAfterSquash(t *testing.T) {
@@ -321,6 +322,35 @@ func TestNamedManualOnly(t *testing.T) {
 	if v, err := resolveChecks(repo, final, updated, spec, rows, report); err != nil || !v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], y.Argv) {
 		t.Fatal("lost adopted assignment", err)
 	}
+	t.Run("explicit Browse controls on retained HEAD", func(t *testing.T) {
+		candidate := b
+		candidate.Description = "Queue: @browse-missing-relation:AC9\nQueue: @browse-controls:AC9\nQueue: @browse-probe:AC9"
+		v, err := resolveChecks(repo, candidate, updated, spec, rows, buildResult{Head: head, NoChange: &noChangeClaim{}})
+		if err != nil || len(v.commands) != 3 {
+			t.Fatal("assigned checks missing on retained HEAD", err)
+		}
+		for _, name := range []string{"browse-missing-relation", "browse-controls", "browse-probe"} {
+			q := buildResult{Head: head, Status: "queue-test", Check: "@" + name + ":AC9", Attempt: 1}
+			var yielded *contract.LocalTestYield
+			if err := v.request(q, nil); !errors.As(err, &yielded) || testqueue.StackName(yielded.Argv) != name {
+				t.Fatalf("%s did not yield its fixed operation: %v", name, err)
+			}
+		}
+		projecttest.Git(t, project, "update-ref", git.CutRef(candidate.ID), head)
+		t.Cleanup(func() { projecttest.Git(t, project, "update-ref", "-d", git.CutRef(candidate.ID)) })
+		unchanged := buildResult{Head: head, Status: "verified", NoChange: &noChangeClaim{}}
+		if v, err := resolveChecks(repo, candidate, updated, spec, rows, unchanged); err != nil || !v.combined || len(v.commands) != 3 {
+			t.Fatal("sole Build left its explicit Browse work deferred", err)
+		}
+		candidate.Kind, candidate.Metadata = final.Kind, final.Metadata
+		if v, err := resolveChecks(repo, candidate, updated, spec, rows, report); err != nil || len(v.commands) != 3 {
+			t.Fatal("final suite duplicated the selected probe", err)
+		}
+		candidate.Description = "Queue: @browse-controls:AC8"
+		if _, err := resolveChecks(repo, candidate, updated, spec, rows, report); err == nil {
+			t.Fatal("accepted a control without a reviewed project-browse row")
+		}
+	})
 	deferred := cp
 	deferred.Labels = []string{bd.DeferredSuite}
 	f.Seed(deferred)

@@ -318,6 +318,8 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	}
 	if bd.NativeContext(spec) {
 		args.VerificationRepo = bd.ContextOf(spec)
+	} else if bd.PlanRepo(spec) == "caselaw-manage" {
+		args.VerificationRepo = "caselaw-manage"
 	}
 	prompt := implementPrompt(args)
 	managed := false

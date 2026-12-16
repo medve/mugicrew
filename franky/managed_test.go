@@ -1,6 +1,7 @@
 package franky
 
 import (
+	"encoding/json"
 	"errors"
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
@@ -424,14 +425,97 @@ func TestReviewedRepairContinuation(t *testing.T) {
 }
 
 func TestVerificationPromptScope(t *testing.T) {
-	for _, repo := range []string{"", "caselaw-project", "caselaw-corpus"} {
+	for _, repo := range []string{"", "caselaw-project", "caselaw-corpus", "caselaw-manage"} {
 		p := implementPrompt(promptArgs{VerificationRepo: repo})
-		if !strings.Contains(p, "Verification scope") || strings.Contains(p, "CaseLaw Project:") != (repo != "caselaw-corpus") || strings.Contains(p, "CaseLaw Ingest and Corpus:") != (repo != "caselaw-project") || strings.Contains(p, "- Manage:") != (repo == "") {
+		manage := repo == "caselaw-manage"
+		if !strings.Contains(p, "Verification scope") || strings.Contains(p, "CaseLaw Project:") != (repo != "caselaw-corpus" && !manage) || strings.Contains(p, "CaseLaw Ingest and Corpus:") != (repo != "caselaw-project" && !manage) || strings.Contains(p, "- Manage:") != (repo == "" || manage) {
 			t.Fatal(repo)
+		}
+		if manage && (!strings.Contains(p, "local-pgtap") || !strings.Contains(p, "review-app Hurl") || !strings.Contains(p, "report\n  that specific verification gap")) {
+			t.Fatal("missing Manage local/CI evidence guidance")
 		}
 	}
 	p := managedPrompt([]bd.PlannedCheck{{ID: "AC1", Method: "manual", Evidence: "first observation"}, {ID: "AC2", Method: "manual", Evidence: "first observation"}, {ID: "AC2", Method: "manual", Evidence: "second observation"}})
 	if strings.Count(p, "first observation") != 1 || !strings.Contains(p, "AC1 AC2 manual") || !strings.Contains(p, "AC2 manual — second observation") {
 		t.Fatal(p)
+	}
+}
+
+func TestManageVerificationQueue(t *testing.T) {
+	dir := t.TempDir()
+	repo := git.Repo(dir)
+	run := func(args ...string) { projecttest.Git(t, dir, args...) }
+	put := func(file string) { projecttest.WriteFile(t, filepath.Join(dir, file), "test input") }
+	pin := func() string {
+		head, err := repo.Head("HEAD")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return head
+	}
+	run("init", "-b", "main", "--template=")
+	run("remote", "add", "origin", "https://gitlab.com/"+manageRepo+".git")
+	const web = "apps/caselaw-manage-web/src/app/accounts/"
+	put(web + "account-overview.component.spec.ts")
+	projecttest.Commit(t, dir)
+	base := pin()
+	if _, err := manageCommands(repo, base, base, []bd.PlannedCheck{{Method: "manage-web"}}, true); err == nil {
+		t.Fatal("accepted empty final web selection")
+	}
+	run("checkout", "-b", "effort/job")
+	put(web + "account-overview.component.ts")
+	put(web + "account-pacer-markup.component.spec.ts")
+	put("apps/caselaw-manage-web-e2e/src/unrelated.spec.ts")
+	projecttest.Commit(t, dir)
+	head := pin()
+	const manifest = "Acceptance IDs: AC1 AC6 AC8\n"
+	spec := bd.Bead{ID: "spec", Labels: []string{"context:caselaw-manage", "repo:caselaw-manage"}, Description: manifest + "Verify AC1 | corpus-db | pgTAP\nVerify AC6 | project-full | unit and browser\nVerify AC8 | project-files | validate"}
+	badge := "combined_verification"
+	b := bd.Bead{ID: "job", Parent: "cp", Kind: contract.KindCritique, Metadata: bd.Meta{badge: []byte("true")}}
+	cp := bd.Bead{ID: "cp"}
+	report := buildResult{Head: head, Status: "verified"}
+	invalid, err := bd.EffectivePlan(spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := resolveChecks(repo, b, cp, spec, invalid, report); err == nil || !strings.Contains(err.Error(), "unavailable for caselaw-manage") {
+		t.Fatal("legacy methods could bypass review", err)
+	}
+	a := bd.AdoptedPlan{Base: base, Methods: true, Rows: manifest + "Verify AC1 | manual | disposable database receipt\nVerify AC1 | ci | test-pg and review-app Hurl\nVerify AC6 | manage-web | affected component specs\nVerify AC6 | ci | browser-e2e\nVerify AC8 | manage-validate | flags off and repository checks"}
+	a.Digest = a.DigestFor(cp.ID, spec)
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp.Metadata = bd.Meta{bd.Adoption: raw}
+	_, plan, err := bd.CheckpointPlan(cp, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, err := resolveChecks(repo, b, cp, spec, plan, report)
+	files := []string{"./src/app/accounts/account-overview.component.spec.ts", "./src/app/accounts/account-pacer-markup.component.spec.ts"}
+	if err != nil || !v.combined || len(v.commands) != 2 || !slices.Equal(v.commands[0][4:], files) || !slices.Equal(v.commands[1][len(v.commands[1])-2:], []string{"bash", "scripts/validate.sh"}) {
+		t.Fatal("missing reviewed Manage commands", v, err)
+	}
+	var yield *contract.LocalTestYield
+	if !errors.As(v.request(report, nil), &yield) || !slices.Equal(yield.Argv, v.commands[0]) {
+		t.Fatal("missing component receipt was accepted")
+	}
+	receipt := &contract.LocalTestReceipt{Head: head, Results: map[string]contract.CheckReceipt{contract.CommandKey(yield.Argv): {Attempt: 1, Passed: true}}}
+	if !errors.As(v.request(report, receipt), &yield) || !slices.Equal(yield.Argv, v.commands[1]) {
+		t.Fatal("missing combined validation receipt was accepted")
+	}
+	delete(b.Metadata, badge)
+	interim, err := scopedCommands(repo, manageRepo, b, cp, base, head, plan, false)
+	if err != nil || interim.combined || len(interim.commands) != 1 {
+		t.Fatal("intermediate scope triggered final gate", interim, err)
+	}
+	manual := []bd.PlannedCheck{{Method: "manual"}, {Method: "ci"}}
+	if legacy, err := resolveChecks(repo, b, bd.Bead{}, spec, manual, report); err != nil || len(legacy.commands) != 0 {
+		t.Fatal("manual/CI-only Manage plan gained an automatic gate", legacy, err)
+	}
+	run("remote", "set-url", "origin", "https://gitlab.com/"+projectRepo+".git")
+	if _, err := resolveChecks(repo, b, cp, spec, plan, report); err == nil || !strings.Contains(err.Error(), "does not match checkout") {
+		t.Fatal("admitted Manage commands in another repository", err)
 	}
 }

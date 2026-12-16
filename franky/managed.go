@@ -160,7 +160,10 @@ func onlyModule(paths []string) bool {
 	return len(paths) > 0
 }
 
-const infraRepo = "caselaw-group/caselaw-infra-repos"
+const (
+	infraRepo  = "caselaw-group/caselaw-infra-repos"
+	manageRepo = "caselaw-group/caselaw-manage"
+)
 
 func corpusSQL(p string) bool { return corpusDBPath(p) && strings.HasSuffix(p, ".sql") }
 
@@ -173,6 +176,9 @@ func scopedCommands(repo git.Repo, project string, b, cp bd.Bead, base, head str
 	from := base
 	if !final {
 		from = effortBase(repo, b, base, head)
+	}
+	if project == manageRepo {
+		return manageCommands(repo, from, head, plan, final)
 	}
 	if project == infraRepo {
 		// Only the reviewed offline Makefile gate. Never derive argv from plan prose.
@@ -212,7 +218,7 @@ func scopedCommands(repo git.Repo, project string, b, cp bd.Bead, base, head str
 		case "manual", "ci", "deployed":
 			continue
 		}
-		if row.Method == "infra-check" || strings.HasPrefix(row.Method, "project-") != (project == projectRepo) {
+		if row.Method == "infra-check" || strings.HasPrefix(row.Method, "manage-") || strings.HasPrefix(row.Method, "project-") != (project == projectRepo) {
 			return v, fmt.Errorf("verification method %s does not match checkout", row.Method)
 		}
 		methods[row.Method] = true
@@ -312,6 +318,60 @@ func scopedCommands(repo git.Repo, project string, b, cp bd.Bead, base, head str
 		}
 	}
 	return v, nil
+}
+
+func manageCommands(repo git.Repo, from, head string, plan []bd.PlannedCheck, final bool) (verification, error) {
+	var v verification
+	if err := bd.ValidatePlanMethods("caselaw-manage", plan); err != nil {
+		return v, err
+	}
+	if slices.ContainsFunc(plan, func(row bd.PlannedCheck) bool { return row.Method == "manage-web" }) {
+		var specs []string
+		if from != head {
+			_, files, err := plannedPaths(repo, from, head)
+			if err != nil {
+				return v, err
+			}
+			for _, file := range files {
+				relative, found := strings.CutPrefix(file, "apps/caselaw-manage-web/")
+				if !found || !strings.HasPrefix(relative, "src/") {
+					continue
+				}
+				spec := file
+				if !strings.HasSuffix(spec, ".spec.ts") {
+					switch ext := path.Ext(file); ext {
+					case ".ts", ".html", ".css", ".scss":
+						spec = strings.TrimSuffix(file, ext) + ".spec.ts"
+						if !repo.PathAt(head, spec) {
+							continue
+						}
+					default:
+						continue
+					}
+				}
+				specs = append(specs, "./"+strings.TrimPrefix(spec, "apps/caselaw-manage-web/"))
+			}
+		}
+		if len(specs) > 0 {
+			slices.Sort(specs)
+			v.commands = append(v.commands, manageWebCommand(slices.Compact(specs)))
+		} else if final {
+			return v, fmt.Errorf("manage-web has no affected Manage web specs; review a scoped runner or CI proof for the required cases")
+		}
+	}
+	if final && slices.ContainsFunc(plan, func(row bd.PlannedCheck) bool { return row.Method == "manage-validate" }) {
+		v.commands = append(v.commands, []string{"env", "-u", "GITLAB_CI", "-u", "E2E", "HURLFMT_REQUIRED=1", "bash", "scripts/validate.sh"})
+	}
+	v.combined = final
+	return v, nil
+}
+
+func manageWebCommand(files []string) []string {
+	// Validate installs dependencies via the same repository entry point. A
+	// focused job may be the first check in a fresh effort checkout.
+	const run = `if [ ! -x node_modules/.bin/vitest ]; then bash scripts/install.sh; fi
+exec pnpm --fail-if-no-match --filter @caselaw-manage/web test "$@"`
+	return append([]string{"bash", "-ec", run, "manage-web"}, files...)
 }
 
 // One retry rule for managed checks, diagnostics and explicit commands.
@@ -566,12 +626,16 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	if err := bd.ValidatePlanMethods(bd.PlanRepo(spec), plan); err != nil {
 		return v, err
 	}
-	if !bd.HasLocalMethod(plan) && !bd.NativeContext(spec) && bd.PlanRepo(spec) != "" {
+	planRepo := bd.PlanRepo(spec)
+	if !bd.HasLocalMethod(plan) && !bd.NativeContext(spec) && planRepo != "" && planRepo != "caselaw-manage" {
 		return v, nil
 	}
 	project, err := repo.ForgeProject()
-	if err != nil || project.Host != "gitlab.com" || project.Path() != projectRepo && project.Path() != corpusRepo && project.Path() != infraRepo {
+	if err != nil || project.Host != "gitlab.com" || project.Path() != projectRepo && project.Path() != corpusRepo && project.Path() != infraRepo && project.Path() != manageRepo {
 		return v, fmt.Errorf("unsupported verification repository")
+	}
+	if planRepo == "caselaw-manage" && project.Path() != manageRepo {
+		return v, fmt.Errorf("Manage verification plan does not match checkout")
 	}
 	if current, err := repo.Head("HEAD"); err != nil || current != report.Head {
 		return v, fmt.Errorf("verification requires committed HEAD")
@@ -587,10 +651,27 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 			if err != nil {
 				return v, err
 			}
+			for _, c := range v.named {
+				if testqueue.StackName(c.argv) == "browse-probe" {
+					if err := pinBrowse(b, c.argv); err != nil {
+						return v, err
+					}
+				}
+			}
 		}
 		v.commands, err = v.assigned(b)
 		if err != nil {
 			return v, err
+		}
+	} else if project.Path() == projectRepo {
+		v.named, err = assignedBrowse(repo, b, base, plan)
+		if err != nil {
+			return v, err
+		}
+		for _, c := range v.named {
+			if !v.owns(c) {
+				v.commands = append(v.commands, c.argv)
+			}
 		}
 	}
 	if !bd.HasLocalMethod(plan) && project.Path() != corpusRepo || report.Status == "queue-test" && strings.Contains(report.Check, ":") {
@@ -623,10 +704,10 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 				return v, nil
 			}
 		}
-		if report.NoChange != nil || report.Status == "" {
+		if report.Status == "" || report.NoChange != nil && (!explicit || len(v.named) == 0) {
 			return v, nil
 		}
-		if err == nil && cut == base && len(v.named) == 0 {
+		if err == nil && cut == base && (len(v.named) == 0 || explicit) {
 			kids, err := bd.ListChildren(b.Parent)
 			if err != nil {
 				return v, err
@@ -642,7 +723,7 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	}
 	auto.named = v.named
 	auto.commands = append(auto.commands, v.commands...)
-	if !bd.CombinedOwner(b) && len(auto.named) > 0 {
+	if !final && len(auto.named) > 0 {
 		auto.combined = false
 	}
 	// The final suite owns each explicit operation once, even when several
@@ -659,7 +740,14 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 		if err != nil {
 			return v, err
 		}
-		auto.commands = append(auto.commands, cmd)
+		if method == "project-browse" {
+			if err := pinBrowse(b, cmd); err != nil {
+				return v, err
+			}
+		}
+		if !slices.ContainsFunc(auto.commands, func(other []string) bool { return slices.Equal(other, cmd) }) {
+			auto.commands = append(auto.commands, cmd)
+		}
 	}
 	if cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
 		auto.review = bd.SuiteDigest(spec, base)
