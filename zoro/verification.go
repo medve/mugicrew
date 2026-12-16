@@ -20,6 +20,9 @@ func methodGuidance(s bd.Bead, full bool) string {
 		scope = "Use corpus-check for the local repository check. Use corpus-db for the final database gate on SQL changes. Name the affected integration services separately for focused work."
 	case "caselaw-infra-repos":
 		methods, scope = "infra-check", "Use infra-check for offline validation of all roots."
+	case "caselaw-manage":
+		methods = "manage-web, manage-validate"
+		scope = "Use manage-web for changed or sibling web component specs and manage-validate for the required final scripts/validate.sh gate. For required local pgTAP, migrate-check and regenerated API-type comparison, use manual with the authorized disposable database runner and exact suites, baseline and expected type diff. Retain independent review and documentation observations under manual. Record separate CI outcomes for test-pg (fresh database), the Manage review-app pipeline (runtime Hurl, API type drift and upgrade from the merge-base), node-validate and flux-bundle-validate (repository and overlays), and browser-e2e (mocked Playwright features). Preserve prior evidence for the same revision and scope. Check syntax and runtime separately and keep CI checks pending until observed."
 	case "caselaw-project":
 		methods = "project-files, project-regression, project-paired, project-upgrade, project-browse, project-worker-integration"
 		scope = "Use project-paired for PACER paired HTTP, project-upgrade for its in-place upgrade and project-browse for the forwarding probe only when required. Use project-worker-integration only for the Billing delivery worker test-integration target. Use project-files for affected files including SQL. Use project-regression for required red-on-base evidence. The helper cannot run Go. Retain each remaining Go check under manual with executed evidence from an authorized runner, or ci for CI-owned checks. Require the owner and outcome."

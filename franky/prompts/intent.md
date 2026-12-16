@@ -45,7 +45,7 @@ identify the gate or uncovered risk in its evidence. An environment failure
 needs a setup repair before a retry. Never count a passing substep as a pass
 for a failed command.
 
-{{if ne .VerificationRepo "caselaw-corpus" -}}
+{{if and (ne .VerificationRepo "caselaw-corpus") (ne .VerificationRepo "caselaw-manage") -}}
 - CaseLaw Project: follow `docs/agents/where-to-look.md` and its `test-run.sh`
   guidance. Use `--files` for focused specs and pgTAP (including migration
   guards), `--base <ref>` for regression proof and `--full` separately for
@@ -62,7 +62,7 @@ for a failed command.
 - CaseLaw Platform: use its documented focused checks and leave fleet
   `scripts/validate.sh` to CI.
 {{end -}}
-{{if ne .VerificationRepo "caselaw-project" -}}
+{{if and (ne .VerificationRepo "caselaw-project") (ne .VerificationRepo "caselaw-manage") -}}
 - CaseLaw Ingest and Corpus: select checks from `.caselaw/native-service.json`
   and the owning repository's targets.
   Use the repository planner for affected units and reverse dependencies.
@@ -80,7 +80,18 @@ for a failed command.
   replay. Name the required gate or remaining uncertainty in the handoff. Run
   mandatory full coverage once on the final revision and reuse valid receipts.
 {{end -}}
-{{if not .VerificationRepo -}}
+{{if eq .VerificationRepo "caselaw-manage" -}}
+- Manage: use the reviewed plan and the Manage checkout's CLAUDE.md. The queue
+  runs changed web specs and existing sibling specs for manage-web, and runs scripts/validate.sh
+  for manage-validate at the combined gate. Use scripts/install.sh for Manage
+  dependencies inside caselaw-workspace. For required local database evidence,
+  look for the exact revision and scope of caselaw-manage-api-db:local-pgtap,
+  migrate-check and API type generation against disposable Postgres. If a
+  required result is missing and no authorized queued runner covers it, report
+  that specific verification gap. Keep test-pg, review-app Hurl and types/upgrade,
+  node-validate, flux-bundle-validate and browser-e2e checks pending until the
+  relevant Manage CI job has run on the required revision.
+{{else if not .VerificationRepo -}}
 - Manage: use affected Nx targets with the repository cache for local work.
   Check both consumers and changed libraries. Keep the mandated CI flags in CI.
 {{end}}
