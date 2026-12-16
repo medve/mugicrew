@@ -1600,6 +1600,9 @@ func SubtreeIDs(id string) ([]string, error) {
 	return out, nil
 }
 
+// ApprovalDecisionKey binds a recorded decision to the reviewed commit.
+const ApprovalDecisionKey = "Approval decision pin:"
+
 // AwaitingUndraft reports whether the bead is an Approval waiting on the human's un-draft
 // of its GitLab Draft MR (Spec FR 9): open, kind approval and its body records an MR:
 // line, whatever its parent's kind. The MR: line is the one fact; no label mirrors it.

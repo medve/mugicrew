@@ -16,6 +16,7 @@ package luffy
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -331,10 +332,9 @@ func afkHistoryLine(a AutoApprove) string {
 const approvedOutcome = "Approved:"
 
 const decisionOutcome = "Decision required:"
-const decisionPinKey = "Approval decision pin:"
 
 func approvalDecisionPin(a bd.Bead) (string, error) {
-	original, recorded := git.ParseLine(a.Notes, decisionPinKey)
+	original, recorded := git.ParseLine(a.Notes, bd.ApprovalDecisionKey)
 	if !recorded {
 		return "", nil
 	}
@@ -344,27 +344,26 @@ func approvalDecisionPin(a bd.Bead) (string, error) {
 	return original, nil
 }
 
-// An empty reason resumes a handoff. The note precedes both labels so a retry
-// can finish the writes without asking another session to reconsider.
+// Either write lets a retry finish the handoff without another model verdict.
 func handOffDecision(a bd.Bead, pin, reason string) error {
-	if _, recorded := git.ParseLine(a.Notes, decisionPinKey); !recorded {
+	var err error
+	if _, recorded := git.ParseLine(a.Notes, bd.ApprovalDecisionKey); !recorded {
 		if reason == "" {
 			reason = "Resolve the existing decision on this Approval before publication."
 		}
-		if err := bd.AppendNotes(a.ID, decisionPinKey+" "+pin+"\n"+decisionOutcome+" "+reason); err != nil {
-			return err
-		}
+		err = bd.AppendNotes(a.ID, bd.ApprovalDecisionKey+" "+pin+"\n"+decisionOutcome+" "+reason)
 	}
 	if !a.HasLabel(registry.DecisionLabel) {
-		if err := bd.AddLabel(a.ID, registry.DecisionLabel); err != nil {
-			return err
-		}
+		err = errors.Join(err, bd.AddLabel(a.ID, registry.DecisionLabel))
+	}
+	if err != nil {
+		return err
 	}
 	return bd.AddLabel(a.ID, registry.AutoApproveFailedLabel)
 }
 
 func decisionPending(a bd.Bead) bool {
-	_, recorded := git.ParseLine(a.Notes, decisionPinKey)
+	_, recorded := git.ParseLine(a.Notes, bd.ApprovalDecisionKey)
 	return recorded || a.HasLabel(registry.DecisionLabel)
 }
 

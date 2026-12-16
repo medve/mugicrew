@@ -841,6 +841,16 @@ func TestApprovalFailureAndDecisionHaveDifferentOwners(t *testing.T) {
 			t.Fatalf("labels %v: got %+v, eligible=%t", a.Labels, st, eligible)
 		}
 	}
+	a.Labels = []string{registry.AutoApproveFailedLabel}
+	a.Description = "MR: !7"
+	if st, eligible := env.HITLStage(a); eligible || st.Status != StatusAwaitingHumanDecision {
+		t.Fatalf("lost human un-draft after fallback: %+v, eligible=%t", st, eligible)
+	}
+	a.Description = "Commit: abc"
+	a.Notes = bd.ApprovalDecisionKey + " abc"
+	if st, eligible := env.HITLStage(a); eligible || st.Status != StatusAwaitingHumanDecision {
+		t.Fatal("interrupted label write hid the decision")
+	}
 }
 
 func TestRoutineUnfinishedTurn(t *testing.T) {

@@ -84,13 +84,21 @@ func TestApprovalDecisionBeforePublication(t *testing.T) {
 }
 
 func TestApprovalDecisionResumesHandoffOnly(t *testing.T) {
+	for _, operation := range []string{"AddLabels", "AppendNotes"} {
+		t.Run(operation, func(t *testing.T) {
+			testInterruptedDecision(t, operation)
+		})
+	}
+}
+
+func testInterruptedDecision(t *testing.T, operation string) {
 	r := &afkRun{body: git.CommitPin(afkPin), out: "Decision required: Which scope applies?"}
 	stubAFK(t, r)
-	r.f.FailOn("AddLabels", "ws-appr", errors.New("interrupted"))
+	r.f.FailOn(operation, "ws-appr", errors.New("interrupted"))
 	if err := runAFK(r); err == nil {
-		t.Fatal("missing label failure")
+		t.Fatal("missing write failure")
 	}
-	r.f.Heal("AddLabels", "ws-appr")
+	r.f.Heal(operation, "ws-appr")
 	r.out, r.body = "Approved: ignored", afkPacket(afkPin, afkLine)
 	for range 2 {
 		if err := runAFK(r); err != nil {

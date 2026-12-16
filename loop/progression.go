@@ -10,6 +10,7 @@ import (
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/registry"
 	"jayulabs.org/mugicrew/session"
 )
@@ -354,7 +355,8 @@ func (e ProgressionEnv) HITLStage(b bd.Bead) (st Stage, eligible bool) {
 	if st, held := e.holdStage(b); held {
 		return st, false
 	}
-	if b.HasLabel(DecisionLabel) {
+	_, recorded := git.ParseLine(b.Notes, bd.ApprovalDecisionKey)
+	if b.HasLabel(DecisionLabel) || bd.AwaitingUndraft(b) || b.Kind == contract.KindApproval && recorded {
 		return Stage{Status: StatusAwaitingHumanDecision, Cause: "decision-record-open"}, false
 	}
 	// The HITL fallback permits recovery. A failed packet alone asks no question.
