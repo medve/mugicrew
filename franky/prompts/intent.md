@@ -109,10 +109,10 @@ An interrupted log leaves verification pending.
   even with PGTAP_FILES. For SQL feedback use the repository pgTAP scope
   and the affected service. Use `PGTAP_FILES` with the focused Compose runner
   under the same heavy lock, even for one file. Preserve the required final SQL integration.
-  For Corpus `make test-db` allow for both lock wait and execution. Use a
-  120-minute command timeout (7200000 ms) where supported, or keep the job
-  running across tool yields. Where the tool caps foreground time, request
-  background execution up front and keep the same lock and log.
+  For Corpus `make test-db`, request background execution up front with a
+  120-minute command timeout (7200000 ms) where supported. Automatic background
+  after a foreground timeout can still kill the job. On tools that yield,
+  resume the same command. Keep the lock and log through wait and execution.
   Only exit 75 with "timed out waiting for the local Corpus test slot"
   identifies the runner's slot timeout. Diagnose other exits from the log.
 {{end -}}
