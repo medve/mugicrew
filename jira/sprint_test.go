@@ -174,7 +174,7 @@ func TestIncompleteFeedbackIsUnknown(t *testing.T) {
 			t.Fatal(err)
 		}
 		tk := SprintTicket{Key: "EX-1", Status: "In Testing"}
-		if err := tk.detail(context.Background(), false, false, ""); err != nil || (tk.Feedback != nil) != (page == `{"total":0,"comments":[]}`) {
+		if err := tk.detail(context.Background(), false, false, viewer{}); err != nil || (tk.Feedback != nil) != (page == `{"total":0,"comments":[]}`) {
 			t.Fatal(page, tk, err)
 		}
 	}

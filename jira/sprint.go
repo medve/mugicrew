@@ -14,6 +14,7 @@ import (
 
 // SprintTicket deliberately keeps no Jira text, account identifiers or tokens.
 type SprintTicket struct {
+	MentionOnly           bool `json:",omitempty"`
 	Key, Priority, Status string
 	Revision              Revision
 	Parent                string
@@ -74,7 +75,7 @@ func readJSON(ctx context.Context, dest any, cmd string, args ...string) error {
 
 // Only assigned issues may enter the board or QA workflow.
 func ReadSprint(ctx context.Context, project string, prior []SprintTicket, last time.Time) ([]SprintTicket, error) {
-	return readIssues(ctx, project, prior, last, nil, nil, "")
+	return readIssues(ctx, project, prior, last, nil, nil, viewer{})
 }
 
 // Peers are graph inputs only. Unlinked issues cannot affect a Blocks chain.
@@ -82,10 +83,10 @@ func ReadPeers(ctx context.Context, project string, prior []SprintTicket, last t
 	if len(owned) == 0 {
 		return nil, nil
 	}
-	return readIssues(ctx, project, prior, last, owned, nil, "")
+	return readIssues(ctx, project, prior, last, owned, nil, viewer{})
 }
 
-func readIssues(ctx context.Context, project string, prior []SprintTicket, last time.Time, owned []SprintTicket, tracked []string, self string) ([]SprintTicket, error) {
+func readIssues(ctx context.Context, project string, prior []SprintTicket, last time.Time, owned []SprintTicket, tracked []string, self viewer) ([]SprintTicket, error) {
 	peers := owned != nil
 	if !ProjectKey.MatchString(project) {
 		return nil, fmt.Errorf("invalid sprint project")
@@ -254,7 +255,7 @@ func checkLinks(all []SprintTicket) error {
 	return nil
 }
 
-func (t *SprintTicket) detail(ctx context.Context, peers, returned bool, self string) error {
+func (t *SprintTicket) detail(ctx context.Context, peers, returned bool, self viewer) error {
 	fields := "status,issuelinks,updated"
 	feedback := !peers && (t.Status == "In Testing" || returned && t.Status == "In Progress")
 	if !peers {

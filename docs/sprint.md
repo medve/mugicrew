@@ -62,7 +62,12 @@ for the ticket or Jira parent gets a reference to the change. Holds stay in plac
 Ambiguous owners and missing owners require inspection on `ps --board`.
 
 After confirming the outcome, run `mugicrew ack-change <id> <reference>`.
-Use a reference such as `bead:ex-123.4`, `jira:12345`, `chat:12345`,
+For a new or edited comment, first show the user the link, author, impact
+and next action. Keep the revision pending until the user explicitly confirms
+handling it. Use `chat:confirmed:<reply-reference>` for that reply. A later
+edit requires fresh confirmation. Owner notification and ordinary work proceed
+independently unless a conflict or decision blocks that specific step.
+For other changes use a reference such as `bead:ex-123.4`, `jira:12345`, `chat:12345`,
 `ci:12345`, `mr:repo/123` or `review:12345`. The next complete poll
 records the receipt and clears just that revision. A receipt records the
 reviewer's confirmation. It does not verify the referenced system.
@@ -70,3 +75,18 @@ reviewer's confirmation. It does not verify the referenced system.
 The board also flags open MR Watches without a confirmed MR read for 15
 minutes. Check both the Landing and the Watch before acting. A successful
 read confirms contact with the forge, not a successful pipeline.
+
+Each poll also searches recently updated project issues assigned to the
+viewer or containing a potential mention. The window covers at least a day
+and extends to the previous snapshot after a polling pause. On other people's
+issues outside existing follow-ups, only a Jira mention of the viewer or
+literal @ followed by their full display name creates a notification.
+Search depends on Jira indexing and visibility. This search covers comments. Mentions in descriptions,
+nicknames, email addresses and plain names split across rich-text nodes
+are outside its coverage.
+The viewer needs at least one visible assignment in the project to resolve
+their identity. An incomplete lookup appears as a Jira comment inbox gap.
+Inbox discoveries do not enter sprint ranking, dispatch or QA.
+A jira-comment acknowledgment row alone does not subscribe the viewer to
+all future replies on someone else's issue. Keep a separate open follow-up
+when waiting for a reply that may omit a mention.

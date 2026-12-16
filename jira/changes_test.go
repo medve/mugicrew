@@ -62,3 +62,38 @@ esac`), 0700); err != nil {
 		}
 	}
 }
+
+func TestInboxOutsideSprint(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "acli"), []byte(`#!/bin/sh
+case "$*" in
+ *"--limit 1"*) echo '[{"fields":{"assignee":{"accountId":"my-id","displayName":"Test Person"}}}]';;
+ *"comment ~ currentUser()"*"Test Person"*) [ -z "$BROKEN" ] || exit 1
+ echo '[{"key":"EX-1"},{"key":"EX-2"}]';;
+ *"key in (EX-2)"*) echo '[{"key":"EX-2","fields":{"status":{"name":"Done"},"priority":{"name":"High"},"issuetype":{"name":"Bug"}}}]';;
+ *"workitem view"*) echo '{"key":"EX-2","fields":{"assignee":{"accountId":"someone"},"status":{"name":"Done"},"issuelinks":[],"comment":{"total":4,"comments":[{"id":"1","updated":"a","body":{"type":"mention","attrs":{"id":"my-id"}}},{"id":"2","updated":"b","body":{"type":"text","text":"FYI @Test Person,"}},{"id":"3","updated":"c","body":{"type":"text","text":"@Test Personson"}},{"id":"4","updated":"d","body":{"type":"mention","attrs":{"id":"someone"}}}]}}}';;
+ *) exit 4;;
+esac`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	read := func() ([]SprintTicket, error) {
+		return ReadInbox(context.Background(), "EX", []string{"EX-1"}, nil, time.Time{})
+	}
+	rows, err := read()
+	if err != nil || len(rows) != 1 || !rows[0].MentionOnly || rows[0].Revision.Gap {
+		t.Fatal(rows, err)
+	}
+	c := rows[0].Revision.Comments
+	if !c["1"].Mention || !c["2"].Mention || c["3"].Mention || c["4"].Mention {
+		t.Fatal(c)
+	}
+	raw, _ := json.Marshal(rows)
+	if strings.Contains(string(raw), "Test Person") || strings.Contains(string(raw), "my-id") {
+		t.Fatal("identity persisted")
+	}
+	t.Setenv("BROKEN", "1")
+	if _, err := read(); err == nil {
+		t.Fatal("missing search silently accepted")
+	}
+}

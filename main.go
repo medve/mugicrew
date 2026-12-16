@@ -296,7 +296,7 @@ const usage = `usage: mugicrew [-C <dir>] [--watch | <verb> ...]
   mugicrew abort <bead-id>                                  abort a bead's running effort
   mugicrew recover [<bead-id> [--force] [--discard]]        list stranded beads, or repair one
   mugicrew ps [--stages] [--json]                           list active AFK efforts; --stages: every open stage by status
-  mugicrew ack-change <change-id> <receipt-reference>   acknowledge a verified sprint follow-up
+  mugicrew ack-change <change-id> <receipt-reference>   acknowledge a verified change. For comments use chat:confirmed:<reply-reference> after user confirmation
   mugicrew handoff <bead> | --gaps    read stage evidence or find missing next owners
   mugicrew stalls enable    create the workspace stall journal and enable collection
   mugicrew stalls sync      catch up from the retained event log
