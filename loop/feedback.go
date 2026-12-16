@@ -149,10 +149,15 @@ func Acknowledge(common, id, evidence string) error {
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(board.Pending, func(c Change) bool { return c.ID == id }) {
+	i := slices.IndexFunc(board.Pending, func(c Change) bool { return c.ID == id })
+	if i < 0 {
 		return fmt.Errorf("change not pending")
 	}
-	path := receipt(common, id)
+	c := board.Pending[i]
+	if c.Comment != "" && !confirmedComment.MatchString(evidence) {
+		return fmt.Errorf("Jira comments require explicit user confirmation: chat:confirmed:<reply-reference>")
+	}
+	path := receipt(common, c)
 	f, err := os.CreateTemp(filepath.Dir(path), "receipt-*")
 	if err != nil {
 		return err
@@ -173,7 +178,17 @@ func Acknowledge(common, id, evidence string) error {
 	}
 	return err
 }
-func receipt(common, id string) string { return filepath.Join(common, "mugicrew", "handled-"+id) }
+
+var confirmedComment = regexp.MustCompile(`^chat:confirmed:[A-Za-z0-9][A-Za-z0-9.:/#_-]*$`)
+
+func receipt(common string, c Change) string {
+	// A pre-upgrade owner receipt must never consume a pending comment.
+	prefix := "handled-"
+	if c.Comment != "" {
+		prefix = "confirmed-"
+	}
+	return filepath.Join(common, "mugicrew", prefix+c.ID)
+}
 
 func (b *SprintBoard) route(common string, open []bd.Bead) {
 	b.routeWith(common, open, bd.Comments, bd.AddComment)
@@ -197,9 +212,9 @@ func (b *SprintBoard) routeWith(common string, open []bd.Bead, read func(string)
 	for _, c := range b.Pending {
 		assigned := slices.ContainsFunc(b.Tickets, func(t jira.SprintTicket) bool { return t.Key == c.Ticket })
 		incomplete := slices.Contains(b.Gaps, c.Ticket+" comments") || (!assigned && slices.Contains(b.Gaps, "tracked Jira issues"))
-		if raw, err := os.ReadFile(receipt(common, c.ID)); err == nil && len(raw) > 0 && !incomplete {
+		if raw, err := os.ReadFile(receipt(common, c)); err == nil && len(raw) > 0 && !incomplete {
 			slog.Info("sprint.handled", "ticket", c.Ticket, "change", c.ID, "receipt", string(raw))
-			b.handled = append(b.handled, c.ID)
+			b.handled = append(b.handled, c)
 			continue
 		}
 		candidates := owners[c.Ticket]

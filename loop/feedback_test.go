@@ -38,10 +38,10 @@ func TestHeldCommentEditSurvivesRestartAndPriorAck(t *testing.T) {
 	if Acknowledge(dir, id, "") == nil || Acknowledge(dir, "../../bad", "msg-23") == nil {
 		t.Fatal("invalid ack")
 	}
-	if err := Acknowledge(dir, id, "chat:23"); err != nil {
+	if err := Acknowledge(dir, id, "chat:confirmed:23"); err != nil {
 		t.Fatal(err)
 	}
-	if Acknowledge(dir, id, "bead:other") == nil {
+	if Acknowledge(dir, id, "chat:confirmed:other") == nil {
 		t.Fatal("receipt overwritten")
 	}
 	blocked := prev
@@ -63,6 +63,41 @@ func TestHeldCommentEditSurvivesRestartAndPriorAck(t *testing.T) {
 		t.Fatal(stable.Pending)
 	}
 }
+func TestCommentNeedsUserConfirmationEvenAfterOwnerDelivery(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "mugicrew"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	c := Change{ID: "111111111111111111111111", Ticket: "EX-1", Kind: "comment", Comment: "123", Delivered: true}
+	s := Change{ID: "222222222222222222222222", Ticket: "EX-1", Kind: "status"}
+	b := SprintBoard{At: time.Now(), Pending: []Change{c, s}}
+	if err := b.save(dir); err != nil {
+		t.Fatal(err)
+	}
+	for _, ref := range []string{"bead:ex-1", "jira:123", "chat:reported", "chat:confirmed:"} {
+		if Acknowledge(dir, c.ID, ref) == nil {
+			t.Fatalf("accepted %q without user confirmation", ref)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mugicrew", "handled-"+c.ID), []byte("bead:ex-1"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Acknowledge(dir, s.ID, "bead:ex-1"); err != nil {
+		t.Fatal(err)
+	}
+	b.route(dir, nil)
+	if len(b.Pending) != 1 || b.Pending[0].ID != c.ID {
+		t.Fatal(b.Pending)
+	}
+	if err := Acknowledge(dir, c.ID, "chat:confirmed:reply-1"); err != nil {
+		t.Fatal(err)
+	}
+	b.route(dir, nil)
+	if len(b.Pending) != 0 {
+		t.Fatal(b.Pending)
+	}
+}
+
 func TestFollowUpWithoutAssignmentAndPartialComments(t *testing.T) {
 	prev := SprintBoard{Project: "EX", At: time.Now(), Tickets: []jira.SprintTicket{{Key: "EX-1", Status: "On Hold", Revision: jira.Revision{Assignment: "1", Description: "a", Links: "a", Comments: map[string]jira.CommentRevision{"1": {Updated: "before"}}}}}}
 	path := filepath.Join(t.TempDir(), "followups")

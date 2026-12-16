@@ -26,7 +26,7 @@ type SprintBoard struct {
 	Gaps         []string             `json:",omitempty"`
 	StaleWatches []WatchGap           `json:",omitempty"`
 	Watches      map[string]time.Time `json:",omitempty"`
-	handled      []string
+	handled      []Change
 	Project      string
 	At           time.Time
 	Error        string
@@ -435,8 +435,12 @@ func (l *Loop) sweep(open []bd.Bead) {
 		slog.Warn("sprint.save_failed")
 		return
 	}
-	for _, id := range b.handled {
-		_ = os.Remove(receipt(l.CommonDir, id))
+	for _, c := range b.handled {
+		_ = os.Remove(receipt(l.CommonDir, c))
+		if c.Comment != "" {
+			// Discard any pre-upgrade receipt only after confirmed removal is durable.
+			_ = os.Remove(receipt(l.CommonDir, Change{ID: c.ID}))
+		}
 	}
 	if len(s.command) > 0 && !l.leaving() && s.checking == nil {
 		l.startRecovery(open)

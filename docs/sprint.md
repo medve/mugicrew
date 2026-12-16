@@ -62,7 +62,12 @@ for the ticket or Jira parent gets a reference to the change. Holds stay in plac
 Ambiguous owners and missing owners require inspection on `ps --board`.
 
 After confirming the outcome, run `mugicrew ack-change <id> <reference>`.
-Use a reference such as `bead:ex-123.4`, `jira:12345`, `chat:12345`,
+For a new or edited comment, first show the user the link, author, impact
+and next action. Keep the revision pending until the user explicitly confirms
+handling it. Use `chat:confirmed:<reply-reference>` for that reply. A later
+edit requires fresh confirmation. Owner notification and ordinary work proceed
+independently unless a conflict or decision blocks that specific step.
+For other changes use a reference such as `bead:ex-123.4`, `jira:12345`, `chat:12345`,
 `ci:12345`, `mr:repo/123` or `review:12345`. The next complete poll
 records the receipt and clears just that revision. A receipt records the
 reviewer's confirmation. It does not verify the referenced system.
