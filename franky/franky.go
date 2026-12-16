@@ -154,7 +154,6 @@ func promptTmpl(name, src string) *template.Template {
 // SpecID and Surgeries are independent: either, both or neither.
 type promptArgs struct {
 	VerificationRepo string
-	Managed          bool
 	Combined         bool
 	BeadID           string    // the Build, Critique or Conflict
 	Checkpoint       string    // a Build's or Critique's Checkpoint, its effort's container
@@ -297,16 +296,15 @@ func intentOf(checkpointID string) (specID string, surgeries []bd.Bead, err erro
 type buildAttempt struct {
 	started       bd.Bead
 	specID, scope string
-	saved         *contract.LocalTestReceipt
 }
 
 func verificationScope(b, cp, spec bd.Bead) string {
-	return contract.CommandKey([]string{
+	return strings.Join([]string{
 		b.ID, string(b.Kind), b.Parent, b.Title, b.Description,
 		cp.CausedBy, spec.ID, spec.Description, bd.PlanRepo(spec),
 		string(cp.Metadata[bd.Adoption]), string(spec.Metadata[bd.ReviewedPlan]),
 		fmt.Sprint(bd.CombinedOwner(b)),
-	})
+	}, "\x00")
 }
 
 // runImplement is the build/critique handler: fork the implement agent over the
@@ -341,8 +339,8 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		args.VerificationRepo = "caselaw-manage"
 	}
 	work := buildAttempt{started: bead, specID: specID}
-	var scope string
-	if enabled, r := localVerification(ctx); enabled && specID != "" {
+	var scope strings.Builder
+	if specID != "" {
 		cp, err := bd.Show(bead.Parent)
 		if err != nil {
 			return err
@@ -352,29 +350,25 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 			if err != nil {
 				return err
 			}
-		}
-		args.Managed = cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil
-		if args.Managed {
 			_, plan, err := bd.CheckpointPlan(cp, spec)
 			if err != nil {
 				return err
 			}
-			scope = managedPrompt(plan)
 			work.scope = verificationScope(bead, cp, spec)
-			if bead.Open() && r != nil && r.Report != "" && r.Exit == 0 && r.Error == "" && !bd.Paused(bead) {
-				work.saved = r
-				err := work.finishSession(ctx, bead, r.Report)
-				if !errors.Is(err, errWorkerNeeded) {
-					return err
-				}
-				scope += "\nReview the retained work before submitting again. " + err.Error() + "\n"
-				work.saved = nil
+			scope.WriteString("\nReviewed verification plan\n")
+			for _, c := range plan {
+				fmt.Fprintf(&scope, "%s %s — %s\n", c.ID, c.Method, c.Evidence)
+			}
+			if cp.HasLabel(bd.DeferredSuite) {
+				scope.WriteString("This existing Checkpoint needs combined evidence on its final tree. For this Checkpoint only, full_suite refers to combined coverage. Report passed only when proven on this tree. On an intermediate slice use deferred and name the remaining checks.\n")
+			}
+			if cp.HasLabel(bd.DeferredCorpus) {
+				scope.WriteString("Include the required unfiltered Corpus database result as a check named make test-db.\n")
 			}
 		}
 	}
-	prompt := implementPrompt(args) + scope
+	prompt := implementPrompt(args) + scope.String()
 	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)
-	prompt = withLocalVerification(ctx, prompt, args.Managed)
 	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
@@ -390,7 +384,11 @@ func currentPlan(ctx contract.Ctx, bead, cp, spec bd.Bead) (bd.Bead, error) {
 	if valid && cp.Metadata[bd.Adoption] == nil && !bd.HasLocalMethod(prior) && !bd.NativeContext(spec) {
 		return cp, nil
 	}
-	repo, err := effortRepo(bead.ID)
+	wd, err := os.Getwd()
+	if err != nil {
+		return cp, err
+	}
+	repo, err := session.BuildRepo(bead, wd)
 	if err != nil {
 		return cp, err
 	}
@@ -402,17 +400,10 @@ func currentPlan(ctx contract.Ctx, bead, cp, spec bd.Bead) (bd.Bead, error) {
 		return cp, nil
 	}
 	adopted := bd.Adopted(cp, spec, base)
-	full := true
-	if bd.PlanRepo(spec) == "caselaw-project" && (!adopted || strings.Contains(string(cp.Metadata[bd.Adoption]), "project-full")) {
-		full, err = hasModuleSuite(repo, base)
-		if err != nil {
-			return cp, err
-		}
-	}
-	if valid && adopted && full && !zoro.ObsoleteSuite(cp, spec, prior) {
+	if valid && adopted && !zoro.ObsoleteSuite(cp, spec, prior) {
 		return cp, nil
 	}
-	cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo, full)
+	cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo)
 	if err == nil && !bd.Adopted(cp, spec, base) {
 		err = fmt.Errorf("verification plan changed during adoption")
 	}
@@ -434,7 +425,6 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 	}
 	prompt := conflictPrompt(promptArgs{BeadID: bead.ID, Base: base, SpecID: specID, Surgeries: surgeries})
 	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)
-	prompt = withLocalVerification(ctx, prompt, false)
 	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
@@ -466,7 +456,6 @@ func (a buildAttempt) runAndFinish(ctx contract.Ctx, inv contract.Invocation) er
 	return a.finishSession(ctx, fresh, buildResultLine(res.Output, line))
 }
 
-// A saved report has already passed the provider exit and draft checks.
 func (a buildAttempt) finishSession(ctx contract.Ctx, fresh bd.Bead, line string) error {
 	started := a.started
 	if bd.PausedBy(fresh, bd.PausedManual) || bd.PausedBy(fresh, bd.PausedAbandoned) {

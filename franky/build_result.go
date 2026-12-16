@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"jayulabs.org/mugicrew/bd"
@@ -41,33 +42,17 @@ type buildResult struct {
 	Handoff    *bd.Handoff    `json:"handoff,omitempty"`
 	Cause      string         `json:"cause,omitempty"`
 	Detail     string         `json:"detail,omitempty"`
-	Check      string         `json:"check,omitempty"`
-	Command    []string       `json:"command,omitempty"`
-	Attempt    int            `json:"attempt,omitempty"`
 }
 
 var verifiedCommit = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 func shortEvidence(s string) bool { return strings.TrimSpace(s) != "" && len(s) <= 1024 }
 
-func validBuildCheck(check *buildCheck) bool {
-	return check != nil && (check.Status == "passed" || check.Status == "not-applicable") && shortEvidence(check.Evidence)
-}
-
-var errWorkerNeeded = errors.New("saved evidence no longer covers this effort")
-
 // completeBuild leaves holds with the original effort and hands off a successful
 // close only after publishing the verified Git tree. Run-now can repair existing
 // retryable pauses, but a pause added while the worker ran always takes priority.
 func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string) error {
-	started, saved := a.started, a.saved
-	// Never spend the repair allowance on a replay of the same handoff.
-	retry := func(cause, detail string) error {
-		if saved != nil {
-			return fmt.Errorf("%w: %s", errWorkerNeeded, withAdvice(detail, retryAdviceFor(cause, detail)))
-		}
-		return retryBuild(fresh, cause, detail)
-	}
+	started := a.started
 	for _, cause := range bd.PausedCauses(fresh) {
 		if cause == bd.PausedManual || cause == bd.PausedAbandoned || !bd.PausedBy(started, cause) {
 			return fmt.Errorf("Build is held by paused:%s", cause)
@@ -77,21 +62,6 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return errors.Join(err, fmt.Errorf("Build has an inherited hold %q", cause))
 	}
 	report, err := parseBuildResult(line)
-	if saved != nil && (err != nil || report.Status != "ready" || report.Head != saved.Head) {
-		return errWorkerNeeded
-	}
-	cause := "verification-gap"
-	if err != nil {
-		cause = "invalid-verification-result"
-	}
-	var managed *verification
-	if err == nil {
-		managed, err = a.verifyReport(ctx, fresh, line, &report)
-		var yield *contract.LocalTestYield
-		if errors.As(err, &yield) || errors.Is(err, errWorkerNeeded) {
-			return err
-		}
-	}
 	if started.Kind == contract.KindConflict {
 		if deferred, err := deferUnpublishedConflict(fresh, line); deferred {
 			return err
@@ -101,7 +71,7 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		if bd.Paused(fresh) {
 			return err
 		}
-		return retry(cause, err.Error())
+		return retryBuild(fresh, "invalid-verification-result", err.Error())
 	}
 	if report.Status == "hold" || report.Status == "retry" || report.Status == "behind-mainline" {
 		slog.Info("agent.stall", append(eventlog.BeadAttrs(fresh), "status", report.Status, "cause", report.Cause)...)
@@ -111,7 +81,7 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		if bd.Paused(fresh) {
 			return fmt.Errorf("local verification still pending: %s", report.Detail)
 		}
-		return retry(report.Cause, report.Detail)
+		return retryBuild(fresh, report.Cause, report.Detail)
 	case "hold":
 		if report.Cause == "technical-repair" {
 			return holdBuild(fresh, "technical-repair", report.Cause, report.Detail)
@@ -125,7 +95,7 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 	}
 	if started.Kind == contract.KindConflict {
 		if report.FullSuite.Status == "deferred" {
-			return retry("verification-gap", "a conflict cannot defer coverage")
+			return retryBuild(fresh, "verification-gap", "a conflict cannot defer coverage")
 		}
 		return completeConflict(fresh, report)
 	}
@@ -160,37 +130,36 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		_, hasBase := git.ParseBase(fresh.Description)
 		_, hasTip := git.ParseTip(fresh.Description)
 		if fresh.Kind == contract.KindCritique && hasBase && hasTip {
-			return retry("verification-gap", "a pinned Critique rewrite cannot report no_change: the rewrite is the work")
+			return retryBuild(fresh, "verification-gap", "a pinned Critique rewrite cannot report no_change: the rewrite is the work")
 		}
 		// The claim must name where the scope lives, and that place must exist on the
 		// Checkpoint, before the tree comparison in Git is allowed to publish nothing.
 		if err := verifyNoChangeEvidence(fresh, wt, report.NoChange.Evidence); err != nil {
 			if !bd.Paused(fresh) {
-				return retry("invalid-no-change-evidence", err.Error())
+				return retryBuild(fresh, "invalid-no-change-evidence", err.Error())
 			}
 			return holdBuild(fresh, "integration", "invalid-no-change-evidence", err.Error())
 		}
 	}
-	_, receipt := localVerification(ctx)
-	dbPassed := receipt != nil && receipt.Head == report.Head && receipt.CorpusDB && receipt.Exit == 0 && receipt.Error == ""
-	if bd.CombinedOwner(fresh) && (report.FullSuite.Status != "passed" || (parent.HasLabel(bd.DeferredCorpus) && !dbPassed)) {
-		return retry("verification-gap", "combined verification requires a passing full suite and any outstanding native database gate")
-	}
-	if managed != nil && !managed.manual {
-		if managed.combined {
-			if report.FullSuite.Status != "passed" || (managed.database && !dbPassed) {
-				return retry("verification-gap", "combined verification must pass")
-			}
-		} else {
-			report.FullSuite.Status = "deferred"
-		}
-		if err := bd.MarkDeferred(parent.ID, managed.database); err != nil {
+	var spec bd.Bead
+	if a.scope != "" {
+		spec, err = bd.VerificationSpec(a.specID)
+		if err != nil {
 			return err
 		}
-	} else if report.FullSuite.Status == "deferred" {
-		return retry("verification-gap", "deferred checks require a reviewed plan")
+		if a.scope != verificationScope(fresh, parent, spec) {
+			return retryBuild(fresh, "verification-gap", "task or reviewed plan changed during implementation")
+		}
 	}
-	if managed != nil && len(report.Checks) > 0 {
+	// Old Checkpoints may still carry a pending combined or database check.
+	dbPassed := slices.ContainsFunc(report.Checks, func(c buildCheck) bool { return c.Name == "make test-db" && c.Status == "passed" })
+	if bd.CombinedOwner(fresh) && (report.FullSuite.Status != "passed" || (parent.HasLabel(bd.DeferredCorpus) && !dbPassed)) {
+		return retryBuild(fresh, "verification-gap", "combined verification requires the outstanding checks on this tree")
+	}
+	if report.FullSuite.Status == "deferred" && !parent.HasLabel(bd.DeferredSuite) {
+		return retryBuild(fresh, "verification-gap", "report the required local coverage of this slice")
+	}
+	if len(report.Checks) > 0 {
 		if err := bd.SetMetadataUnder(fresh.ID, "verification_checks", struct {
 			Head   string
 			Checks []buildCheck
@@ -200,12 +169,12 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
 		if (errors.Is(err, git.ErrVerificationStale) || errors.Is(err, git.ErrContended)) && !bd.Paused(fresh) {
-			return retry("checkpoint-moved", err.Error())
+			return retryBuild(fresh, "checkpoint-moved", err.Error())
 		}
 		return holdBuild(fresh, "integration", "verified-integration", fmt.Sprintf("verified integration failed: %v", err))
 	}
-	if (managed != nil || parent.HasLabel(bd.DeferredSuite) || dbPassed) && report.FullSuite.Status == "passed" {
-		if err := recordSuite(fresh, parent, wt, report.Head, dbPassed, managed); err != nil {
+	if parent.HasLabel(bd.DeferredSuite) && report.FullSuite.Status == "passed" {
+		if err := recordSuite(fresh, parent, wt, report.Head, dbPassed, spec); err != nil {
 			return err
 		}
 	}
@@ -227,68 +196,8 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			return err
 		}
 	}
+	slog.Info("verification.completed", append(eventlog.BeadAttrs(fresh), "head", report.Head, "status", report.FullSuite.Status, "checks", len(report.Checks))...)
 	return bd.CloseWithHandoffOnPublish(ctx, fresh.ID, finishReason(fresh), verifiedBuildHandoff(report))
-}
-
-// verifyReport owns the boundary between worker evidence and controller receipts.
-func (a buildAttempt) verifyReport(ctx contract.Ctx, fresh bd.Bead, line string, report *buildResult) (*verification, error) {
-	saved := a.saved
-	var managed *verification
-	var err error
-	if report.Status == "ready" || report.Status == "verified" || report.Status == "queue-test" {
-		managed, err = a.enforcePlan(ctx, fresh, *report)
-		var yield *contract.LocalTestYield
-		if saved != nil {
-			proof := saved.Results[contract.CommandKey(saved.Argv)]
-			if managed == nil || managed.continuation == "" || saved.Continuation != managed.binding(line) ||
-				proof.ID != saved.ID || !proof.Passed || len(proof.Remaining) != 0 ||
-				(err != nil && (!errors.As(err, &yield) || yield.Attempt != 1)) {
-				return nil, errWorkerNeeded
-			}
-		}
-		if errors.As(err, &yield) {
-			if report.Status == "ready" && managed != nil && managed.continuation != "" {
-				yield.Report = line
-				yield.Continuation = managed.binding(line)
-			}
-			return nil, yield
-		}
-		if err == nil && report.Status == "ready" {
-			switch {
-			case managed == nil:
-				err = invalidResult("ready requires a reviewed plan")
-			case managed.combined && len(managed.commands) == 0:
-				err = invalidResult("combined verification requires a nonempty suite")
-			case managed.combined:
-				report.FullSuite = &buildCheck{Status: "passed", Evidence: fmt.Sprintf("%d reviewed commands covered on %s", len(managed.commands), report.Head)}
-			case managed.manual:
-				report.FullSuite = &buildCheck{Status: "not-applicable", Evidence: "No automatic suite for this scope"}
-			default:
-				report.FullSuite.Evidence = "Combined verification belongs to the Checkpoint"
-			}
-		}
-	}
-	if err == nil && report.Status == "queue-test" {
-		enabled, receipt := localVerification(ctx)
-		if enabled && report.Check == "@failed" {
-			if receipt == nil || len(receipt.FailedCommand) == 0 {
-				err = invalidResult("no focused retry available for this receipt")
-			} else {
-				report.Command, err = focusedRetry(fresh.ID, report.Head, receipt)
-			}
-		} else if enabled && report.Check != "" {
-			err = invalidResult("no pending planned check for this request")
-		}
-		switch {
-		case err != nil: // A missing plan never widens to an unfiltered suite.
-		case !enabled:
-			err = invalidResult("this dispatch has no local test queue")
-		default:
-			err = requestCheck(*report, report.Command, resultFor(receipt, report.Head, report.Command))
-		}
-	}
-
-	return managed, err
 }
 
 func verifiedBuildHandoff(report buildResult) bd.Handoff {
@@ -432,7 +341,7 @@ func deferUnpublishedConflict(fresh bd.Bead, line string) (bool, error) {
 	return true, fmt.Errorf("Conflict %s: its rewrite is not on the Checkpoint; the integrate backstop settles the refusal or publication, and it closes only on a verified result", fresh.ID)
 }
 
-func recordSuite(b, cp bd.Bead, wt, head string, dbPassed bool, managed *verification) error {
+func recordSuite(b, cp bd.Bead, wt, head string, dbPassed bool, spec bd.Bead) error {
 	repo, err := session.BuildRepo(b, wt)
 	if err != nil {
 		return err
@@ -441,8 +350,12 @@ func recordSuite(b, cp bd.Bead, wt, head string, dbPassed bool, managed *verific
 	if err != nil {
 		return err
 	}
-	if managed != nil && managed.review != "" {
-		return bd.RecordSuite(b.ID, tree, dbPassed, bd.ReviewedTree(tree, managed.review))
+	if cp.Metadata[bd.Adoption] == nil && spec.Metadata[bd.ReviewedPlan] != nil {
+		base, err := repo.MergeBase(repo.Mainline(), head)
+		if err != nil {
+			return err
+		}
+		return bd.RecordSuite(b.ID, tree, dbPassed, bd.ReviewedTree(tree, bd.SuiteDigest(spec, base)))
 	}
 	return bd.RecordSuite(b.ID, bd.SuiteKey(cp, tree), dbPassed)
 }

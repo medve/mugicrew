@@ -59,9 +59,9 @@ Choose one method per row and describe the expected outcome in prose.
 - Corpus uses `corpus-connect`, `corpus-db` (required for SQL changes), `corpus-api`, `corpus-check` for the repository check, and service methods `pacerprep`, `pacerexec`, `historylock`, `reviewcopy`, `prodshape`.
 - Manage uses `manage-web` for affected web spec files and `manage-validate` for required final repository validation. Name Manage's CI gates using `ci`, and name the authorized disposable database runner and scope for any required local database evidence.
 - Infrastructure uses `infra-check` for the offline validation suite.
-- Use `manual`, `ci` or `deployed` for evidence collected outside the queue.
+- Use `manual`, `ci` or `deployed` for manual, CI or deployed evidence.
 
-Keep shell commands out of Verify lines. Record the owner of
+Distinguish focused slice checks from required final coverage. Name the final slice responsible for any broad run and explain why it is necessary. Keep shell commands out of Verify lines. Record the owner of
 each criterion in the slice decisions and keep manual, CI-only, and deployed
 checks pending until observed.
 

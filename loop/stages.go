@@ -6,10 +6,8 @@ import (
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
-	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/registry"
 	"jayulabs.org/mugicrew/session"
-	"jayulabs.org/mugicrew/testqueue"
 )
 
 // StageRow is one open stage in the status report (`mugicrew ps --stages`): what it
@@ -21,7 +19,6 @@ type StageRow struct {
 	Priority int    `json:"priority"` // effective (ADR 0410)
 	Mode     string `json:"mode"`     // afk | hitl
 	Stage
-	LocalTest *testqueue.Activity `json:"local_test,omitempty"`
 }
 
 // Stages is the read-only status report: every open leaf stage classified into the
@@ -51,34 +48,7 @@ func Stages(limited bool) ([]StageRow, error) {
 	orphaned := Orphans(inProgress)
 	busy := CountInflight(inProgress, orphaned)
 	env := newProgressionEnv(ProgressionSetting("."), open, sessions, limited, busy)
-	rows := classifyStages(env, ready, open, orphaned, busy, NewLiveView(tickEfforts, open))
-	common, _ := git.CommonDirOf(".")
-	pending, err := testqueue.AtCommon(common).Activities(testLimits("."))
-	if err != nil {
-		return nil, err
-	}
-	return withTestStages(rows, pending), nil
-}
-
-func withTestStages(rows []StageRow, pending map[string]testqueue.Activity) []StageRow {
-	for i := range rows {
-		r := &rows[i]
-		if r.Status == StatusManualHold {
-			continue
-		}
-		test, ok := pending[r.ID]
-		if !ok {
-			continue
-		}
-		r.LocalTest = &test
-		switch test.Status {
-		case testqueue.Queued:
-			r.Stage = Stage{Status: StatusResourceWait, Cause: "local-test-queued", Holders: test.Holders}
-		case testqueue.Running:
-			r.Stage = Stage{Status: StatusRunning, Cause: "local-test-running"}
-		}
-	}
-	return rows
+	return classifyStages(env, ready, open, orphaned, busy, NewLiveView(tickEfforts, open)), nil
 }
 
 // classifyStages is Stages' pure half. view may be nil: an AFK stage on the frontier

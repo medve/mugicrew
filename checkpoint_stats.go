@@ -24,6 +24,7 @@ type checkpointMetrics struct {
 	Returns        int         `json:"review_returns"`
 	ApprovalRework int         `json:"approval_rework"`
 	Retries        int         `json:"scheduled_retries"`
+	ReportedChecks int         `json:"reported_checks"`
 	FailedTests    int         `json:"failed_queue_runs"`
 	Profiles       []stats.Row `json:"profiles"`
 }
@@ -101,6 +102,8 @@ func checkpointReport(beads []bd.Bead, events []eventlog.Event, since time.Time,
 		switch ev.Msg {
 		case "effort.retry_scheduled":
 			row.Retries++
+		case "verification.completed":
+			row.ReportedChecks += reportedChecks(ev)
 		case "test_queue.completed":
 			if n, ok := ev.Raw["exit"].(json.Number); ok {
 				if code, err := n.Int64(); err == nil && code != 0 {
@@ -127,4 +130,10 @@ func checkpointReport(beads []bd.Bead, events []eventlog.Event, since time.Time,
 	}
 	slices.SortFunc(report.Rows, func(a, b checkpointMetrics) int { return strings.Compare(a.Key, b.Key) })
 	return report
+}
+
+func reportedChecks(e eventlog.Event) int {
+	n, _ := e.Raw["checks"].(json.Number)
+	count, _ := n.Int64()
+	return int(count)
 }

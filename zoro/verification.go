@@ -12,7 +12,7 @@ import (
 	"jayulabs.org/mugicrew/git"
 )
 
-func methodGuidance(s bd.Bead, full bool) string {
+func methodGuidance(s bd.Bead) string {
 	var methods, scope string
 	switch bd.PlanRepo(s) {
 	case "caselaw-corpus":
@@ -26,10 +26,8 @@ func methodGuidance(s bd.Bead, full bool) string {
 	case "caselaw-project":
 		methods = "project-files, project-regression, project-paired, project-upgrade, project-browse, project-worker-integration"
 		scope = "Use project-paired for PACER paired HTTP, project-upgrade for its in-place upgrade and project-browse for the forwarding probe only when required. Use project-worker-integration only for the Billing delivery worker test-integration target. Use project-files for affected files including SQL. Use project-regression for required red-on-base evidence. The helper cannot run Go. Retain each remaining Go check under manual with executed evidence from an authorized runner, or ci for CI-owned checks. Require the owner and outcome."
-		if full {
-			methods += ", project-full"
-			scope += " Use project-full only for a required module suite supported by the helper outside SQL and Go."
-		}
+		methods += ", project-full"
+		scope += " Use project-full only for a required module suite supported by the helper outside SQL and Go."
 	case "":
 		return "Use the Spec template methods supported by the target repository."
 	default:
@@ -81,7 +79,7 @@ func reviewPlan(ctx contract.Ctx, s bd.Bead, base string) error {
 
 %s Keep shell commands out of evidence. For obligations owned by another repository use manual, ci or deployed with the owner and expected outcome.
 Assess the plan as a whole. Request changes only for material omissions, conflicts or incorrect checks, not phrasing. Each ID and method pair can require several observations; all are mandatory. Reject contradictory obligations.
-Output protocol: return only the approval line, only the complete corrected Verify rows, or only the blocker. For corrections start each line with Verify followed by criterion IDs, | method | and evidence. No preamble, headings, bullets, fences or closing text. Never mix a blocker with proposed rows.`, s.ID, base, pass, s.Description, methodGuidance(s, true))
+Output protocol: return only the approval line, only the complete corrected Verify rows, or only the blocker. For corrections start each line with Verify followed by criterion IDs, | method | and evidence. No preamble, headings, bullets, fences or closing text. Never mix a blocker with proposed rows.`, s.ID, base, pass, s.Description, methodGuidance(s))
 	feedback, attempts, err := feedbackFor(s.ID, s, base)
 	if err != nil {
 		return err
@@ -95,7 +93,7 @@ Output protocol: return only the approval line, only the complete corrected Veri
 				return errors.New(feedback)
 			}
 			// The author cannot approve. A changed body returns through reviewPlan.
-			rows, err := readPlan(ctx, s.ID, contexts.Focus("Repair this rejected test plan as its author. Preserve every criterion, method obligation, and scope. Return only complete Verify rows, or the precise unresolved blocker. Do not approve. "+methodGuidance(s, true)+"\n"+s.Description+"\nReviewer feedback: "+feedback, s))
+			rows, err := readPlan(ctx, s.ID, contexts.Focus("Repair this rejected test plan as its author. Preserve every criterion, method obligation, and scope. Return only complete Verify rows, or the precise unresolved blocker. Do not approve. "+methodGuidance(s)+"\n"+s.Description+"\nReviewer feedback: "+feedback, s))
 			if err != nil {
 				return err
 			}
@@ -148,7 +146,7 @@ func ObsoleteSuite(cp, s bd.Bead, plan []bd.PlannedCheck) bool {
 
 // Adopt an older published Spec in its next native effort. Do not reopen or
 // rewrite the Spec. The planner and the reviewer run in separate fresh sessions.
-func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, full bool) (bd.Bead, error) {
+func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo) (bd.Bead, error) {
 	err := git.WithPlanLock(cp.ID, func() error {
 		current, err := bd.Show(cp.ID)
 		if err != nil {
@@ -173,12 +171,9 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, full 
 			if err == nil && ObsoleteSuite(current, fresh, plan) {
 				return bd.RemoveLabel(cp.ID, bd.DeferredSuite)
 			}
-			if err != nil || full || !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool { return c.Method == "project-full" }) {
-				return err
-			}
-			keep = ids
+			return err
 		}
-		return propose(ctx, b, current, fresh, base, full, keep)
+		return propose(ctx, b, current, fresh, base, keep)
 	})
 	if err != nil {
 		return cp, err
@@ -186,12 +181,9 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, full 
 	return bd.Show(cp.ID)
 }
 
-func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, full bool, keep []string) error {
-	scope := methodGuidance(s, full)
+func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, keep []string) error {
+	scope := methodGuidance(s)
 	if len(keep) > 0 {
-		if !full {
-			scope += " The previous project-full preview produced no jobs."
-		}
 		scope += " Replace unsupported methods only. Preserve all outcomes, every supported ID and method pair, and these IDs in order: " + strings.Join(keep, " ") + "\nPrior obligations: " + string(cp.Metadata[bd.Adoption])
 	}
 	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. %s\nSpec %s: %s\n%s", cp.ID, base, bd.PlanRepo(s), scope, s.ID, s.Title, s.Description), s)
@@ -230,7 +222,7 @@ Verify A B | manual | Describe the observable outcome here`)
 			return err
 		}
 		for _, old := range prior {
-			if (full || old.Method != "project-full") && bd.ValidatePlanMethods(bd.PlanRepo(s), []bd.PlannedCheck{old}) == nil && !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
+			if bd.ValidatePlanMethods(bd.PlanRepo(s), []bd.PlannedCheck{old}) == nil && !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
 				return c.ID == old.ID && c.Method == old.Method
 			}) {
 				return reject(fmt.Errorf("restore required check %s/%s", old.ID, old.Method))
@@ -239,11 +231,6 @@ Verify A B | manual | Describe the observable outcome here`)
 	}
 	if err := bd.ValidatePlanMethods(bd.PlanRepo(s), plan); err != nil {
 		return reject(err)
-	}
-	for _, row := range plan {
-		if row.Method == "project-full" && !full {
-			return reject(errors.New("project-full has no mapped module. Preserve the required checks with an authorized runner and named owner"))
-		}
 	}
 	a := bd.AdoptedPlan{Base: base, Rows: rows, Methods: true}
 	a.Digest = a.DigestFor(cp.ID, s)
@@ -274,14 +261,8 @@ Verify A B | manual | Describe the observable outcome here`)
 		if string(current.Metadata[bd.Adoption]) != string(cp.Metadata[bd.Adoption]) {
 			return fmt.Errorf("concurrent plan update on %s", cp.ID)
 		}
-		// A no-op Critique may close itself without returning a build result.
-		// Establish the obligation before the first such session can start.
-		local := bd.HasLocalMethod(plan) || bd.PlanRepo(s) == "caselaw-corpus"
-		if local {
-			if err := bd.MarkDeferred(cp.ID, false); err != nil {
-				return err
-			}
-		} else if !current.HasLabel(bd.ProofRequired) {
+		// Review owns coverage of the adopted plan. Preserve existing combined obligations.
+		if !current.HasLabel(bd.ProofRequired) {
 			if err := bd.AddLabel(cp.ID, bd.ProofRequired); err != nil {
 				return err
 			}
@@ -289,7 +270,7 @@ Verify A B | manual | Describe the observable outcome here`)
 		if err := bd.SetMetadataUnder(cp.ID, bd.Adoption, a, lock); err != nil {
 			return err
 		}
-		if !local && current.HasLabel(bd.DeferredSuite) {
+		if current.HasLabel(bd.DeferredSuite) {
 			saved, err := bd.Show(cp.ID)
 			if err != nil {
 				return err

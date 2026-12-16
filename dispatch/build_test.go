@@ -30,12 +30,9 @@ var nativeEffortCut = git.NewEffortWorktree // save before TestMain installs its
 
 type nativeBuildWorker struct {
 	stubHarness
-	run     func() (contract.Result, error)
-	prompt  *string
-	runtime string
+	run    func() (contract.Result, error)
+	prompt *string
 }
-
-func (w nativeBuildWorker) VerificationRuntime() string { return w.runtime }
 
 func (w nativeBuildWorker) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
 	if w.prompt != nil {
@@ -550,5 +547,44 @@ func TestNativeBehindMainlineReusesRewriteAndLiftsStaleHold(t *testing.T) {
 	b := graph.Bead(nativeBuildID)
 	if b.Status != "open" || bd.Paused(b) || len(b.BlockedBy) != 1 || b.BlockedBy[0] != conflict.ID {
 		t.Fatalf("rewrite handoff failed: %+v", b)
+	}
+}
+
+func TestReviewedBuildDirect(t *testing.T) {
+	for _, changed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("scope_changed=%t", changed), func(t *testing.T) {
+			spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Acceptance IDs: A B\nVerify A B | project-files | observed"}
+			cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: spec.ID}
+			dir, graph := planNativeBuild(t, cp, spec)
+			projecttest.Git(t, dir, "remote", "add", "origin", "https://gitlab.com/caselaw-group/caselaw-project.git")
+			base := readHead(t, dir, "HEAD")
+			graph.Mutate(spec.ID, func(s *bd.Bead) {
+				s.Metadata = bd.Meta{bd.ReviewedPlan: []byte(fmt.Sprintf("%q", base+"/"+bd.PlanDigest(*s, base)+"/methods"))}
+			})
+			var prompt string
+			calls := 0
+			worker := nativeBuildWorker{prompt: &prompt, run: func() (contract.Result, error) {
+				calls++
+				if changed {
+					graph.Mutate(spec.ID, func(s *bd.Bead) { s.Description += "\nnew scope" })
+				}
+				return buildAttestation(editBuild(t, "focused"), "passed"), nil
+			}}
+			_, err := runNativeBuild(t, graph, worker, nil)
+			if calls != 1 || !strings.Contains(prompt, "A project-files") || !strings.Contains(prompt, "B project-files") || strings.Contains(prompt, "queue-test") {
+				t.Fatalf("sessions=%d err=%v missing direct plan", calls, err)
+			}
+			if _, e := os.Stat(filepath.Join(dir, ".git", "mugicrew", "test-queue")); !os.IsNotExist(e) {
+				t.Fatal("unexpected test queue", e)
+			}
+			b := graph.Bead(nativeBuildID)
+			if changed {
+				if err == nil || !b.Open() || readHead(t, dir, nativeCP) != base {
+					t.Fatalf("published stale scope: %v", err)
+				}
+			} else if err != nil || b.Open() || len(b.Metadata["verification_checks"]) == 0 || readHead(t, dir, nativeCP) == base || graph.Bead(nativeCPID).HasLabel(bd.DeferredSuite) {
+				t.Fatalf("direct build: %v %+v", err, b)
+			}
+		})
 	}
 }

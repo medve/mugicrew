@@ -65,15 +65,6 @@ type stubCtx struct{ h contract.Harness }
 
 func (c stubCtx) Harness() contract.Harness { return c.h }
 
-type queuedVerificationCtx struct {
-	stubCtx
-	receipt contract.LocalTestReceipt
-}
-
-func (c queuedVerificationCtx) VerificationQueue() (bool, *contract.LocalTestReceipt) {
-	return true, &c.receipt
-}
-
 // cpGraph seeds a Checkpoint "ws-cp" caused-by a Spec "ws-spec" (when withSpec) and
 // the given beads, and installs it as bd's core.
 func cpGraph(t *testing.T, withSpec bool, beads ...bd.Bead) *bdtest.Fake {
@@ -275,7 +266,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 			}
 			flat := strings.Join(strings.Fields(prompt), " ")
 			for _, want := range []string{
-				"reproduce the failing check first", "required local coverage once", "same HEAD and equivalent checks",
+				"reproduce the failing check first", "required local coverage once", "flock /tmp/mugicrew-heavy.lock", "Run ordinary checks directly", "only failed, missing or invalidated checks", "same HEAD and equivalent checks",
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
 				"fleet `scripts/validate.sh` to CI", "`.caselaw/native-service.json`",
@@ -287,32 +278,12 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 					t.Errorf("prompt misses verification guidance %q", want)
 				}
 			}
-			for _, legacy := range []string{"Run the typecheck (or build)", "the tests, the full suite", "use its owning Nx target"} {
+			for _, legacy := range []string{"queue-test", "controller runs", "Run the typecheck (or build)", "the tests, the full suite", "use its owning Nx target"} {
 				if strings.Contains(flat, legacy) {
 					t.Errorf("prompt retains blanket check guidance %q", legacy)
 				}
 			}
 		})
-	}
-}
-
-func TestFrankyQueuePromptUsesVerificationScopeAndReceipt(t *testing.T) {
-	head := strings.Repeat("a", 40)
-	ctx := queuedVerificationCtx{receipt: contract.LocalTestReceipt{
-		ID: "req-1", Head: head, Attempt: 1, Exit: 7, Log: "/fixture/output.log",
-		Argv: []string{"env", "TEST_RUN_BASE_SERIAL=1", "test-run.sh", ".", "--files", "a.spec.ts", "--base", "origin/master"},
-	}}
-	prompt := withLocalVerification(ctx, conflictPrompt(promptArgs{BeadID: "mc-conflict"}), false)
-	for _, want := range []string{
-		"Submit long checks from Verification scope", `["env","TEST_RUN_BASE_SERIAL=1", ...]`,
-		"Revision: " + head, "Exit: 7", "Log: /fixture/output.log", "report the failure and its reproduction",
-	} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("queue prompt missing %q", want)
-		}
-	}
-	if strings.Contains(prompt, "Submit the required full suite") {
-		t.Error("queue prompt overrides repository verification scope")
 	}
 }
 

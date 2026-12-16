@@ -23,7 +23,6 @@ import (
 	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
-	"jayulabs.org/mugicrew/testqueue"
 )
 
 // Journal records never participate in scheduling. Keep them outside issues so
@@ -225,13 +224,6 @@ func collectStalls(common string, stop <-chan struct{}, gauge *capacityGauge) {
 				slog.Warn("stalls.sample_failed")
 			}
 			if time.Since(lastClean) >= 24*time.Hour {
-				testqueue.AtCommon(common).RecoverFixtures(func(owner string) bool {
-					if !stallCode.MatchString(owner) {
-						return false
-					}
-					rows, err := readStalls("SELECT id FROM issues WHERE status='closed' AND id=" + stallHex(owner))
-					return err == nil && len(rows) == 1 && len(rows[0]) == 1 && rows[0][0] == owner
-				})
 				if err := expireMetrics(time.Now(), filepath.Dir(path)); err != nil {
 					slog.Warn("stalls.cleanup_failed")
 				} else {

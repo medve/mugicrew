@@ -22,13 +22,6 @@ func CombinedOwner(b Bead) bool {
 const DeferredSuite = "suite:deferred"
 const ProofRequired = "acceptance:required"
 
-func MarkDeferred(id string, corpus bool) error {
-	if corpus {
-		return core.AddLabels(id, DeferredSuite, DeferredCorpus)
-	}
-	return AddLabel(id, DeferredSuite)
-}
-
 func RecordSuite(id, tree string, dbPassed bool, additional ...string) error {
 	var labels []string
 	for _, key := range append([]string{tree}, additional...) {
@@ -287,20 +280,6 @@ func requiredSuite(cp, s Bead, base, tree string) (string, bool) {
 		return SuiteKey(cp, tree), Adopted(cp, s, base)
 	}
 	return ReviewedTree(tree, SuiteDigest(s, base)), Reviewed(s, base)
-}
-
-func UnchangedSuite(cp, spec Bead, kids []Bead, base, tree string, database bool) (reused, pending bool) {
-	if !cp.HasLabel(DeferredSuite) {
-		return false, false
-	}
-	key, valid := requiredSuite(cp, spec, base, tree)
-	if !valid {
-		return false, false
-	}
-	if combinedProof(cp, kids, key, tree) != nil {
-		return false, true
-	}
-	return !database || cp.HasLabel(DeferredCorpus), false
 }
 
 func AdoptionRows(s Bead, rows string) ([]PlannedCheck, error) {

@@ -5,22 +5,32 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"syscall"
 	"time"
 
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/internal/loadsample"
-	"jayulabs.org/mugicrew/testqueue"
 )
+
+// Historical requests are read only for diagnostics and log expiry.
+type historicalTest struct {
+	ID, Owner, Class     string
+	Argv                 []string
+	Attempt              int
+	ClassifierVersion    int    `json:"classifier_version"`
+	ClassificationReason string `json:"classification_reason"`
+	CommandSignature     string `json:"command_signature"`
+}
 
 const stampFormat = "2006-01-02T15:04:05.000000000Z"
 
 // Only pass counts off the scheduler. No database calls or file reads on its path.
 type capacityGauge struct{ latest atomic.Pointer[capacity] }
-type capacity struct{ Agents, Slots, Running, Waiting int }
+type capacity struct{ Agents, Slots int }
 
-func (g *capacityGauge) observe(a, s, r, w int) { g.latest.Store(&capacity{a, s, r, w}) }
+func (g *capacityGauge) observe(a, s int) { g.latest.Store(&capacity{a, s}) }
 
 type resourceWindow struct {
 	groupCPU, loopCPU, reapedCPU cpuWindow
@@ -36,13 +46,13 @@ type resourceWindow struct {
 
 func (m *resourceWindow) record(now time.Time, g *capacityGauge) error {
 	c := g.latest.Swap(nil)
-	if c != nil && (c.Agents > 0 || c.Running > 0) {
+	if c != nil && c.Agents > 0 {
 		if m.samples == 0 {
 			m.start = now
 			m.high = map[string]float64{}
 		}
 		m.samples++
-		m.peak = capacity{max(c.Agents, m.peak.Agents), c.Slots, max(c.Running, m.peak.Running), max(c.Waiting, m.peak.Waiting)}
+		m.peak = capacity{max(c.Agents, m.peak.Agents), c.Slots}
 		sample := m.sampler.Sample()
 		usage, ok := sample["cgroup_cpu_usage_usec"].(uint64)
 		m.groupCPU.observe(now, usage, ok, m.high, "cgroup_cpu_mean_cores")
@@ -112,10 +122,12 @@ func completedRun(base string, e eventlog.Event, r stallRow) stallRow {
 	case "shared", "independent", "broad":
 		fields["fixture"] = e.Raw["fixture"]
 	}
-	var q testqueue.Entry
+	var q historicalTest
 	file := filepath.Join(dir, "request.json")
 	if data, err := os.ReadFile(file); err == nil && json.Unmarshal(data, &q) == nil && q.Owner == e.Bead && q.ID == request {
-		r.Category = testqueue.SuiteLabel(q.Argv)
+		if slices.Contains(q.Argv, "scripts/validate.sh") {
+			r.Category = "scripts/validate.sh"
+		}
 		fields["class"] = q.Class
 		if q.ClassifierVersion > 0 {
 			fields["classifier_version"] = q.ClassifierVersion
@@ -135,12 +147,7 @@ func completedRun(base string, e eventlog.Event, r stallRow) stallRow {
 				fields["elapsed_ms"] = e.Time.Sub(started.ModTime()).Milliseconds()
 			}
 		}
-		if r.Category == "scripts/validate.sh" {
-			if name, secs, ok := testqueue.SlowestScript(filepath.Join(dir, "output.log")); ok {
-				fields["slowest_script"] = name
-				fields["slowest_seconds"] = secs
-			}
-		}
+
 	}
 	data, _ := json.Marshal(fields)
 	r.Detail = string(data)

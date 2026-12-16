@@ -243,3 +243,25 @@ func TestFinishBuildTreeRecordsRecoveryOnlyWhenRetained(t *testing.T) {
 		})
 	}
 }
+
+func TestLegacyCheckoutRequiresMatchingCompletedJob(t *testing.T) {
+	common := t.TempDir()
+	id := strings.Repeat("a", 64)
+	dir := filepath.Join(common, "mugicrew", "test-queue")
+	if err := os.MkdirAll(filepath.Join(dir, id), 0700); err != nil {
+		t.Fatal(err)
+	}
+	projecttest.WriteFile(t, filepath.Join(dir, "queue.json"), `[{"id":"`+id+`","owner":"b","root":"/retained"}]`)
+	if ok, err := legacyCheckout(common, "b", "/retained"); ok || err == nil {
+		t.Fatal("adopted active checkout")
+	}
+	projecttest.WriteFile(t, filepath.Join(dir, id, "result.json"), `{"exit":1}`)
+	for _, tc := range []struct {
+		owner, root string
+		want        bool
+	}{{"b", "/retained", true}, {"other", "/retained", false}, {"b", "/other", false}} {
+		if ok, err := legacyCheckout(common, tc.owner, tc.root); err != nil || ok != tc.want {
+			t.Fatal(tc, ok, err)
+		}
+	}
+}

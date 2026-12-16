@@ -15,10 +15,10 @@ import (
 type sprintMetric struct {
 	stats.Row
 	stats.EffortFailures
-	Heavy, Tests, MissingClass, MissingWait, Grilling, NeedsDecision, ResumeAttempts, ResumedClosed, QAReturns, TestingEntries int
-	WaitMS                                                                                                                     int64
-	StopsMS                                                                                                                    map[string]int64
-	FirstStageToTestingMS                                                                                                      []int64
+	ReportedChecks, Heavy, Tests, MissingClass, MissingWait, Grilling, NeedsDecision, ResumeAttempts, ResumedClosed, QAReturns, TestingEntries int
+	WaitMS                                                                                                                                     int64
+	StopsMS                                                                                                                                    map[string]int64
+	FirstStageToTestingMS                                                                                                                      []int64
 }
 
 func sprintMetrics(w io.Writer, path string, events []eventlog.Event, since time.Time, skipped int) error {
@@ -77,6 +77,8 @@ func sprintMetrics(w io.Writer, path string, events []eventlog.Event, since time
 				if b := byID[e.Bead]; b.Status == "closed" && b.Closed.After(e.Time) {
 					m.ResumedClosed++
 				}
+			case "verification.completed":
+				m.ReportedChecks += reportedChecks(e)
 			case "test_queue.completed":
 				m.Tests++
 				r := completedRun(filepath.Dir(path), e, stallRow{Detail: "{}"})
