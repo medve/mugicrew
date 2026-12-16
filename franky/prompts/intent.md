@@ -45,9 +45,28 @@ plan requires broad coverage, the final change runs that required local
 coverage once on the combined tree. Identify that requirement before running
 it and name any outstanding final check in the handoff.
 
-On Linux, prefix clearly heavy commands (migrations, full builds, broad suites
-or browser stacks) with the shared lock, e.g. `flock /tmp/mugicrew-heavy.lock make test-db`.
-Run ordinary checks directly. Use the repository's isolated fixtures and cleanup.
+Run ordinary checks directly by default, including Corpus `make check-repository`,
+Python unit tests, focused specs, lightweight Bats and lint. Inspect the target
+or dry run for actual work. On Linux share one lock only for heavy work such as
+migrations, full builds, broad suites and heavy integration or browser stacks.
+Use the repository's isolated fixtures and cleanup.
+
+Capture output and exit status on the first run, before reading the log with
+`tail`. Reuse the runner's log or use a unique file. Use this Bash example
+only when the plan already requires the heavy foreground check.
+
+    log=$(mktemp) || exit 1
+    rc=0
+    time flock --verbose /tmp/mugicrew-heavy.lock make test-db >"$log" 2>&1 || rc=$?
+    tail -n 20 "$log"
+    printf 'exit=%s log=%s\n' "$rc" "$log"
+    exit "$rc"
+
+Include lock wait and total elapsed time in the existing check evidence when
+available. Prefer foreground runs. For background jobs keep the lock around
+the heavy work through completion and read the worker's final status. Project
+`--background` and `--full` report `done: exit=N` in the job log. A successful
+launch proves only that the job started. Never rerun just to collect timing.
 
 {{if and (ne .VerificationRepo "caselaw-corpus") (ne .VerificationRepo "caselaw-manage") -}}
 - CaseLaw Project: follow `docs/agents/where-to-look.md` and its `test-run.sh`

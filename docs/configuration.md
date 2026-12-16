@@ -300,10 +300,16 @@ failures in the same session and report evidence on the committed tree.
 Review checks this evidence against the combined change. Run broad checks
 only where the project or reviewed plan requires them.
 
-On Linux the worker prefixes a clearly heavy command with
-`flock /tmp/mugicrew-heavy.lock`. This cooperative limit covers one command
-at a time across worktrees sharing /tmp. Ordinary checks run directly.
-The engine does not intercept commands. Use the repository's own cleanup.
+Run ordinary checks directly. Corpus `make check-repository` runs Python checks.
+Inspect the target or native dry run for migrations, full builds, broad suites
+and heavy integration or browser stacks. On Linux, workers cooperate using
+`time flock --verbose /tmp/mugicrew-heavy.lock <command>` for heavy work only.
+This serializes participating commands across worktrees sharing /tmp.
+
+Save the exit status before displaying a log excerpt. Include observed lock
+wait and total elapsed time in the check evidence. Prefer foreground commands.
+For asynchronous runners cover the actual work and wait for the final result
+in the native log. Use the repository's own cleanup.
 
 Drain outstanding tests with the previous version before upgrading.
 Old `[test_queue]` settings are ignored. Existing deferred Checkpoints
