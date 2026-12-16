@@ -56,7 +56,7 @@ Capture output and exit status on the first run, before reading the log with
 only when the plan already requires the heavy foreground check.
 
     dir=$(git rev-parse --absolute-git-dir) || exit 1
-    log=$(mktemp "$dir/test-db.XXXXXXXX") || exit 1
+    log=$(mktemp "$dir/test-db.XXXXXXXX" || mktemp "/tmp/mugicrew-test-db.{{.BeadID}}.XXXXXXXX") || exit 1
     printf 'log=%s\n' "$log"
     {
         printf 'head=%s command=make test-db PGTAP_FILES=%s\n' "$(git rev-parse HEAD)" "${PGTAP_FILES:-ALL}"
@@ -73,7 +73,8 @@ the heavy work through completion and read the worker's final status. Project
 `--background` and `--full` report `done: exit=N` in the job log. A successful
 launch proves only that the job started. Never rerun just to collect timing.
 On resume, check the previous job and this checkout's Git directory for
-`test-db.*` logs before launching. Rejoin a running check by its job ID.
+`test-db.*` logs before launching. For a read-only Git directory also check
+`/tmp/mugicrew-test-db.{{.BeadID}}.*`. Rejoin a running check by its job ID.
 If the tool moves a command to the background, wait for its completion
 notification. Never poll by process name or launch a duplicate.
 Reuse only a matching HEAD, command and scope with a known final exit.

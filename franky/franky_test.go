@@ -271,6 +271,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"time flock --verbose /tmp/mugicrew-heavy.lock", "lock wait and total elapsed time",
 				`|| rc=$? printf 'done: exit=%s\n' "$rc" } >"$log" 2>&1 tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
 				"Rejoin a running check", "7200000 ms", "Only exit 75", "under the same heavy lock",
+				"test-db.XXXXXXXX", "/tmp/mugicrew-test-db.mc-" + kind + ".*", "Never poll by process name",
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
 				"fleet `scripts/validate.sh` to CI", "`.caselaw/native-service.json`",
