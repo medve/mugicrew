@@ -147,6 +147,16 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		if err != nil {
 			return err
 		}
+		if a.base != "" {
+			repo, err := session.BuildRepo(fresh, wt)
+			if err != nil {
+				return err
+			}
+			base, err := repo.MergeBase(repo.Mainline(), report.Head)
+			if err != nil || base != a.base {
+				return retryBuild(fresh, "verification-gap", "submitted HEAD no longer matches the reviewed base")
+			}
+		}
 		if a.scope != verificationScope(fresh, parent, spec) {
 			return retryBuild(fresh, "verification-gap", "task or reviewed plan changed during implementation")
 		}
@@ -159,13 +169,12 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 	if report.FullSuite.Status == "deferred" && !parent.HasLabel(bd.DeferredSuite) {
 		return retryBuild(fresh, "verification-gap", "report the required local coverage of this slice")
 	}
-	if len(report.Checks) > 0 {
-		if err := bd.SetMetadataUnder(fresh.ID, "verification_checks", struct {
-			Head   string
-			Checks []buildCheck
-		}{report.Head, report.Checks}, bd.UnderClaim(fresh.ID)); err != nil {
-			return err
-		}
+	if err := bd.SetMetadataUnder(fresh.ID, "verification_checks", struct {
+		Head                  string
+		Checks                []buildCheck
+		BuildCheck, FullSuite *buildCheck
+	}{report.Head, report.Checks, report.BuildCheck, report.FullSuite}, bd.UnderClaim(fresh.ID)); err != nil {
+		return err
 	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
 		if (errors.Is(err, git.ErrVerificationStale) || errors.Is(err, git.ErrContended)) && !bd.Paused(fresh) {
@@ -207,7 +216,7 @@ func verifiedBuildHandoff(report buildResult) bd.Handoff {
 	}
 	// Tie the receipt to the attestation the integration gate accepted.
 	handoff.Head = report.Head
-	handoff.Verification = fmt.Sprintf("Full suite %s, build check %s, self-review %s. Suite evidence: %s",
+	handoff.Verification = fmt.Sprintf("Local coverage %s, build check %s, self-review %s. Evidence: %s",
 		report.FullSuite.Status, report.BuildCheck.Status, report.SelfReview.Status, report.FullSuite.Evidence)
 	return handoff
 }

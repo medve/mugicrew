@@ -209,6 +209,18 @@ func TestFinishBuildTreeRecordsRecoveryOnlyWhenRetained(t *testing.T) {
 				if !held || err != nil || tornDown || bd.Paused(g.Bead(b.ID)) || !hasLimitMarker(b, wt) {
 					t.Fatalf("provider limit: held=%v err=%v teardown=%v labels=%v marker=%v", held, err, tornDown, g.Bead(b.ID).Labels, hasLimitMarker(b, wt))
 				}
+				if got, _, err := ResumeBuildTree(b); err != nil || got != wt {
+					t.Fatalf("quota resume %q: %v", got, err)
+				}
+				old := filepath.Join(repo, ".git", "mugicrew", "test-queue")
+				if err := os.MkdirAll(old, 0700); err != nil {
+					t.Fatal(err)
+				}
+				job, _ := json.Marshal([]map[string]string{{"owner": b.ID, "root": wt, "id": strings.Repeat("b", 64)}})
+				projecttest.WriteFile(t, filepath.Join(old, "queue.json"), string(job))
+				if got, _, err := ResumeBuildTree(b); err == nil || got != "" {
+					t.Fatal("quota marker overrode pending test")
+				}
 			} else if !held || !errors.Is(err, contract.ErrHeld) || tornDown || !bd.PausedBy(g.Bead(b.ID), bd.PausedNotBuilt) {
 				t.Fatalf("dirty checkout: held=%v err=%v teardown=%v labels=%v", held, err, tornDown, g.Bead(b.ID).Labels)
 			}

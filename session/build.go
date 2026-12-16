@@ -111,10 +111,10 @@ func ResumeBuildTree(b bd.Bead) (string, func(), error) {
 	if err != nil || common != owner {
 		return "", nil, err
 	}
-	if !hasLimitMarker(b, wt) {
-		if ok, err := legacyCheckout(common, b.ID, wt); err != nil || !ok {
-			return "", nil, err
-		}
+	// The old worker could yield a test after resuming a quota hold.
+	legacy, err := legacyCheckout(common, b.ID, wt)
+	if err != nil || (!legacy && !hasLimitMarker(b, wt)) {
+		return "", nil, err
 	}
 	return wt, func() {
 		if childDir != "" {

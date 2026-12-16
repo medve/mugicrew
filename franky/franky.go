@@ -294,14 +294,14 @@ func intentOf(checkpointID string) (specID string, surgeries []bd.Bead, err erro
 // buildAttempt keeps the inputs seen by the worker across the verification
 // boundary. A queued result re-enters the same finish path under a fresh claim.
 type buildAttempt struct {
-	started       bd.Bead
-	specID, scope string
+	started             bd.Bead
+	specID, scope, base string
 }
 
 func verificationScope(b, cp, spec bd.Bead) string {
 	return strings.Join([]string{
 		b.ID, string(b.Kind), b.Parent, b.Title, b.Description,
-		cp.CausedBy, spec.ID, spec.Description, bd.PlanRepo(spec),
+		cp.CausedBy, bd.PlanDigest(spec, ""),
 		string(cp.Metadata[bd.Adoption]), string(spec.Metadata[bd.ReviewedPlan]),
 		fmt.Sprint(bd.CombinedOwner(b)),
 	}, "\x00")
@@ -346,7 +346,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 			return err
 		}
 		if bd.NativeContext(spec) || cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil {
-			cp, err = currentPlan(ctx, bead, cp, spec)
+			cp, err = work.currentPlan(ctx, cp, spec)
 			if err != nil {
 				return err
 			}
@@ -363,7 +363,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 				scope.WriteString("This existing Checkpoint needs combined evidence on its final tree. For this Checkpoint only, full_suite refers to combined coverage. Report passed only when proven on this tree. On an intermediate slice use deferred and name the remaining checks.\n")
 			}
 			if cp.HasLabel(bd.DeferredCorpus) {
-				scope.WriteString("Include the required unfiltered Corpus database result as a check named make test-db.\n")
+				scope.WriteString("Only for combined verification, include the required unfiltered Corpus database result as a check named make test-db.\n")
 			}
 		}
 	}
@@ -378,7 +378,8 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 
 // A changed merge base invalidates the review. Reuse the ordinary adoption
 // path for published Specs instead of asking a Build to repair its own plan.
-func currentPlan(ctx contract.Ctx, bead, cp, spec bd.Bead) (bd.Bead, error) {
+func (a *buildAttempt) currentPlan(ctx contract.Ctx, cp, spec bd.Bead) (bd.Bead, error) {
+	bead := a.started
 	_, prior, parseErr := bd.CheckpointPlan(cp, spec)
 	valid := parseErr == nil && bd.ValidatePlanMethods(bd.PlanRepo(spec), prior) == nil
 	if valid && cp.Metadata[bd.Adoption] == nil && !bd.HasLocalMethod(prior) && !bd.NativeContext(spec) {
@@ -396,6 +397,7 @@ func currentPlan(ctx contract.Ctx, bead, cp, spec bd.Bead) (bd.Bead, error) {
 	if err != nil {
 		return cp, err
 	}
+	a.base = base
 	if valid && cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
 		return cp, nil
 	}

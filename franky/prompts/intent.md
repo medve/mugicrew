@@ -58,7 +58,8 @@ Run ordinary checks directly. Use the repository's isolated fixtures and cleanup
   If the helper cannot run a required check, use another documented runner only
   when authorized for this worktree under the existing guard rules. Otherwise
   record the verification gap. Lint only changed projects and follow repository
-  policy for CI build checks. Use `--dry-run` to inspect uncertain mappings.
+  policy for CI build checks. Preview with `--dry-run`. Skip empty selections,
+  identify any missing coverage and run only the relevant mapped checks.
   Exit 3 with `base=unproven` needs the base log and a working baseline.
   With `base=green`, check the regression test and reference revision.
 {{end -}}

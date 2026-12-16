@@ -89,7 +89,7 @@ func TestBuildHandoffRequiresAcceptedVerificationAndPublication(t *testing.T) {
 				t.Fatalf("got %d handoffs, want one", len(receipts))
 			}
 			h := receipts[0]
-			if h.Head != verifiedHead || !strings.Contains(h.Verification, "Full suite passed") || !strings.Contains(h.Verification, "ok") {
+			if h.Head != verifiedHead || !strings.Contains(h.Verification, "Local coverage passed") || !strings.Contains(h.Verification, "ok") {
 				t.Fatalf("receipt lacks accepted verification: %+v", h)
 			}
 			if tc.wantNext && (h.Next != "Review the query plan" || h.Owner != "ws-review") {

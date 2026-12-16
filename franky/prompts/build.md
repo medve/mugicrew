@@ -120,7 +120,9 @@ the field named. The required fields, by result:
   `checks` (one or more `{"name","status","evidence"}`), `build_check`,
   `full_suite` and `self_review` (each `{"status","evidence"}`). `status` is
   `passed` (or `not-applicable`, except for `self_review`), and `evidence` is the
-  command run and what it observed.{{if not .Replace}} `no_change` is optional.{{end}} There is
+  command run and what it observed. Only when the Checkpoint explicitly defers
+  combined coverage may an intermediate slice report `full_suite.status` as
+  `deferred` with the outstanding checks.{{if not .Replace}} `no_change` is optional.{{end}} There is
   no `reason` field: the explanation goes in `evidence`.
 - `retry`, `hold` and `behind-mainline`: `build_result` and `detail`, plus `cause` for a
   retry or a hold on a separate technical repair.
