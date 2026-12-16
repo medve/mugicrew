@@ -55,11 +55,16 @@ Capture output and exit status on the first run, before reading the log with
 `tail`. Reuse the runner's log or use a unique file. Use this Bash example
 only when the plan already requires the heavy foreground check.
 
-    log=$(mktemp) || exit 1
-    rc=0
-    time flock --verbose /tmp/mugicrew-heavy.lock make test-db >"$log" 2>&1 || rc=$?
+    dir=$(git rev-parse --absolute-git-dir) || exit 1
+    log=$(mktemp "$dir/test-db.XXXXXXXX") || exit 1
+    printf 'log=%s\n' "$log"
+    {
+        printf 'head=%s command=make test-db PGTAP_FILES=%s\n' "$(git rev-parse HEAD)" "${PGTAP_FILES:-ALL}"
+        rc=0
+        time flock --verbose /tmp/mugicrew-heavy.lock make test-db || rc=$?
+        printf 'done: exit=%s\n' "$rc"
+    } >"$log" 2>&1
     tail -n 20 "$log"
-    printf 'exit=%s log=%s\n' "$rc" "$log"
     exit "$rc"
 
 Include lock wait and total elapsed time in the existing check evidence when
@@ -67,6 +72,12 @@ available. Prefer foreground runs. For background jobs keep the lock around
 the heavy work through completion and read the worker's final status. Project
 `--background` and `--full` report `done: exit=N` in the job log. A successful
 launch proves only that the job started. Never rerun just to collect timing.
+On resume, check the previous job and this checkout's Git directory for
+`test-db.*` logs before launching. Rejoin a running check by its job ID.
+If the tool moves a command to the background, wait for its completion
+notification. Never poll by process name or launch a duplicate.
+Reuse only a matching HEAD, command and scope with a known final exit.
+An interrupted log leaves verification pending.
 
 {{if and (ne .VerificationRepo "caselaw-corpus") (ne .VerificationRepo "caselaw-manage") -}}
 - CaseLaw Project: follow `docs/agents/where-to-look.md` and its `test-run.sh`
@@ -95,7 +106,14 @@ launch proves only that the job started. Never rerun just to collect timing.
   integration service. The module script already runs vet, tests and build.
   Keep focused tests separate from `make test-db`. It runs six services
   even with PGTAP_FILES. For SQL feedback use the repository pgTAP scope
-  and the affected service. Preserve the required final SQL integration.
+  and the affected service. Use `PGTAP_FILES` with the focused Compose runner
+  under the same heavy lock, even for one file. Preserve the required final SQL integration.
+  For Corpus `make test-db` allow for both lock wait and execution. Use a
+  120-minute command timeout (7200000 ms) where supported, or keep the job
+  running across tool yields. Where the tool caps foreground time, request
+  background execution up front and keep the same lock and log.
+  Only exit 75 with "timed out waiting for the local Corpus test slot"
+  identifies the runner's slot timeout. Diagnose other exits from the log.
 {{end -}}
 {{if eq .VerificationRepo "caselaw-manage" -}}
 - Manage: follow CLAUDE.md for affected web specs, required final validation
