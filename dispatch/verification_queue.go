@@ -97,6 +97,7 @@ func verificationInput(b bd.Bead, q testqueue.Queue, d route.Destination) (in in
 		}
 		if resumed == latest {
 			in.TestReceipt.Continuation = scope.Continuation
+			in.TestReceipt.Report = q.Report(e)
 		}
 		in.TestReceipt.Results = results
 		in.TestReceipt.CorpusDB = in.TestReceipt.Results[contract.CommandKey([]string{"make", "test-db"})].Passed
@@ -171,7 +172,7 @@ func handOverVerification(path string, b bd.Bead, test contract.LocalTest, runti
 	if err != nil {
 		return err
 	}
-	r := testqueue.Request{Owner: b.ID, Head: test.Head, Root: wt, Dir: dir, Argv: test.Argv, Attempt: test.Attempt, Runtime: runtime, RetryReason: test.RetryReason, Continuation: test.Continuation}
+	r := testqueue.Request{Owner: b.ID, Head: test.Head, Root: wt, Dir: dir, Argv: test.Argv, Attempt: test.Attempt, Runtime: runtime, RetryReason: test.RetryReason, Continuation: test.Continuation, Report: test.Report}
 	return writeIntent(path, intent{Test: &r})
 }
 

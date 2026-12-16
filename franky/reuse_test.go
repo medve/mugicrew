@@ -66,7 +66,7 @@ func TestReturnAfterSquash(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	report := buildResult{Head: head, Status: "queue-test", Check: "@plan", Attempt: 1}
+	report := buildResult{Head: head, Status: "ready"}
 	resolve := func() verification {
 		t.Helper()
 		v, err := resolveChecks(repo, b, cp, spec, plan, report)
@@ -77,29 +77,29 @@ func TestReturnAfterSquash(t *testing.T) {
 	}
 	v := resolve()
 	want := []string{"make", "-j", "check"}
-	if !v.reused || v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], want) || !strings.Contains(v.guidance(nil), "@plan") {
+	if !v.reused || v.combined || len(v.commands) != 1 || !slices.Equal(v.commands[0], want) {
 		t.Fatal(v)
 	}
 	var y *contract.LocalTestYield
-	if !errors.As(v.request(report, nil), &y) || !slices.Equal(y.Argv, want) {
+	if !errors.As(v.next(report, nil), &y) || !slices.Equal(y.Argv, want) {
 		t.Fatal("wrong pending check")
 	}
 	report = buildResult{Head: head, Status: "verified", NoChange: &noChangeClaim{}}
-	if !errors.As(resolve().request(report, nil), &y) {
+	if !errors.As(resolve().next(report, nil), &y) {
 		t.Fatal("no_change skipped gate")
 	}
 	r := &contract.LocalTestReceipt{Head: head, Results: map[string]contract.CheckReceipt{contract.CommandKey(want): {Passed: true, Attempt: 1}}}
-	if err := resolve().request(report, r); err != nil {
+	if err := resolve().next(report, r); err != nil {
 		t.Fatal(err)
 	}
-	report = buildResult{Head: head, Status: "queue-test", Check: "@plan", Attempt: 1}
-	if err := v.request(report, r); err == nil || errors.As(err, &y) {
+	report = buildResult{Head: head, Status: "ready"}
+	if err := v.next(report, r); err != nil {
 		t.Fatal("repeated successful gate")
 	}
 	for _, bad := range []bd.Bead{{}, {Status: "open", Labels: k.Labels}, {Status: "closed", Labels: []string{bd.SuiteTree + bd.SuiteKey(cp, tree)}}} {
 		bad.ID, bad.Parent, bad.Kind = k.ID, k.Parent, k.Kind
 		f.Seed(bad)
-		if got := resolve(); got.reused || got.combined || !got.database || len(got.commands) != 1 || !slices.Equal(got.commands[0], want) || !strings.Contains(got.guidance(nil), "deferred") {
+		if got := resolve(); got.reused || got.combined || !got.database || len(got.commands) != 1 || !slices.Equal(got.commands[0], want) {
 			t.Fatal("missing proof replayed the entire branch instead of retaining only the assignment", len(got.commands))
 		}
 	}
@@ -110,10 +110,10 @@ func TestReturnAfterSquash(t *testing.T) {
 	plan = []bd.PlannedCheck{{Method: "corpus-connect"}}
 	cp.Labels = []string{bd.DeferredSuite}
 	b.Title = "check the unchanged head"
-	if got := resolve(); got.reused || !got.pending || !got.database || len(got.commands) != 0 || !strings.Contains(got.guidance(nil), "deferred") || strings.Contains(got.guidance(r), "QUEUE COMPLETE") {
+	if got := resolve(); got.reused || !got.pending || !got.database || len(got.commands) != 0 {
 		t.Fatal("lost SQL obligation", got.database, len(got.commands))
 	}
-	if err := resolve().request(report, nil); err == nil || errors.As(err, &y) {
+	if err := resolve().next(report, nil); err != nil {
 		t.Fatal("unchanged @plan scheduled the whole branch", err)
 	}
 	plan = originalPlan
@@ -191,7 +191,7 @@ func TestNamedRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := bd.Bead{Kind: contract.KindCritique, Description: "Queue: @paired:A", Metadata: bd.Meta{"combined_verification": []byte("true")}}
-	resolved, err := resolveChecks(repo, b, bd.Bead{}, spec, rows, buildResult{Head: changed, Status: "queue-test"})
+	resolved, err := resolveChecks(repo, b, bd.Bead{}, spec, rows, buildResult{Head: changed, Status: "ready"})
 	if err != nil || len(resolved.named) != 0 || len(resolved.commands) != 2 || resolved.commands[0][3] != "paired" || !slices.Equal(resolved.commands[1], deliveryWorker("integration")) {
 		t.Fatal("wrong typed operation", err, len(resolved.named), len(resolved.commands))
 	}
@@ -200,16 +200,14 @@ func TestNamedRequests(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := verification{named: named}
-	shared := buildResult{Status: "queue-test", Head: "head", Check: "@worker:R20", Attempt: 1}
 	for _, id := range []string{"sibling-1", "sibling-2"} {
 		v.commands, err = v.assigned(bd.Bead{ID: id, Kind: contract.KindCritique})
-		var y *contract.LocalTestYield
-		if err != nil || len(v.commands) != 0 || strings.Contains(v.guidance(nil), shared.Check) || errors.As(v.request(shared, nil), &y) {
+		if err != nil || len(v.commands) != 0 {
 			t.Fatal("unassigned shared check", id, err)
 		}
 	}
 	v.commands, err = v.assigned(bd.Bead{Kind: contract.KindCritique, Description: "Queue: @worker:R20"})
-	if err != nil || len(v.commands) != 1 || !strings.Contains(v.guidance(nil), shared.Check) {
+	if err != nil || len(v.commands) != 1 || !slices.Equal(v.commands[0], deliveryWorker("pacer")) {
 		t.Fatal("missing targeted repair", err)
 	}
 	b.Description = ""
@@ -218,9 +216,13 @@ func TestNamedRequests(t *testing.T) {
 		t.Fatal("combined owner lost or repeated checks", err, len(v.commands))
 	}
 	for _, name := range []string{"@paired:R1", "@upgrade:R1", "@browse:AC9", "@worker:R20"} {
-		report := buildResult{Status: "queue-test", Check: name, Head: "head", Attempt: 1}
+		v.commands, err = v.assigned(bd.Bead{Description: "Queue: " + name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		report := buildResult{Status: "ready", Head: "head"}
 		var y *contract.LocalTestYield
-		if err := v.request(report, nil); !errors.As(err, &y) {
+		if err := v.next(report, nil); !errors.As(err, &y) {
 			t.Fatal(name, err)
 		}
 		if name == "@worker:R20" {
@@ -236,20 +238,19 @@ func TestNamedRequests(t *testing.T) {
 			t.Fatal(name)
 		}
 		r := &contract.LocalTestReceipt{Head: report.Head, Results: map[string]contract.CheckReceipt{contract.CommandKey(y.Argv): {ID: "12345678", Attempt: 1}}}
-		if err := v.request(buildResult{Status: "verified", Head: "head"}, r); err == nil {
+		if err := v.next(buildResult{Status: "verified", Head: "head"}, r); err == nil {
 			t.Fatal("failed check accepted")
 		}
-		if err := v.request(report, r); err == nil || errors.As(err, &y) {
+		if err := v.next(report, r); err == nil || errors.As(err, &y) {
 			t.Fatal("unexpected retry")
 		}
 		report.Attempt, report.Detail = 2, "12345678: restored local fixture image"
-		if !errors.As(v.request(report, r), &y) || y.Attempt != 2 {
+		if !errors.As(v.next(report, r), &y) || y.Attempt != 2 {
 			t.Fatal("repair retry")
 		}
 	}
 	for _, id := range []string{"@worker:R1", "@paired:R20", "@upgrade:AC9", "@browse:R1", "@paired:R1; id"} {
-		var y *contract.LocalTestYield
-		if err := v.request(buildResult{Status: "queue-test", Check: id}, nil); err == nil || errors.As(err, &y) {
+		if _, err := v.assigned(bd.Bead{Description: "Queue: " + id}); err == nil {
 			t.Fatal(id)
 		}
 	}
@@ -292,17 +293,17 @@ func TestNamedManualOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	report := buildResult{Head: head}
-	if v, err := resolveChecks(repo, b, cp, spec, plan, report); err != nil || !strings.Contains(v.guidance(nil), "@browse:AC9") {
+	if v, err := resolveChecks(repo, b, cp, spec, plan, report); err != nil || len(v.commands) != 1 || testqueue.StackName(v.commands[0]) != "browse-probe" {
 		t.Fatal("runner unavailable at start", err)
 	}
 	report.Status = "verified"
 	ctx := queuedVerificationCtx{}
 	var y *contract.LocalTestYield
-	if _, err := enforcePlan(ctx, b, spec.ID, report); !errors.As(err, &y) {
+	if _, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, b, report); !errors.As(err, &y) {
 		t.Fatal("skipped assigned verification", err)
 	}
 	ctx.receipt = contract.LocalTestReceipt{Head: head, Results: map[string]contract.CheckReceipt{contract.CommandKey(y.Argv): {Passed: true, Attempt: 1}}}
-	if v, err := enforcePlan(ctx, b, spec.ID, report); v != nil || err != nil {
+	if v, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, b, report); v == nil || !v.manual || err != nil {
 		t.Fatal("manual receipt became a deferred gate", err)
 	}
 	adopted := bd.AdoptedPlan{Base: head, Methods: true, Rows: "Acceptance IDs: AC9\nVerify AC9 | project-browse | forwarding probe"}
@@ -329,11 +330,9 @@ func TestNamedManualOnly(t *testing.T) {
 		if err != nil || len(v.commands) != 3 {
 			t.Fatal("assigned checks missing on retained HEAD", err)
 		}
-		for _, name := range []string{"browse-missing-relation", "browse-controls", "browse-probe"} {
-			q := buildResult{Head: head, Status: "queue-test", Check: "@" + name + ":AC9", Attempt: 1}
-			var yielded *contract.LocalTestYield
-			if err := v.request(q, nil); !errors.As(err, &yielded) || testqueue.StackName(yielded.Argv) != name {
-				t.Fatalf("%s did not yield its fixed operation: %v", name, err)
+		for i, name := range []string{"browse-missing-relation", "browse-controls", "browse-probe"} {
+			if testqueue.StackName(v.commands[i]) != name {
+				t.Fatal(name)
 			}
 		}
 		projecttest.Git(t, project, "update-ref", git.CutRef(candidate.ID), head)
@@ -356,18 +355,18 @@ func TestNamedManualOnly(t *testing.T) {
 	f.Seed(deferred)
 	sibling := b
 	sibling.Description = ""
-	if v, err := enforcePlan(queuedVerificationCtx{}, sibling, spec.ID, report); err != nil || v == nil || v.combined {
+	if v, err := (buildAttempt{specID: spec.ID}).enforcePlan(queuedVerificationCtx{}, sibling, report); err != nil || v == nil || v.combined {
 		t.Fatal("manual evidence certified a deferred gate", err)
 	}
-	if _, err := enforcePlan(queuedVerificationCtx{}, final, spec.ID, report); !errors.As(err, &y) {
+	if _, err := (buildAttempt{specID: spec.ID}).enforcePlan(queuedVerificationCtx{}, final, report); !errors.As(err, &y) {
 		t.Fatal("deferred owner skipped Browse", err)
 	}
-	if v, err := enforcePlan(ctx, final, spec.ID, report); err != nil || v == nil || !v.combined {
+	if v, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, final, report); err != nil || v == nil || !v.combined {
 		t.Fatal("owner proof lost", err)
 	}
 	f.Seed(cp)
 	b.Description = "Queue: @browse:AC8"
-	if _, err := enforcePlan(ctx, b, spec.ID, report); err == nil {
+	if _, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, b, report); err == nil {
 		t.Fatal("unknown assignment ignored")
 	}
 	b.Description = ""
@@ -375,7 +374,7 @@ func TestNamedManualOnly(t *testing.T) {
 		spec.Labels = []string{label}
 		review()
 		f.Seed(spec)
-		if v, err := enforcePlan(queuedVerificationCtx{}, b, spec.ID, report); v != nil || err != nil {
+		if v, err := (buildAttempt{specID: spec.ID}).enforcePlan(queuedVerificationCtx{}, b, report); v == nil || !v.manual || err != nil {
 			t.Fatal("unrelated Build inherited another owner's check", err)
 		}
 	}
@@ -385,7 +384,7 @@ func TestNamedManualOnly(t *testing.T) {
 	a.Digest = a.DigestFor(cp.ID, spec)
 	cp.Metadata[bd.Adoption], _ = json.Marshal(a)
 	f.Seed(cp, spec)
-	if _, err := enforcePlan(ctx, b, spec.ID, report); err == nil || !strings.Contains(err.Error(), "verification base") {
+	if _, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, b, report); err == nil || !strings.Contains(err.Error(), "verification base") {
 		t.Fatal("stale manual plan accepted", err)
 	}
 
@@ -407,7 +406,7 @@ func TestNamedManualOnly(t *testing.T) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	report.Head, _ = repo.Head("HEAD")
 	ctx.receipt = contract.LocalTestReceipt{Head: report.Head, Results: map[string]contract.CheckReceipt{contract.CommandKey([]string{"make", "-j", "check"}): {ID: "failed-result", Attempt: 1}}}
-	if _, err := enforcePlan(ctx, b, spec.ID, report); err == nil || !strings.Contains(err.Error(), "failed-result") {
+	if _, err := (buildAttempt{specID: spec.ID}).enforcePlan(ctx, b, report); err == nil || !strings.Contains(err.Error(), "failed-result") {
 		t.Fatal("lost failed check", err)
 	}
 }

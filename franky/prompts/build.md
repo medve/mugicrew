@@ -55,13 +55,13 @@ other beads Franky runs separately.
 ## Combined verification
 
 Never close this Critique yourself. Verify the entire Checkpoint. When the
-implementation is already present, return verified with no_change evidence
+implementation is already present, return {{if .Managed}}ready{{else}}verified{{end}} with no_change evidence
 naming a closed delivering sibling or its integration commit.
 {{else}}
 ## A Critique that needs no change
 
 {{if not .Replace}}A missing verification receipt is work. Keep that Critique open, run the
-requested check through the queue and return verified with no_change evidence
+requested focused check and return {{if .Managed}}ready{{else}}verified{{end}} with no_change evidence
 or hold with the unresolved failure.
 {{end}}
 If this is a filed Critique and, on reading the code, it is not needed or is
@@ -99,7 +99,7 @@ if the tree is dirty:
   with the bead id `{{.BeadID}}` and the type chosen by the change (feat, fix,
   refactor, test, docs, chore, …).
 
-Run the final required checks on the clean committed tree.
+{{if .Managed}}Finish the focused checks and self-review on the clean committed tree.{{else}}Run the final required checks on the clean committed tree.{{end}}
 {{- if .Replace}}
 This Critique replaces its pinned Checkpoint tip. Keep the intended rebase onto
 the bead's Base. Report a hold if the Checkpoint has moved off its Tip pin and
@@ -116,12 +116,18 @@ nothing after it. Write it as plain text, not inside a code fence. A result that
 cannot be read, or has an unknown or missing field, is sent back to you once with
 the field named. The required fields, by result:
 
+{{if .Managed}}
+- Return `ready` after focused tests, required manual evidence and self-review. The controller runs the reviewed automatic checks and records suite status before integration. Do not submit commands or claim a suite result.
+  `{"build_result":"ready","head":"<full git rev-parse HEAD>","checks":[{"name":"<AC or file>","status":"passed","evidence":"<command and result>"}],"build_check":{"status":"passed","evidence":"<build result>"},"self_review":{"status":"passed","evidence":"<review findings>"} }`
+  If a check or build does not apply, use `not-applicable` with a specific reason. After fixing a failed environment on unchanged HEAD, add `"detail":"<receipt ID>: <concrete repair>"`. A code fix needs a new commit.
+{{else}}
 - `verified`: `build_result`, `head` (the full 40-character `git rev-parse HEAD`),
   `checks` (one or more `{"name","status","evidence"}`), `build_check`,
   `full_suite` and `self_review` (each `{"status","evidence"}`). `status` is
   `passed` (or `not-applicable`, except for `self_review`), and `evidence` is the
   command run and what it observed.{{if not .Replace}} `no_change` is optional.{{end}} There is
   no `reason` field: the explanation goes in `evidence`.
+{{end}}
 - `retry`, `hold` and `behind-mainline`: `build_result` and `detail`, plus `cause` for a
   retry or a hold on a separate technical repair.
   Keep detail under 1024 bytes. Name the blocker and next action. Cite saved
@@ -130,6 +136,7 @@ the field named. The required fields, by result:
 Before returning any result, commit scoped work worth retaining. Leave a rebase you
 cannot resolve in place and report the hold so the controller preserves it.
 
+{{if not .Managed}}
 - When every required check and review has passed on your committed HEAD, return
   `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<acceptance check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<full suite result>"},"self_review":{"status":"passed","evidence":"<completed self-review and any other required review>"}}`.
   Include each required acceptance check. Use `not-applicable` with the concrete
@@ -138,7 +145,8 @@ cannot resolve in place and report the hold so the controller preserves it.
   only when the test ran and observed the expected result. A required check that
   did not run, failed unexpectedly, or ran against a different tree cannot count
   as passed.
-- In a `verified` result, optionally add `"handoff":{"next":"<unfinished action>","owner":"<existing bead ID if known>"}`
+{{end}}
+- In a successful result, optionally add `"handoff":{"next":"<unfinished action>","owner":"<existing bead ID if known>"}`
   when the successor has a specific action beyond normal Checkpoint review.
   Include an `artifact`, `decisions`, or `research` string only if it points
   to existing evidence the successor needs. Keep each entry brief and omit
@@ -148,7 +156,7 @@ cannot resolve in place and report the hold so the controller preserves it.
 - When the Checkpoint already contains this slice's whole scope (a sibling or
   an earlier commit delivered it) and your effort adds nothing, commit nothing
   and add `"no_change":{"evidence":"<where the scope already lives>"}` to the
-  `verified` object. The evidence must name a closed sibling Build that
+  result. The evidence must name a closed sibling Build that
   delivered the scope, or a commit on the Checkpoint but not on mainline
   (`git log <mainline>..HEAD`) that carries that sibling's `Build:` trailer; a
   commit already on mainline or a hand commit does not count. Franky checks it, records the claim as a `No change:` comment and publishes no
@@ -226,4 +234,4 @@ or closes it `pivoted:` if you raised a pivot{{end}}. Jinbe spawns the Review on
 the Checkpoint drains. The unchanged Critique verdicts above are the only
 closes you make yourself.
 
-Map acceptance IDs to the existing checks and leave the compact ID-to-evidence mapping on the Build for Review. For visible changes actually exercise the UI, compare the affected states with Figma and link screenshots. A single walkthrough may cover many IDs. Never infer a working consumer from provider tests. Keep mandatory per-change checks. Follow the reviewed plan below when present. Otherwise the final Build checks cumulative scope, including deferred work from predecessor handoffs. Only the queue instructions below can authorize full_suite.status deferred.
+Map acceptance IDs to the existing checks and leave the compact ID-to-evidence mapping on the Build for Review. For visible changes actually exercise the UI, compare the affected states with Figma and link screenshots. A single walkthrough may cover many IDs. Never infer a working consumer from provider tests. Keep mandatory per-change checks. Follow the reviewed plan below when present. Otherwise the final Build checks cumulative scope, including deferred work from predecessor handoffs.

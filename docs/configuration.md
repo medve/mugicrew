@@ -332,7 +332,7 @@ Empty selections return immediately without starting a test. Each unmapped
 input needs separate evidence under its exact path. A missing runner,
 unexpected skip or empty mandatory baseline or full suite leaves proof open.
 
-On the same stage, repository, commit and runtime, `@plan` reuses completed
+On the same stage, repository, commit and runtime, the queue reuses completed
 native checks across clean worktrees. Dependency setup stays local. Pending
 Platform pgTAP and CI runtime Bats checks use Project's `scripts/worktree-refresh.sh`
 when their dependencies are absent. Browse uses Project's committed prerequisite
@@ -341,10 +341,20 @@ An unchanged Critique keeps its assigned checks. When a reviewed checkpoint
 still requires combined verification, that stage owns the missing proof,
 including any inherited database gate. A rebase alone does not give the
 Critique the entire branch as its change set.
-After an explicit `@plan` request, a complete pass can advance to the next
-fixed command without a model turn. Each command still needs admission.
-A changed plan, revision, checkpoint or runtime, a failure or missing evidence
-returns control to the worker. The worker still supplies the final evidence.
+
+With a reviewed plan, a Build or Critique worker runs focused tests, commits
+and returns one `ready` report with acceptance evidence and self-review.
+Franky selects the required commands. Each gets normal queue admission.
+The report travels with the saved request. A matching pass advances the
+remaining checks or finishes the usual verified integration without another
+model session. A changed target, plan, revision or runtime invalidates the
+handoff. Missing evidence and failures need a worker. Older requests without
+a report still supply their test results. Conflicts and workers without a
+reviewed plan retain explicit test requests.
+
+While the model quota is exhausted, the loop skips eligibility checks for
+model tasks and polls at most once a minute, waking at the end of the hold.
+Mechanical stages and the local test queue remain active.
 
 After a runner error the queue requests only directly selectable missing tests.
 A changed test passing on the base requires a corrected regression test or

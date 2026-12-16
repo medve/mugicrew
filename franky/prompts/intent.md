@@ -32,6 +32,15 @@ the description holds what is needed and why.
 {{define "verification-scope" -}}
 ## Verification scope
 
+{{if .Managed -}}
+Use the project's focused runner during implementation. For Project use
+tools/dev-helpers/test-run.sh with --files and inspect --dry-run for scope.
+Use the owning repository's documented targets elsewhere. Reproduce failures,
+fix them here and check the affected behavior. Reuse matching evidence.
+Leave broad suites, migrations and disposable stacks to the reviewed plan.
+Keep CI, manual and deployed evidence distinct. Hold when a required check
+outside that plan cannot be performed. Never treat a skip as a pass.
+{{else -}}
 Use the owning repository's documented runners and the Spec and bead's required
 checks. Select tests through the documented repository mapping before expanding
 to a full suite. Start with affected cases and reproduce the failing check first during
@@ -100,6 +109,8 @@ Under local resource pressure, opt into `TEST_RUN_BASE_SERIAL=1` for paired
 `test-run.sh --base` runs. For supported Nx commands, `--parallel=1` limits Nx
 tasks only. Use Node's `--test-concurrency` only with a repository-approved direct
 `node --test` command.
+{{- end}}
+
 {{- end}}
 
 {{define "verification-repair" -}}

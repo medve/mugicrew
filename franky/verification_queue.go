@@ -49,8 +49,15 @@ The dispatcher keeps the checkout and returns after the actual test exits. End t
 			command, _ = json.Marshal([]string{name, receipt.Argv[5]})
 		}
 		fmt.Fprintf(&out, "\nThe original stage is continuing after local test %s.\nCommand: %s\nRevision: %s\nAttempt: %d\nExit: %d\nLog: %s\n", receipt.ID, command, receipt.Head, receipt.Attempt, receipt.Exit, receipt.Log)
-		if enabled && len(receipt.FailedCommand) > 0 {
+		if enabled && !managed && len(receipt.FailedCommand) > 0 {
 			out.WriteString("\nFor focused diagnosis after committing a code repair, use queue-test with \"check\":\"@failed\" and attempt 1 on the repaired HEAD. This runs only failing files with the same base. Keep required final coverage pending.\n")
+		}
+		if managed {
+			for _, proof := range receipt.Results {
+				if len(proof.Unmapped) != 0 {
+					fmt.Fprintf(&out, "\nSeparate proof required for %q (receipt %s).\n", proof.Unmapped, proof.ID)
+				}
+			}
 		}
 		if receipt.Summary != "" {
 			fmt.Fprintln(&out, receipt.Summary)

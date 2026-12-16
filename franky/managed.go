@@ -28,6 +28,7 @@ func effortBase(repo git.Repo, b bd.Bead, base, head string) string {
 
 type verification struct {
 	continuation string
+	manual       bool
 	review       string
 	reused       bool
 	pending      bool
@@ -384,10 +385,10 @@ func requestCheck(report buildResult, argv []string, prev contract.CheckReceipt)
 	}
 	test := contract.LocalTest{Head: report.Head, Argv: argv, Attempt: 1}
 	if prev.Attempt > 0 {
-		if report.Status != "queue-test" || report.Attempt != prev.Attempt+1 || !contract.RetryExplained(prev.ID, report.Detail) {
+		if report.Status != "ready" && (report.Status != "queue-test" || report.Attempt != prev.Attempt+1) || !contract.RetryExplained(prev.ID, report.Detail) {
 			return invalidResult(fmt.Sprintf("check %s requires repair before attempt %d. Include detail with the receipt ID and concrete repair", prev.ID, prev.Attempt+1))
 		}
-		test.Attempt, test.RetryReason = report.Attempt, report.Detail
+		test.Attempt, test.RetryReason = prev.Attempt+1, report.Detail
 	}
 	return &contract.LocalTestYield{LocalTest: test}
 }
@@ -432,78 +433,36 @@ func (v verification) next(report buildResult, r *contract.LocalTestReceipt) err
 			return requestCheck(report, diag, resultFor(r, report.Head, diag))
 		}
 	}
-	var unmatched *contract.CheckReceipt
+	for _, c := range v.named {
+		if prev := resultFor(r, report.Head, c.argv); !v.owns(c) && prev.Attempt > 0 && !prev.Passed {
+			return invalidResult(fmt.Sprintf("check %s lacks passing evidence for %s", c.id, prev.ID))
+		}
+	}
 	if r == nil || r.Head != report.Head {
 		r = &contract.LocalTestReceipt{}
 	}
-	for _, argv := range v.commands {
-		argv, result := v.outstanding(r, argv)
-		if !result.Passed && !result.Alternate {
-			err := requestCheck(report, argv, result)
-			if y, ok := err.(*contract.LocalTestYield); ok && unmatched == nil && report.Status == "queue-test" && report.Check == "@plan" {
-				// requestCheck already validated any explicit repair. Its success
-				// may continue the plan, but resume never authorizes another retry.
-				y.Continuation = v.continuation
-			}
-			return err
-		}
-		if len(result.Unmapped) > 0 {
-			unmatched = &result
-		}
-		if report.Status == "verified" {
-			for _, file := range result.Unmapped {
-				if !slices.ContainsFunc(report.Checks, func(c buildCheck) bool { return c.Name == file && c.Status == "passed" && shortEvidence(c.Evidence) }) {
-					return invalidResult("missing separate verification for unmapped file " + file)
-				}
-			}
-		}
-	}
-	if report.Status == "queue-test" {
-		if unmatched != nil {
-			return invalidResult(fmt.Sprintf("planned checks exhausted; do not request @plan again. Provide separate checks named by exact path for %d unmapped files in receipt %s. Cite executed checks for Go and Hurl. If blocked, return hold with detail naming the missing proof", len(unmatched.Unmapped), unmatched.ID))
-		}
-		return invalidResult("planned checks already covered or no local command applies; use the recorded results")
-	}
-	return nil
-}
-
-// Continue only an explicit @plan handoff. The same selector still owns the
-// next command. Repairs, incomplete evidence and final judgment need a worker.
-func (v verification) resume(r *contract.LocalTestReceipt) *contract.LocalTestYield {
-	if r == nil || v.continuation == "" || r.Continuation != v.continuation || r.Exit != 0 || r.Error != "" {
-		return nil
-	}
-	last := r.Results[contract.CommandKey(r.Argv)]
-	if last.ID != r.ID || !last.Passed || len(last.Unmapped) != 0 || len(last.Remaining) != 0 {
-		return nil
-	}
-	err := v.next(buildResult{Head: r.Head, Status: "queue-test", Check: "@plan"}, r)
-	if y, ok := err.(*contract.LocalTestYield); ok && y.Attempt == 1 && y.Continuation != "" {
-		return y
-	}
-	return nil
-}
-
-func (v verification) receiptGuidance(r *contract.LocalTestReceipt) string {
 	for _, cmd := range v.commands {
-		cmd, c := v.outstanding(r, cmd)
-		if c.NeedsChange {
-			return fmt.Sprintf("\nA changed test in %s passed on the base. Inspect the comparison, correct the test or report the gap in regression coverage. Do not retry after environment setup.\n", c.ID)
+		argv, result := v.outstanding(r, cmd)
+		if !result.Passed && !result.Alternate {
+			return requestCheck(report, argv, result)
 		}
-		if c.Attempt == 0 && !c.Passed && !c.Alternate {
-			return fmt.Sprintf("\nNext automatic check: %s. Submit @plan attempt 1 for the outstanding scope.\n", cmd[0])
-		}
-		if !c.Passed && !c.Alternate {
-			return fmt.Sprintf("\nCheck %s lacks proof. After repairing the environment request @plan attempt %d with detail naming this receipt and the repair.\n", c.ID, c.Attempt+1)
+		for _, file := range result.Unmapped {
+			if !slices.ContainsFunc(report.Checks, func(c buildCheck) bool { return c.Name == file && c.Status == "passed" && shortEvidence(c.Evidence) }) {
+				return invalidResult("missing separate verification for unmapped file " + file)
+			}
 		}
 	}
-	return "\nAUTOMATIC QUEUE COMPLETE for this HEAD. Do not submit @plan again. Use named queue checks for outstanding stack evidence. Report remaining per-path evidence or hold.\n"
+	return nil
+}
+
+func (v verification) binding(line string) string {
+	return contract.CommandKey([]string{v.continuation, line})
 }
 
 func managedPrompt(plan []bd.PlannedCheck) string {
 	var out strings.Builder
 	out.WriteString(`
-Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>","check":"@plan","attempt":1} for remaining local work. The engine chooses the scoped commands. Use @failed only if a focused retry is explicitly offered in the current receipt. On unchanged HEAD the engine keeps passing tests. For a repeat after a real repair, request the next attempt with "detail":"<previous receipt ID>: <what you fixed and how>". For diagnostics use the focused retry when offered or submit a subset of files from a planned Project or Bats command for diagnostics. Use a listed named check instead of @plan for its specific evidence only. Never launch a broad suite, migration or Compose stack directly, including for unmapped files. Use existing same-revision receipts. If a required heavy operation has no listed runner, report the gap. Read each result and address failures. After an observed service failure use @plan for the failed and remaining services. A diagnostic does not replace a mandatory final gate. Keep mandatory per-change tests, manual evidence, CI and deployed checks separate. For each unmapped source in a skip row provide a separate passed checks entry named by the exact file path with actual alternate test or inspection evidence. For Go code and test files cite an executed approved check covering each path. If none is available, report a verification gap. Skipped tests remain pending. Use full_suite.status deferred on intermediate work. Report passed when all cumulative checks have passed. The engine assigns outstanding combined checks once. If there are no local targets, report the applicable evidence directly.
+Reviewed verification plan. The controller runs the selected checks on your submitted revision. Include separate evidence for each unmapped file under its exact path. Cite executed checks for Go and Hurl. Never count skipped work as passed.
 `)
 	for len(plan) > 0 {
 		first := plan[0]
@@ -518,45 +477,8 @@ Reviewed verification plan. Submit {"build_result":"queue-test","head":"<commit>
 	return out.String()
 }
 
-func noLocalChecks(report buildResult) error {
-	if report.Status == "queue-test" {
-		return invalidResult("no local command applies to this reviewed plan")
-	}
-	return nil
-}
-
-// Only a subset of an actual planned file list can be a diagnostic.
-// A resource classification is never permission to execute a command.
-func (v verification) diagnostic(argv []string, r *contract.LocalTestReceipt, head string) bool {
-	for _, cmd := range v.commands {
-		var prefix int
-		switch cmd[0] {
-		case "tools/dev-helpers/test-run.sh":
-			prefix = 3
-		case "scripts/ci/bin/test-shell":
-			prefix = 1
-		default:
-			continue
-		}
-		if len(argv) <= prefix || len(argv) >= len(cmd) || !slices.Equal(argv[:prefix], cmd[:prefix]) {
-			continue
-		}
-		files := cmd[prefix:]
-		if i := slices.IndexFunc(files, func(s string) bool { return strings.HasPrefix(s, "--") }); i >= 0 {
-			files = files[:i]
-		}
-		if len(argv)-prefix >= len(files) {
-			continue
-		}
-		if !slices.ContainsFunc(argv[prefix:], func(s string) bool { return !slices.Contains(files, s) }) {
-			// Once the parent command has run, @plan owns its remaining scope.
-			return resultFor(r, head, cmd).Attempt == 0
-		}
-	}
-	return false
-}
-
-func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult) (*verification, error) {
+func (a buildAttempt) enforcePlan(ctx contract.Ctx, b bd.Bead, report buildResult) (*verification, error) {
+	specID := a.specID
 	if specID == "" || b.Kind == contract.KindConflict {
 		return nil, nil
 	}
@@ -568,11 +490,17 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 	if err != nil {
 		return nil, err
 	}
+	if a.scope != "" && a.scope != verificationScope(b, cp, spec) {
+		return nil, invalidResult("task or reviewed plan changed during implementation; review the new scope")
+	}
 	if spec.Metadata[bd.ReviewedPlan] == nil && cp.Metadata[bd.Adoption] == nil {
 		if bd.NativeContext(spec) {
 			return nil, fmt.Errorf("missing reviewed plan for %s", cp.ID)
 		}
 		return nil, nil
+	}
+	if report.Status == "queue-test" {
+		return nil, invalidResult("submit ready with focused evidence; the reviewed plan owns test selection")
 	}
 	_, plan, err := bd.CheckpointPlan(cp, spec)
 	if err != nil {
@@ -582,7 +510,7 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 	if manualOnly && cp.Metadata[bd.Adoption] == nil && !strings.Contains(b.Description, "Queue: @") {
 		legacy := !bd.ExplicitMethods(cp, spec) && bd.ContextOf(spec) == "caselaw-project"
 		if !legacy || !slices.ContainsFunc(plan, browseRow) && !slices.ContainsFunc(plan, workerRow) {
-			return nil, noLocalChecks(report)
+			return &verification{manual: true}, nil
 		}
 	}
 	repo, err := effortRepo(b.ID)
@@ -600,21 +528,45 @@ func enforcePlan(ctx contract.Ctx, b bd.Bead, specID string, report buildResult)
 	}
 	noSuite := manualOnly || len(v.commands) == 0 && v.combined && !bd.CombinedOwner(b)
 	if noSuite && len(v.named) == 0 {
-		return nil, noLocalChecks(report)
+		return &verification{manual: true}, nil
 	}
 	enabled, receipt := localVerification(ctx)
 	if !enabled {
 		return nil, fmt.Errorf("reviewed local checks require the native queue")
 	}
-	err = v.request(report, receipt)
-	if noSuite {
-		// A manual receipt cannot create an automatic suite obligation.
-		return nil, err
+	// The repository's failed-file mapping is diagnostic only. Restrict it
+	// to the same reviewed command after a code repair.
+	if receipt != nil && receipt.Head != report.Head && len(receipt.FailedCommand) > 0 &&
+		slices.ContainsFunc(v.commands, func(cmd []string) bool { return slices.Equal(cmd, receipt.Argv) }) {
+		if focused, err := focusedRetry(b.ID, report.Head, receipt); err == nil {
+			return &v, requestCheck(report, focused, contract.CheckReceipt{})
+		}
 	}
-	return &v, err
+	v.manual = noSuite
+	return &v, v.next(report, receipt)
 }
 
 func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, report buildResult) (verification, error) {
+	v, err := selectChecks(repo, b, cp, spec, plan, report)
+	if err != nil || len(v.commands) == 0 {
+		return v, err
+	}
+	// Include named-only assignments and unchanged Critiques. Never carry
+	// worker evidence across a different target, plan or command sequence.
+	if tip, err := repo.Head(git.BranchName("checkpoint", b.Parent)); err == nil {
+		// Deferrals are controller state. MarkDeferred can set them before a
+		// contended integration returns to the worker in the same dispatch.
+		binding := []string{verificationScope(b, cp, spec), report.Head, tip, v.review,
+			fmt.Sprint(v.combined, v.database, v.reused, v.pending, cp.HasLabel(bd.DeferredSuite), cp.HasLabel(bd.DeferredCorpus))}
+		for _, argv := range v.commands {
+			binding = append(binding, contract.CommandKey(argv))
+		}
+		v.continuation = contract.CommandKey(binding)
+	}
+	return v, nil
+}
+
+func selectChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, report buildResult) (verification, error) {
 	var v verification
 	base, err := repo.MergeBase(repo.Mainline(), report.Head)
 	if err != nil {
@@ -674,7 +626,7 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 			}
 		}
 	}
-	if !bd.HasLocalMethod(plan) && project.Path() != corpusRepo || report.Status == "queue-test" && strings.Contains(report.Check, ":") {
+	if !bd.HasLocalMethod(plan) && project.Path() != corpusRepo {
 		if cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
 			v.review = bd.SuiteDigest(spec, base)
 		}
@@ -751,15 +703,6 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	}
 	if cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
 		auto.review = bd.SuiteDigest(spec, base)
-	}
-	if auto.review != "" || cp.Metadata[bd.Adoption] != nil {
-		if tip, err := repo.Head(git.BranchName("checkpoint", b.Parent)); err == nil {
-			binding := []string{b.ID, b.Parent, report.Head, tip, base, auto.review, string(cp.Metadata[bd.Adoption]), string(spec.Metadata[bd.ReviewedPlan])}
-			for _, argv := range auto.commands {
-				binding = append(binding, contract.CommandKey(argv))
-			}
-			auto.continuation = contract.CommandKey(binding)
-		}
 	}
 	return auto, nil
 }

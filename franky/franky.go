@@ -11,6 +11,7 @@ package franky
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -153,6 +154,7 @@ func promptTmpl(name, src string) *template.Template {
 // SpecID and Surgeries are independent: either, both or neither.
 type promptArgs struct {
 	VerificationRepo string
+	Managed          bool
 	Combined         bool
 	BeadID           string    // the Build, Critique or Conflict
 	Checkpoint       string    // a Build's or Critique's Checkpoint, its effort's container
@@ -290,6 +292,23 @@ func intentOf(checkpointID string) (specID string, surgeries []bd.Bead, err erro
 	return specID, surgeries, err
 }
 
+// buildAttempt keeps the inputs seen by the worker across the verification
+// boundary. A queued result re-enters the same finish path under a fresh claim.
+type buildAttempt struct {
+	started       bd.Bead
+	specID, scope string
+	saved         *contract.LocalTestReceipt
+}
+
+func verificationScope(b, cp, spec bd.Bead) string {
+	return contract.CommandKey([]string{
+		b.ID, string(b.Kind), b.Parent, b.Title, b.Description,
+		cp.CausedBy, spec.ID, spec.Description, bd.PlanRepo(spec),
+		string(cp.Metadata[bd.Adoption]), string(spec.Metadata[bd.ReviewedPlan]),
+		fmt.Sprint(bd.CombinedOwner(b)),
+	})
+}
+
 // runImplement is the build/critique handler: fork the implement agent over the
 // bead (it authors + commits its slice to the Checkpoint branch, roll-forward
 // commit-only-if-dirty inside the agent), then drive the graph. An errored Run
@@ -321,9 +340,9 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	} else if bd.PlanRepo(spec) == "caselaw-manage" {
 		args.VerificationRepo = "caselaw-manage"
 	}
-	prompt := implementPrompt(args)
-	managed := false
-	if enabled, _ := localVerification(ctx); enabled && specID != "" {
+	work := buildAttempt{started: bead, specID: specID}
+	var scope string
+	if enabled, r := localVerification(ctx); enabled && specID != "" {
 		cp, err := bd.Show(bead.Parent)
 		if err != nil {
 			return err
@@ -334,42 +353,33 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 				return err
 			}
 		}
-		managed = cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil
-		if managed {
+		args.Managed = cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil
+		if args.Managed {
 			_, plan, err := bd.CheckpointPlan(cp, spec)
 			if err != nil {
 				return err
 			}
-			prompt += managedPrompt(plan)
-			if repo, err := effortRepo(bead.ID); err == nil {
-				head, _ := repo.Head("HEAD")
-				_, r := localVerification(ctx)
-				if r != nil && r.Head != head {
-					r = nil
-				}
-				preview := buildResult{Head: head}
-				if r != nil {
-					preview.Status = "queue-test"
-				}
-				v, err := resolveChecks(repo, bead, cp, spec, plan, preview)
-				if err != nil {
+			scope = managedPrompt(plan)
+			work.scope = verificationScope(bead, cp, spec)
+			if bead.Open() && r != nil && r.Report != "" && r.Exit == 0 && r.Error == "" && !bd.Paused(bead) {
+				work.saved = r
+				err := work.finishSession(ctx, bead, r.Report)
+				if !errors.Is(err, errWorkerNeeded) {
 					return err
-				} else if next := v.resume(r); next != nil && !bd.Paused(bead) {
-					if paused, err := bd.PausedAncestor(bead, bd.Show); err == nil && paused == "" {
-						return next
-					}
 				}
-				prompt += v.guidance(r)
+				scope += "\nReview the retained work before submitting again. " + err.Error() + "\n"
+				work.saved = nil
 			}
 		}
 	}
+	prompt := implementPrompt(args) + scope
 	prompt = contract.WithDecisionSources(prompt, bead.DecisionSourceIDs(specID)...)
-	prompt = withLocalVerification(ctx, prompt, managed)
+	prompt = withLocalVerification(ctx, prompt, args.Managed)
 	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, bead.Parent, bd.Show))
 	if err != nil {
 		return err
 	}
-	return runAndFinish(ctx, inv, specID, bead)
+	return work.runAndFinish(ctx, inv)
 }
 
 // A changed merge base invalidates the review. Reuse the ordinary adoption
@@ -429,18 +439,19 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 	if err != nil {
 		return err
 	}
-	return runAndFinish(ctx, inv, specID, bead)
+	return (buildAttempt{started: bead, specID: specID}).runAndFinish(ctx, inv)
 }
 
 // runAndFinish is the tail both handlers share: run the session (a bead closed
 // out from under it is done, FR49), then tie the Critiques it drafted to its bead
 // (discovered-from, before anything publishes), then raise a pivot the agent filed —
 // else finish.
-func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string, started bd.Bead) error {
+func (a buildAttempt) runAndFinish(ctx contract.Ctx, inv contract.Invocation) error {
 	fresh, line, res, open, err := bd.RunSession(ctx, inv, bd.Show)
 	if err != nil {
 		return err
 	}
+
 	// The tie runs even when the session closed its own bead (open=false):
 	// dispatch still publishes that bead's Drafts after a nil return.
 	if err := bd.TieDrafts(fresh.ID, contract.KindCritique); err != nil {
@@ -449,17 +460,26 @@ func runAndFinish(ctx contract.Ctx, inv contract.Invocation, specID string, star
 	if !open {
 		return nil
 	}
+	if res.Exit != 0 || res.Signal != "" || res.Summary.IsError {
+		return errors.New("Build provider did not finish successfully")
+	}
+	return a.finishSession(ctx, fresh, buildResultLine(res.Output, line))
+}
+
+// A saved report has already passed the provider exit and draft checks.
+func (a buildAttempt) finishSession(ctx contract.Ctx, fresh bd.Bead, line string) error {
+	started := a.started
 	if bd.PausedBy(fresh, bd.PausedManual) || bd.PausedBy(fresh, bd.PausedAbandoned) {
 		return fmt.Errorf("effort %s is paused", fresh.ID)
 	}
-	if raised, err := bd.RaiseIfPivoted(ctx, fresh, specID); err != nil || raised {
+	if raised, err := bd.RaiseIfPivoted(ctx, fresh, a.specID); err != nil || raised {
 		return err
 	}
 	if session.BuildKind(started.Kind) || started.Kind == contract.KindConflict {
 		if fresh.Kind != started.Kind || fresh.Parent != started.Parent {
 			return fmt.Errorf("Build %s changed kind or Checkpoint while running", fresh.ID)
 		}
-		return completeBuild(ctx, started, fresh, line, res, specID)
+		return a.completeBuild(ctx, fresh, line)
 	}
 	return finish(fresh)
 }

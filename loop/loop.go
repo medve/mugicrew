@@ -232,7 +232,8 @@ func (l *Loop) Run(sig <-chan os.Signal, onState func(State)) (r *Restart, err e
 		l.swapID, err = selfexe.Identify(l.SwapPath)
 		l.swapKnown = err == nil
 	}
-	t := time.NewTicker(l.pollEvery())
+	interval := l.pollEvery()
+	t := time.NewTicker(interval)
 	defer t.Stop()
 	l.gen.Store(newGen())
 	l.built, l.halted, l.notify, l.asks = make(chan struct{}), make(chan struct{}), make(chan struct{}, 1), make(chan struct{}, 1)
@@ -249,6 +250,12 @@ func (l *Loop) Run(sig <-chan os.Signal, onState func(State)) (r *Restart, err e
 			l.checkSwap()
 			l.checkUpgrade()
 			l.poll()
+			// A quota hold can last hours. Keep servicing mechanical work and
+			// control signals, without continuously rebuilding the entire graph.
+			if d := l.dispatchInterval(); d != interval {
+				interval = d
+				t.Reset(d)
+			}
 			select {
 			case <-l.asks:
 				l.request(ctx)
@@ -761,8 +768,7 @@ func (l *Loop) tick() error {
 	l.mu.Unlock()
 	if l.limitHeld() { // housekeeping above has run; claude dispatch waits for the reset
 		cands = slices.DeleteFunc(cands, func(b bd.Bead) bool { // Mechanical kinds run no session (FR 17 amendment)
-			e, err := registry.Lookup(b.Kind)
-			return err != nil || !e.Mechanical
+			return !mechanical(b)
 		})
 	}
 	// "." is the Workspace root: Run chdirs there (chdirRepoRoot) before any tick.
@@ -932,6 +938,11 @@ func Readmit(ready, open []bd.Bead) []bd.Bead {
 	return out
 }
 
+func mechanical(b bd.Bead) bool {
+	e, err := registry.Lookup(b.Kind)
+	return err == nil && e.Mechanical
+}
+
 // candidates admits the ready frontier's AFK dispatch candidates in bd-ready order
 // (spec §6.4): each ready bead gets the eligibility verdict in loop mode over one live view
 // built for the tick, and the runnable ones are admitted (a review-due Checkpoint
@@ -951,7 +962,13 @@ func (l *Loop) candidates(ready, known []bd.Bead) ([]bd.Bead, error) {
 	})}
 	var out []bd.Bead
 	l.pruneChecked(ready)
+	limited := l.limitHeld()
 	for _, b := range ready {
+		// Judge needs the full ready set, but evaluating an ineligible model
+		// task would spawn bd children and dependency reads for no dispatch.
+		if limited && !mechanical(b) {
+			continue
+		}
 		v, err := Judge(b, ModeLoop, ready, in, view)
 		if err != nil {
 			return nil, err
@@ -1700,6 +1717,16 @@ func (l *Loop) swapWaiting(path, answer string) {
 	if !again {
 		slog.Info("swap.waiting", "path", path, "answer", answer)
 	}
+}
+
+func (l *Loop) dispatchInterval() time.Duration {
+	d := l.pollEvery()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if left := l.limitedUntil.Sub(now()); left > d {
+		return min(left, max(d, time.Minute))
+	}
+	return d
 }
 
 // pollEvery is the loop's poll interval.

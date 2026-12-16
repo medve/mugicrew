@@ -151,24 +151,6 @@ func TestPlanCutAndCombined(t *testing.T) {
 	}
 }
 
-func TestDiagnosticScope(t *testing.T) {
-	cmd := strings.Fields("tools/dev-helpers/test-run.sh . --files one.ts two.ts --base pinned")
-	v := verification{commands: [][]string{cmd, {"scripts/ci/bin/test-shell", "a.bats", "b.bats"}, {"make", "test-db"}}}
-	for _, line := range []string{"tools/dev-helpers/test-run.sh . --files two.ts", "scripts/ci/bin/test-shell a.bats"} {
-		if !v.diagnostic(strings.Fields(line), nil, "") {
-			t.Fatal(line)
-		}
-	}
-	for _, line := range []string{"custom-light", "make test-db", "tools/dev-helpers/test-run.sh . --files unknown.ts", "tools/dev-helpers/test-run.sh . --files --full", "tools/dev-helpers/test-run.sh . --files pinned", "scripts/ci/bin/test-shell other.bats"} {
-		if v.diagnostic(strings.Fields(line), nil, "") {
-			t.Fatal(line)
-		}
-	}
-	if noLocalChecks(buildResult{Status: "queue-test", Command: []string{"custom-light"}}) == nil {
-		t.Fatal("reviewed empty plan leaked a command")
-	}
-}
-
 func TestRequiredReceipt(t *testing.T) {
 	cmd := connectCommand()
 	v := verification{commands: [][]string{cmd}}
@@ -193,11 +175,6 @@ func TestRequiredReceipt(t *testing.T) {
 	receipt.Results[contract.CommandKey(cmd)] = contract.CheckReceipt{ID: "mixed", Alternate: true, Unmapped: []string{"fix.go", "wallet.hurl"}}
 	if err := v.next(report, receipt); err == nil || !strings.Contains(err.Error(), "wallet.hurl") {
 		t.Fatal("missing Hurl verification accepted", err)
-	}
-	queued := report
-	queued.Status = "queue-test"
-	if err := v.next(queued, receipt); err == nil || !strings.Contains(err.Error(), "2 unmapped files in receipt mixed") {
-		t.Fatal("missing instructions for exhausted plan", err)
 	}
 	report.Checks = append(report.Checks, buildCheck{Name: "wallet.hurl", Status: "passed", Evidence: "Hurl run on disposable database"})
 	if err := v.next(report, receipt); err != nil {
@@ -245,7 +222,7 @@ func TestSchemaBatchSharesOneBootstrap(t *testing.T) {
 func TestFailedServiceDoesNotReplaySQLOrPassFullGate(t *testing.T) {
 	full := []string{"make", "test-db"}
 	v := verification{commands: [][]string{full}, combined: true, database: true}
-	report := buildResult{Status: "queue-test", Head: "tree", Check: "@plan", Attempt: 2}
+	report := buildResult{Status: "ready", Head: "tree", Attempt: 2}
 	r := &contract.LocalTestReceipt{Head: "tree", Results: map[string]contract.CheckReceipt{
 		contract.CommandKey(full): {Attempt: 1, Services: &contract.ServiceProgress{Completed: []string{"pgtap", "historylock", "pacerexec", "reviewcopy"}, Remaining: []string{"pacerprep", "prodshape"}}},
 	}}
@@ -268,46 +245,12 @@ func TestFailedServiceDoesNotReplaySQLOrPassFullGate(t *testing.T) {
 	}
 }
 
-func TestManagedAlternateReceiptGuidance(t *testing.T) {
-	cmd := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "delivery.go"}
-	stack := []string{"bash", "stack"}
-	v := verification{commands: [][]string{cmd}, named: []namedCheck{{id: "@paired:A", argv: stack}}}
-	r := &contract.LocalTestReceipt{ID: "newer", Results: map[string]contract.CheckReceipt{
-		contract.CommandKey(cmd):   {ID: "helper", Alternate: true, Unmapped: []string{"delivery.go"}},
-		contract.CommandKey(stack): {ID: "pair", Passed: true},
-	}}
-	if p := v.guidance(r); !strings.Contains(p, `Names: ["delivery.go"]`) || !strings.Contains(p, "Reuse @paired:A from receipt pair") {
-		t.Fatal(p)
-	}
-	v.commands = nil
-	if p := v.guidance(r); strings.Contains(p, "Separate proof required") {
-		t.Fatal(p)
-	}
-}
-
-func TestProjectReceiptNextAction(t *testing.T) {
-	v := verification{commands: [][]string{{"test"}}}
-	r := &contract.LocalTestReceipt{Results: map[string]contract.CheckReceipt{}}
-	if !strings.Contains(v.receiptGuidance(r), "attempt 1") {
-		t.Fatal("lost pending command")
-	}
-	key := contract.CommandKey(v.commands[0])
-	r.Results[key] = contract.CheckReceipt{Attempt: 1}
-	if !strings.Contains(v.receiptGuidance(r), "attempt 2") {
-		t.Fatal("lost environment retry")
-	}
-	r.Results[key] = contract.CheckReceipt{Alternate: true}
-	if !strings.Contains(v.receiptGuidance(r), "QUEUE COMPLETE") {
-		t.Fatal("queued skipped files again")
-	}
-}
-
 func TestUnchangedCheckNeedsRepair(t *testing.T) {
 	cmd := []string{"make", "test-api"}
 	prev := contract.CheckReceipt{ID: strings.Repeat("a", 64), Attempt: 1}
 	v := verification{commands: [][]string{cmd}}
 	r := &contract.LocalTestReceipt{Head: "same", Results: map[string]contract.CheckReceipt{contract.CommandKey(cmd): prev}}
-	report := buildResult{Status: "queue-test", Head: r.Head, Attempt: 2}
+	report := buildResult{Status: "ready", Head: r.Head, Attempt: 2}
 	var y *contract.LocalTestYield
 	for _, detail := range []string{"", "retry", "aaaaaaaa: retry", "bbbbbbbb: restarted the database"} {
 		report.Detail = detail
@@ -321,7 +264,7 @@ func TestUnchangedCheckNeedsRepair(t *testing.T) {
 	}
 	prev.Passed = true
 	r.Results[contract.CommandKey(cmd)] = prev
-	if err := v.next(report, r); err == nil || errors.As(err, &y) {
+	if err := v.next(report, r); err != nil {
 		t.Fatal("repeated passed check", err)
 	}
 }
@@ -334,10 +277,7 @@ func TestStaleDiagnosticDoesNotBlockRepair(t *testing.T) {
 		contract.CommandKey(cmd):    {ID: "parent", Attempt: 1, Completed: []string{"a"}, Remaining: subset},
 		contract.CommandKey(subset): {ID: "0123456789", Attempt: 1, Passed: true},
 	}}
-	if !strings.Contains(v.receiptGuidance(r), "attempt 2") {
-		t.Fatal(v.receiptGuidance(r))
-	}
-	report := buildResult{Status: "queue-test", Head: r.Head, Attempt: 2, Detail: "01234567: repaired the Docker socket"}
+	report := buildResult{Status: "ready", Head: r.Head, Attempt: 2, Detail: "01234567: repaired the Docker socket"}
 	var y *contract.LocalTestYield
 	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, subset) || y.Attempt != 2 {
 		t.Fatal(y)
@@ -351,7 +291,7 @@ func TestFreshCheckoutOnlyInstallsForOutstandingProjectWork(t *testing.T) {
 	r := &contract.LocalTestReceipt{Head: report.Head, Results: map[string]contract.CheckReceipt{
 		contract.CommandKey(args): {Passed: true},
 	}}
-	if err := v.next(report, r); err != nil || !strings.Contains(v.receiptGuidance(r), "QUEUE COMPLETE") {
+	if err := v.next(report, r); err != nil {
 		t.Fatal("an already verified helper should not require installation", err)
 	}
 	args[len(args)-1] = "other-base"
@@ -365,62 +305,14 @@ func TestEnvironmentRepairCannotRetryConclusiveFailure(t *testing.T) {
 	cmd := []string{"tools/dev-helpers/test-run.sh", ".", "--files", "wallet.sql", "--base", "base"}
 	v := verification{commands: [][]string{cmd}}
 	r := &contract.LocalTestReceipt{Head: "same", Results: map[string]contract.CheckReceipt{contract.CommandKey(cmd): {ID: "01234567", Attempt: 1, NeedsChange: true}}}
-	report := buildResult{Head: "same", Status: "queue-test", Check: "@plan", Attempt: 2, Detail: "01234567: reinstalled dependencies on checkout"}
+	report := buildResult{Head: "same", Status: "ready", Attempt: 2, Detail: "01234567: reinstalled dependencies on checkout"}
 	var y *contract.LocalTestYield
-	if err := v.next(report, r); err == nil || errors.As(err, &y) || !strings.Contains(v.receiptGuidance(r), "Do not retry") {
+	if err := v.next(report, r); err == nil || errors.As(err, &y) {
 		t.Fatal(err)
 	}
 	report.Head = "repaired"
 	if !errors.As(v.next(report, r), &y) || !slices.Equal(y.Argv, cmd) {
 		t.Fatal("changed version cannot start verification")
-	}
-}
-
-func TestContinuationRequiresCompletePlanReceipt(t *testing.T) {
-	first, second := []string{"first"}, []string{"second"}
-	v := verification{continuation: "current", commands: [][]string{first, second}}
-	key := contract.CommandKey(first)
-	r := &contract.LocalTestReceipt{Head: "head", Argv: first, ID: "proof", Results: map[string]contract.CheckReceipt{key: {ID: "proof", Passed: true}}}
-	for _, binding := range []string{"", "other"} {
-		r.Continuation = binding
-		if v.resume(r) != nil {
-			t.Fatal("continued without a current plan")
-		}
-	}
-	r.Continuation = "current"
-	if y := v.resume(r); y == nil || !slices.Equal(y.Argv, second) {
-		t.Fatal(y)
-	}
-	for _, c := range []contract.CheckReceipt{{ID: "other", Passed: true}, {ID: "proof"}, {ID: "proof", Passed: true, Unmapped: []string{"x"}}, {ID: "proof", Alternate: true}} {
-		r.Results[key] = c
-		if v.resume(r) != nil {
-			t.Fatal("continued on incomplete evidence", c)
-		}
-	}
-}
-
-func TestReviewedRepairContinuation(t *testing.T) {
-	first, second := []string{"first"}, []string{"second"}
-	v := verification{commands: [][]string{first, second}, continuation: "bound"}
-	key := contract.CommandKey(first)
-	r := &contract.LocalTestReceipt{Head: "same", Results: map[string]contract.CheckReceipt{key: {ID: "01234567", Attempt: 1}}}
-	req := buildResult{Head: r.Head, Status: "queue-test", Check: "@plan", Attempt: 2}
-	var y *contract.LocalTestYield
-	if errors.As(v.request(req, r), &y) {
-		t.Fatal("retry without repair")
-	}
-	req.Detail = "01234567: restored the missing database fixture"
-	if !errors.As(v.request(req, r), &y) || y.Attempt != 2 || y.Continuation != "bound" {
-		t.Fatal(y)
-	}
-	r.Argv, r.ID, r.Continuation = y.Argv, "repaired", y.Continuation
-	r.Results[key] = contract.CheckReceipt{ID: r.ID, Attempt: 2, Passed: true}
-	if next := v.resume(r); next == nil || next.Attempt != 1 || !slices.Equal(next.Argv, second) {
-		t.Fatal(next)
-	}
-	r.Results[contract.CommandKey(second)] = contract.CheckReceipt{ID: "later", Attempt: 1}
-	if v.resume(r) != nil {
-		t.Fatal("implicit retry of another failure")
 	}
 }
 
@@ -498,11 +390,11 @@ func TestManageVerificationQueue(t *testing.T) {
 		t.Fatal("missing reviewed Manage commands", v, err)
 	}
 	var yield *contract.LocalTestYield
-	if !errors.As(v.request(report, nil), &yield) || !slices.Equal(yield.Argv, v.commands[0]) {
+	if !errors.As(v.next(report, nil), &yield) || !slices.Equal(yield.Argv, v.commands[0]) {
 		t.Fatal("missing component receipt was accepted")
 	}
 	receipt := &contract.LocalTestReceipt{Head: head, Results: map[string]contract.CheckReceipt{contract.CommandKey(yield.Argv): {Attempt: 1, Passed: true}}}
-	if !errors.As(v.request(report, receipt), &yield) || !slices.Equal(yield.Argv, v.commands[1]) {
+	if !errors.As(v.next(report, receipt), &yield) || !slices.Equal(yield.Argv, v.commands[1]) {
 		t.Fatal("missing combined validation receipt was accepted")
 	}
 	delete(b.Metadata, badge)
