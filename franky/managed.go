@@ -554,7 +554,10 @@ func resolveChecks(repo git.Repo, b, cp, spec bd.Bead, plan []bd.PlannedCheck, r
 	// Include named-only assignments and unchanged Critiques. Never carry
 	// worker evidence across a different target, plan or command sequence.
 	if tip, err := repo.Head(git.BranchName("checkpoint", b.Parent)); err == nil {
-		binding := []string{verificationScope(b, cp, spec), report.Head, tip, v.review, fmt.Sprint(v.combined, v.database, v.reused, v.pending)}
+		// Deferrals are controller state. MarkDeferred can set them before a
+		// contended integration returns to the worker in the same dispatch.
+		binding := []string{verificationScope(b, cp, spec), report.Head, tip, v.review,
+			fmt.Sprint(v.combined, v.database, v.reused, v.pending, cp.HasLabel(bd.DeferredSuite), cp.HasLabel(bd.DeferredCorpus))}
 		for _, argv := range v.commands {
 			binding = append(binding, contract.CommandKey(argv))
 		}

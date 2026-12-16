@@ -305,7 +305,7 @@ func verificationScope(b, cp, spec bd.Bead) string {
 		b.ID, string(b.Kind), b.Parent, b.Title, b.Description,
 		cp.CausedBy, spec.ID, spec.Description, bd.PlanRepo(spec),
 		string(cp.Metadata[bd.Adoption]), string(spec.Metadata[bd.ReviewedPlan]),
-		fmt.Sprint(bd.CombinedOwner(b), cp.HasLabel(bd.DeferredSuite), cp.HasLabel(bd.DeferredCorpus)),
+		fmt.Sprint(bd.CombinedOwner(b)),
 	})
 }
 

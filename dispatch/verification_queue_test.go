@@ -344,7 +344,7 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 }
 
 func TestReviewedPlanControlsQueueAndIntegration(t *testing.T) {
-	for _, mode := range []string{"chain", "repaired-critique", "retained", "recreated", "changed-runtime", "changed-scope", "legacy", "hold", "malformed", "invalid-delivery", "during-worker", "during-plan"} {
+	for _, mode := range []string{"chain", "repaired-critique", "retained", "recreated", "changed-runtime", "changed-scope", "legacy", "hold", "malformed", "invalid-delivery", "during-worker", "during-plan", "deferred-during-repair", "deferred-after-submit"} {
 		t.Run(mode, func(t *testing.T) { testReviewedPlanResume(t, mode) })
 	}
 }
@@ -414,6 +414,8 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 				res := readyReport(head, "")
 				res.Output = strings.Replace(res.Output, "{", `{"no_change":{"evidence":"invented delivery"},`, 1)
 				return res, nil
+			case "deferred-during-repair":
+				graph.Mutate(nativeCPID, func(b *bd.Bead) { b.Labels = []string{bd.DeferredSuite} })
 			case "during-worker":
 				graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Description = "Additional criterion" })
 			case "during-plan":
@@ -512,6 +514,8 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 		}
 	case "changed-runtime":
 		worker.runtime = "other-runtime"
+	case "deferred-after-submit":
+		graph.Mutate(nativeCPID, func(b *bd.Bead) { b.Labels = []string{bd.DeferredSuite} })
 	case "changed-scope":
 		graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Description = "Additional acceptance requirement" })
 	case "legacy":
@@ -523,7 +527,7 @@ echo 'test-run: pass=1 fail=0 error=0 skip=0'
 	}
 	out, err = runNativeBuildIn(t, ctx, graph, worker, nil)
 	switch mode {
-	case "changed-runtime", "changed-scope", "legacy", "hold":
+	case "changed-runtime", "changed-scope", "legacy", "hold", "deferred-after-submit":
 		if !graph.Bead(nativeBuildID).Open() || mode != "hold" && calls != 2 {
 			t.Fatal("published stale result or failed to ask for fresh evidence", calls, err)
 		}
