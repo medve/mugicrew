@@ -1,6 +1,7 @@
 package zoro
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1780,5 +1781,74 @@ func TestAdoptWrongRepositoryOnPublishedSpec(t *testing.T) {
 	}
 	if ObsoleteSuite(f.Bead(cp.ID), spec, plan) {
 		t.Fatal("lost separate database obligation")
+	}
+}
+
+func TestAdoptionCarriesRejectionsAcrossHeaderRepair(t *testing.T) {
+	t.Chdir(t.TempDir())
+	spec := bd.Bead{ID: "ws-s", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: AC1 AC8\nVerify AC1 AC8 | corpus-db | pgTAP 32"}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: spec.ID}
+	b := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open", Parent: cp.ID}
+	f := bdtest.New(t, spec, cp, bdtest.Claimed(b))
+	for _, note := range []string{"missing AC8", "missing AC1"} {
+		if err := bd.AddComment(cp.ID, feedbackPrefix(spec, "base")+note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := bd.AddComment(cp.ID, feedbackPrefix(spec, "other")+"stale"); err != nil {
+		t.Fatal(err)
+	}
+	h := &recordingHarness{}
+	for _, reply := range []string{"Acceptance IDs: AC8 AC1\nVerify AC1 AC8 | manual | pgTAP 32", "Verify AC1 AC8 | manual | pgTAP 32\nAcceptance IDs: AC8 AC1"} {
+		h.out = reply
+		if err := propose(stubCtx{h}, b, cp, spec, "base", []string{"AC1", "AC8"}); err == nil || !strings.Contains(err.Error(), "changed acceptance IDs") {
+			t.Fatal(err)
+		}
+	}
+	if err := propose(stubCtx{h}, b, cp, spec, "base", []string{"AC1", "AC8"}); err == nil || !strings.Contains(err.Error(), "needs a changed input") || len(h.invs) != 2 || f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
+		t.Fatal("retry budget bypassed", err)
+	}
+	p := h.invs[0].Prompt
+	if !strings.Contains(p, "missing AC8") || !strings.Contains(p, "missing AC1") || strings.Contains(p, "stale") || strings.Contains(p, "Acceptance IDs: A B") {
+		t.Fatal(p)
+	}
+}
+
+func TestAdoptPriorRowsOnMovedBase(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	for _, args := range [][]string{{"init", "-qb", "main"}, {"-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base"}} {
+		if err := exec.Command("git", args...).Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := git.Repo(dir)
+	base, _ := repo.Head("HEAD")
+	s := bd.Bead{ID: "ws-s", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-corpus"}, Description: "Acceptance IDs: AC1 AC10\nVerify AC1 AC10 | project-files | docs"}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+	b := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open", Parent: cp.ID}
+	const rows = "Verify AC1 | corpus-db | pgTAP\nVerify AC10 | corpus-check | docs"
+	a := bd.AdoptedPlan{Base: "old", Methods: true, Rows: "Acceptance IDs: AC1 AC10\n" + rows}
+	a.Digest = a.DigestFor(cp.ID, s)
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp.Metadata = bd.Meta{bd.Adoption: raw}
+	f := bdtest.New(t, s, cp, bdtest.Claimed(b))
+	h := &recordingHarness{out: "Verify AC1 AC10 | manual | docs"}
+	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || !strings.Contains(err.Error(), "AC1/corpus-db") {
+		t.Fatal("prior method lost", err)
+	}
+	a.Base = base
+	h.lay = func() {
+		h.out = rows
+		if len(h.invs) == 3 {
+			h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, s)
+		}
+	}
+	got, err := Adopt(stubCtx{h}, b, cp, s, base, repo)
+	if err != nil || len(h.invs) != 3 || !bd.Adopted(got, s, base) || f.Bead(s.ID).Description != s.Description {
+		t.Fatal(err)
 	}
 }

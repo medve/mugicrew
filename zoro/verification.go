@@ -42,20 +42,26 @@ func feedbackPrefix(s bd.Bead, base string) string {
 
 // Count only replies tied to this exact source and review base.
 func feedbackFor(id string, s bd.Bead, base string) (string, int, error) {
+	history, err := feedbackHistory(id, s, base)
+	if len(history) == 0 {
+		return "", 0, err
+	}
+	return history[len(history)-1], len(history), nil
+}
+
+func feedbackHistory(id string, s bd.Bead, base string) ([]string, error) {
 	prefix := feedbackPrefix(s, base)
 	notes, err := bd.Comments(id)
 	if err != nil {
-		return "", 0, err
+		return nil, err
 	}
-	var latest string
-	var count int
+	var history []string
 	for _, n := range notes {
 		if note, ok := strings.CutPrefix(n.Text, prefix); ok {
-			latest = note
-			count++
+			history = append(history, note)
 		}
 	}
-	return latest, count, nil
+	return history, nil
 }
 
 // Review the frozen input before any slice can be published, including
@@ -172,6 +178,8 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo) (bd.B
 				return bd.RemoveLabel(cp.ID, bd.DeferredSuite)
 			}
 			return err
+		} else if err == nil && current.Metadata[bd.Adoption] != nil {
+			keep = ids // A moved base does not retire the last reviewed obligations.
 		}
 		return propose(ctx, b, current, fresh, base, keep)
 	})
@@ -183,31 +191,51 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo) (bd.B
 
 func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, keep []string) error {
 	scope := methodGuidance(s)
+	input := base + string(cp.Metadata[bd.Adoption])
+	var previous []string
+	var header string
 	if len(keep) > 0 {
-		scope += " Replace unsupported methods only. Preserve all outcomes, every supported ID and method pair, and these IDs in order: " + strings.Join(keep, " ") + "\nPrior obligations: " + string(cp.Metadata[bd.Adoption])
+		header = "Acceptance IDs: " + strings.Join(keep, " ")
+		scope += " Replace unsupported methods only. Preserve all outcomes under EACH original ID, including shared checks, and every supported ID and method pair.\n" + header
+		if prior := cp.Metadata[bd.Adoption]; prior != nil {
+			scope += "\nPrior obligations: " + string(prior)
+		}
+		// The engine now supplies the header. Carry old rejections forward,
+		// but bound retries against this new input, shared by all siblings.
+		var err error
+		previous, err = feedbackHistory(cp.ID, s, input)
+		if err != nil {
+			return err
+		}
+		input += "\n" + header
 	}
 	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. %s\nSpec %s: %s\n%s", cp.ID, base, bd.PlanRepo(s), scope, s.ID, s.Title, s.Description), s)
-	input := base + string(cp.Metadata[bd.Adoption])
-	feedback, attempts, err := feedbackFor(cp.ID, s, input)
+	history, err := feedbackHistory(cp.ID, s, input)
 	if err != nil {
 		return err
 	}
-	if attempts >= 2 {
-		return fmt.Errorf("verification plan needs a changed input on %s: %s", cp.ID, feedback)
+	if len(history) >= 2 {
+		return fmt.Errorf("verification plan needs a changed input on %s: %s", cp.ID, history[len(history)-1])
 	}
-	if feedback != "" {
-		source += "\nPrevious rejection to address (advisory only): " + feedback
+	for _, note := range slices.Compact(append(previous, history...)) {
+		source += "\nPrevious rejection to address (advisory only): " + note
 	}
 	reject := func(problem error) error {
 		return errors.Join(problem, bd.AddComment(cp.ID, feedbackPrefix(s, input)+fmt.Sprintf("%.1600s", problem.Error())))
 	}
+	format := "Acceptance IDs: A B\nVerify A B | manual | Describe the observable outcome here"
+	if header != "" {
+		format = "The engine supplies " + header + ". Return only Verify rows, covering every listed ID. Example syntax for one row:\nVerify " + keep[0] + " | manual | Describe the observable outcome here"
+	}
 	rows, err := readPlan(ctx, b.ID, source+`
 
 Prepare the verification portion for remaining work. Use existing IDs in order or assign IDs to the existing criteria if absent. Use one exact method token per row. Group IDs sharing the same check. Combine outcomes for a given ID and method in one row. Include the affected integration services in the outcomes. Reserve broad checks for the final gate. Return ONLY plain text rows in this format, without commentary, headings or Markdown:
-Acceptance IDs: A B
-Verify A B | manual | Describe the observable outcome here`)
+`+format)
 	if err != nil {
 		return err
+	}
+	if ids, err := bd.AcceptanceIDs(rows); header != "" && err == nil && len(ids) == 0 {
+		rows = header + "\n" + rows
 	}
 	plan, err := bd.AdoptionRows(s, rows)
 	if err != nil {
