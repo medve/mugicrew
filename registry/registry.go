@@ -97,6 +97,9 @@ func RemnantOwner(landed contract.Kind) string {
 // session failed three times in a row (ADR 0341): it makes the Approval HITL again.
 const AutoApproveFailedLabel = "auto-approve:failed"
 
+// DecisionLabel marks a choice still owned by a human, even after a session exits.
+const DecisionLabel = "progression:decision"
+
 // autoApprove is the Workspace auto-approve snapshot, stamped by the loop at the
 // start of every tick (as git.LandStrategyName is wired from loop config), so
 // registry never imports cfglayer. Off until set.

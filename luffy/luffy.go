@@ -107,7 +107,15 @@ func (Luffy) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 			strategy = git.LandStrategyLocal
 		}
 		// push takes the non-gitlab leg: no MR, so the ordinary Approval prompt (ADR 0456 §5)
-		prompt, err = withRespin(withCarried(approvalPrompt(bead.ID, chart, specID != "", surgeries, a.HasLabel(registry.AutoApproveFailedLabel), strategy == git.LandStrategyGitlab), carriedLapsFor(a)), parent)
+		decisionPin, err := approvalDecisionPin(a)
+		if err != nil {
+			return nil, err
+		}
+		prompt = approvalPrompt(bead.ID, chart, specID != "", surgeries, a.HasLabel(registry.AutoApproveFailedLabel) && decisionPin == "", strategy == git.LandStrategyGitlab)
+		if decisionPin != "" {
+			prompt += fmt.Sprintf(decisionHITL, bead.ID, decisionPin, resolvedLine(decisionPin))
+		}
+		prompt, err = withRespin(withCarried(prompt, carriedLapsFor(a)), parent)
 		if err != nil {
 			return nil, fmt.Errorf("luffy.Launch: respin packet: %w", err)
 		}
@@ -210,6 +218,9 @@ var approveGitlab string
 
 //go:embed prompts/approval_afk_head.md
 var approvalAFKHead string
+
+//go:embed prompts/approval_scope.md
+var approvalScope string
 
 //go:embed prompts/approval_afk_tail.md
 var approvalAFKTail string
@@ -319,6 +330,49 @@ func afkHistoryLine(a AutoApprove) string {
 // approvedOutcome starts the AFK session's last line.
 const approvedOutcome = "Approved:"
 
+const decisionOutcome = "Decision required:"
+const decisionPinKey = "Approval decision pin:"
+
+func approvalDecisionPin(a bd.Bead) (string, error) {
+	original, recorded := git.ParseLine(a.Notes, decisionPinKey)
+	if !recorded {
+		return "", nil
+	}
+	if pin, ok := git.ParseCommit(a.Description); !ok || original == "" || original != pin {
+		return "", fmt.Errorf("approval %s: decision for %s does not cover %s", a.ID, original, pin)
+	}
+	return original, nil
+}
+
+// An empty reason resumes a handoff. The note precedes both labels so a retry
+// can finish the writes without asking another session to reconsider.
+func handOffDecision(a bd.Bead, pin, reason string) error {
+	if _, recorded := git.ParseLine(a.Notes, decisionPinKey); !recorded {
+		if reason == "" {
+			reason = "Resolve the existing decision on this Approval before publication."
+		}
+		if err := bd.AppendNotes(a.ID, decisionPinKey+" "+pin+"\n"+decisionOutcome+" "+reason); err != nil {
+			return err
+		}
+	}
+	if !a.HasLabel(registry.DecisionLabel) {
+		if err := bd.AddLabel(a.ID, registry.DecisionLabel); err != nil {
+			return err
+		}
+	}
+	return bd.AddLabel(a.ID, registry.AutoApproveFailedLabel)
+}
+
+func decisionPending(a bd.Bead) bool {
+	_, recorded := git.ParseLine(a.Notes, decisionPinKey)
+	return recorded || a.HasLabel(registry.DecisionLabel)
+}
+
+func resolvedLine(pin string) string { return "Decision confirmed for " + pin }
+
+//go:embed prompts/approval_decision_hitl.md
+var decisionHITL string
+
 // surgerySlot is the core's Surgery line (Spec D7): on a surgery Checkpoint the
 // Surgeries open the packet, on a Spec'd one they follow the Spec under a
 // heading. No Surgeries leaves the packet unchanged.
@@ -346,6 +400,9 @@ func approvalPrompt(approvalID string, chart, hasSpec bool, surgeries []bd.Bead,
 	history := ""
 	if fellBack {
 		history = "\n\nThis Approval fell back from AFK auto-approve. Before the approved ending, add the line \"" + fellBackLine + "\" to the packet's Approval History."
+		if gitlab {
+			history += " Only after the human confirms the scope and packet, write it with that line last in Approval History. GitLab supplies the approved ending later."
+		}
 	}
 	rework := approvalReworkCheckpoint
 	if chart {
@@ -371,7 +428,7 @@ func approveBullet(approvalID string, gitlab bool) string {
 // already closed, or a body with no Packet beyond the pin) does nothing.
 func OpenFallbackMR(approvalID string) error {
 	a, err := bd.Show(approvalID)
-	if err != nil || a.Kind != contract.KindApproval || !a.Open() || !a.HasLabel(registry.AutoApproveFailedLabel) {
+	if err != nil || a.Kind != contract.KindApproval || !a.Open() || !a.HasLabel(registry.AutoApproveFailedLabel) || a.HasLabel(registry.DecisionLabel) {
 		return err
 	}
 	strategy, err := git.LandStrategyName()
@@ -382,7 +439,15 @@ func OpenFallbackMR(approvalID string) error {
 	if !ok {
 		return nil
 	}
-	if err := checkPacket(a.Description, pin, "", ""); err != nil {
+	// A clean exit alone cannot vouch for a packet left by an AFK attempt.
+	// The technical fallback already requires its own history line (ADR 0341).
+	line := fellBackLine
+	if original, err := approvalDecisionPin(a); err != nil {
+		return err
+	} else if original != "" {
+		line = resolvedLine(pin)
+	}
+	if err := checkPacket(bd.RemoveBodyLine(a.Description, bd.ReceiptPrefix), pin, "", line); err != nil {
 		slog.Warn("luffy.fallback_mr_no_packet", "bead", approvalID, "err", err)
 		return nil // the Packet was never written: nothing to open an MR with
 	}
@@ -408,13 +473,13 @@ func OpenFallbackMR(approvalID string) error {
 // approvalPromptAFK renders the headless session Run drives: the shared core
 // between the AFK head and tail, the tail carrying the Draft block.
 func approvalPromptAFK(approvalID string, chart, hasSpec bool, surgeries []bd.Bead, historyLine string) string {
-	return fmt.Sprintf(approvalAFKHead+coreFor(chart)+approvalAFKTail, approvalID, surgerySlot(hasSpec, surgeries), "", contract.DraftInstruction(approvalID), diffForPacket, historyLine)
+	return fmt.Sprintf(approvalAFKHead+approvalScope+coreFor(chart)+approvalAFKTail, approvalID, surgerySlot(hasSpec, surgeries), "", contract.DraftInstruction(approvalID), diffForPacket, historyLine)
 }
 
 // approvalPromptAFKWait renders the gitlab-without-auto-approve variant: the same core,
 // a tail with no History ending line.
 func approvalPromptAFKWait(approvalID string, chart, hasSpec bool, surgeries []bd.Bead) string {
-	return fmt.Sprintf(approvalAFKWaitHead+coreFor(chart)+approvalAFKWaitTail, approvalID, surgerySlot(hasSpec, surgeries), "", contract.DraftInstruction(approvalID), diffForPacket)
+	return fmt.Sprintf(approvalAFKWaitHead+approvalScope+coreFor(chart)+approvalAFKWaitTail, approvalID, surgerySlot(hasSpec, surgeries), "", contract.DraftInstruction(approvalID), diffForPacket)
 }
 
 // runApproval is the AFK Approval arm (Spec D8, the Usopp hybrid): run the
@@ -433,6 +498,12 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 	pin, ok := git.ParseCommit(a.Description)
 	if !ok {
 		return fmt.Errorf("luffy.Run: approval %s carries no Commit: pin", bead.ID)
+	}
+	if a.HasLabel(registry.AutoApproveFailedLabel) {
+		return nil // a stale dispatch cannot resume an Approval already handed to HITL
+	}
+	if decisionPending(a) {
+		return handOffDecision(a, pin, "")
 	}
 	patchID, _ := git.ParsePatchID(a.Description) // a Chart's Approval carries one beside the pin; the session must keep it
 	parent, chart, specID, surgeries, err := intentBehind(a)
@@ -482,11 +553,26 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 	if err != nil || !open {
 		return err // swept or closed during the run: done, no further writes
 	}
+	if a.Parent != before.Parent || a.ID != before.ID || a.Status != before.Status || a.Assignee != before.Assignee || bd.ClaimTokenOf(a) != bd.ClaimTokenOf(before) {
+		return fmt.Errorf("approval changed the reviewed claim")
+	}
 	if proof != "" {
 		got, err := bd.PacketProof(a)
-		if err != nil || got != proof || a.Metadata[bd.ReviewProof] == nil || a.Parent != before.Parent || a.ID != before.ID || a.Status != before.Status || a.Assignee != before.Assignee {
+		if err != nil || got != proof || a.Metadata[bd.ReviewProof] == nil {
 			return fmt.Errorf("approval changed the reviewed proof or claim")
 		}
+	}
+	if reason, held := strings.CutPrefix(outcome, decisionOutcome); held {
+		if strings.TrimSpace(reason) == "" {
+			return fmt.Errorf("approval %s: missing decision reason", a.ID)
+		}
+		return handOffDecision(a, pin, strings.TrimSpace(reason))
+	}
+	if a.HasLabel(registry.AutoApproveFailedLabel) {
+		return nil
+	}
+	if decisionPending(a) {
+		return handOffDecision(a, pin, "")
 	}
 	if !strings.HasPrefix(outcome, approvedOutcome) {
 		return fmt.Errorf("luffy.Run: approval %s: final line %q is not an %s outcome", bead.ID, outcome, approvedOutcome)
@@ -527,7 +613,7 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 // checkPacket requires the written Approval body to keep the claimed pin verbatim
 // and first, the Patch-id: line the Approval carried (patchID, if any) verbatim directly
 // after it, to hold a packet beyond them, and to end Approval History with the run's
-// auto-approved line.
+// expected line.
 func checkPacket(body, pin, patchID, line string) error {
 	pinLine := git.CommitPin(pin)
 	lines := strings.SplitN(strings.TrimSpace(body), "\n", 3)
@@ -551,17 +637,10 @@ func checkPacket(body, pin, patchID, line string) error {
 		}
 		return nil
 	}
-	if !historyEndsAuto(body, line) {
+	if last, in := bd.ApprovalHistoryLast(body); !in || last != line {
 		return fmt.Errorf("Approval History does not end with %q", line)
 	}
 	return nil
-}
-
-// historyEndsAuto is whether the body's last Approval History section ends, before
-// the next heading or the end, with the auto-approved line.
-func historyEndsAuto(body, line string) bool {
-	last, in := bd.ApprovalHistoryLast(body)
-	return in && last == line
 }
 
 // historyEndsAny is whether the body's Approval History ends with any auto-approved line.

@@ -31,7 +31,7 @@ var DefaultProgressionKinds = []contract.Kind{contract.KindSignal, contract.Kind
 // A launch is consumed even after a crash. A pending decision survives a
 // quota reset independently of that launch.
 const ProgressionLaunchedLabel = "progression:launched"
-const DecisionLabel = "progression:decision"
+const DecisionLabel = registry.DecisionLabel
 
 // The defaults of an enabled policy: the conservative ones.
 const (
@@ -356,6 +356,10 @@ func (e ProgressionEnv) HITLStage(b bd.Bead) (st Stage, eligible bool) {
 	}
 	if b.HasLabel(DecisionLabel) {
 		return Stage{Status: StatusAwaitingHumanDecision, Cause: "decision-record-open"}, false
+	}
+	// The HITL fallback permits recovery. A failed packet alone asks no question.
+	if b.Kind == contract.KindApproval && b.HasLabel(registry.AutoApproveFailedLabel) {
+		return Stage{Status: StatusOperationalFailure, Cause: registry.AutoApproveFailedLabel}, false
 	}
 	if b.HasLabel(ProgressionLaunchedLabel) {
 		return Stage{Status: e.unfinishedTurn(b), Cause: "autolaunched-session-ended-open"}, false

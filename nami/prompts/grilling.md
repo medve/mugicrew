@@ -25,7 +25,10 @@ skipping its Claim step: the TUI claimed this bead when it launched you.
    facts you can verify and applicable decisions the owner already made.
    Continue work covered by those answers. If every question is settled this
    way, proceed to the next step without a repeat interview.
-   For material decisions that remain after research, follow crew doc grilling.md and crew doc domain-modeling.md.
+   Look beyond this thread for superseding decisions. A merged implementation
+   shows current behavior but cannot authorize new scope. For unresolved
+   changes to behavior, acceptance, ownership, cost or operational risk,
+   follow crew doc grilling.md and crew doc domain-modeling.md.
    Explain the remaining choice and its consequence, and collect independent
    questions in one round. When a source read fails, try other authorized paths.
    If the gap still blocks an answer, record the missing evidence and next lookup,

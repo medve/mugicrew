@@ -127,7 +127,7 @@ func TestLaunchErrorsForEveryKind(t *testing.T) {
 // turn into %!(...)) — guards a broken embed or a literal %.
 func TestPromptRenders(t *testing.T) {
 	p := reviewPrompt(reviewArgs{ReviewID: "ws-rev", CheckpointID: "ws-cp", SpecID: "ws-spec", Branch: "checkpoint/ws-cp", Pin: "deadbeef"})
-	for _, want := range []string{"ws-rev", "ws-cp", "ws-spec", "checkpoint/ws-cp", "deadbeef"} {
+	for _, want := range []string{"ws-rev", "ws-cp", "ws-spec", "checkpoint/ws-cp", "git diff {{MAINLINE}}...deadbeef", "pending sibling changes", "exact limit", "blocking Critique", "existing pivot"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("review prompt missing %q", want)
 		}

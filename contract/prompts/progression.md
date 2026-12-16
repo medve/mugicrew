@@ -36,8 +36,9 @@ migration, compatibility, security or data-loss risk. A wider blast radius or a
 hard rollback. Meaningful cost or maintenance growth. A broad refactor or scope
 growth. A choice between a simple bounded option and a substantially larger one.
 Uncertainty that materially affects users, money, access or reliability.
-First check that the change is necessary and compare it with the simplest
-adequate option, then escalate what remains.
+Check necessity against the requested outcome and the simplest adequate option.
+Inspect the project's supported tools first. Keep unrelated discoveries separate.
+Escalate unresolved choices before dependent work or publication, including a Draft.
 
 ### Research before you ask
 
@@ -47,9 +48,9 @@ design, and the environment evidence your task permits. Reuse an earlier answer
 only when its authority, scope and conditions match this decision, and record
 where it came from. Code shows what is implemented, not what was intended. The
 newest comment does not automatically replace an older decision. Missing access
-is an evidence gap, not an answer. Reconcile conflicting sources, and name the
-conflict if you cannot. A question whose answer is already on record is a
-failure.
+is an evidence gap, not an answer. Reconcile conflicting sources by authority,
+scope and supersession. Distinguish a proposal from a ruling. If a material
+conflict remains, identify the conflicting sources and the affected action.
 
 ### A decision that is still open
 
