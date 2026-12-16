@@ -86,6 +86,15 @@ func classifyStages(env ProgressionEnv, ready, open []bd.Bead, orphaned map[stri
 	return rows
 }
 
+// Interactive interviews and legacy launchers can leave questions in the pane.
+// Routine launches explicitly mark decisions. An unmarked stop needs diagnosis.
+func (e ProgressionEnv) unfinishedTurn(b bd.Bead) StageStatus {
+	if e.Policy.Routine && b.HasLabel(ProgressionLaunchedLabel) && !b.HasLabel(DecisionLabel) && b.Kind != contract.KindErrand {
+		return StatusOperationalFailure
+	}
+	return StatusAwaitingHumanDecision
+}
+
 // runningHITL is the stage of an in_progress HITL bead from its session: a prompt up
 // or an ended turn is the human's, an exited pane or a claim with no session is a
 // failure to name, anything else is running.
@@ -103,7 +112,7 @@ func (e ProgressionEnv) runningHITL(b bd.Bead) Stage {
 		case s.Waiting == session.WaitTurn && s.Armed():
 			return Stage{Status: StatusRunning, Cause: "closing:auto-exit-armed" + auto}
 		case s.Waiting == session.WaitTurn:
-			return Stage{Status: StatusAwaitingHumanDecision, Cause: "turn-ended-no-closing-line" + auto, Locator: sessionLocator(b.ID)}
+			return Stage{Status: e.unfinishedTurn(b), Cause: "turn-ended-no-closing-line" + auto, Locator: sessionLocator(b.ID)}
 		}
 		return Stage{Status: StatusRunning, Cause: "live-session" + auto}
 	case session.Exited:
@@ -111,7 +120,10 @@ func (e ProgressionEnv) runningHITL(b bd.Bead) Stage {
 	}
 	switch b.Kind {
 	case contract.KindSurgery, contract.KindErrand, contract.KindDiscussion, contract.KindCheckup:
-		return Stage{Status: StatusAwaitingHumanDecision, Cause: "claim-at-rest"}
+		if auto != "" && b.Kind == contract.KindErrand {
+			return Stage{Status: StatusAwaitingHumanDecision, Cause: "claim-at-rest"}
+		}
+		return Stage{Status: StatusOperationalFailure, Cause: "claim-at-rest"}
 	}
 	return Stage{Status: StatusOperationalFailure, Cause: "claim-without-session"}
 }
@@ -160,7 +172,9 @@ func verdictStage(v Verdict) Stage {
 		}
 	case CauseInheritedPause:
 		st.Status = StatusManualHold
-	case CauseSurgeryHold, CauseDefectOpen, CausePivotOpen, CauseAwaitingApproval, CauseBehindMainline:
+	case CauseBehindMainline:
+		st.Status = StatusOperationalFailure
+	case CauseSurgeryHold, CauseDefectOpen, CausePivotOpen, CauseAwaitingApproval:
 		st.Status = StatusAwaitingHumanDecision
 	case CauseForeignLanding:
 		st.Status = StatusAwaitingExternalOwner

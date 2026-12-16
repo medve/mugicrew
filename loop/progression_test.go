@@ -220,7 +220,7 @@ func TestProgressionIneligibleDoesNotStart(t *testing.T) {
 		{name: "kind not covered", config: "[progression]\nenabled = true\nkinds = [\"survey\"]\n", bead: sig("x", 0, 0), wantNoWaitEv: true},
 		{name: "already launched once", config: policyOn, bead: sig("x", 0, 0, func(b *bd.Bead) { b.Labels = append(b.Labels, ProgressionLaunchedLabel) }), status: StatusAwaitingHumanDecision, wantCause: "autolaunched-session-ended-open"},
 		{name: "waits on a human decision", config: policyOn, bead: sig("x", 0, 0, func(b *bd.Bead) { b.BlockedBy = []string{"pv"} }),
-			more: []bd.Bead{{ID: "pv", Kind: contract.KindPivot, Status: "open"}}, status: StatusAwaitingHumanDecision, wantCause: "blocked-by-human-decision", offFrontier: true},
+			more: []bd.Bead{{ID: "pv", Kind: contract.KindPivot, Status: "open"}}, status: StatusAwaitingPrerequisite, wantCause: "blocked-by-human-decision", offFrontier: true},
 		{name: "waits on an outside owner", config: policyOn, bead: sig("x", 0, 0, func(b *bd.Bead) { b.BlockedBy = []string{"lt"} }),
 			more: []bd.Bead{{ID: "lt", Kind: contract.KindLatch, Status: "open"}}, status: StatusAwaitingExternalOwner, wantCause: "blocked-by-external-owner", offFrontier: true},
 		{name: "outside the named Initiatives", config: "concurrency = 3\n[progression]\nenabled = true\ninitiatives = [\"other\"]\n", bead: sig("x", 0, 0), status: StatusReadyNotDispatched, wantCause: "human-launch-only:outside-scope"},
@@ -393,7 +393,7 @@ func TestProgressionRaceWithManualLaunchStartsOnce(t *testing.T) {
 // A Signal whose session ended without closing it (it raised a decision) is awaiting a
 // human decision and is not launched again; its claim was released at the session's exit.
 func TestProgressionEscalatedSignalIsNotRelaunched(t *testing.T) {
-	esc := sig("esc", 0, 0, func(b *bd.Bead) { b.Labels = append(b.Labels, ProgressionLaunchedLabel) })
+	esc := sig("esc", 0, 0, func(b *bd.Bead) { b.Labels = append(b.Labels, ProgressionLaunchedLabel, "progression:decision") })
 	h := newProg(t, policyOn, with(progBase, esc)...)
 	for range 3 {
 		h.progress()
@@ -429,7 +429,7 @@ func TestStagesEscalationBlocksOnlyTheDependent(t *testing.T) {
 	ready, _ := bd.Ready()
 	rows := classifyStages(newProgressionEnv(ProgressionSetting("."), open, nil, false, 0), ready, open, nil, 0, nil)
 	_ = h
-	if r := stageOf(rows, "dep"); r.Status != StatusAwaitingHumanDecision || r.Cause != "blocked-by-human-decision" || !slices.Equal(r.Holders, []string{"g"}) {
+	if r := stageOf(rows, "dep"); r.Status != StatusAwaitingPrerequisite || r.Cause != "blocked-by-human-decision" || !slices.Equal(r.Holders, []string{"g"}) {
 		t.Errorf("dependent = %+v, want awaiting-human-decision held by g", r.Stage)
 	}
 	if r := stageOf(rows, "free"); r.Status != StatusReadyNotDispatched || r.Cause != "loop-candidate" {
@@ -782,5 +782,88 @@ func TestProgressionAwaitingDecisionOncePerTurn(t *testing.T) {
 	h.progress()
 	if n := countEvents(*h.evs, "progression.awaiting_decision"); n != 3 {
 		t.Errorf("events = %d for a closing turn, want it still 3", n)
+	}
+}
+
+func TestRoutineChartReviewAndDecision(t *testing.T) {
+	review := child(progBase[1], "fr", contract.KindForgeReview, "closed")
+	g := child(progBase[1], "g", contract.KindGrilling, "open")
+	g.Description = "Source: !123 thread 45"
+	g.DiscoveredFrom = []string{"fr"}
+	question := child(progBase[1], "question", contract.KindGrilling, "open")
+	h := newProg(t, policyOn+"routine=true\n", with(progBase, review, g, question)...)
+	open, _ := bd.OpenList()
+	sparse := g
+	sparse.DiscoveredFrom = nil
+	h.l.progress([]bd.Bead{sparse}, open, 0)
+	if !slices.Equal(h.startedIDs(), []string{"g"}) || !strings.Contains(h.prompts["g"], "progression:decision") {
+		t.Fatal(h.startedIDs(), *h.evs)
+	}
+	delete(h.sessions, "g")
+	h.g.Mutate("g", func(x *bd.Bead) {
+		x.Assignee = ""
+		x.Status = "open"
+		x.Labels = []string{DecisionLabel} // a quota hold returned the launch label
+	})
+	if why := stillLaunchable("g"); why != "already-launched-or-waiting" {
+		t.Fatal(why)
+	}
+	if err := bd.AddComment("g", "ordinary comment"); err != nil {
+		t.Fatal(err)
+	}
+	h.progress()
+	if len(h.startedIDs()) != 1 {
+		t.Fatal("retried without answer")
+	}
+	h.g.Mutate("g", func(x *bd.Bead) { x.Notes = "Recorded answer and scope"; x.Labels = nil })
+	h.progress()
+	if !slices.Equal(h.startedIDs(), []string{"g", "g"}) {
+		t.Fatal(h.startedIDs())
+	}
+}
+
+func TestRoutineUnfinishedTurn(t *testing.T) {
+	env := ProgressionEnv{Policy: Progression{Routine: true}, Sessions: map[string]session.Info{"x": {State: session.Alive, Waiting: session.WaitTurn}}}
+	x := bd.Bead{ID: "x", Kind: contract.KindSignal}
+	if env.runningHITL(x).Status != StatusAwaitingHumanDecision {
+		t.Fatal("manual interview hidden")
+	}
+	x.Labels = []string{ProgressionLaunchedLabel}
+	if env.runningHITL(x).Status != StatusOperationalFailure {
+		t.Fatal("silent stop reported as decision")
+	}
+	x.Labels = append(x.Labels, DecisionLabel)
+	if env.runningHITL(x).Status != StatusAwaitingHumanDecision {
+		t.Fatal("decision hidden")
+	}
+}
+
+func TestReviewSourceAloneDoesNotAuthorize(t *testing.T) {
+	g := child(progBase[1], "g", contract.KindGrilling, "open")
+	g.Description = "Source: !123 thread 45"
+	g.DiscoveredFrom = []string{"fr"}
+	rev := child(progBase[1], "fr", contract.KindForgeReview, "closed")
+	env := ProgressionEnv{Policy: Progression{Enabled: true, Routine: true, Kinds: DefaultProgressionKinds}, Open: idleMap(with(progBase, rev, g))}
+	if !env.routineGrilling(g) {
+		t.Fatal("missing review")
+	}
+	env.Policy.Routine = false
+	if env.routineGrilling(g) {
+		t.Fatal("not opted in")
+	}
+	env.Policy.Routine = true
+	rev.Parent = "other"
+	env.Open["fr"] = rev
+	if env.routineGrilling(g) {
+		t.Fatal("wrong parent")
+	}
+	g.Labels = []string{ProgressionAutoLabel}
+	g.Notes = "Recorded decision"
+	if !env.routineGrilling(g) {
+		t.Fatal("answer did not reach owner")
+	}
+	env.Open["cc"] = bd.Bead{Kind: contract.KindChartConflict, BlockedBy: []string{"g"}}
+	if env.routineGrilling(g) {
+		t.Fatal("conflict")
 	}
 }

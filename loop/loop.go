@@ -749,7 +749,7 @@ func (l *Loop) tick() error {
 	}
 	orphaned := Orphans(inProgress)
 	inflight := CountInflight(inProgress, orphaned)
-	l.sweep(open, inflight)
+	l.sweep(open)
 	cands = l.sprint.byEffectivePriority(cands, open)
 	held := map[string]bool{}
 	l.mu.Lock()
@@ -765,9 +765,6 @@ func (l *Loop) tick() error {
 		})
 	}
 	// "." is the Workspace root: Run chdirs there (chdirRepoRoot) before any tick.
-	if l.sprint.advice != nil {
-		inflight++
-	}
 	// A policy session that is working holds a slot of the same pool; one idle on a decision holds none (ADR 0471).
 	cc := newContextCap(capRunning(inProgress, orphaned), open)
 	active, capacity := inflight+l.policyWorking(open), Pool(".")

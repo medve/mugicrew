@@ -70,4 +70,4 @@ If it fails with *already exists* or *1213*, re-run the same create: nothing was
 
 %[4]s
 
-Check the independent sprint assessment in the bead comments before asking. Verify its sources and scope. Resolve supported facts yourself. Keep unanswered parts visible and preserve original numbering. A recommendation cannot supply authority or replace senior research review.
+Verify the authority and scope of prior answers in the record before asking. Resolve supported facts yourself. Keep unanswered parts visible and preserve original numbering. A recommendation cannot supply authority or replace senior research review.

@@ -2833,6 +2833,20 @@ func (r Repo) VerifyEffortHead(id, verified string) (string, error) {
 	return head, nil
 }
 
+// VerifyCheckpointSuite records no code. A verification-only effort must
+// be clean and on the exact live Checkpoint commit under the land lock.
+func (r Repo) VerifyCheckpointSuite(container, id, verified string) error {
+	head, err := r.VerifyEffortHead(id, verified)
+	if err != nil {
+		return err
+	}
+	err = r.acceptNoChange(container, head)
+	if errors.Is(err, errMoved) {
+		return ErrVerificationStale
+	}
+	return err
+}
+
 // IntegrateVerifiedBuild squashes the exact reviewed tree without rebasing it
 // after verification. The container CAS owns the held and landed checks, and a
 // no_change acceptance (nothing committed) passes the same refusal under the land

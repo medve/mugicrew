@@ -27,9 +27,14 @@ Judge from the graph, not from memory:
 
       bd dep list %[1]s --direction=up --json     # then keep only the CLOSED parent-child children
 
+  For a Survey closed with `mapped:`, read its notes and verify the cited
+  evidence against the Destination. Decide whether anything is missing before
+  stamping. Mapping alone settles no decision.
+
+  For the remaining children apply the usual filter.
   Read only the closed kind:grilling, kind:research and kind:prototype
-  children, and skip every other child: for example the kind:survey child (the
-  charting session), kind:landing children, including obsoleted ones (land
+  children, and skip every other child, including a kind:survey child
+  without the `mapped:` handoff, kind:landing children, including obsoleted ones (land
   attempts), and kind:chart-conflict children (resolved rebases). None of them
   records a defog decision, so each settles no answer.
 

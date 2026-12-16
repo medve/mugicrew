@@ -1,6 +1,14 @@
 ### Signal triage without a human
 
-- You may do **ACCEPT** only when the Signal itself states the outcome the human wants
+{{if .}}- Inspect the Signal's external reference first. A Jira mirror cannot use
+  ACCEPT. Only for an assigned open-sprint mirror with explicit authorization
+  to proceed on this record, verify the current issue, its history, duplicates,
+  existing owners and blockers. If unowned and the granted scope and phase one
+  are unambiguous, use the native **INITIATIVE** steps with the same scope and
+  priority. File just its first member. Never reparent work or drop a wait.
+  A duplicate still needs the proof below. Otherwise record the missing
+  decision. An intake or verification request alone grants no implementation.
+{{end}}- You may do **ACCEPT** only when the Signal itself states the outcome the human wants
   and the Destination you would write for the Chart restates that outcome without adding
   scope: nothing wider, no new behavior, no extra surface, no changed acceptance. When
   the Destination would need your own scope, a choice between readings of the Signal,
@@ -11,13 +19,14 @@
   it covers the Signal exactly (the sources you compared, what matches). Put the target
   id and that evidence in the close reason. Without both, ask a human instead.
 - You may not do **REJECT** at all: rejecting a report is the human's call, whatever the
-  evidence. Nor may you do **FAST LANE** (approval is Spec acceptance), **INITIATIVE**
+  evidence. Nor may you do **FAST LANE** (approval is Spec acceptance), {{if .}}any other **INITIATIVE**{{else}}**INITIATIVE**{{end}}
   or **REROUTE**, nor choose an Initiative for a Signal that has none when one is
   required. Each needs the human's yes.
-- When the Signal needs one of those, or you cannot meet the ACCEPT or DUPLICATE
-  condition, do not run `mugicrew reconcile`. Record the decision packet on the Signal,
-  in one comment:
+- When none of the permitted outcomes applies, do not run `mugicrew reconcile`. Record the decision packet on the Signal,
+  {{if .}}keeping prior notes:
+  `bd update <signal-id> --add-label progression:decision --append-notes "<the packet>"`
+  {{else}}in one comment:
   `bd comments add <signal-id> "<the packet>"`
-  Leave the Signal open and draft nothing, then print the closing lines. Mugicrew
+  {{end}}Leave the Signal open and draft nothing, then print the closing lines. Mugicrew
   keeps the Signal out of automatic launch and lists it as awaiting a human
-  decision, with your comment as the record.
+  decision, with the packet as the record.

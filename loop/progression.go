@@ -20,22 +20,18 @@ import (
 // AFK path still never dispatches a Signal or Survey. This is a second, separate
 // step of the tick, off unless the Workspace turns it on.
 
-// ProgressionKinds is every kind the policy can cover. The rest of the HITL kinds
-// ask a human for the decision itself (a Grilling, a Pivot, a Remnant's disposition,
-// a Checkup's repair), so an unattended session would have nothing to do. An Errand
-// is covered only while none of its steps needs a human (HumanGate).
+// ProgressionKinds are the configurable entry points. Routine Chart review
+// follows Survey scope. Errand eligibility also requires HumanGate.
 var ProgressionKinds = []contract.Kind{contract.KindSignal, contract.KindSurvey, contract.KindErrand}
 
 // DefaultProgressionKinds is what an enabled policy covers with no kinds key: the
 // narrower pair. An Errand is a further opt-in.
 var DefaultProgressionKinds = []contract.Kind{contract.KindSignal, contract.KindSurvey}
 
-// ProgressionLaunchedLabel marks a bead the policy launched. It is the durable "one
-// automatic launch per bead" fence: a session that ends without closing its bead
-// (it escalated a decision) leaves the bead open and labelled, so the loop never
-// relaunches it, and a human reads it as awaiting a decision. A human clears it with
-// bd label remove, or launches the bead by hand, which ignores the label.
+// A launch is consumed even after a crash. A pending decision survives a
+// quota reset independently of that launch.
 const ProgressionLaunchedLabel = "progression:launched"
+const DecisionLabel = "progression:decision"
 
 // The defaults of an enabled policy: the conservative ones.
 const (
@@ -47,6 +43,7 @@ const (
 // Progression is the resolved [progression] policy and where it came from.
 type Progression struct {
 	Enabled     bool
+	Routine     bool            // Route settled work through its existing owner and review, including Chart MR feedback.
 	Kinds       []contract.Kind // the covered kinds, a subset of ProgressionKinds
 	MaxPriority int             // launch a bead whose effective priority is at most this (P0 is 0)
 	MaxWaiting  int             // policy sessions idle on a human's decision at once (they hold no pool slot)
@@ -58,7 +55,37 @@ type Progression struct {
 }
 
 // Covers reports whether the policy covers kind.
-func (p Progression) Covers(k contract.Kind) bool { return p.Enabled && slices.Contains(p.Kinds, k) }
+func (p Progression) Covers(k contract.Kind) bool {
+	if k == contract.KindGrilling {
+		return p.Routine && p.Covers(contract.KindSurvey)
+	}
+	return p.Enabled && slices.Contains(p.Kinds, k)
+}
+
+// A Source line alone could be quoted text. Require its actual review on this
+// Chart. An explicit hand-back lets Nami check a recorded answer once.
+func (e ProgressionEnv) routineGrilling(b bd.Bead) bool {
+	if !e.Policy.Covers(b.Kind) || b.Kind != contract.KindGrilling {
+		return false
+	}
+	chart, ok := e.Open[b.Parent]
+	if !ok || chart.Kind != contract.KindChart || chart.Status != "open" {
+		return false
+	}
+	for _, x := range e.Open {
+		if x.Kind == contract.KindChartConflict && slices.Contains(x.BlockedBy, b.ID) {
+			return false
+		}
+	}
+	if b.HasLabel(ProgressionAutoLabel) {
+		return strings.TrimSpace(b.Notes) != ""
+	}
+	if len(contract.SourcesOf(b.Description)) == 0 || len(b.DiscoveredFrom) != 1 {
+		return false
+	}
+	review, err := e.lookup(b.DiscoveredFrom[0])
+	return err == nil && review.Kind == contract.KindForgeReview && review.Parent == chart.ID && review.Status == "closed"
+}
 
 // ProgressionSetting reads [progression] from the local layer, then the checked-in one,
 // then off, re-read on every call. The local layer wins as a whole table. This table is
@@ -82,6 +109,7 @@ func readProgression(path string) (Progression, cfglayer.State) {
 	var cfg struct {
 		Progression *struct {
 			Enabled     *bool
+			Routine     bool
 			Kinds       *[]string
 			MaxPriority *int `toml:"max_priority"`
 			MaxWaiting  *int `toml:"max_waiting"`
@@ -98,7 +126,7 @@ func readProgression(path string) (Progression, cfglayer.State) {
 	if c == nil {
 		return Progression{}, cfglayer.Missing
 	}
-	p := Progression{MaxPriority: DefaultProgressionMaxPriority, MaxWaiting: DefaultProgressionMaxWaiting, MaxTurnMin: DefaultProgressionMaxTurnMin}
+	p := Progression{Routine: c.Routine, MaxPriority: DefaultProgressionMaxPriority, MaxWaiting: DefaultProgressionMaxWaiting, MaxTurnMin: DefaultProgressionMaxTurnMin}
 	p.Kinds = slices.Clone(DefaultProgressionKinds)
 	bad := func(what string, v any) (Progression, cfglayer.State) {
 		slog.Warn("config.unusable", "path", path, "progression", what, "value", fmt.Sprint(v))
@@ -306,6 +334,9 @@ func waitOf(holders []bd.Bead) Stage {
 		}
 	}
 	st.Cause = "blocked-by-" + strings.TrimPrefix(string(st.Status), "awaiting-")
+	if st.Status == StatusAwaitingHumanDecision {
+		st.Status = StatusAwaitingPrerequisite
+	} // Only the holder needs a decision.
 	return st
 }
 
@@ -321,11 +352,14 @@ func (e ProgressionEnv) HITLStage(b bd.Bead) (st Stage, eligible bool) {
 	if st, held := e.holdStage(b); held {
 		return st, false
 	}
+	if b.HasLabel(DecisionLabel) {
+		return Stage{Status: StatusAwaitingHumanDecision, Cause: "decision-record-open"}, false
+	}
 	if b.HasLabel(ProgressionLaunchedLabel) {
-		return Stage{Status: StatusAwaitingHumanDecision, Cause: "autolaunched-session-ended-open"}, false
+		return Stage{Status: e.unfinishedTurn(b), Cause: "autolaunched-session-ended-open"}, false
 	}
 	// A ready Grilling or Pivot is the question itself, native and open: the human's to answer.
-	if b.Kind == contract.KindGrilling || b.Kind == contract.KindPivot {
+	if b.Kind == contract.KindGrilling && !e.routineGrilling(b) || b.Kind == contract.KindPivot || b.Kind == contract.KindApproval {
 		return Stage{Status: StatusAwaitingHumanDecision, Cause: "decision-record-open"}, false
 	}
 	// An Errand with a step only a human may take is never launched by the policy, covered or not.
@@ -406,6 +440,9 @@ func (e ProgressionEnv) holdStage(b bd.Bead) (Stage, bool) {
 	if causes := bd.PausedCauses(b); len(causes) > 0 {
 		if causes[0] == bd.PausedManual {
 			return Stage{Status: StatusManualHold, Cause: "paused:manual"}, true
+		}
+		if len(causes) == 1 && causes[0] == bd.PausedNotBuilt && session.HoldOf(b).Reason == "needs-human" {
+			return Stage{Status: StatusAwaitingHumanDecision, Cause: "decision-required"}, true
 		}
 		return Stage{Status: StatusOperationalFailure, Cause: "paused:" + causes[0]}, true
 	}

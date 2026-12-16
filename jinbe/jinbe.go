@@ -2602,7 +2602,7 @@ func verifyCombined(cp bd.Bead, pin string) error {
 	}
 	_, _, err = bd.SpawnChildIfAbsent(cp.ID, bd.Successor{
 		Kind: contract.KindCritique, Title: title, Serializer: bd.UnderClaim(cp.ID), Metadata: fmt.Sprintf(`{"combined_verification":%q}`, pin),
-		Description: "The combined local suite is missing. Verify the cumulative Checkpoint scope, including deferred checks. Report no_change with evidence when the implementation is already present. Report failed checks on this effort. Do not defer."})
+		Description: "The combined local suite is missing. Verify the cumulative Checkpoint scope, including deferred checks. Report the suite evidence at the exact current Checkpoint HEAD without changing code. Report failed checks on this effort. Do not defer."})
 	return err
 }
 
@@ -2731,7 +2731,7 @@ func checkpointApproval(cp bd.Bead) (*bd.Bead, error) {
 				if err := bd.CheckCombinedTree(cp, contexts.RepoOf(cp), pin); err != nil {
 					return nil, err
 				}
-				if err := bd.CheckPacketProof(a.Description, pin, ids, cp.HasLabel(bd.DeferredSuite)); err != nil {
+				if err := bd.CheckPacketProof(a, pin, ids, cp.HasLabel(bd.DeferredSuite)); err != nil {
 					return nil, err
 				}
 			}

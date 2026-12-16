@@ -58,7 +58,7 @@ func buildResultLine(output, last string) string {
 var (
 	checkFields   = []string{"name", "status", "evidence"}
 	verdictFields = []string{"status", "evidence"}
-	topFields     = []string{"build_result", "head", "checks", "build_check", "full_suite", "self_review", "no_change", "cause", "detail", "handoff"}
+	topFields     = []string{"build_result", "head", "checks", "build_check", "full_suite", "self_review", "no_change", "cause", "detail", "handoff", "repair"}
 )
 
 // schemaError names the first unknown or malformed field of the result object, with
@@ -156,9 +156,17 @@ func parseBuildResult(line string) (buildResult, error) {
 	encoded := struct {
 		*buildResult
 		Handoff json.RawMessage `json:"handoff"`
+		Repair  json.RawMessage `json:"repair"`
 	}{buildResult: &report}
 	if err := dec.Decode(&encoded); err != nil {
 		return report, invalidResult(err.Error())
+	}
+	// Invalid optional linkage must not turn a hold into a retry that discards the repair.
+	if report.Status == "hold" && report.Cause == "technical-repair" {
+		var id string
+		if json.Unmarshal(encoded.Repair, &id) == nil && !strings.HasPrefix(id, "-") && len(strings.Fields(id)) == 1 && strings.TrimSpace(id) == id {
+			report.Repair = id
+		}
 	}
 	switch report.Status {
 	case "verified":

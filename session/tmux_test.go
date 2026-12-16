@@ -2176,3 +2176,12 @@ func TestHitlRunDiscussionPublishesInitiativeDraft(t *testing.T) {
 		t.Errorf("Discussion is %s, want it left claimed and unclosed", c.Status)
 	}
 }
+
+func TestMappedSurveyLeavesJudgmentToChart(t *testing.T) {
+	g := bdtest.New(t, bd.Bead{ID: "ch", Kind: contract.KindChart, Status: "open"},
+		bdtest.Claimed(bd.Bead{ID: "s", Kind: contract.KindSurvey, Parent: "ch", Labels: []string{bd.SurveyReviewLabel}}))
+	done, reason, err := surveyDone(g.Bead("s"))
+	if err != nil || !done || reason != "mapped: ch" || g.Bead("ch").HasLabel(contract.LabelDefogged) {
+		t.Fatal(done, reason, err)
+	}
+}

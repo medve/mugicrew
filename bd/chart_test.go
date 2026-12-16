@@ -155,6 +155,7 @@ func TestFinishChart(t *testing.T) {
 	}
 	rows := []row{
 		{name: "stamps"},
+		{name: "automatic map", mutate: func(_, s, _ map[string]any) { s["labels"] = []string{"kind:survey", "progression:launched"} }},
 		{name: "already stamped", mutate: func(c, _, _ map[string]any) { c["labels"] = []string{"kind:chart", "chart:defogged"} }},
 		{name: "foreign survey", mutate: func(_, s, _ map[string]any) { s["parent"] = "mc-other" }, want: "not a child"},
 		{name: "not a survey", mutate: func(_, s, _ map[string]any) { s["labels"] = []string{"kind:grilling"} }, want: "not a survey"},
@@ -217,6 +218,9 @@ func TestFinishChart(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if r.name == "automatic map" && !slices.Equal(slices.Concat(writes...), []string{"update", "mc-s", "--add-label", SurveyReviewLabel}) {
+				t.Fatal("policy stamped instead of handing off", writes)
 			}
 			if r.name == "stamps" && !slices.Equal(slices.Concat(writes...), []string{"update", "mc-c", "--add-label", "chart:defogged"}) {
 				t.Errorf("writes = %q, want one add-label chart:defogged", writes)

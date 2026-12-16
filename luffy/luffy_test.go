@@ -1,6 +1,7 @@
 package luffy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -165,6 +166,33 @@ const (
 // afkPacket is a written Decision Packet: the pin first, then the sections.
 func afkPacket(pin, history string) string {
 	return git.CommitPin(pin) + "\n\n## Summary\nbody\n\n### Approval History\nFirst Approval.\n" + history + "\n"
+}
+
+func TestRetainProof(t *testing.T) {
+	const original = `{"head":"0123abc","suite":"passed tests","evidence":{}}`
+	saved, _ := json.Marshal(original)
+	a := bd.Bead{ID: "ap", Description: afkPacket(afkPin, afkLine), Metadata: bd.Meta{bd.ReviewProof: saved}}
+	if err := bd.CheckPacketProof(a, afkPin, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if bd.CheckPacketProof(a, "feed123", nil, false) == nil {
+		t.Fatal("stale pin")
+	}
+	changed := a
+	changed.Description += bd.ReceiptPrefix + strings.Replace(original, "passed tests", "passed altered", 1)
+	for attempt := 0; attempt < 2; attempt++ {
+		if bd.CheckPacketProof(changed, afkPin, nil, false) == nil {
+			t.Fatal("changed receipt trusted on attempt", attempt)
+		}
+	}
+	a.Description = git.CommitPin(afkPin) + "\n" + bd.ReceiptPrefix + original + "\n"
+	if checkPacket(bd.RemoveBodyLine(a.Description, bd.ReceiptPrefix), afkPin, "", "") == nil {
+		t.Fatal("empty packet accepted")
+	}
+	a.Description += bd.ReceiptPrefix + original
+	if bd.CheckPacketProof(a, afkPin, nil, false) == nil {
+		t.Fatal("duplicate receipt")
+	}
 }
 
 // afkRun is the bdtest graph and harness an Approval Run drives: the Approval starts

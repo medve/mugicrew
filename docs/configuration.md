@@ -158,6 +158,7 @@ unless `enabled = true`.
 ```toml
 [progression]
 enabled = true
+routine = true                # optional, defaults to false. Upgrade the loop before adding this key.
 kinds = ["signal", "survey", "errand"]  # default ["signal", "survey"]; these three are the only kinds a policy can cover
 max_priority = 2              # launch P0 to P2 (effective priority); default 1 (P0 and P1)
 max_waiting = 3               # policy sessions idle on a decision at once; default 3
@@ -171,8 +172,33 @@ grants authority, so it is read strictly: a malformed table, a mistyped value, a
 the table does not know, an empty `initiatives` or `labels` list or a kind outside
 `signal`, `survey` and `errand` logs `config.unusable` and reads **off**. An unusable machine-local
 layer reads off too, even when the checked-in table enables the policy: it never falls
-through. A Grilling, Pivot, Remnant or Checkup asks a human for the decision
-itself, so an unattended session would have nothing to do: they are never covered.
+through. Pivots, approvals, Remnants and Checkups stay outside the policy.
+
+With `routine = true`, a Survey with no remaining questions submits its map
+to the normal Chart judge. The Survey policy also covers Grilling records
+from a closed Forge Review on that Chart and records with an explicit
+`progression:auto` label and a documented answer. Chart conflicts still
+require human review. Signal triage can route an explicitly authorized,
+unambiguous Jira mirror into an Initiative within the existing scope.
+An unscoped Signal policy can pick up unowned In Progress work after
+two consistent sprint observations and the existing delivery check.
+Intake alone grants no implementation permission.
+
+Use `mugicrew ps --stages` to see the decision owners, including those
+without a Jira mapping. Their dependents wait on a prerequisite. Inspect
+the owner's notes, comments, and earlier decisions first. A routine Signal
+or Grilling records an unresolved question as `progression:decision`.
+A provider reset leaves this hold intact. After an authorized answer,
+record its source and scope on the original open, unclaimed owner with
+no live session. Use one update. For Grilling also pass
+`--add-label progression:auto` in the same command.
+
+```sh
+bd update ID --append-notes TEXT --remove-label progression:decision --remove-label progression:launched
+```
+
+This permits one ordinary turn subject to the same launch checks.
+An unanswered question, manual pause or approval remains with its owner.
 
 The recommended setting after activation is `kinds = ["signal", "survey", "errand"]` with
 `max_priority = 2`. This is deliberate: every stage should be unblocked, so a P2 Signal or
@@ -244,14 +270,15 @@ A branch another worktree holds is read before anything is written: one `progres
 loop's one claim (`dispatch.Claim`), re-reads the bead under it (a pause, a close or a held ancestor
 that landed since the tick's read rolls the claim back with `progression.rolled_back`), then writes
 `progression:launched`, then starts the session in tmux with the stage prompt, the
-policy brief and the closing line. The label is the fence: a session that ends without
-closing its bead (it raised a decision) leaves it open and labelled, the loop never
-launches it again, and `mugicrew ps --stages` reads it as awaiting a human decision.
-Clear it with `bd label remove <id> progression:launched`; a manual launch ignores it.
+policy brief and the closing line. An open record retains its launch label after exit.
+In routine mode an unmarked stop on a Signal, Survey or Grilling is an
+operational failure. Check for an unfinished question before retrying.
+For legacy sessions inspect the recorded packet before clearing
+`progression:launched`. A manual launch ignores this label.
 
 Launching a session does not authorize what it proposes. The brief tells it the
 autonomy boundary, to research before it asks, and to raise a decision as a packet:
-a comment on the Signal or on the Errand, or a grilling defog bead in a Survey. The session still needs
+notes on a routine Signal or Grilling, a comment on a legacy Signal or an Errand, or a grilling defog bead in a Survey. The session still needs
 the agent's own tool permissions: one that stops on a permission prompt shows as
 awaiting a human decision.
 
@@ -261,9 +288,8 @@ awaiting a human decision.
 `operational-failure` (`verification-incomplete` is reserved for the verification
 repair). The loop's events keep the evidence stages apart: `progression.launched`
 (dispatch accepted), `progression.started` (a later tick saw the session alive),
-`progression.awaiting_decision` (once per bead, session and turn that ended with no
-closing line: bead id, session id, tmux locator, the first 300 characters of the last
-message; `ps --stages` shows the same locator), `progression.stalled` (a turn ended with no closing line for ten minutes, so its Drafts are not
+`progression.awaiting_decision` (once per waiting decision turn, bead id, session id, tmux locator, the first 300 characters of the last
+message; `ps --stages` shows the same locator), `progression.stalled` (a routine turn stopped without a question, a turn ended with no closing line for ten minutes, so its Drafts are not
 published, or a turn not ended for `max_turn_minutes` with no pane output for ten minutes, the turn measured from its prompt (`@turnstart`, stamped on every prompt submit) and a pane a human resumed with nothing typed and no turn running is never reported; one per
 turn, with the tmux locator, on tmux's own clocks so a loop restart does not reset them; the session
 is never touched), `progression.limited` (a turn ended on the Plan usage limit: claude dispatch is
