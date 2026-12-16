@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -275,5 +276,53 @@ func TestLegacyCheckoutRequiresMatchingCompletedJob(t *testing.T) {
 		if ok, err := legacyCheckout(common, tc.owner, tc.root); err != nil || ok != tc.want {
 			t.Fatal(tc, ok, err)
 		}
+	}
+}
+
+func TestCleanLimitedBuildKeepsChildWorkingDirectory(t *testing.T) {
+	b := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open"}
+	bdtest.New(t, b)
+	repo := t.TempDir()
+	projecttest.Git(t, repo, "init", "-b", "main", "--template=")
+	projecttest.WriteFile(t, filepath.Join(repo, "work.txt"), "fixture")
+	projecttest.Commit(t, repo)
+	t.Chdir(repo)
+	wt, teardown, err := git.NewEffortWorktree(b.ID, "main", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(teardown)
+	if got, _, err := ResumeBuildTree(b); err != nil || got != "" {
+		t.Fatalf("resumed without a limit marker: %q, %v", got, err)
+	}
+	child := exec.Command("sh", "-c", "read line && test -f work.txt && pwd -P")
+	child.Dir = wt
+	in, err := child.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	held, finishErr := FinishBuildTree(b, wt, teardown, nil, true)
+	got, cleanup, resumeErr := ResumeBuildTree(b)
+	_, _ = in.Write([]byte("check\n"))
+	in.Close()
+	if err := child.Wait(); err != nil {
+		t.Errorf("lost child cwd: %v", err)
+	}
+	if !held || finishErr != nil || got != wt || resumeErr != nil {
+		t.Fatalf("held=%v finish=%v resume=%q err=%v", held, finishErr, got, resumeErr)
+	}
+	other := b
+	other.Parent = "another-checkpoint"
+	if path, _, err := ResumeBuildTree(other); err != nil || path != "" {
+		t.Fatalf("resumed another checkpoint: %q, %v", path, err)
+	}
+	if held, err := FinishBuildTree(b, got, cleanup, nil, false); held || err != nil {
+		t.Fatalf("completion held=%v err=%v", held, err)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Fatalf("cleanup: %v", err)
 	}
 }
