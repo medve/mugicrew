@@ -20,6 +20,7 @@ import (
 	"jayulabs.org/mugicrew/liveness"
 	"jayulabs.org/mugicrew/luffy"
 	"jayulabs.org/mugicrew/nami"
+	"jayulabs.org/mugicrew/registry"
 	"jayulabs.org/mugicrew/session"
 )
 
@@ -819,6 +820,36 @@ func TestRoutineChartReviewAndDecision(t *testing.T) {
 	h.progress()
 	if !slices.Equal(h.startedIDs(), []string{"g", "g"}) {
 		t.Fatal(h.startedIDs())
+	}
+}
+
+func TestApprovalFailureAndDecisionHaveDifferentOwners(t *testing.T) {
+	env := ProgressionEnv{}
+	a := bd.Bead{ID: "approval", Status: "open", Kind: contract.KindApproval}
+	for _, c := range []struct {
+		labels []string
+		status StageStatus
+		cause  string
+	}{
+		{nil, StatusAwaitingHumanDecision, "decision-record-open"},
+		{[]string{registry.AutoApproveFailedLabel}, StatusOperationalFailure, registry.AutoApproveFailedLabel},
+		{[]string{registry.AutoApproveFailedLabel, DecisionLabel}, StatusAwaitingHumanDecision, "decision-record-open"},
+		{[]string{DecisionLabel, "paused:manual"}, StatusManualHold, "paused:manual"},
+	} {
+		a.Labels = c.labels
+		if st, eligible := env.HITLStage(a); eligible || st.Status != c.status || st.Cause != c.cause {
+			t.Fatalf("labels %v: got %+v, eligible=%t", a.Labels, st, eligible)
+		}
+	}
+	a.Labels = []string{registry.AutoApproveFailedLabel}
+	a.Description = "MR: !7"
+	if st, eligible := env.HITLStage(a); eligible || st.Status != StatusAwaitingHumanDecision {
+		t.Fatalf("lost human un-draft after fallback: %+v, eligible=%t", st, eligible)
+	}
+	a.Description = "Commit: abc"
+	a.Notes = bd.ApprovalDecisionKey + " abc"
+	if st, eligible := env.HITLStage(a); eligible || st.Status != StatusAwaitingHumanDecision {
+		t.Fatal("interrupted label write hid the decision")
 	}
 }
 

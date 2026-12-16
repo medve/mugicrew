@@ -203,8 +203,12 @@ no live session. Use one update. For Grilling also pass
 bd update ID --append-notes TEXT --remove-label progression:decision --remove-label progression:launched
 ```
 
-This permits one ordinary turn subject to the same launch checks.
-An unanswered question, manual pause or approval remains with its owner.
+This permits one ordinary Signal or Grilling turn subject to the same launch
+checks. Do not use that command on an Approval. An explicit decision stays
+with its owner. A technical Approval fallback without a recorded decision
+appears as an operational failure and still needs the native handoff.
+Inspect notes and comments on older unmarked exits before routing them.
+Status alone does not establish that anyone received or answered a question.
 
 The recommended setting after activation is `kinds = ["signal", "survey", "errand"]` with
 `max_priority = 2`. This is deliberate: every stage should be unblocked, so a P2 Signal or

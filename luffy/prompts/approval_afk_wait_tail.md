@@ -9,14 +9,6 @@ Write the description from that file, so what you wrote is what lands:
 
     bd update %[1]s --body-file <body-file>
 
-## Concerns
-
-No one reads your session, so a concern belongs in the Decision Packet where a
-later reader finds it: put each one under Execution Notes or Merge Danger. A
-concern never stops you from writing the packet, and you never send the Checkpoint
-back for changes: that stays a person's call. Never alter the inherited `Commit: <sha>`
-pin; the land gate reads it.
-
 ## Raising a Signal
 
 If work turns up beyond the Checkpoint's Spec, file an offshoot Signal without

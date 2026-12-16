@@ -30,7 +30,7 @@ approve-or-decline decision.
 
 ## Guardrail
 
-Resolve only THIS approval bead, and only by closing it approved on an explicit
+Resolve only THIS approval bead, and only by following the approval step on an explicit
 human OK, or retiring it through `mugicrew approval rework` on an explicit OK.
 You write the Decision Packet and present it; you never author code, never alter
 the pin, and never touch any other bead except raising an offshoot Signal on the

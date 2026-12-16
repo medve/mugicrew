@@ -60,7 +60,7 @@ func TestLaunchApprovalComposesSession(t *testing.T) {
 	p := h.inv.Prompt
 	for _, want := range []string{
 		"ws-appr",                               // anchored to the bead
-		"git diff main...checkpoint/",           // the diff leg of the packet (FR32)
+		"git diff main...<sha>",                 // the diff leg of the packet (FR32)
 		"kind:review",                           // clean-review evidence (FR32)
 		"kind:critique",                         // critique history / rework trail (FR32)
 		"Commit:",                               // the inherited pin the packet is about
@@ -133,7 +133,7 @@ func TestLaunchApprovalNamesDetectedMainline(t *testing.T) {
 		t.Fatalf("Launch: %v", err)
 	}
 	p := h.inv.Prompt
-	for _, want := range []string{"git diff --stat trunk...checkpoint/", "git diff trunk...checkpoint/"} {
+	for _, want := range []string{"git diff --stat trunk...<sha>", "git diff trunk...<sha>"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("approval prompt missing %q", want)
 		}
@@ -452,7 +452,7 @@ func TestLaunchApprovalNamesSurgeries(t *testing.T) {
 		t.Errorf("Spec'd Checkpoint: lines follow the Spec, they do not open the packet:\n%s", p)
 	}
 	for _, spec := range []string{"", "ws-spec"} {
-		if p := launch(spec, nil); strings.Contains(p, "so an approver who did not dictate the code reads its intent.") || strings.Contains(p, "%!") {
+		if p := launch(spec, nil); strings.Contains(p, "Read each listed Surgery") || strings.Contains(p, "%!") {
 			t.Errorf("no Surgeries (spec %q) must leave the packet unchanged:\n%s", spec, p)
 		}
 	}
@@ -951,7 +951,7 @@ func TestApprovalPromptHITLGitlabWritesThePacketInsteadOfClosing(t *testing.T) {
 }
 
 func TestOpenFallbackMR(t *testing.T) {
-	packet := afkPacket(afkPin, "")
+	packet := afkPacket(afkPin, fellBackLine)
 	cases := map[string]struct {
 		strategy string
 		labels   []string
@@ -959,6 +959,7 @@ func TestOpenFallbackMR(t *testing.T) {
 		want     []string
 	}{
 		"gitlab fallback opens a Draft": {git.LandStrategyGitlab, []string{registry.AutoApproveFailedLabel}, packet, []string{"ws-cp ws-appr draft=true"}},
+		"packet left by AFK session":    {git.LandStrategyGitlab, []string{registry.AutoApproveFailedLabel}, afkPacket(afkPin, ""), nil},
 		"local does nothing":            {git.LandStrategyLocal, []string{registry.AutoApproveFailedLabel}, packet, nil},
 		"no fallback marker":            {git.LandStrategyGitlab, nil, packet, nil},
 		"packet never written":          {git.LandStrategyGitlab, []string{registry.AutoApproveFailedLabel}, git.CommitPin(afkPin), nil},

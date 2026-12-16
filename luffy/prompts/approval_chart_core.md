@@ -22,8 +22,8 @@ Review; defog and this Approval are its review. Gather the inputs with bd and gi
   a primary source for the prototype's answer;
 - the change against mainline, the Chart's squash diff from merge-base to pin:
 
-      git diff --stat {{MAINLINE}}...chart/<chart-id>
-      git diff {{MAINLINE}}...chart/<chart-id>
+      git diff --stat {{MAINLINE}}...<sha>
+      git diff {{MAINLINE}}...<sha>
 
   Summarize from the stat; %[5]s;
 - the Chart's obsoleted and earlier Approvals and chart-conflicts, for the

@@ -1745,13 +1745,13 @@ func TestAdoptWrongRepositoryOnPublishedSpec(t *testing.T) {
 	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: spec.ID}
 	b := bd.Bead{ID: "ws-b", Parent: cp.ID, Kind: contract.KindBuild, Status: "open"}
 	f := bdtest.New(t, spec, cp, bdtest.Claimed(b))
-	h := &recordingHarness{out: "Acceptance IDs: A B\nVerify A B | ci | prove resend"}
-	if _, err := Adopt(stubCtx{h}, b, cp, spec, base, repo); err == nil || !strings.Contains(err.Error(), "B/manual") {
-		t.Fatal("dropped compatible obligation", err)
+	h := &recordingHarness{out: "1 ci\n2 ci"}
+	if _, err := Adopt(stubCtx{h}, b, cp, spec, base, repo); err == nil || !strings.Contains(err.Error(), "replacement slot") {
+		t.Fatal("allowed replacing a compatible obligation", err)
 	}
 	a := bd.AdoptedPlan{Base: base, Rows: strings.Replace(spec.Description, "corpus-db", "ci", 1), Methods: true}
 	h.lay = func() {
-		h.out = a.Rows
+		h.out = "1 ci"
 		if len(h.invs) == 3 {
 			h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, spec)
 		}
@@ -1795,21 +1795,28 @@ func TestAdoptionCarriesRejectionsAcrossHeaderRepair(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := bd.AddComment(cp.ID, feedbackPrefix(spec, "base\nAcceptance IDs: AC1 AC8")+"keep pgTAP"); err != nil {
+		t.Fatal(err)
+	}
 	if err := bd.AddComment(cp.ID, feedbackPrefix(spec, "other")+"stale"); err != nil {
+		t.Fatal(err)
+	}
+	ids, plan, err := bd.CheckpointPlan(cp, spec)
+	if err != nil {
 		t.Fatal(err)
 	}
 	h := &recordingHarness{}
 	for _, reply := range []string{"Acceptance IDs: AC8 AC1\nVerify AC1 AC8 | manual | pgTAP 32", "Verify AC1 AC8 | manual | pgTAP 32\nAcceptance IDs: AC8 AC1"} {
 		h.out = reply
-		if err := propose(stubCtx{h}, b, cp, spec, "base", []string{"AC1", "AC8"}); err == nil || !strings.Contains(err.Error(), "changed acceptance IDs") {
+		if err := propose(stubCtx{h}, b, cp, spec, "base", git.Repo("."), ids, plan); err == nil || !strings.Contains(err.Error(), "expected slot") {
 			t.Fatal(err)
 		}
 	}
-	if err := propose(stubCtx{h}, b, cp, spec, "base", []string{"AC1", "AC8"}); err == nil || !strings.Contains(err.Error(), "needs a changed input") || len(h.invs) != 2 || f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
+	if err := propose(stubCtx{h}, b, cp, spec, "base", git.Repo("."), ids, plan); err == nil || !strings.Contains(err.Error(), "needs a changed input") || len(h.invs) != 2 || f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
 		t.Fatal("retry budget bypassed", err)
 	}
 	p := h.invs[0].Prompt
-	if !strings.Contains(p, "missing AC8") || !strings.Contains(p, "missing AC1") || strings.Contains(p, "stale") || strings.Contains(p, "Acceptance IDs: A B") {
+	if !strings.Contains(p, "missing AC8") || !strings.Contains(p, "missing AC1") || !strings.Contains(p, "keep pgTAP") || strings.Contains(p, "stale") || strings.Contains(p, "Acceptance IDs: A B") {
 		t.Fatal(p)
 	}
 }
@@ -1837,18 +1844,13 @@ func TestAdoptPriorRowsOnMovedBase(t *testing.T) {
 	cp.Metadata = bd.Meta{bd.Adoption: raw}
 	f := bdtest.New(t, s, cp, bdtest.Claimed(b))
 	h := &recordingHarness{out: "Verify AC1 AC10 | manual | docs"}
-	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || !strings.Contains(err.Error(), "AC1/corpus-db") {
+	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || !strings.Contains(h.invs[0].Prompt, rows) {
 		t.Fatal("prior method lost", err)
 	}
 	a.Base = base
-	h.lay = func() {
-		h.out = rows
-		if len(h.invs) == 3 {
-			h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, s)
-		}
-	}
+	h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, s)
 	got, err := Adopt(stubCtx{h}, b, cp, s, base, repo)
-	if err != nil || len(h.invs) != 3 || !bd.Adopted(got, s, base) || f.Bead(s.ID).Description != s.Description {
+	if err != nil || len(h.invs) != 2 || !bd.Adopted(got, s, base) || f.Bead(s.ID).Description != s.Description {
 		t.Fatal(err)
 	}
 }

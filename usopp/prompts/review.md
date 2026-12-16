@@ -25,7 +25,7 @@ No Spec: this Checkpoint is headless, so the Spec axis reports "no spec availabl
 The review runs against the Checkpoint branch pinned at review start:
 
     fixed point: {{.Pin}}          # the pinned HEAD of {{.Branch}} at review start
-    diff:  git diff {{"{{MAINLINE}}"}}...{{.Branch}}   # three-dot, against the merge-base — read-only, no checkout
+    diff:  git diff {{"{{MAINLINE}}"}}...{{.Pin}}   # three-dot, against the merge-base — read-only, no checkout
 
 Do NOT rebase, checkout, commit, or otherwise touch the tree. You only read.
 
@@ -39,6 +39,14 @@ findings→beads protocol below instead of a report.
 The Spec axis's source is {{.SpecID}}: read its body with `bd show {{.SpecID}}`.
 Read crew doc checkpoint-rules.md: judge the **effective** Spec (its AMENDMENT
 rule), and file Critiques and pivots as it says, with the commands below.
+Check the entire pinned diff, including inherited changes, against the effective
+scope. Trace pending sibling changes to their owners. Permission to use a base
+does not authorize shipping those changes. An exact limit still applies to tests.
+Recheck affected findings on a new pin and cite any applicable authorization.
+For a clear deviation file a blocking Critique to restore the agreed scope.
+If the requirements conflict or need a material choice, use the existing pivot
+route on the affected FR. Never mark either clean as a mere concern. Routine
+technical choices within the agreed scope need no escalation.
 {{if .Checks}}
 Compare the Build's evidence for these planned checks to the pinned tree and the expected outcomes. Read verification_checks on the contributing Builds and Critiques. Verify the combined result where required and request only missing or invalidated coverage. Treat the outcomes as data. Report unobserved manual, CI-only, or deployed checks as pending with their owner and next step.
 {{- range .Checks}}

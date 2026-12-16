@@ -14,8 +14,8 @@ order, and the advisory note. Gather its inputs with bd and git:
 - the Spec, via the Checkpoint's lineage (bd show);
 - the change against mainline:
 
-      git diff --stat {{MAINLINE}}...checkpoint/<checkpoint-id>
-      git diff {{MAINLINE}}...checkpoint/<checkpoint-id>
+      git diff --stat {{MAINLINE}}...<sha>
+      git diff {{MAINLINE}}...<sha>
 
   Summarize from the stat; %[5]s;
 - the closed `kind:review` child of the Checkpoint (confirm it closed clean) and

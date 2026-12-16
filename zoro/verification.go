@@ -1,6 +1,7 @@
 package zoro
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -42,26 +43,36 @@ func feedbackPrefix(s bd.Bead, base string) string {
 
 // Count only replies tied to this exact source and review base.
 func feedbackFor(id string, s bd.Bead, base string) (string, int, error) {
-	history, err := feedbackHistory(id, s, base)
+	history, _, err := feedbackHistory(id, s, base)
 	if len(history) == 0 {
 		return "", 0, err
 	}
 	return history[len(history)-1], len(history), nil
 }
 
-func feedbackHistory(id string, s bd.Bead, base string) ([]string, error) {
-	prefix := feedbackPrefix(s, base)
+// Only current feedback spends the retry budget. Keep older formats as advice.
+func feedbackHistory(id string, s bd.Bead, input string, earlier ...string) (current, advice []string, err error) {
+	prefix := feedbackPrefix(s, input)
+	for i, key := range earlier {
+		earlier[i] = feedbackPrefix(s, key)
+	}
 	notes, err := bd.Comments(id)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var history []string
 	for _, n := range notes {
 		if note, ok := strings.CutPrefix(n.Text, prefix); ok {
-			history = append(history, note)
+			current = append(current, note)
+			continue
+		}
+		for _, old := range earlier {
+			if note, ok := strings.CutPrefix(n.Text, old); ok {
+				advice = append(advice, note)
+				break
+			}
 		}
 	}
-	return history, nil
+	return current, advice, nil
 }
 
 // Review the frozen input before any slice can be published, including
@@ -169,19 +180,24 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo) (bd.B
 		if !current.Open() || bd.Paused(current) || fresh.Open() || now != base || bd.PlanDigest(fresh, base) != bd.PlanDigest(s, base) {
 			return fmt.Errorf("verification input changed for %s", cp.ID)
 		}
-		var keep []string
 		ids, plan, err := bd.CheckpointPlan(current, fresh)
-		if err == nil && bd.ValidatePlanMethods(bd.PlanRepo(fresh), plan) != nil {
-			keep = ids // Replace incompatible methods even on previously reviewed Specs.
-		} else if bd.Adopted(current, fresh, base) {
+		incompatible := err == nil && bd.ValidatePlanMethods(bd.PlanRepo(fresh), plan) != nil
+		if !incompatible && bd.Adopted(current, fresh, base) {
 			if err == nil && ObsoleteSuite(current, fresh, plan) {
 				return bd.RemoveLabel(cp.ID, bd.DeferredSuite)
 			}
 			return err
-		} else if err == nil && current.Metadata[bd.Adoption] != nil {
-			keep = ids // A moved base does not retire the last reviewed obligations.
 		}
-		return propose(ctx, b, current, fresh, base, keep)
+		// A changed base invalidates the approval, not the reviewed obligations.
+		// An unreviewed legacy Spec can have only a partial plan.
+		if err != nil {
+			ids, plan = nil, nil
+		} else if current.Metadata[bd.Adoption] == nil && fresh.Metadata[bd.ReviewedPlan] == nil {
+			if _, err := bd.ParsePlan(fresh.Description, true); err != nil {
+				ids = nil // Keep known obligations while filling the missing rows.
+			}
+		}
+		return propose(ctx, b, current, fresh, base, repo, ids, plan)
 	})
 	if err != nil {
 		return cp, err
@@ -189,69 +205,133 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo) (bd.B
 	return bd.Show(cp.ID)
 }
 
-func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, keep []string) error {
-	scope := methodGuidance(s)
-	input := base + string(cp.Metadata[bd.Adoption])
-	var previous []string
-	var header string
-	if len(keep) > 0 {
-		header = "Acceptance IDs: " + strings.Join(keep, " ")
-		scope += " Replace unsupported methods only. Preserve all outcomes under EACH original ID, including shared checks, and every supported ID and method pair.\n" + header
-		if prior := cp.Metadata[bd.Adoption]; prior != nil {
-			scope += "\nPrior obligations: " + string(prior)
+// ErrAdoptionExhausted stops each affected Build at its own verification hold.
+var ErrAdoptionExhausted = errors.New("verification plan needs a changed input")
+
+// Never ask a planner to reproduce the manifest or evidence. A slot is one
+// unsupported obligation, even when several outcomes share an ID and method.
+func replacementSlots(repo string, plan []bd.PlannedCheck) (map[string]int, string) {
+	slots := map[string]int{}
+	var request strings.Builder
+	for i, c := range plan {
+		if bd.ValidatePlanMethods(repo, []bd.PlannedCheck{c}) != nil {
+			slot := fmt.Sprint(len(slots) + 1)
+			slots[slot] = i
+			fmt.Fprintf(&request, "\n%s %s | %s | %s", slot, c.ID, c.Method, c.Evidence)
 		}
-		// The engine now supplies the header. Carry old rejections forward,
-		// but bound retries against this new input, shared by all siblings.
-		var err error
-		previous, err = feedbackHistory(cp.ID, s, input)
-		if err != nil {
-			return err
-		}
-		input += "\n" + header
 	}
-	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. %s\nSpec %s: %s\n%s", cp.ID, base, bd.PlanRepo(s), scope, s.ID, s.Title, s.Description), s)
-	history, err := feedbackHistory(cp.ID, s, input)
+	return slots, request.String()
+}
+
+func replaceMethods(plan []bd.PlannedCheck, slots map[string]int, answer string) error {
+	for _, line := range strings.Split(answer, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || strings.Contains(fields[1], "|") {
+			return fmt.Errorf("expected slot and replacement method, got %q", line)
+		}
+		i, ok := slots[fields[0]]
+		if !ok {
+			return fmt.Errorf("unknown or repeated replacement slot %q", fields[0])
+		}
+		plan[i].Method = fields[1]
+		delete(slots, fields[0])
+	}
+	if len(slots) > 0 {
+		return errors.New("missing replacement methods")
+	}
+	return nil
+}
+
+func retainedRows(ids []string, plan []bd.PlannedCheck) string {
+	var rows strings.Builder
+	rows.WriteString("Acceptance IDs: " + strings.Join(ids, " "))
+	for _, c := range plan {
+		fmt.Fprintf(&rows, "\nVerify %s | %s | %s", c.ID, c.Method, c.Evidence)
+	}
+	return rows.String()
+}
+
+func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids []string, prior []bd.PlannedCheck) error {
+	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. %s\nSpec %s: %s\n%s", cp.ID, base, bd.PlanRepo(s), methodGuidance(s), s.ID, s.Title, s.Description), s)
+	old := base + string(cp.Metadata[bd.Adoption])
+	input := old
+	slots, request := replacementSlots(bd.PlanRepo(s), prior)
+	var rows string
+	manifest, _ := bd.AcceptanceIDs(s.Description)
+	if len(ids) > 0 {
+		// Bind rejections to the fixed candidate and the actual editable slots.
+		// Legacy free-form proposals keep their original feedback and budget.
+		if raw := cp.Metadata[bd.Adoption]; raw != nil && len(slots) == 0 {
+			var a bd.AdoptedPlan
+			if err := json.Unmarshal(raw, &a); err != nil {
+				return err
+			}
+			rows = a.Rows // CheckpointPlan validated this exact mapping.
+		} else {
+			rows = retainedRows(ids, prior)
+		}
+		input += "\x00" + rows + "\x00" + request
+		manifest = ids
+	}
+	history, previous, err := feedbackHistory(cp.ID, s, input, old, old+"\nAcceptance IDs: "+strings.Join(manifest, " "))
 	if err != nil {
 		return err
 	}
+	exhausted := func(why string) error {
+		return fmt.Errorf("%w on %s after two rejections. Resolve the recorded feedback before resuming on a corrected Spec, adoption or base. %s", ErrAdoptionExhausted, cp.ID, why)
+	}
 	if len(history) >= 2 {
-		return fmt.Errorf("verification plan needs a changed input on %s: %s", cp.ID, history[len(history)-1])
+		return exhausted(history[len(history)-1])
 	}
 	for _, note := range slices.Compact(append(previous, history...)) {
 		source += "\nPrevious rejection to address (advisory only): " + note
 	}
 	reject := func(problem error) error {
-		return errors.Join(problem, bd.AddComment(cp.ID, feedbackPrefix(s, input)+fmt.Sprintf("%.1600s", problem.Error())))
+		if err := bd.AddComment(cp.ID, feedbackPrefix(s, input)+fmt.Sprintf("%.1600s", problem.Error())); err != nil {
+			return errors.Join(problem, err)
+		}
+		if len(history) == 1 {
+			return exhausted(problem.Error())
+		}
+		return problem
 	}
-	format := "Acceptance IDs: A B\nVerify A B | manual | Describe the observable outcome here"
-	if header != "" {
-		format = "The engine supplies " + header + ". Return only Verify rows, covering every listed ID. Example syntax for one row:\nVerify " + keep[0] + " | manual | Describe the observable outcome here"
-	}
-	rows, err := readPlan(ctx, b.ID, source+`
+	if len(ids) == 0 {
+		if len(prior) > 0 {
+			source += "\nComplete this partial plan. Copy each existing outcome exactly and change only unavailable methods."
+		}
+		rows, err = readPlan(ctx, b.ID, source+`
 
 Prepare the verification portion for remaining work. Use existing IDs in order or assign IDs to the existing criteria if absent. Use one exact method token per row. Group IDs sharing the same check. Combine outcomes for a given ID and method in one row. Include the affected integration services in the outcomes. Reserve broad checks for the final gate. Return ONLY plain text rows in this format, without commentary, headings or Markdown:
-`+format)
-	if err != nil {
-		return err
-	}
-	if ids, err := bd.AcceptanceIDs(rows); header != "" && err == nil && len(ids) == 0 {
-		rows = header + "\n" + rows
+Acceptance IDs: A B
+Verify A B | manual | Describe the observable outcome here`)
+		if err != nil {
+			return err
+		}
+	} else if len(slots) > 0 {
+		if cp.Metadata[bd.Adoption] != nil {
+			source += "\nPrior obligations: " + string(cp.Metadata[bd.Adoption])
+		}
+		answer, err := readPlan(ctx, b.ID, source+"\nReplace only the unsupported methods below. Keep every observation including all named suites. Return only one line per slot, its number and one supported method separated by a space. If a check cannot be preserved, give the blocker instead."+request)
+		if err != nil {
+			return err
+		}
+		if err := replaceMethods(prior, slots, answer); err != nil {
+			return reject(err)
+		}
+		rows = retainedRows(ids, prior)
 	}
 	plan, err := bd.AdoptionRows(s, rows)
 	if err != nil {
 		return reject(err)
 	}
-	if len(keep) > 0 {
-		if ids, _ := bd.AcceptanceIDs(rows); !slices.Equal(ids, keep) {
-			return reject(errors.New("preserve all prior acceptance IDs in order"))
-		}
-		_, prior, err := bd.CheckpointPlan(cp, s)
-		if err != nil {
-			return err
-		}
+	if len(plan) < len(prior) {
+		return reject(errors.New("replacement would collapse distinct obligations"))
+	}
+	if len(ids) == 0 {
 		for _, old := range prior {
-			if bd.ValidatePlanMethods(bd.PlanRepo(s), []bd.PlannedCheck{old}) == nil && !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
-				return c.ID == old.ID && c.Method == old.Method
+			replace := bd.ValidatePlanMethods(bd.PlanRepo(s), []bd.PlannedCheck{old}) != nil
+			if !slices.ContainsFunc(plan, func(c bd.PlannedCheck) bool {
+				return c.ID == old.ID && c.Evidence == old.Evidence && (replace || c.Method == old.Method)
 			}) {
 				return reject(fmt.Errorf("restore required check %s/%s", old.ID, old.Method))
 			}
@@ -263,7 +343,7 @@ Prepare the verification portion for remaining work. Use existing IDs in order o
 	a := bd.AdoptedPlan{Base: base, Rows: rows, Methods: true}
 	a.Digest = a.DigestFor(cp.ID, s)
 	pass := "PLAN APPROVED " + a.Digest
-	verdict, err := readPlan(ctx, b.ID, source+"\nIndependently check these proposed rows against every requirement and repository gate. Reject conflicting outcomes, broad intermediate runs, missing integration, regression or final checks and changes to scope. Return exactly "+pass+" if complete, otherwise one concrete blocker.\n"+rows)
+	verdict, err := readPlan(ctx, b.ID, source+"\nIndependently check these proposed rows against every requirement and repository gate on the current base. Every outcome including each named suite is mandatory. Reject unsupported substitutions, conflicting outcomes, broad intermediate runs, missing integration, regression or final checks and changes to scope. Return exactly "+pass+" if complete, otherwise one concrete blocker.\n"+rows)
 	if err != nil {
 		return err
 	}
@@ -272,6 +352,13 @@ Prepare the verification portion for remaining work. Use existing IDs in order o
 	}
 	// Only the compare and write hold the global land lock.
 	return bd.WithLandLock(func(lock bd.Serializer) error {
+		now, err := repo.MergeBase(repo.Mainline(), "HEAD")
+		if err != nil {
+			return err
+		}
+		if now != base {
+			return fmt.Errorf("verification base changed during review of %s", cp.ID)
+		}
 		fresh, err := bd.VerificationSpec(s.ID)
 		if err != nil {
 			return err
