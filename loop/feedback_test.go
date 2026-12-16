@@ -174,3 +174,35 @@ func TestTrackedOnlyNeverWrites(t *testing.T) {
 		t.Fatal(b.Pending)
 	}
 }
+
+func TestInboxIsNotificationOnly(t *testing.T) {
+	now := time.Now().UTC()
+	makeBoard := func(v string) SprintBoard {
+		return SprintBoard{At: now, Tracked: []jira.SprintTicket{{Key: "EX-2", MentionOnly: true, Revision: jira.Revision{Description: v, Comments: map[string]jira.CommentRevision{"1": {Mention: true, Updated: v}, "2": {Updated: v}}}}}}
+	}
+	a := makeBoard("a")
+	a.changes(SprintBoard{})
+	b := makeBoard("a")
+	b.changes(a)
+	c := makeBoard("b")
+	c.changes(b)
+	if len(a.Pending) != 1 || len(b.Pending) != 1 || len(c.Pending) != 2 || c.Pending[1].Kind != "comment-edited" || c.Pending[1].Comment != "1" || len(c.Tickets) != 0 {
+		t.Fatal(a.Pending, b.Pending, c.Pending)
+	}
+}
+
+func TestInboxDoesNotBecomeFollowup(t *testing.T) {
+	prev := SprintBoard{Project: "EX", Tracked: []jira.SprintTicket{{Key: "EX-1", MentionOnly: true}, {Key: "EX-2"}}}
+	path := filepath.Join(t.TempDir(), "actions")
+	keys, gap := trackedKeys(prev, nil, path)
+	if !gap || len(keys) != 1 || keys[0] != "EX-2" {
+		t.Fatal(keys, gap)
+	}
+	if err := os.WriteFile(path, []byte("- [ ] EX-1 | jira-comment | J1\n- [ ] EX-2 | check MR\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	keys, gap = trackedKeys(prev, nil, path)
+	if gap || len(keys) != 1 || keys[0] != "EX-2" {
+		t.Fatal(keys, gap)
+	}
+}

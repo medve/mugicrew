@@ -42,12 +42,15 @@ func trackedKeys(prev SprintBoard, open []bd.Bead, followups string) ([]string, 
 		gap = err != nil || len(strings.TrimSpace(string(data))) == 0
 		if gap {
 			for _, t := range prev.Tracked {
+				if t.MentionOnly {
+					continue
+				}
 				keys = append(keys, t.Key)
 			}
 		}
 		re := regexp.MustCompile("\\b" + regexp.QuoteMeta(prev.Project) + "-[0-9]+\\b")
 		for line := range strings.SplitSeq(string(data), "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), "- [ ] ") {
+			if strings.HasPrefix(strings.TrimSpace(line), "- [ ] ") && !strings.Contains(line, "| jira-comment |") {
 				keys = append(keys, re.FindAllString(line, -1)...)
 			}
 		}
@@ -73,12 +76,12 @@ func (b *SprintBoard) changes(prev SprintBoard) {
 					b.Pending = append(b.Pending, Change{ID: id, Ticket: t.Key, Kind: kind, Comment: comment, Mention: mention})
 				}
 			}
-			if p.Description != "" {
+			if p.Description != "" && r.Assignment != p.Assignment && (!t.MentionOnly || !before.MentionOnly) {
+				add("assignee", "", t.Updated+r.Assignment, false)
+			}
+			if p.Description != "" && !t.MentionOnly {
 				if r.Description != p.Description {
 					add("description", "", t.Updated+r.Description, false)
-				}
-				if r.Assignment != p.Assignment {
-					add("assignee", "", t.Updated+r.Assignment, false)
 				}
 				if r.Links != p.Links || t.Parent != before.Parent || !sameKeys(t.BlocksOn, before.BlocksOn) {
 					add("dependencies", "", t.Updated+r.Links+b.At.String(), false)
@@ -101,6 +104,9 @@ func (b *SprintBoard) changes(prev SprintBoard) {
 				continue
 			}
 			for id, c := range r.Comments {
+				if t.MentionOnly && !c.Mention {
+					continue
+				}
 				prior, exists := p.Comments[id]
 				if exists && prior.Updated == c.Updated {
 					continue

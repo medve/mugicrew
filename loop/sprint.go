@@ -291,6 +291,22 @@ func pollJira(prev SprintBoard, keys []string, gap bool) SprintBoard {
 			}
 		}
 	}
+	skip := slices.Clone(keys)
+	for _, t := range ts {
+		skip = append(skip, t.Key)
+	}
+	inbox, err := jira.ReadInbox(ctx, b.Project, skip, prev.Tracked, prev.At)
+	if err != nil {
+		b.Gaps = append(b.Gaps, "Jira comment inbox")
+		for _, t := range prev.Tracked {
+			if t.MentionOnly && !slices.Contains(skip, t.Key) {
+				t.Revision.Gap = true
+				b.Tracked = append(b.Tracked, t)
+			}
+		}
+	} else {
+		b.Tracked = append(b.Tracked, inbox...)
+	}
 	b.changes(prev)
 	return b
 }
