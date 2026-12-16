@@ -1241,9 +1241,9 @@ func TestTailTiesCritiquesWhenSessionClosesItsOwnBead(t *testing.T) {
 	}
 }
 
-func TestCombinedVerificationRequiresEvidenceOnUnchangedHead(t *testing.T) {
+func TestCombinedVerificationResumesCorpusChecks(t *testing.T) {
 	prompt := implementPrompt(promptArgs{Combined: true, BeadID: "mc-verify", VerificationRepo: "caselaw-corpus"})
-	if strings.Contains(prompt, "`no_change` is optional") || !strings.Contains(prompt, "For unchanged HEAD, `no_change` is required") || !strings.Contains(prompt, "Omit `no_change` when you committed a fix") {
-		t.Fatal("combined verification must distinguish no-change evidence from a new fix")
+	if !strings.Contains(prompt, "Rejoin a running check") || !strings.Contains(prompt, "`full_suite.status` must be `passed`") || strings.Contains(prompt, "no_change") {
+		t.Fatal("combined verification must reuse the running check and require a passing suite without a code delivery claim")
 	}
 }

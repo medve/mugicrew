@@ -17,6 +17,15 @@ func verifiedLine(extra string) string {
 	return `{"build_result":"verified","head":"` + verifiedHead + `","checks":[{"name":"c","status":"passed","evidence":"ok"}],"build_check":{"status":"passed","evidence":"ok"},"full_suite":{"status":"passed","evidence":"ok"},` + extra + `"self_review":{"status":"passed","evidence":"ok"}}`
 }
 
+func TestOptionalRepairPreservesHold(t *testing.T) {
+	for raw, want := range map[string]string{`"fix-1"`: "fix-1", `"fix-1 "`: "", `{}`: "", `"-q"`: ""} {
+		got, err := parseBuildResult(`{"build_result":"hold","cause":"technical-repair","detail":"hold for fix","repair":` + raw + `}`)
+		if err != nil || got.Status != "hold" || got.Repair != want {
+			t.Fatal(raw, got, err)
+		}
+	}
+}
+
 func TestBuildHandoffRequiresAcceptedVerificationAndPublication(t *testing.T) {
 	withHandoff := verifiedLine(`"handoff":{"head":"invented revision","verification":"invented checks","next":"Review the query plan","owner":"ws-review"},`)
 	for _, tc := range []struct {
@@ -119,6 +128,20 @@ func TestParseBuildResultNoChange(t *testing.T) {
 				t.Fatalf("parseBuildResult err = %v, want ok=%v", err, tc.ok)
 			}
 		})
+	}
+}
+
+func TestCombinedVerificationOnly(t *testing.T) {
+	p := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", Combined: true})
+	for _, instruction := range []string{"Implement the slice", "author and commit", "stage your change", "commit scoped work", "no_change", "bd close mc-x"} {
+		if strings.Contains(p, instruction) {
+			t.Error(instruction)
+		}
+	}
+	for _, required := range []string{"exact current Checkpoint HEAD", "self_review", "full_suite", "Do not commit"} {
+		if !strings.Contains(p, required) {
+			t.Error(required)
+		}
 	}
 }
 

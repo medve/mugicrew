@@ -118,6 +118,11 @@ func (l *Loop) policyPlan(ready, open []bd.Bead, busy int) (env ProgressionEnv, 
 		if b.Event || b.Status != "open" || !pol.Covers(b.Kind) {
 			continue
 		}
+		// Use the complete list row for provenance and blockers. Ready
+		// supplies membership only and can omit dependency edges.
+		if full, found := env.Open[b.ID]; found && b.Kind == contract.KindGrilling {
+			b = full
+		}
 		seen[b.ID] = true
 		st, ok := env.HITLStage(b)
 		l.noteWait(b, st, ok)
@@ -329,7 +334,7 @@ func (l *Loop) launchProgression(b bd.Bead) error {
 			return l.launchFailed(b, "profile", err)
 		}
 	}
-	lc, err := crew.Launch(contract.WithProgressionBrief(contract.WithClosingLine(ctx), b.Kind), contract.Bead{ID: b.ID, Kind: b.Kind})
+	lc, err := crew.Launch(contract.WithProgressionBrief(contract.WithClosingLine(ctx), b.Kind, ProgressionSetting(".").Routine), contract.Bead{ID: b.ID, Kind: b.Kind})
 	if err != nil {
 		return l.launchFailed(b, "launch-command", err)
 	}
@@ -401,6 +406,23 @@ func stillLaunchable(id string) string {
 	}
 	if why := errandLaunchGate(cur); why != "" { // an Errand's body or labels may have changed since the tick read it
 		return why
+	}
+	if cur.HasLabel(DecisionLabel) || cur.HasLabel(ProgressionLaunchedLabel) {
+		return "already-launched-or-waiting"
+	}
+	if cur.Kind == contract.KindGrilling {
+		chain, err := bd.ListWithAncestors(id)
+		env := ProgressionEnv{Policy: ProgressionSetting("."), Open: idleMap(chain)}
+		cur = env.Open[id]
+		if err != nil || cur.HasLabel(DecisionLabel) || bd.Paused(cur) || !env.routineGrilling(cur) || !env.inScope(cur) || env.priorityOf(cur) > env.Policy.MaxPriority {
+			return "grilling-no-longer-eligible"
+		}
+		if _, conflict, err := bd.OpenChartConflict(id); err != nil || conflict {
+			return "chart-conflict"
+		}
+		if deps, err := bd.OpenBlockers(id); err != nil || len(deps) > 0 {
+			return "blocked"
+		}
 	}
 	if cur.Status != "in_progress" {
 		return "status:" + cur.Status
@@ -566,7 +588,11 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 		if !t.s.TurnAt.IsZero() {
 			turn = t.s.TurnAt.UTC().Format(time.RFC3339Nano)
 		}
-		slog.Warn("progression.awaiting_decision", append(attrs, "turn", turn, "message", t.s.TurnMsg)...)
+		event := "progression.awaiting_decision"
+		if env.unfinishedTurn(t.b) == StatusOperationalFailure {
+			event = "progression.stalled"
+		}
+		slog.Warn(event, append(attrs, "turn", turn, "message", t.s.TurnMsg)...)
 	}
 }
 

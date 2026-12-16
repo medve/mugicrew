@@ -414,13 +414,38 @@ func combinedProof(cp Bead, kids []Bead, tree, pin string) error {
 	return fmt.Errorf("%w for %s at %s", ErrMissingSuite, cp.ID, pin)
 }
 
-func CheckPacketProof(body, pin string, ids []string, deferred bool) error {
-	for _, l := range strings.Split(body, "\n") {
+// Approval writes a packet around Review's immutable, revision-bound evidence.
+// Preserve the original across edits, including an interrupted session.
+const ReviewProof = "review_proof"
+
+func PacketProof(a Bead) (string, error) {
+	var written, saved string
+	for l := range strings.SplitSeq(a.Description, "\n") {
 		if raw, ok := strings.CutPrefix(l, ReceiptPrefix); ok {
-			return CheckProof(raw, pin, ids, deferred)
+			if written != "" || strings.TrimSpace(raw) == "" {
+				return "", fmt.Errorf("invalid or duplicate acceptance proof")
+			}
+			written = raw
 		}
 	}
-	return fmt.Errorf("missing acceptance proof at %s", pin)
+	if raw, ok := a.Metadata[ReviewProof]; ok {
+		if json.Unmarshal(raw, &saved) != nil || saved == "" || written != "" && written != saved {
+			return "", fmt.Errorf("approval changed the reviewed proof")
+		}
+		return saved, nil
+	}
+	return written, nil
+}
+
+func CheckPacketProof(a Bead, pin string, ids []string, deferred bool) error {
+	line, err := PacketProof(a)
+	if err != nil {
+		return err
+	}
+	if line == "" {
+		return fmt.Errorf("missing acceptance proof at %s", pin)
+	}
+	return CheckProof(line, pin, ids, deferred)
 }
 
 func HasLocalMethod(plan []PlannedCheck) bool {

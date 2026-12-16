@@ -2,11 +2,12 @@ package luffy
 
 import (
 	"fmt"
+	"strings"
+
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contexts"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
-	"strings"
 )
 
 func checkAcceptance(cp, a bd.Bead, spec string) error {
@@ -17,7 +18,7 @@ func checkAcceptance(cp, a bd.Bead, spec string) error {
 	if err != nil {
 		return err
 	}
-	if len(ids) == 0 && !bd.Protected(cp) && !strings.Contains(a.Description, bd.ReceiptPrefix) {
+	if len(ids) == 0 && !bd.Protected(cp) && !strings.Contains(a.Description, bd.ReceiptPrefix) && a.Metadata[bd.ReviewProof] == nil {
 		return nil
 	}
 	pin, ok := git.ParseCommit(a.Description)
@@ -28,5 +29,5 @@ func checkAcceptance(cp, a bd.Bead, spec string) error {
 	if err := bd.CheckCombinedTree(cp, contexts.RepoOf(cp), pin); err != nil {
 		return err
 	}
-	return bd.CheckPacketProof(a.Description, pin, ids, cp.HasLabel(bd.DeferredSuite))
+	return bd.CheckPacketProof(a, pin, ids, cp.HasLabel(bd.DeferredSuite))
 }

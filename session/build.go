@@ -65,6 +65,12 @@ func integrateVerified(b bd.Bead, wt, head string, noChange bool) error {
 			}
 		}
 	}
+	if bd.CombinedOwner(b) {
+		if pin != "" {
+			return errors.New("combined verification cannot replace a pinned tip")
+		}
+		return repo.VerifyCheckpointSuite(d.Container, b.ID, head)
+	}
 	subject := git.IntegrateSubject(string(b.Kind), b.ID, b.Title, subjectContext(b))
 	sha, retries, err := repo.IntegrateVerifiedBuild(d.Container, b.ID, subject, git.TrailerFor(string(b.Kind), b.ID), head, pin, base, noChange)
 	attrs := child.attrs()
@@ -423,6 +429,20 @@ func MarkVerificationIncomplete(b bd.Bead) {
 	if err := bd.AddLabel(b.ID, bd.VerificationIncompleteLabel); err != nil {
 		slog.Warn("effort.label_failed", append(eventlog.BeadAttrs(b), "label", bd.VerificationIncompleteLabel, "error", err.Error())...)
 	}
+}
+
+// BuildHold is the typed portion of the existing verification report. A
+// consumer can only resume against its own recorded prerequisite.
+type BuildHold struct{ Reason, Repair string }
+
+const HoldKey = "mugicrew_build_hold"
+
+func HoldOf(b bd.Bead) BuildHold {
+	var h BuildHold
+	if json.Unmarshal(b.Metadata[HoldKey], &h) != nil {
+		return BuildHold{}
+	}
+	return h
 }
 
 // HoldBuild pauses b not-built and leaves one actionable record: its first line is

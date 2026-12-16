@@ -10,7 +10,7 @@ import (
 // rule, the decision packet and where an open decision goes, whatever its kind.
 func TestProgressionBriefCarriesTheBoundary(t *testing.T) {
 	for _, kind := range []Kind{KindSignal, KindSurvey} {
-		flat := strings.Join(strings.Fields(ProgressionBrief(kind)), " ")
+		flat := strings.Join(strings.Fields(ProgressionBrief(kind, false)), " ")
 		for _, want := range []string{
 			// launching is not authorization
 			"Launching this session authorizes the session, not the actions it proposes",
@@ -51,10 +51,10 @@ func TestProgressionBriefCarriesTheBoundary(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(ProgressionBrief(KindSignal), "bd comments add <signal-id>") || strings.Contains(ProgressionBrief(KindSignal), "grilling** defog bead") {
+	if !strings.Contains(ProgressionBrief(KindSignal, false), "bd comments add <signal-id>") || strings.Contains(ProgressionBrief(KindSignal, false), "grilling** defog bead") {
 		t.Error("the Signal section names the Signal comment, not a defog bead")
 	}
-	if !strings.Contains(ProgressionBrief(KindSurvey), "**grilling** defog bead whose body is the") || strings.Contains(ProgressionBrief(KindSurvey), "bd comments add") {
+	if !strings.Contains(ProgressionBrief(KindSurvey, false), "**grilling** defog bead whose body is the") || strings.Contains(ProgressionBrief(KindSurvey, false), "bd comments add") {
 		t.Error("the Survey section names the grilling bead, not a Signal comment")
 	}
 }
@@ -64,11 +64,11 @@ func TestProgressionBriefCarriesTheBoundary(t *testing.T) {
 func TestWithProgressionBriefKeepsTheClosingLineLast(t *testing.T) {
 	h := &recordingHarness{}
 	inv := Invocation{BeadID: "mc-x", Prompt: "KIND BODY"}
-	if _, err := WithProgressionBrief(WithClosingLine(harnessCtx{h}), KindSignal).Harness().LaunchCommand(inv); err != nil {
+	if _, err := WithProgressionBrief(WithClosingLine(harnessCtx{h}), KindSignal, false).Harness().LaunchCommand(inv); err != nil {
 		t.Fatal(err)
 	}
 	p := h.inv.Prompt
-	if !strings.HasPrefix(p, "KIND BODY\n\n"+ProgressionBrief(KindSignal)) || !strings.HasSuffix(p, ClosingLine()) {
+	if !strings.HasPrefix(p, "KIND BODY\n\n"+ProgressionBrief(KindSignal, false)) || !strings.HasSuffix(p, ClosingLine()) {
 		t.Errorf("prompt = %q", p)
 	}
 }
@@ -77,7 +77,7 @@ func TestWithProgressionBriefKeepsTheClosingLineLast(t *testing.T) {
 // Signal states the outcome and the Destination adds no scope, DUPLICATE only with a
 // target id and evidence in the close reason, REJECT never.
 func TestProgressionSignalSectionNarrowsAcceptDuplicateReject(t *testing.T) {
-	flat := strings.Join(strings.Fields(ProgressionBrief(KindSignal)), " ")
+	flat := strings.Join(strings.Fields(ProgressionBrief(KindSignal, false)), " ")
 	for _, want := range []string{
 		"**ACCEPT** only when the Signal itself states the outcome the human wants",
 		"restates that outcome without adding scope",
@@ -101,7 +101,7 @@ func TestProgressionSignalSectionNarrowsAcceptDuplicateReject(t *testing.T) {
 // authority, names every kind of action it may never take, and routes a step that
 // needs one to a comment on the Errand with the Errand left open.
 func TestProgressionErrandSectionKeepsTheAuthorityBoundary(t *testing.T) {
-	brief := ProgressionBrief(KindErrand)
+	brief := ProgressionBrief(KindErrand, false)
 	flat := strings.Join(strings.Fields(brief), " ")
 	for _, want := range []string{
 		// read-only: no file edit, commit or push; a needed change is an offshoot Signal
@@ -132,11 +132,11 @@ func TestProgressionErrandSectionKeepsTheAuthorityBoundary(t *testing.T) {
 			t.Errorf("the Errand brief lacks %q", want)
 		}
 	}
-	if strings.Contains(ProgressionBrief(KindSignal), "Errand without a human") || strings.Contains(ProgressionBrief(KindSurvey), "Errand without a human") {
+	if strings.Contains(ProgressionBrief(KindSignal, false), "Errand without a human") || strings.Contains(ProgressionBrief(KindSurvey, false), "Errand without a human") {
 		t.Error("the Errand section leaked into another kind")
 	}
 	h := &recordingHarness{}
-	if _, err := WithProgressionBrief(WithClosingLine(harnessCtx{h}), KindErrand).Harness().LaunchCommand(Invocation{BeadID: "e", Prompt: "ERRAND GUIDE"}); err != nil {
+	if _, err := WithProgressionBrief(WithClosingLine(harnessCtx{h}), KindErrand, false).Harness().LaunchCommand(Invocation{BeadID: "e", Prompt: "ERRAND GUIDE"}); err != nil {
 		t.Fatal(err)
 	}
 	if p := h.inv.Prompt; !strings.HasPrefix(p, "ERRAND GUIDE\n\n"+brief) || !strings.HasSuffix(p, ClosingLine()) {
@@ -147,12 +147,12 @@ func TestProgressionErrandSectionKeepsTheAuthorityBoundary(t *testing.T) {
 // The shared section's "task-branch publication" is withdrawn for an Errand, and the Errand
 // section does not call an Errand documentation: it is read-only checks and bookkeeping.
 func TestProgressionErrandBriefDoesNotAllowPublicationOrAssertDocumentation(t *testing.T) {
-	flat := strings.Join(strings.Fields(ProgressionBrief(KindErrand)), " ")
+	flat := strings.Join(strings.Fields(ProgressionBrief(KindErrand, false)), " ")
 	if !strings.Contains(flat, "task-branch publication (not in an Errand session: its section below withdraws file changes, commits and pushes)") {
 		t.Error("the shared section still allows task-branch publication in an Errand session")
 	}
 	for _, bad := range []string{"documentation", "bookkeeping a person would do alone"} {
-		if strings.Contains(strings.ToLower(ProgressionBrief(KindErrand)), bad) {
+		if strings.Contains(strings.ToLower(ProgressionBrief(KindErrand, false)), bad) {
 			t.Errorf("the Errand brief asserts %q about the Errand", bad)
 		}
 	}
@@ -164,7 +164,7 @@ func TestProgressionErrandBriefDoesNotAllowPublicationOrAssertDocumentation(t *t
 func TestProgressionLaunchCarriesTheBriefsCommandsAsAllowRules(t *testing.T) {
 	launch := func(kind Kind, id string) []string {
 		h := &recordingHarness{}
-		if _, err := WithProgressionBrief(WithClosingLine(harnessCtx{h}), kind).Harness().LaunchCommand(Invocation{BeadID: id, Prompt: "P"}); err != nil {
+		if _, err := WithProgressionBrief(WithClosingLine(harnessCtx{h}), kind, false).Harness().LaunchCommand(Invocation{BeadID: id, Prompt: "P"}); err != nil {
 			t.Fatal(err)
 		}
 		return h.inv.Allow

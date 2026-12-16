@@ -29,6 +29,22 @@ func TestVerifyEffortHeadRefusalsAreRetryable(t *testing.T) {
 	}
 }
 
+func TestVerifyCheckpointSuite(t *testing.T) {
+	integrateRepo(t)
+	r := Repo("")
+	head := mustGit(t, "rev-parse", integCP)
+	if err := r.VerifyCheckpointSuite(integCP, "b1", head); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, "commit", "--allow-empty", "-qm", "same tree, wrong commit")
+	if err := r.VerifyCheckpointSuite(integCP, "b1", mustGit(t, "rev-parse", "HEAD")); !errors.Is(err, ErrVerificationStale) {
+		t.Fatal(err)
+	}
+	if got := mustGit(t, "rev-parse", integCP); got != head {
+		t.Fatal("verification changed checkpoint", got)
+	}
+}
+
 // The no_change acceptance passes only against the tip the claim was compared with:
 // a container that moved under it is errMoved, so the caller retries against the new
 // tip instead of accepting a claim verified against a stale one.

@@ -4,7 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -17,6 +17,7 @@ import (
 	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/jira"
+	"jayulabs.org/mugicrew/session"
 )
 
 type SprintBoard struct {
@@ -37,15 +38,14 @@ type SprintBoard struct {
 	Recovery     map[string]Recovery `json:",omitempty"`
 }
 type Observation struct {
-	Ticket, Kind, Cause, Next, Episode, Assessment string
-	Since                                          time.Time
+	Ticket, Kind, Cause, Next, Tip string
+	Since                          time.Time
 }
 type sprintPoll struct {
 	board     SprintBoard
 	followups string
 	due       time.Time
 	pending   chan SprintBoard
-	advice    chan assessment
 	order     map[string]int
 	boost     map[string]int
 	command   []string
@@ -294,7 +294,7 @@ func pollJira(prev SprintBoard, keys []string, gap bool) SprintBoard {
 	b.changes(prev)
 	return b
 }
-func (l *Loop) sweep(open []bd.Bead, inflight int) {
+func (l *Loop) sweep(open []bd.Bead) {
 	s := &l.sprint
 	if s.board.Project == "" {
 		var c struct {
@@ -312,29 +312,15 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 		b, err := ReadBoard(l.CommonDir)
 		if err == nil && b.Project == c.Sprint.Project {
 			s.board = b
-			for key, r := range b.Recovery {
-				if r.Result == "diagnosing" {
-					r.Result = "diagnosis-interrupted"
-					s.board.Recovery[key] = r
-				}
-			}
 		} else {
 			s.board.Project = c.Sprint.Project
-		}
-	}
-	if s.advice != nil {
-		select {
-		case a := <-s.advice:
-			s.advice = nil
-			l.finishAdvice(a)
-		default:
 		}
 	}
 	if s.checking != nil {
 		select {
 		case result := <-s.checking:
 			s.checking = nil
-			l.finishRecovery(result, open, inflight)
+			l.finishRecovery(result, open)
 		default:
 		}
 	}
@@ -390,14 +376,14 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 			if old.Cause != "" && old.Next != "observe" {
 				slog.Info("sprint.wait_ended", "bead", r.ID, "cause", old.Cause, "dur_ms", b.At.Sub(old.Since).Milliseconds())
 			}
-			slog.Info("sprint.stage", "bead", r.ID, "cause", r.Cause, "status", string(r.Status))
+			slog.Info("sprint.stage", "bead", r.ID, "kind", r.Kind, "cause", r.Cause, "status", string(r.Status))
 		}
 		b.Stages[r.ID] = ob
 	}
 	for i := range b.Tickets {
 		b.Tickets[i].Progress = progress[b.Tickets[i].Key]
 	}
-	ranks := rankTickets(b.Tickets, b.peers)
+	rankTickets(b.Tickets, b.peers)
 	if b.GraphError {
 		b.clearRanking()
 		slog.Warn("sprint.graph_unavailable")
@@ -452,21 +438,14 @@ func (l *Loop) sweep(open []bd.Bead, inflight int) {
 	for _, id := range b.handled {
 		_ = os.Remove(receipt(l.CommonDir, id))
 	}
-	if len(s.command) > 0 && !l.leaving() && s.checking == nil && s.advice == nil && l.startRecovery(open) {
-		return
-	}
-	sessions, err := readSessions()
-	if err == nil && !l.leaving() && !l.limitHeld() && s.advice == nil && s.checking == nil && newProgressionEnv(ProgressionSetting("."), open, sessions, false, inflight).Free > 0 {
-		l.startAdvice(rows, byID, ranks)
+	if len(s.command) > 0 && !l.leaving() && s.checking == nil {
+		l.startRecovery(open)
 	}
 }
 func observe(r StageRow, x bd.Bead, ticket string, old Observation, at time.Time) Observation {
-	ob := Observation{Ticket: ticket, Kind: r.Kind, Cause: r.Cause, Since: at, Episode: fmt.Sprintf("%s/%d", r.Cause, x.Updated.UnixNano()), Next: "wait for owner"}
+	ob := Observation{Ticket: ticket, Kind: r.Kind, Cause: r.Cause, Since: at, Next: "wait for owner"}
 	if old.Cause == ob.Cause {
 		ob.Since = old.Since
-	}
-	if old.Episode == ob.Episode {
-		ob.Assessment = old.Assessment
 	}
 	switch r.Status {
 	case StatusManualHold:
@@ -474,9 +453,15 @@ func observe(r StageRow, x bd.Bead, ticket string, old Observation, at time.Time
 	case StatusReadyNotDispatched:
 		ob.Next = "check eligibility"
 	case StatusAwaitingHumanDecision:
-		ob.Next = "verify decision"
+		ob.Next = "review decision"
+		if len(r.Holders) > 0 {
+			ob.Next = "wait for " + strings.Join(r.Holders, ",")
+		}
 	case StatusOperationalFailure, StatusVerificationIncomplete:
 		ob.Next = "diagnose"
+		if h := session.HoldOf(x); r.Cause == "paused:not-built" && h.Reason == "technical-repair" && h.Repair != "" {
+			ob.Next = "wait for " + h.Repair
+		}
 	case StatusAwaitingPrerequisite:
 		ob.Next = "wait for " + strings.Join(r.Holders, ",")
 	case StatusResourceWait:
@@ -531,7 +516,7 @@ func (b *SprintBoard) findIdle(rows []StageRow, open map[string]bd.Bead, old Spr
 	}
 	for i := range b.Tickets {
 		t := &b.Tickets[i]
-		t.Idle = ""
+		t.Idle, t.Owner = "", ""
 		if b.MRError || t.Status != "In Progress" || len(t.BlocksOn) > 0 || explained[t.Key] {
 			continue
 		}
@@ -541,9 +526,55 @@ func (b *SprintBoard) findIdle(rows []StageRow, open map[string]bd.Bead, old Spr
 		t.Idle = "no-active-stage"
 		if !seen[t.Key] {
 			t.Idle = "no-stage"
+			if owner, err := duplicateOwner(t.Key, open); err != nil {
+				t.Idle = "check-owner"
+				b.Gaps = append(b.Gaps, "cannot confirm native owner for "+t.Key)
+			} else if owner != "" {
+				t.Owner, t.Idle = owner, ""
+				continue
+			}
 		}
 		if !slices.ContainsFunc(old.Tickets, func(o jira.SprintTicket) bool { return o.Key == t.Key && o.Idle == t.Idle }) {
 			slog.Warn("sprint.idle", "bead", t.Key, "cause", t.Idle)
 		}
 	}
+}
+
+var errOwner = errors.New("unresolved duplicate owner")
+
+// A closed Jira mirror may have been folded into another Initiative. Follow
+// its recorded duplicate target, never a ticket key guessed from a title.
+func duplicateOwner(key string, open map[string]bd.Bead) (string, error) {
+	history, err := bd.HistoryByRef("jira-" + key)
+	if err != nil {
+		return "", err
+	}
+	owner := ""
+	for _, x := range history {
+		target, ok := strings.CutPrefix(x.CloseReason, bd.DuplicateReason+" ")
+		if !ok || x.Status != "closed" {
+			continue
+		}
+		ids := strings.Fields(target)
+		if len(ids) == 0 || strings.HasPrefix(ids[0], "-") {
+			return "", errOwner
+		}
+		original, err := bd.Show(ids[0])
+		if err != nil {
+			return "", err
+		}
+		head := original.Parent
+		if open[head].Kind != contract.KindInitiative {
+			var found bool
+			head, found, err = bd.LiveHead(original.ID)
+			if err != nil || !found {
+				return "", errOwner
+			}
+		}
+		if !open[head].Open() || owner != "" && owner != head {
+			return "", errOwner
+		}
+		owner = head
+	}
+	return owner, nil
 }

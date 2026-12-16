@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"slices"
 	"strings"
+	"text/template"
 )
 
 // The policy-launched session brief: what a session mugicrew started itself, with
@@ -21,18 +22,24 @@ var (
 	progressionSurvey string
 	//go:embed prompts/progression-errand.md
 	progressionErrand string
+	//go:embed prompts/progression-grilling.md
+	progressionGrilling string
+	signalPolicy        = template.Must(template.New("signal").Parse(progressionSignal))
+	surveyPolicy        = template.Must(template.New("survey").Parse(progressionSurvey))
 )
 
 // ProgressionBrief is the brief a policy-launched session of kind carries after its
 // stage prompt: the shared boundary, then kind's section. A kind with no section
 // gets the shared boundary alone.
-func ProgressionBrief(kind Kind) string {
+func ProgressionBrief(kind Kind, routine bool) string {
 	parts := []string{strings.TrimSpace(progressionBrief)}
 	switch kind {
 	case KindSignal:
-		parts = append(parts, strings.TrimSpace(progressionSignal))
+		parts = append(parts, strings.TrimSpace(Render(signalPolicy, routine)))
 	case KindSurvey:
-		parts = append(parts, strings.TrimSpace(progressionSurvey))
+		parts = append(parts, strings.TrimSpace(Render(surveyPolicy, routine)))
+	case KindGrilling:
+		parts = append(parts, strings.TrimSpace(progressionGrilling))
 	case KindErrand:
 		parts = append(parts, strings.TrimSpace(progressionErrand))
 	}
@@ -43,23 +50,28 @@ func ProgressionBrief(kind Kind) string {
 // the HITL agent prompt. Wrap it around WithClosingLine's ctx so the closing line
 // stays last. Like WithClosingLine it hides any extra interface ctx implements, so
 // wrap launch ctxs only.
-func WithProgressionBrief(ctx Ctx, kind Kind) Ctx { return briefCtx{ctx, kind} }
+func WithProgressionBrief(ctx Ctx, kind Kind, routine bool) Ctx { return briefCtx{ctx, kind, routine} }
 
 type briefCtx struct {
 	Ctx
-	kind Kind
+	kind    Kind
+	routine bool
 }
 
-func (c briefCtx) Harness() Harness { return briefHarness{c.Ctx.Harness(), c.kind} }
+func (c briefCtx) Harness() Harness { return briefHarness{c.Ctx.Harness(), c.kind, c.routine} }
 
 type briefHarness struct {
 	Harness
-	kind Kind
+	kind    Kind
+	routine bool
 }
 
 func (h briefHarness) LaunchCommand(inv Invocation) (LaunchCommand, error) {
-	inv.Prompt += "\n\n" + ProgressionBrief(h.kind)
+	inv.Prompt += "\n\n" + ProgressionBrief(h.kind, h.routine)
 	inv.Allow = append(slices.Clone(inv.Allow), ProgressionAllow(h.kind, inv.BeadID)...)
+	if h.routine && inv.BeadID != "" && (h.kind == KindSignal || h.kind == KindGrilling) {
+		inv.Allow = append(inv.Allow, "Bash(bd update "+inv.BeadID+" --add-label progression:decision --append-notes:*)")
+	}
 	return h.Harness.LaunchCommand(inv)
 }
 
