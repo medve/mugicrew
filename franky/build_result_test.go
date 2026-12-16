@@ -131,6 +131,20 @@ func TestParseBuildResultNoChange(t *testing.T) {
 	}
 }
 
+func TestCombinedVerificationOnly(t *testing.T) {
+	p := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", Combined: true})
+	for _, instruction := range []string{"Implement the slice", "author and commit", "stage your change", "commit scoped work", "no_change", "bd close mc-x"} {
+		if strings.Contains(p, instruction) {
+			t.Error(instruction)
+		}
+	}
+	for _, required := range []string{"exact current Checkpoint HEAD", "self_review", "full_suite", "Do not commit"} {
+		if !strings.Contains(p, required) {
+			t.Error(required)
+		}
+	}
+}
+
 func TestNoChangeIsOfferedToBuildsButNotToPinnedCritiqueRewrites(t *testing.T) {
 	build := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp"})
 	if !strings.Contains(build, `"no_change"`) || !strings.Contains(build, "`No change:`") {

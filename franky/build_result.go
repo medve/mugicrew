@@ -129,7 +129,7 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 	integrate := integrateVerifiedBuild
 	if bd.CombinedOwner(fresh) {
 		var pin string
-		if !parent.HasLabel(bd.DeferredSuite) || json.Unmarshal(fresh.Metadata["combined_verification"], &pin) != nil || !verifiedCommit.MatchString(pin) {
+		if json.Unmarshal(fresh.Metadata["combined_verification"], &pin) != nil || !verifiedCommit.MatchString(pin) {
 			return errors.New("combined verification requires a valid Checkpoint assignment")
 		}
 	} else if report.NoChange != nil {

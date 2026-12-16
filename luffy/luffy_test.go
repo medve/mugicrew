@@ -1,6 +1,7 @@
 package luffy
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -168,24 +169,29 @@ func afkPacket(pin, history string) string {
 }
 
 func TestRetainProof(t *testing.T) {
-	const receipt = bd.ReceiptPrefix + `{"head":"0123abc","suite":"passed tests","evidence":{}}`
-	before := bd.Bead{ID: "ap", Parent: "cp", Status: "in_progress", Assignee: "owner", Description: git.CommitPin(afkPin) + "\n" + receipt}
-	after := before
-	after.Description = afkPacket(afkPin, afkLine)
-	body, err := retainProof(before, after)
-	if err != nil || checkPacket(body, afkPin, "", afkLine) != nil || bd.CheckPacketProof(body, afkPin, nil, false) != nil {
-		t.Fatal(body, err)
+	const original = `{"head":"0123abc","suite":"passed tests","evidence":{}}`
+	saved, _ := json.Marshal(original)
+	a := bd.Bead{ID: "ap", Description: afkPacket(afkPin, afkLine), Metadata: bd.Meta{bd.ReviewProof: saved}}
+	if err := bd.CheckPacketProof(a, afkPin, nil, false); err != nil {
+		t.Fatal(err)
 	}
-	for _, bad := range []string{afkPacket("feed123", afkLine), body + receipt, strings.Replace(body, "passed tests", "passed altered", 1)} {
-		a := after
-		a.Description = bad
-		if _, err := retainProof(before, a); err == nil {
-			t.Fatal(bad)
+	if bd.CheckPacketProof(a, "feed123", nil, false) == nil {
+		t.Fatal("stale pin")
+	}
+	changed := a
+	changed.Description += bd.ReceiptPrefix + strings.Replace(original, "passed tests", "passed altered", 1)
+	for attempt := 0; attempt < 2; attempt++ {
+		if bd.CheckPacketProof(changed, afkPin, nil, false) == nil {
+			t.Fatal("changed receipt trusted on attempt", attempt)
 		}
 	}
-	after.Assignee = "other"
-	if _, err := retainProof(before, after); err == nil {
-		t.Fatal("changed claim")
+	a.Description = git.CommitPin(afkPin) + "\n" + bd.ReceiptPrefix + original + "\n"
+	if checkPacket(bd.RemoveBodyLine(a.Description, bd.ReceiptPrefix), afkPin, "", "") == nil {
+		t.Fatal("empty packet accepted")
+	}
+	a.Description += bd.ReceiptPrefix + original
+	if bd.CheckPacketProof(a, afkPin, nil, false) == nil {
+		t.Fatal("duplicate receipt")
 	}
 }
 

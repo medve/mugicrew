@@ -2731,7 +2731,7 @@ func checkpointApproval(cp bd.Bead) (*bd.Bead, error) {
 				if err := bd.CheckCombinedTree(cp, contexts.RepoOf(cp), pin); err != nil {
 					return nil, err
 				}
-				if err := bd.CheckPacketProof(a.Description, pin, ids, cp.HasLabel(bd.DeferredSuite)); err != nil {
+				if err := bd.CheckPacketProof(a, pin, ids, cp.HasLabel(bd.DeferredSuite)); err != nil {
 					return nil, err
 				}
 			}

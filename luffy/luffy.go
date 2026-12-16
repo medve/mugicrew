@@ -112,8 +112,8 @@ func (Luffy) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 			return nil, fmt.Errorf("luffy.Launch: respin packet: %w", err)
 		}
 		prompt = contract.WithDecisionSources(prompt, a.DecisionSourceIDs(specID)...)
-		if strings.Contains(a.Description, bd.ReceiptPrefix) {
-			prompt += "\nKeep the Acceptance proof: line verbatim in the packet. Independently inspect its linked evidence. Use existing results. Keep CI and deployment-only checks pending until separately confirmed."
+		if strings.Contains(a.Description, bd.ReceiptPrefix) || a.Metadata[bd.ReviewProof] != nil {
+			prompt += "\nRead the original Review proof on the Approval (review_proof metadata or Acceptance proof: line). Independently inspect its linked evidence. Preserve the proof unchanged. Keep CI and deployment-only checks pending until separately confirmed."
 		}
 		prompt = contexts.FocusUnder(prompt, bead.ID, bd.Show)
 	default:
@@ -458,31 +458,34 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 		return fmt.Errorf("luffy: respin packet: %w", err)
 	}
 	prompt = contract.WithDecisionSources(prompt, a.DecisionSourceIDs(specID)...)
-	if strings.Contains(a.Description, bd.ReceiptPrefix) {
-		prompt += "\nKeep the Acceptance proof: line verbatim in the packet. Independently inspect its linked evidence. Use existing results. Keep CI and deployment-only checks pending until separately confirmed."
+	if strings.Contains(a.Description, bd.ReceiptPrefix) || a.Metadata[bd.ReviewProof] != nil {
+		prompt += "\nRead the original Review proof on the Approval (review_proof metadata or Acceptance proof: line). Independently inspect its linked evidence. Preserve the proof unchanged. Keep CI and deployment-only checks pending until separately confirmed."
 	}
 	inv, err := contract.NewInvocation(bead.ID, contexts.Focus(prompt, parent))
 	if err != nil {
 		return err
 	}
 	before := a
+	var proof string
+	if parent.Kind == contract.KindCheckpoint {
+		proof, err = bd.PacketProof(a)
+		if err != nil {
+			return err
+		}
+		if proof != "" && a.Metadata[bd.ReviewProof] == nil {
+			if err := bd.SetMetadataUnder(a.ID, bd.ReviewProof, proof, bd.UnderClaim(a.ID)); err != nil {
+				return err
+			}
+		}
+	}
 	a, outcome, _, open, err := bd.RunSession(ctx, inv, bd.Show)
 	if err != nil || !open {
 		return err // swept or closed during the run: done, no further writes
 	}
-	if parent.Kind == contract.KindCheckpoint {
-		body, err := retainProof(before, a)
-		if err != nil {
-			return err
-		}
-		if body != a.Description {
-			a.Description = body
-			if err := checkAcceptance(parent, a, specID); err != nil {
-				return err
-			}
-			if err := bd.SetDescription(a.ID, body, bd.UnderClaim(a.ID)); err != nil {
-				return err
-			}
+	if proof != "" {
+		got, err := bd.PacketProof(a)
+		if err != nil || got != proof || a.Metadata[bd.ReviewProof] == nil || a.Parent != before.Parent || a.ID != before.ID || a.Status != before.Status || a.Assignee != before.Assignee {
+			return fmt.Errorf("approval changed the reviewed proof or claim")
 		}
 	}
 	if !strings.HasPrefix(outcome, approvedOutcome) {
@@ -491,7 +494,7 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 	if err := checkAcceptance(parent, a, specID); err != nil {
 		return err
 	}
-	if err := checkPacket(a.Description, pin, patchID, line); err != nil {
+	if err := checkPacket(bd.RemoveBodyLine(a.Description, bd.ReceiptPrefix), pin, patchID, line); err != nil {
 		return fmt.Errorf("luffy.Run: approval %s: %w", bead.ID, err)
 	}
 	if strategy == git.LandStrategyGitlab {
