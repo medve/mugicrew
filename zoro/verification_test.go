@@ -186,3 +186,53 @@ func testPartialPlan(t *testing.T, project string) {
 		t.Fatal("could not complete a partial legacy plan", err)
 	}
 }
+
+func TestAdoptSupplementalGates(t *testing.T) {
+	repo, base := adoptionRepo(t)
+	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: A B\nVerify A | corpus-db | pgTAP\nVerify A | ci | Hurl\nVerify B | project-full | component"}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+	b := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Parent: cp.ID}
+	f := bdtest.New(t, s, cp, bdtest.Claimed(b))
+	ids, prior, err := bd.CheckpointPlan(cp, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, request := replacementSlots(bd.PlanRepo(s), prior)
+	old := base + "\x00" + retainedRows(ids, prior) + "\x00" + request
+	for _, note := range []string{"missing test-pg", "missing browser"} {
+		if err := bd.AddComment(cp.ID, feedbackPrefix(s, old)+note); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const methods = "1 manual\n2 manage-web"
+	const extra = "\nVerify A | ci | test-pg\nVerify B | ci | browser"
+	h := &recordingHarness{out: methods + "\nVerify C | ci | unrelated"}
+	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || !strings.Contains(err.Error(), "undeclared") || len(h.invs) != 1 {
+		t.Fatal("unexpected review", err)
+	}
+	want := bd.AdoptedPlan{Base: base, Rows: strings.NewReplacer("corpus-db", "manual", "project-full", "manage-web").Replace(s.Description) + extra, Methods: true}
+	h.lay = func() {
+		h.out = methods + extra
+		if len(h.invs) == 3 {
+			h.out = "PLAN APPROVED " + want.DigestFor(cp.ID, s)
+		}
+	}
+	got, err := Adopt(stubCtx{h}, b, cp, s, base, repo)
+	if err != nil || len(h.invs) != 3 || !bd.Adopted(got, s, base) || !strings.HasSuffix(h.invs[2].Prompt, want.Rows) || f.Bead(s.ID).Description != s.Description {
+		t.Fatal("expected independent review of full plan", err)
+	}
+	for _, part := range []string{"missing test-pg", "missing browser", "undeclared"} {
+		if !strings.Contains(h.invs[1].Prompt, part) {
+			t.Fatal("lost feedback", part)
+		}
+	}
+}
+
+func TestSupplementCannotHideMissingOrCollapsedChecks(t *testing.T) {
+	for _, answer := range []string{"1 manual\nVerify A | ci | extra", "1 ci\nAcceptance IDs: A", "Verify A | ci | extra", "1 ci\n1 manual"} {
+		prior := []bd.PlannedCheck{{ID: "A", Method: "corpus-db", Evidence: "pgTAP"}, {ID: "A", Method: "manual", Evidence: "pgTAP"}}
+		if _, err := replaceMethods(prior, map[string]int{"1": 0}, answer); err == nil {
+			t.Fatal("accepted", answer)
+		}
+	}
+}

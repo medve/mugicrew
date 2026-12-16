@@ -223,23 +223,37 @@ func replacementSlots(repo string, plan []bd.PlannedCheck) (map[string]int, stri
 	return slots, request.String()
 }
 
-func replaceMethods(plan []bd.PlannedCheck, slots map[string]int, answer string) error {
+func replaceMethods(plan []bd.PlannedCheck, slots map[string]int, answer string) (string, error) {
+	var extra strings.Builder
 	for _, line := range strings.Split(answer, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "Verify ") {
+			extra.WriteString("\n" + line)
+			continue
+		}
 		fields := strings.Fields(line)
 		if len(fields) != 2 || strings.Contains(fields[1], "|") {
-			return fmt.Errorf("expected slot and replacement method, got %q", line)
+			return "", fmt.Errorf("expected slot and replacement method, got %q", line)
 		}
 		i, ok := slots[fields[0]]
 		if !ok {
-			return fmt.Errorf("unknown or repeated replacement slot %q", fields[0])
+			return "", fmt.Errorf("unknown or repeated replacement slot %q", fields[0])
 		}
 		plan[i].Method = fields[1]
 		delete(slots, fields[0])
 	}
 	if len(slots) > 0 {
-		return errors.New("missing replacement methods")
+		return "", errors.New("missing replacement methods")
 	}
-	return nil
+	// New rows must not hide a collision between two retained checks.
+	seen := make(map[bd.PlannedCheck]bool)
+	for _, c := range plan {
+		if seen[c] {
+			return "", errors.New("replacement would collapse distinct obligations")
+		}
+		seen[c] = true
+	}
+	return extra.String(), nil
 }
 
 func retainedRows(ids []string, plan []bd.PlannedCheck) string {
@@ -273,7 +287,12 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids
 		input += "\x00" + rows + "\x00" + request
 		manifest = ids
 	}
-	history, previous, err := feedbackHistory(cp.ID, s, input, old, old+"\nAcceptance IDs: "+strings.Join(manifest, " "))
+	earlier := []string{old, old + "\nAcceptance IDs: " + strings.Join(manifest, " ")}
+	if len(ids) > 0 && len(slots) > 0 {
+		earlier = append(earlier, input)
+		input += "\x00supplemental-verify-rows"
+	}
+	history, previous, err := feedbackHistory(cp.ID, s, input, earlier...)
 	if err != nil {
 		return err
 	}
@@ -311,14 +330,15 @@ Verify A B | manual | Describe the observable outcome here`)
 		if cp.Metadata[bd.Adoption] != nil {
 			source += "\nPrior obligations: " + string(cp.Metadata[bd.Adoption])
 		}
-		answer, err := readPlan(ctx, b.ID, source+"\nReplace only the unsupported methods below. Keep every observation including all named suites. Return only one line per slot, its number and one supported method separated by a space. If a check cannot be preserved, give the blocker instead."+request)
+		answer, err := readPlan(ctx, b.ID, source+"\nReplace only the unsupported methods below. Keep every observation including all named suites. Return one line per slot, its number and one supported method separated by a space. Then append any missing required checks as Verify <existing IDs> | <method> | <outcome>, one row per distinct gate including CI jobs. Use all applicable IDs. Do not repeat the header or rewrite existing rows. If a check cannot be preserved, give the blocker instead."+request)
 		if err != nil {
 			return err
 		}
-		if err := replaceMethods(prior, slots, answer); err != nil {
+		extra, err := replaceMethods(prior, slots, answer)
+		if err != nil {
 			return reject(err)
 		}
-		rows = retainedRows(ids, prior)
+		rows = retainedRows(ids, prior) + extra
 	}
 	plan, err := bd.AdoptionRows(s, rows)
 	if err != nil {
