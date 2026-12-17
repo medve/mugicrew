@@ -898,3 +898,19 @@ func TestReviewSourceAloneDoesNotAuthorize(t *testing.T) {
 		t.Fatal("conflict")
 	}
 }
+
+func TestSpecDecisionVisibility(t *testing.T) {
+	b := bd.Bead{Kind: contract.KindSpec, Labels: []string{"paused:failing"}}
+	env := ProgressionEnv{}
+	if st, _ := env.holdStage(b); st.Status != StatusOperationalFailure {
+		t.Fatal(st)
+	}
+	b.Labels = append(b.Labels, DecisionLabel)
+	if st, _ := env.holdStage(b); st.Status != StatusAwaitingHumanDecision {
+		t.Fatal(st)
+	}
+	b.Labels = append(b.Labels, "paused:manual")
+	if st, _ := env.holdStage(b); st.Status != StatusManualHold {
+		t.Fatal(st)
+	}
+}

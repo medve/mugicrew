@@ -449,6 +449,9 @@ func (e ProgressionEnv) holdStage(b bd.Bead) (Stage, bool) {
 		if causes[0] == bd.PausedManual {
 			return Stage{Status: StatusManualHold, Cause: "paused:manual"}, true
 		}
+		if len(causes) == 1 && b.Kind == contract.KindSpec && causes[0] == bd.PausedFailing && b.HasLabel(DecisionLabel) {
+			return Stage{Status: StatusAwaitingHumanDecision, Cause: "decision-required"}, true
+		}
 		if len(causes) == 1 && causes[0] == bd.PausedNotBuilt && session.HoldOf(b).Reason == "needs-human" {
 			return Stage{Status: StatusAwaitingHumanDecision, Cause: "decision-required"}, true
 		}

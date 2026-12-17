@@ -14,7 +14,7 @@ import (
 	"jayulabs.org/mugicrew/zoro"
 )
 
-func TestReviewBeforeRewrite(t *testing.T) {
+func TestPrepareBranchBeforeRewrite(t *testing.T) {
 	for _, kind := range []string{"ordinary", "repin", "stale", "unchanged", "conflict", "pinned", "tip-only", "moved", "unexpected"} {
 		t.Run(kind, func(t *testing.T) {
 			ctxRepo(t, "")
@@ -68,20 +68,19 @@ func TestReviewBeforeRewrite(t *testing.T) {
 			raw, _ := json.Marshal(a)
 			cp.Metadata = bd.Meta{bd.Adoption: raw}
 			f := bdtest.New(t, spec, cp, bdtest.Claimed(b))
-			a.Base = base
-			h := &recordingHarness{text: "PLAN APPROVED " + a.DigestFor(cp.ID, spec)}
+			h := &recordingHarness{}
 			w := buildAttempt{started: b, specID: spec.ID}
 			if kind == "repin" {
 				next := g("commit-tree", g("rev-parse", "HEAD^{tree}"), "-p", tip, "-m", "sibling")
 				g("branch", "-f", "checkpoint/ws-cp", next)
-				_, err := w.currentPlan(stubCtx{h}, cp, spec)
+				err := w.prepareBranch(cp)
 				cur := f.Bead(b.ID)
 				if pin, _ := git.ParseTip(cur.Description); err == nil || pin != next || bd.Paused(cur) || len(h.invs) != 0 {
 					t.Fatal("expected clean re-pin", err, cur.Description)
 				}
 				return
 			}
-			review, err := w.currentPlan(stubCtx{h}, cp, spec)
+			err := w.prepareBranch(cp)
 			if kind == "conflict" {
 				if err == nil || !bd.PausedBy(f.Bead(b.ID), bd.PausedNotBuilt) || len(h.invs) != 0 || g("rev-parse", "HEAD") != tip || g("status", "--porcelain") != "" {
 					t.Fatal("conflict must preserve work before review", err)
@@ -91,11 +90,11 @@ func TestReviewBeforeRewrite(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			w.scope = verificationScope(b, review, spec)
+			w.scope = verificationScope(b, cp, spec)
 			switch kind {
 			case "pinned", "stale":
-				if g("rev-parse", "HEAD") != tip || len(h.invs) != 1 || !strings.Contains(h.invs[0].Prompt, "git show "+base) {
-					t.Fatal("expected target review before worker rebase")
+				if g("rev-parse", "HEAD") != tip || w.base != base || len(h.invs) != 0 {
+					t.Fatal("expected pinned target without a plan review")
 				}
 				g("rebase", base)
 				if kind == "stale" {
@@ -135,7 +134,7 @@ func TestReviewBeforeRewrite(t *testing.T) {
 			g("show", "checkpoint/ws-cp:worker.txt")
 			if kind == "pinned" {
 				// Recreate an open owner after the Git publication but before close.
-				bdtest.New(t, spec, review, bdtest.Claimed(b))
+				bdtest.New(t, spec, cp, bdtest.Claimed(b))
 				if got, e := zoro.VerificationBase(git.Repo(""), b, "HEAD"); e != nil || got != base {
 					t.Fatal("published rewrite", got, e)
 				}

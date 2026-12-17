@@ -139,18 +139,6 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 			return err
 		}
 	}
-	if needed, err := bd.NeedsAdoption(cp, specID); err != nil {
-		return err
-	} else if needed {
-		repo := contexts.RepoOf(cp)
-		base, err := repo.MergeBase(repo.Mainline(), pin)
-		if err != nil {
-			return err
-		}
-		if base != pin {
-			return bd.CloseOnPublish(ctx, bead.ID, "superseded: checkpoint needs reviewed local verification before review", nil)
-		}
-	}
 	ids, checks, err := bd.AcceptanceFor(cp, specID)
 	if err != nil {
 		return err

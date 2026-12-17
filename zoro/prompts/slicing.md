@@ -29,6 +29,28 @@ in the code, and you read them there first:
 Explore the code the Spec touches so the slice is grounded: the Builds must read
 as grounded in this domain, not generic.
 
+## Independently review the whole Spec before any write
+
+Check the original requirements, exclusions, decisions and code. Reuse verified
+research. Follow missing evidence to its primary source, including related
+issues, discussions and designs where relevant. Check authority and scope
+before relying on a newer statement. Never turn a failed lookup into a
+product question or ask again about a settled choice.
+
+Check that the proposed behavior solves the problem, the simplest existing
+project mechanism suffices, and every AC has an observable result. Resolve
+routine technical gaps in the Build descriptions with sources and focused
+checks. Preserve CI, deployment and manual obligations. Do not silently change
+a requirement, introduce unnecessary infrastructure or waive evidence.
+
+Only if blocked, make no writes and end with one line:
+- SPEC DECISION: <unresolved material choice, sources, recommendation and consequence>
+- SPEC BLOCKED: <specific contradiction or unavailable evidence, attempts and next technical action>
+
+Use the first for a human decision only. Otherwise proceed and briefly explain
+the review and sources in the session result. Preserve the required final line
+for adopted Errands.
+
 ## Judge the slice
 
 Break the work into **tracer-bullet** Builds.

@@ -20,6 +20,7 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/registry"
 )
 
 // Zoro is the concrete slicing crewmate. It carries no state; bd access and the
@@ -126,7 +127,7 @@ func slicingPrompt(specID string) string {
 }
 
 func sliceSpec(ctx contract.Ctx, spec bd.Bead) (bool, error) {
-	prompt := slicingPrompt(spec.ID)
+	prompt := contract.WithDecisionSources(slicingPrompt(spec.ID), spec.DecisionSourceIDs()...)
 	inv, err := contract.NewInvocation(spec.ID, contexts.Focus(prompt, spec))
 	if err != nil {
 		return false, err
@@ -134,7 +135,27 @@ func sliceSpec(ctx contract.Ctx, spec bd.Bead) (bool, error) {
 	result, err := ctx.Harness().Run(ctx, inv)
 	output := strings.TrimSpace(result.Output)
 	last := output[strings.LastIndexByte(output, '\n')+1:]
-	return err == nil && result.Exit == 0 && strings.TrimSpace(last) == adoptionOnlyMarker, err
+	if err != nil {
+		return false, err
+	}
+	if result.Exit != 0 || result.Signal != "" || result.Summary.IsError {
+		return false, errors.New("Spec review did not finish")
+	}
+	if strings.HasPrefix(last, "SPEC DECISION:") || strings.HasPrefix(last, "SPEC BLOCKED:") {
+		if err := bd.AddComment(spec.ID, last); err != nil {
+			return false, err
+		}
+		if strings.HasPrefix(last, "SPEC DECISION:") {
+			if err := bd.AddLabel(spec.ID, registry.DecisionLabel); err != nil {
+				return false, err
+			}
+		}
+		if err := bd.Pause(spec.ID, bd.PausedFailing); err != nil {
+			return false, err
+		}
+		return false, errors.New(last)
+	}
+	return strings.TrimSpace(last) == adoptionOnlyMarker, nil
 }
 
 // Reconcile drives a bead to its conformant next state (spec §8.2) — the single
@@ -293,25 +314,14 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 		return err
 	}
 	closeSpec := func(reason string) error {
-		return bd.CloseOnPublish(ctx, spec.ID, reason, nil)
-	}
-	if spec.Open() && (strings.HasPrefix(bd.ContextOf(spec), "caselaw-") || strings.Contains(spec.Description, "Acceptance IDs:") || spec.Metadata[bd.ReviewedPlan] != nil) {
-		if err := reviewPlan(ctx, spec, base); err != nil {
-			if errors.Is(err, errPlanCorrected) {
-				return nil // Spec stays open. A fresh reviewer must approve the new digest.
-			}
+		current, err := bd.Show(spec.ID)
+		if err != nil {
 			return err
 		}
-		closeSpec = func(reason string) error {
-			current, err := bd.Show(spec.ID)
-			if err != nil {
-				return err
-			}
-			if !current.Open() || !bd.Reviewed(current, base) || current.Description != spec.Description {
-				return fmt.Errorf("verification plan changed during slicing %s", spec.ID)
-			}
-			return bd.CloseOnPublish(ctx, spec.ID, reason, nil)
+		if !current.Open() || bd.Paused(current) || current.Description != spec.Description {
+			return fmt.Errorf("Spec %s changed during slicing", spec.ID)
 		}
+		return bd.CloseOnPublish(ctx, spec.ID, reason, nil)
 	}
 	succ := checkpointSuccessor(spec)
 	succ.Serializer = bd.UnderClaim(spec.ID)

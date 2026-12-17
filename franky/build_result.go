@@ -174,11 +174,11 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 				}
 			}
 			if err != nil || base != a.base {
-				return retryBuild(fresh, "verification-gap", "submitted HEAD no longer matches the reviewed base")
+				return retryBuild(fresh, "verification-gap", "submitted HEAD no longer matches the expected base")
 			}
 		}
 		if a.scope != verificationScope(fresh, parent, spec) {
-			return retryBuild(fresh, "verification-gap", "task or reviewed plan changed during implementation")
+			return retryBuild(fresh, "verification-gap", "task or verification scope changed during implementation")
 		}
 	}
 	// Old Checkpoints may still carry a pending combined or database check.
@@ -383,12 +383,9 @@ func recordSuite(b, cp bd.Bead, wt, head string, dbPassed bool, spec bd.Bead) er
 	if err != nil {
 		return err
 	}
-	if cp.Metadata[bd.Adoption] == nil && spec.Metadata[bd.ReviewedPlan] != nil {
-		base, err := repo.MergeBase(repo.Mainline(), head)
-		if err != nil {
-			return err
-		}
-		return bd.RecordSuite(b.ID, tree, dbPassed, bd.ReviewedTree(tree, bd.SuiteDigest(spec, base)))
+	base, err := repo.MergeBase(repo.Mainline(), head)
+	if err != nil {
+		return err
 	}
-	return bd.RecordSuite(b.ID, bd.SuiteKey(cp, tree), dbPassed)
+	return bd.RecordSuite(b.ID, bd.CombinedKey(cp, spec, base, tree), dbPassed)
 }

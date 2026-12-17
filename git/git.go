@@ -205,13 +205,6 @@ func withLandLock(fn func() (string, error)) (string, error) {
 	return withCommonLock("land", landLockTimeout, fn)
 }
 
-// WithPlanLock serializes the initial proposal and review for one checkpoint.
-// Other checkpoints and land operations remain independent.
-func WithPlanLock(id string, fn func() error) error {
-	_, err := withCommonLock(fmt.Sprintf("plan-%x", id), 10*time.Minute, func() (string, error) { return "", fn() })
-	return err
-}
-
 func withCommonLock(name string, timeout time.Duration, fn func() (string, error)) (string, error) {
 	dir, err := CommonDir()
 	if err != nil {

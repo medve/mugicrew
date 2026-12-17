@@ -1,6 +1,7 @@
 package bd
 
 import (
+	"encoding/json"
 	"testing"
 )
 
@@ -86,5 +87,38 @@ func TestSuiteDelimiterAndPacket(t *testing.T) {
 		if CheckPacketProof(a, "xyz", []string{"A"}, true) == nil || CheckPacketProof(a, "abc", []string{"B"}, true) == nil {
 			t.Fatal("stale or incomplete proof")
 		}
+	}
+}
+
+func TestLegacyScopeAndFreshCombinedReceipt(t *testing.T) {
+	s := Bead{ID: "s", Description: "Acceptance IDs: A\nVerify A | manual | page"}
+	cp := Bead{ID: "cp", Labels: []string{ProofRequired, DeferredSuite}}
+	a := AdoptedPlan{Base: "old", Rows: s.Description + "\nVerify A | ci | job", Methods: true}
+	a.Digest = a.DigestFor(cp.ID, s)
+	raw, _ := json.Marshal(a)
+	cp.Metadata = Meta{Adoption: raw}
+	if !ObsoleteSuite(cp, s, "old") || ObsoleteSuite(cp, s, "new") {
+		t.Fatal("wrong manual-only exemption")
+	}
+	cp.Labels = append(cp.Labels, DeferredCorpus)
+	if ObsoleteSuite(cp, s, "old") {
+		t.Fatal("waived Corpus")
+	}
+	old := CombinedKey(cp, s, "old", "tree")
+	if old != SuiteKey(cp, "tree") {
+		t.Fatal("lost existing receipt")
+	}
+	fresh := CombinedKey(cp, s, "new", "tree")
+	if fresh == old || fresh == CombinedKey(cp, s, "new", "different") {
+		t.Fatal("stale receipt")
+	}
+	s.Description += "\nAMENDMENT (decision)\nVerify A | local | test"
+	ids, checks, err := CheckpointPlan(cp, s)
+	if err != nil || len(ids) != 1 || len(checks) != 3 || CombinedKey(cp, s, "new", "tree") == fresh {
+		t.Fatal("obligation lost", checks, err)
+	}
+	s.Description += "\nAcceptance IDs: B"
+	if _, _, err := CheckpointPlan(cp, s); err == nil {
+		t.Fatal("lost criterion")
 	}
 }

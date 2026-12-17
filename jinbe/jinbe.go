@@ -2531,29 +2531,6 @@ func spawnReviewIfDue(cp bd.Bead) error {
 	case err != nil:
 		return err
 	}
-	// A drained pre-rollout checkpoint may have no implementation effort left
-	// to adopt the plan. Use the existing verification owner before Review.
-	if bd.NativeContext(cp) && cp.Metadata[bd.Adoption] == nil {
-		id, found, err := bd.SpecOf(cp.ID)
-		if err != nil {
-			return err
-		}
-		if found {
-			needed, err := bd.NeedsAdoption(cp, id)
-			if err != nil {
-				return err
-			}
-			if needed {
-				pin, err := head("refs/heads/" + checkpointBranch(cp.ID))
-				if err != nil {
-					return err
-				}
-				if pin != base {
-					return verifyCombined(cp, pin)
-				}
-			}
-		}
-	}
 	if cp.HasLabel(bd.DeferredSuite) {
 		pin, err := head("refs/heads/" + checkpointBranch(cp.ID))
 		if err != nil {

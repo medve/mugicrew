@@ -3619,7 +3619,7 @@ func TestCombinedVerificationHasOneOwner(t *testing.T) {
 	}
 }
 
-func TestDrainedLegacyCheckpointAdoptsBeforeReview(t *testing.T) {
+func TestDrainedLegacyCheckpointGoesDirectlyToReview(t *testing.T) {
 	cp := openCheckpoint()
 	cp.Labels = []string{"context:caselaw-corpus"}
 	cp.CausedBy = "ws-s"
@@ -3628,8 +3628,8 @@ func TestDrainedLegacyCheckpointAdoptsBeforeReview(t *testing.T) {
 	if err := spawnReviewIfDue(cp); err != nil {
 		t.Fatal(err)
 	}
-	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindCritique)
-	if err != nil || len(kids) != 1 || !bd.CombinedOwner(kids[0]) {
+	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindReview)
+	if err != nil || len(kids) != 1 {
 		t.Fatal(kids, err)
 	}
 }

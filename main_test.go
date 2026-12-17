@@ -145,7 +145,7 @@ func TestRequireGraphRefusesUserVerbsAndExportsBeadsDir(t *testing.T) {
 	var asked []string
 	useGraph(t, &asked, func(dir string) (string, error) { return "", &bd.NoGraphError{Dir: dir} })
 
-	for _, argv := range [][]string{{}, {"plan-supplement", "mc-1", "digest"}, {"record-impact", "change", "owner", "mc-1:A"}, {"signal", "new"}, {"signal", "triage", "mc-1"}, {"signal", "offshoot"}, {"errand", "new"}, {"intake", "jira", "ABC-1"}, {"latch", "jira", "ABC-1"}, {"surgery", "new"}, {"surgery", "end", "mc-1"}, {"loop"}, {"loop", "--watch"}, {"loop", "start"}, {"loop", "start", "--watch"}, {"loop", "status"}, {"loop", "stop"}, {"loop", "--rev=abc", "--lock-fd=3"}, {"chart", "append", "mc-1", "Notes", "- x"}} {
+	for _, argv := range [][]string{{}, {"record-impact", "change", "owner", "mc-1:A"}, {"signal", "new"}, {"signal", "triage", "mc-1"}, {"signal", "offshoot"}, {"errand", "new"}, {"intake", "jira", "ABC-1"}, {"latch", "jira", "ABC-1"}, {"surgery", "new"}, {"surgery", "end", "mc-1"}, {"loop"}, {"loop", "--watch"}, {"loop", "start"}, {"loop", "start", "--watch"}, {"loop", "status"}, {"loop", "stop"}, {"loop", "--rev=abc", "--lock-fd=3"}, {"chart", "append", "mc-1", "Notes", "- x"}} {
 		err := requireGraph(argv)
 		if err == nil || !strings.Contains(err.Error(), "mugicrew init") {
 			t.Errorf("requireGraph(%v) = %v, want the no-graph refusal", argv, err)

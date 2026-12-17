@@ -1248,7 +1248,7 @@ func TestCombinedVerificationResumesCorpusChecks(t *testing.T) {
 	}
 }
 
-func TestExhaustedAdoptionHoldsOnlyAffectedBuild(t *testing.T) {
+func TestSiblingBuildsReachWorkerWithoutPlanApproval(t *testing.T) {
 	ctxRepo(t, "")
 	if err := exec.Command("git", "symbolic-ref", "HEAD", "refs/heads/main").Run(); err != nil {
 		t.Fatal(err)
@@ -1262,29 +1262,14 @@ func TestExhaustedAdoptionHoldsOnlyAffectedBuild(t *testing.T) {
 	sibling := first
 	sibling.ID = "ws-sibling"
 	f := bdtest.New(t, spec, cp, bdtest.Claimed(first), bdtest.Claimed(sibling))
-	h := &recordingHarness{text: "1 corpus-db"}
-	run := func(b bd.Bead) error {
-		work := buildAttempt{started: b}
-		_, err := work.currentPlan(stubCtx{h}, cp, spec)
-		return err
-	}
-	if err := run(first); err == nil || errors.Is(err, contract.ErrHeld) || bd.Paused(f.Bead(first.ID)) {
-		t.Fatal("first rejection should allow one correction", err)
-	}
-	if err := run(first); !errors.Is(err, contract.ErrHeld) || !bd.PausedBy(f.Bead(first.ID), bd.PausedNotBuilt) || bd.Paused(f.Bead(cp.ID)) || bd.Paused(f.Bead(sibling.ID)) {
-		t.Fatal("second rejection must hold only the affected Build", err)
-	}
-	if err := run(sibling); !errors.Is(err, contract.ErrHeld) || len(h.invs) != 2 {
-		t.Fatal("exhausted sibling was retried", err, len(h.invs))
-	}
-	comments, err := bd.Comments(cp.ID)
-	if err != nil || len(comments) != 2 {
-		t.Fatal("feedback duplicated", err)
-	}
+	stop := errors.New("worker reached")
+	h := &recordingHarness{err: stop}
 	for _, b := range []bd.Bead{first, sibling} {
-		notes, err := bd.Comments(b.ID)
-		if err != nil || len(notes) != 1 || !strings.Contains(notes[0].Text, "verification-plan") || !strings.Contains(notes[0].Text, "corpus-db") {
-			t.Fatal("expected a single actionable hold", b.ID, err, notes)
+		if err := runImplement(stubCtx{h}, f.Bead(b.ID)); !errors.Is(err, stop) || bd.Paused(f.Bead(b.ID)) {
+			t.Fatal("implementation blocked", err)
 		}
+	}
+	if len(h.invs) != 2 || h.invs[0].ReadOnly || h.invs[1].ReadOnly {
+		t.Fatal("unexpected planner session", len(h.invs))
 	}
 }
