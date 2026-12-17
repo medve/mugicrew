@@ -29,6 +29,7 @@ type SprintBoard struct {
 	StaleWatches []WatchGap           `json:",omitempty"`
 	Watches      map[string]time.Time `json:",omitempty"`
 	handled      []Change
+	replaced     []bd.Bead
 	Project      string
 	At           time.Time
 	Error        string
@@ -349,7 +350,11 @@ func (l *Loop) sweep(open []bd.Bead) {
 		s.due = time.Now().Add(5 * time.Minute)
 		s.pending = make(chan SprintBoard, 1)
 		keys, gap := trackedKeys(s.board, open, s.followups)
-		go func(ch chan SprintBoard, b SprintBoard) { ch <- pollJira(b, keys, gap) }(s.pending, s.board)
+		go func(ch chan SprintBoard, b SprintBoard) {
+			result := pollJira(b, keys, gap)
+			result.replacements(b, open)
+			ch <- result
+		}(s.pending, s.board)
 		return
 	}
 	var b SprintBoard

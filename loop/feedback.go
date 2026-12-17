@@ -294,6 +294,11 @@ func (b *SprintBoard) checkWatches(common string, byID map[string]bd.Bead, prev 
 	b.Watches = watchTimes(b.At, byID, prev.Watches, events)
 	for id, at := range b.Watches {
 		if b.At.Sub(at) >= 15*time.Minute {
+			if !b.GraphError && b.Error == "" && watchIndependent(byID[id], byID) && slices.ContainsFunc(b.replaced, func(x bd.Bead) bool {
+				return x.ID == id && x.Parent == byID[id].Parent && x.Description == byID[id].Description
+			}) {
+				continue
+			}
 			b.StaleWatches = append(b.StaleWatches, WatchGap{id, TicketOf(byID[id], byID), at})
 		}
 	}

@@ -598,7 +598,7 @@ func callField(p Project, method, endpoint, field, text string, fields ...string
 	args = append(args, strings.TrimSuffix(path, "/"))
 	var stderr bytes.Buffer
 	cmd := exec.Command("glab", args...)
-	if method == "GET" && strings.HasPrefix(endpoint, "merge_requests?") {
+	if method == "GET" && (strings.HasPrefix(endpoint, "merge_requests") || strings.HasPrefix(endpoint, "repository/branches/")) {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		cmd = exec.CommandContext(ctx, "glab", args...)
@@ -777,4 +777,15 @@ func Contains(p Project, landed, deployed string) (bool, error) {
 		return false, err
 	}
 	return base == landed, nil
+}
+
+// BranchTip reads the target without changing any local tracking ref.
+func BranchTip(p Project, branch string) (string, error) {
+	raw, err := call(p, "GET", "repository/branches/"+url.PathEscape(branch), "")
+	if err != nil {
+		return "", err
+	}
+	var b struct{ Commit struct{ ID string } }
+	err = json.Unmarshal(raw, &b)
+	return b.Commit.ID, err
 }
