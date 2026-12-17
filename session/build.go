@@ -410,14 +410,15 @@ func VerifyConflictResolution(b bd.Bead, wt, head string) error {
 // holdRecords name, per hold reason, what was attempted, the exact remaining
 // blocker and the next trigger: the three facts a hold's own detail does not carry.
 var holdRecords = map[string][3]string{
-	"retry-exhausted":      {"one automatic native retry on the retained effort", "the same required verification still did not pass after the retry", "an operator or a changed input: fix the cause, then run-now or lift paused:not-built"},
-	"retry-unrecorded":     {"none: the retry budget could not be recorded", "Beads refused the retry marker write", "an operator: repair Beads, then run-now or lift paused:not-built"},
-	"needs-human":          {"none: the worker reported a boundary only a person can cross", "the human decision or access named in the first line", "that decision or access, then run-now or lift paused:not-built"},
-	"technical-repair":     {"the worker reported a separate verification prerequisite", "the technical prerequisite named in the first line", "confirm the repair receipt and resolve the dependency named in the first line, then resume the held verification"},
-	"integration":          {"publication of the attested tree to the Checkpoint", "the Checkpoint state named in the first line", "an operator: resolve that state, then run-now or lift paused:not-built"},
-	"worker-closed":        {"reopened the bead and kept the retained work", "the worker closed its own bead before Franky published a verified tree", "run-now once the work is verified, or lift paused:not-built"},
-	"conflict-unpublished": {"the integrate backstop's turn after the first deferral", "the resolver again returned with its rewrite off the Checkpoint", "an operator: find why mugicrew integrate does not publish this rewrite, then run-now or lift paused:not-built"},
-	"behind-unverifiable":  {"none: mainline's position against the Checkpoint could not be read", "whether the Checkpoint is behind mainline is unknown", "an operator: check the Checkpoint branch, then run-now or lift paused:not-built"},
+	"plan-correction-required": {"reviewed the existing verification plan", "missing or rejected coverage", "submit corrected verification rows for this checkpoint before resuming"},
+	"retry-exhausted":          {"one automatic native retry on the retained effort", "the same required verification still did not pass after the retry", "an operator or a changed input: fix the cause, then run-now or lift paused:not-built"},
+	"retry-unrecorded":         {"none: the retry budget could not be recorded", "Beads refused the retry marker write", "an operator: repair Beads, then run-now or lift paused:not-built"},
+	"needs-human":              {"none: the worker reported a boundary only a person can cross", "the human decision or access named in the first line", "that decision or access, then run-now or lift paused:not-built"},
+	"technical-repair":         {"the worker reported a separate verification prerequisite", "the technical prerequisite named in the first line", "confirm the repair receipt and resolve the dependency named in the first line, then resume the held verification"},
+	"integration":              {"publication of the attested tree to the Checkpoint", "the Checkpoint state named in the first line", "an operator: resolve that state, then run-now or lift paused:not-built"},
+	"worker-closed":            {"reopened the bead and kept the retained work", "the worker closed its own bead before Franky published a verified tree", "run-now once the work is verified, or lift paused:not-built"},
+	"conflict-unpublished":     {"the integrate backstop's turn after the first deferral", "the resolver again returned with its rewrite off the Checkpoint", "an operator: find why mugicrew integrate does not publish this rewrite, then run-now or lift paused:not-built"},
+	"behind-unverifiable":      {"none: mainline's position against the Checkpoint could not be read", "whether the Checkpoint is behind mainline is unknown", "an operator: check the Checkpoint branch, then run-now or lift paused:not-built"},
 }
 
 // MarkVerificationIncomplete labels b as having required verification that has not

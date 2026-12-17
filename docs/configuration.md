@@ -531,3 +531,23 @@ The new Critique uses the Review profile only when two different closed Reviews
 on the same Checkpoint name the respective findings and the earlier blocking
 Critique was accepted or fixed before the later Review. It retains its original
 handler and verification requirements. Operational retries do not qualify.
+
+### Correcting a verification hold
+
+When the plan reviewer identifies only missing gates, it can reject the
+proposal with SUPPLEMENT and the missing Verify rows. A second independent
+review checks the expanded plan under the same two-attempt limit.
+
+For a held Checkpoint, obtain the input digest from the plan hold or the
+Verification feedback entry. From the workspace root, submit the complete
+Acceptance IDs header and Verify rows for that input.
+
+```
+mugicrew plan-supplement CHECKPOINT INPUT-DIGEST < complete-plan.txt
+```
+
+Keep every existing obligation. Replace only unsupported methods. The command
+records a candidate without altering the approved plan or releasing a hold.
+After checking prerequisites and permissions, use the ordinary operator
+release for the affected effort. A fresh reviewer must approve the candidate.
+Manual holds remain under their owner's control.

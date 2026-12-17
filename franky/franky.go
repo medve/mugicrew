@@ -411,6 +411,9 @@ func (a *buildAttempt) currentPlan(ctx contract.Ctx, cp, spec bd.Bead) (bd.Bead,
 		return cp, nil
 	}
 	cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo)
+	if errors.Is(err, zoro.ErrCorrection) {
+		return cp, session.HoldBuild(bead, "plan-correction-required", "verification-plan", err.Error())
+	}
 	if errors.Is(err, zoro.ErrAdoptionExhausted) {
 		return cp, session.HoldBuild(bead, "retry-exhausted", "verification-plan", err.Error())
 	}
