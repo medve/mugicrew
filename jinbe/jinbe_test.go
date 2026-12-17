@@ -3695,7 +3695,7 @@ func TestChangedObligationsAtSameCommitNeedReview(t *testing.T) {
 func TestApprovalReadRetryRequiresCurrentClaimAndPin(t *testing.T) {
 	for _, change := range []string{"none", "claim", "decision", "hold", "pin"} {
 		t.Run(change, func(t *testing.T) {
-			r := &jinbeSeamRec{head: "cafef00d"}
+			r := &jinbeSeamRec{head: "cafef00d", gated: true}
 			a := bd.Bead{ID: "ws-appr", Kind: contract.KindApproval, Parent: "ws-cp", Description: git.CommitPin(r.head), Metadata: bd.Meta{bd.ClaimKey: []byte(`"claim"`)}}
 			g := seedJinbe(t, r, a, openCheckpoint())
 			old := pinnedGitlab
