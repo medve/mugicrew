@@ -1,5 +1,8 @@
 {{define "intent" -}}
 {{if .SpecID -}}
+For Jira change notices on the Checkpoint or Initiative, check the source and current decisions.
+If confirmed scope is missing, have the owner map it with mugicrew record-impact CHANGE OWNER CP:AC[,AC]...
+Never infer a human decision or expand scope.
 Spec this Checkpoint implements: {{.SpecID}}  (read it with: bd show {{.SpecID}})
 {{- end}}
 {{- if and .SpecID .Surgeries}}

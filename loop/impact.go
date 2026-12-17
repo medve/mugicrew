@@ -168,9 +168,6 @@ func decisionVerified(c Change, id string) bool {
 		return false
 	}
 	marker := "No code required " + c.ID + " " + c.Owner
-	if d.CloseReason == bd.ApprovedReason { // legacy receipt
-		return slices.Contains(strings.Split(d.Description, "\n"), marker)
-	}
 	source, ok := strings.CutPrefix(d.CloseReason, bd.DismissedCloseReason(marker+" — "))
 	if !ok || strings.TrimSpace(source) == "" {
 		return false

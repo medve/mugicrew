@@ -153,3 +153,9 @@ func TestBaselineRepairInstructions(t *testing.T) {
 		t.Fatal("missing upstream repair guidance")
 	}
 }
+
+func TestPriorNoticeGuidance(t *testing.T) {
+	if !strings.Contains(implementPrompt(promptArgs{SpecID: "ws-spec"}), "mugicrew record-impact CHANGE OWNER") {
+		t.Fatal("existing notices lack scope guidance")
+	}
+}
