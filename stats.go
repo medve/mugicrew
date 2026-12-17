@@ -96,7 +96,7 @@ func runStats(argv []string, w io.Writer) error {
 		if !asJSON || spine || checkpoints || bead != "" || by != "" || mode != "" || kind != "" {
 			return errors.New(statsUsage)
 		}
-		return sprintMetrics(w, path, evs, since, skipped)
+		return sprintMetrics(w, evs, since, skipped)
 	}
 	if checkpoints {
 		if !asJSON || bead != "" || by != "" || mode != "" || kind != "" {

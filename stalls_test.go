@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
 	"os"
@@ -67,42 +66,11 @@ func TestStallBinding(t *testing.T) {
 	}
 }
 
-func TestQueueReceipt(t *testing.T) {
-	root := t.TempDir()
-	id := strings.Repeat("a", 64)
-	dir := filepath.Join(root, "test-queue", id)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	req := historicalTest{ID: id, Class: "heavy", Owner: "x-1", Argv: []string{"bash", "scripts/validate.sh", "private"}}
-	data, _ := json.Marshal(req)
-	if err := os.WriteFile(filepath.Join(dir, "request.json"), data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "started"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	e := eventlog.Event{Bead: "x-1", Time: time.Now(), Msg: "test_queue.completed", Raw: map[string]any{"request": id, "wall_ms": json.Number("1200"), "exit": json.Number("0")}}
-	r, _ := stallEvent(e)
-	run := completedRun(root, e, r)
-	if run.Category != "scripts/validate.sh" || run.Source != "test" || strings.Contains(run.Detail, "private") || !strings.Contains(run.Detail, "1200") || !strings.Contains(run.Detail, "wait_ms") {
-		t.Fatal(run)
-	}
-	if strings.Contains(run.Detail, "classification_reason") || strings.Contains(run.Detail, "command_signature") {
-		t.Fatal("inferred a historical decision")
-	}
-	req.ClassificationReason = "default"
-	req.ClassifierVersion = 2
-	e.Raw["process_started"] = false
-	e.Raw["fixture"] = "shared"
-	req.CommandSignature = "scripts/validate.sh"
-	data, _ = json.Marshal(req)
-	if err := os.WriteFile(filepath.Join(dir, "request.json"), data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]any
-	if err := json.Unmarshal([]byte(completedRun(root, e, r).Detail), &fields); err != nil || fields["classification_reason"] != "default" || fields["command_signature"] != "scripts/validate.sh" || fields["class"] != "heavy" || fields["classifier_version"] != float64(2) || fields["started_at"] == nil || fields["process_started"] != false || fields["fixture"] != "shared" {
-		t.Fatal(fields, err)
+func TestRetiredQueueEventsAreNotImported(t *testing.T) {
+	for _, msg := range []string{"test_queue.completed", "test_queue.rejected"} {
+		if _, ok := stallEvent(eventlog.Event{Time: time.Now(), Bead: "x-1", Msg: msg}); ok {
+			t.Fatal(msg)
+		}
 	}
 }
 

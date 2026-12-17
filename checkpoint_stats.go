@@ -25,7 +25,6 @@ type checkpointMetrics struct {
 	ApprovalRework int         `json:"approval_rework"`
 	Retries        int         `json:"scheduled_retries"`
 	ReportedChecks int         `json:"reported_checks"`
-	FailedTests    int         `json:"failed_queue_runs"`
 	Profiles       []stats.Row `json:"profiles"`
 }
 type checkpointSummary struct {
@@ -104,12 +103,6 @@ func checkpointReport(beads []bd.Bead, events []eventlog.Event, since time.Time,
 			row.Retries++
 		case "verification.completed":
 			row.ReportedChecks += reportedChecks(ev)
-		case "test_queue.completed":
-			if n, ok := ev.Raw["exit"].(json.Number); ok {
-				if code, err := n.Int64(); err == nil && code != 0 {
-					row.FailedTests++
-				}
-			}
 		case "effort.failed", "session.ended", "session.failed", "hitl.exited", "hitl.failed", "hitl.continued":
 		case "effort.started", "session.started":
 			byID[id] = append(byID[id], ev)

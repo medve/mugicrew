@@ -56,13 +56,16 @@ func TestExpireOnlyClosedFinishedOutput(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()
 	old := now.Add(-time.Hour)
-	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "0"} {
 		id := strings.Repeat(name, 64)
 		path := filepath.Join(dir, id)
 		if err := os.Mkdir(path, 0700); err != nil {
 			t.Fatal(err)
 		}
 		for file, data := range map[string]string{"result.json": `{"exit":0,"log":"../private"}`, "output.log": "text", "request.json": `{"id":"` + id + `","owner":"` + name + `"}`} {
+			if name == "0" && file == "request.json" {
+				data = `{"id":"` + id + `","owner":"0","attempt":"bad"}`
+			}
 			if name == "c" && file == "result.json" {
 				continue
 			}
@@ -86,10 +89,10 @@ func TestExpireOnlyClosedFinishedOutput(t *testing.T) {
 			}
 		}
 	}
-	if err := expireOutputs(dir, now.Add(-time.Minute), func(string) ([][]string, error) { return [][]string{{"a"}, {"c"}, {"d"}, {"e"}, {"f"}}, nil }); err != nil {
+	if err := expireOutputs(dir, now.Add(-time.Minute), func(string) ([][]string, error) { return [][]string{{"a"}, {"c"}, {"d"}, {"e"}, {"f"}, {"0"}}, nil }); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"a", "b", "c", "d", "e", "f"} {
+	for _, name := range []string{"a", "b", "c", "d", "e", "f", "0"} {
 		path := filepath.Join(dir, strings.Repeat(name, 64))
 		if _, err := os.Lstat(filepath.Join(path, "output.log")); os.IsNotExist(err) != (name == "a") {
 			t.Fatal(name, err)

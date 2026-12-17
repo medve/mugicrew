@@ -62,13 +62,13 @@ func stallEvent(e eventlog.Event) (stallRow, bool) {
 		r.Detail = status + ". Check the stage record and bd comments " + e.Bead + " --json."
 		r.ID = stallID(r.Stamp, e.Pid, e.Msg, e.Bead)
 		return r, true
-	case "sprint.idle", "sprint.testing", "sprint.assessed", "sprint.qa_return", "sprint.stage", "sprint.unavailable", "sprint.wait_ended", "effort.resumed", "handoff.unowned", "handoff.write_failed", "progression.stalled", "effort.paused", "hitl.failed", "session.failed", "effort.failed", "integrate.failed", "land.failed", "land.stalled", "land.pipeline_failed", "reconcile.failed", "claim.failed", "progression.awaiting_decision", "test_queue.rejected", "test_queue.completed":
+	case "sprint.idle", "sprint.testing", "sprint.assessed", "sprint.qa_return", "sprint.stage", "sprint.unavailable", "sprint.wait_ended", "effort.resumed", "handoff.unowned", "handoff.write_failed", "progression.stalled", "effort.paused", "hitl.failed", "session.failed", "effort.failed", "integrate.failed", "land.failed", "land.stalled", "land.pipeline_failed", "reconcile.failed", "claim.failed", "progression.awaiting_decision":
 	default:
 		return stallRow{}, false
 	}
 	// Never copy stderr, raw error strings, task text, prompts or model output.
 	fields := map[string]string{}
-	for _, key := range []string{"kind", "parent", "cause", "status", "effort", "exit", "class", "request", "head", "dur_ms", "since", "profile", "pipeline", "ticket"} {
+	for _, key := range []string{"kind", "parent", "cause", "status", "effort", "exit", "head", "dur_ms", "since", "profile", "pipeline", "ticket"} {
 		if v, ok := e.Raw[key]; ok && stallCode.MatchString(fmt.Sprint(v)) {
 			fields[key] = fmt.Sprint(v)
 		}
@@ -177,9 +177,6 @@ func syncStalls(path string, state *stallCursor) error {
 			rows = append(rows, stallRow{ID: stallID(stamp, e.Pid, e.Msg, e.Bead), Stamp: stamp, Bead: e.Bead, Source: "outcome", Category: e.Msg, Detail: "{}"})
 		}
 		if r, ok := stallEvent(e); ok {
-			if e.Msg == "test_queue.completed" {
-				r = completedRun(filepath.Dir(path), e, r)
-			}
 			if r.Source == "engine" {
 				pending[e.Bead] = true
 			}
