@@ -1121,3 +1121,27 @@ func TestAppendHistoryWritesUnderTheApprovalsClaim(t *testing.T) {
 		t.Errorf("refused write changed the description: %q", got)
 	}
 }
+
+func TestStaleUnattendedApprovalReturnsToReview(t *testing.T) {
+	for _, held := range []string{"", "paused:manual", registry.DecisionLabel, registry.AutoApproveFailedLabel} {
+		t.Run("label-"+held, func(t *testing.T) {
+			r := &afkRun{}
+			stubAFK(t, r)
+			r.f.Mutate("ws-appr", func(b *bd.Bead) {
+				if held != "" {
+					b.Labels = append(b.Labels, held)
+				}
+			})
+			a := r.f.Bead("ws-appr")
+			err := staleApproval(stubCtx{}, r.f.Bead("ws-cp"), a, bd.ErrStaleProof)
+			got := r.f.Bead(a.ID)
+			if held != "" {
+				if !got.Open() || !errors.Is(err, bd.ErrStaleProof) {
+					t.Fatal("lost decision", got, err)
+				}
+			} else if err != nil || got.Open() || got.ApprovedClosed() {
+				t.Fatal("stale receipt still active", got, err)
+			}
+		})
+	}
+}

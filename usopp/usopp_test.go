@@ -974,3 +974,18 @@ func TestMissingMappingReachesReviewWithoutApproval(t *testing.T) {
 		t.Fatal("unmapped criterion", err)
 	}
 }
+
+func TestLegacySuiteOnlyDoesNotInventManifest(t *testing.T) {
+	f := reviewGraph(t)
+	f.Mutate("ws-cp", func(b *bd.Bead) { b.Labels = []string{bd.DeferredSuite} })
+	cp := f.Bead("ws-cp")
+	if _, err := bd.AcceptanceFor(cp, "ws-spec"); err != nil {
+		t.Fatal(err)
+	}
+	cp.Labels = append(cp.Labels, bd.ProofRequired)
+	for _, spec := range []string{"", "ws-spec"} {
+		if _, err := bd.AcceptanceFor(cp, spec); !errors.Is(err, bd.ErrAcceptanceGap) {
+			t.Fatal("missing protected manifest", err)
+		}
+	}
+}

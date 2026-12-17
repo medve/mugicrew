@@ -524,7 +524,7 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 		return fmt.Errorf("luffy.Run: %w", err)
 	}
 	if err := checkAcceptance(parent, a, specID); err != nil {
-		return err
+		return staleApproval(ctx, parent, a, err)
 	}
 	strategy, err := git.LandStrategyName()
 	if err != nil {
@@ -591,7 +591,7 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 		return fmt.Errorf("luffy.Run: approval %s: final line %q is not an %s outcome", bead.ID, outcome, approvedOutcome)
 	}
 	if err := checkAcceptance(parent, a, specID); err != nil {
-		return err
+		return staleApproval(ctx, parent, a, err)
 	}
 	if err := checkPacket(bd.RemoveBodyLine(a.Description, bd.ReceiptPrefix), pin, patchID, line); err != nil {
 		return fmt.Errorf("luffy.Run: approval %s: %w", bead.ID, err)

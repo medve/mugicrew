@@ -304,7 +304,8 @@ func approveWithProof(ctx contract.Ctx, bead bd.Bead, pin string, scope bd.Accep
 			if err := bd.CheckCombinedTree(cp, contexts.RepoOf(cp), pin); err != nil {
 				return err
 			}
-			if !cp.HasLabel(bd.ProofRequired) {
+			// Deferred-only legacy work has a suite receipt but no AC manifest.
+			if len(ids) > 0 && !cp.HasLabel(bd.ProofRequired) {
 				if err := bd.AddLabel(cp.ID, bd.ProofRequired); err != nil {
 					return err
 				}
