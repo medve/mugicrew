@@ -189,6 +189,8 @@ func main() {
 		err = runInitiative(args[1:])
 	case args[0] == "withdraw":
 		err = runWithdraw(args[1:])
+	case args[0] == "plan-supplement":
+		err = zoro.SubmitVerification(args[1:], os.Stdin)
 	case args[0] == "duplicate":
 		err = runDuplicate(args[1:], os.Stdout)
 	case args[0] == "obsolete":
@@ -211,6 +213,12 @@ func main() {
 		exit(runBackup(args[1:], os.Stdout, os.Stderr))
 	case args[0] == "upgrade":
 		exit(runUpgrade(args[1:], os.Stdout, os.Stderr))
+	case args[0] == "record-impact":
+		if common, e := git.CommonDirOf("."); e != nil {
+			err = e
+		} else {
+			err = loop.RecordImpact(common, args[1:])
+		}
 	case args[0] == "ack-change":
 		if len(args) != 3 {
 			err = errors.New("usage: mugicrew ack-change <change-id> <receipt-reference>")
@@ -285,6 +293,7 @@ const usage = `usage: mugicrew [-C <dir>] [--watch | <verb> ...]
   mugicrew pivot dismiss <pivot-id> --gist <g> [--critique <file>] [--rewrite <ask>=<file>]... --drafted-by <lead>  refile or rewrite a pivot's FR as Critiques and close it dismissed
   mugicrew pivot amend <pivot-id> --gist <g> --amendment "<FR> — <decision> — rejected: <options>" [--critique <file>] --drafted-by <lead>  write a pivot's AMENDMENT on its Spec and Asks and close it amended
   mugicrew pivot raise <errand> [--pivot <f>] [--critique <f>] [--merge-into <pivot> <f>]  probe an Errand's held Checkpoint, or raise a pivot or Critique on it
+  mugicrew plan-supplement <checkpoint> <input-digest>   submit corrected Verify rows on stdin for independent review
   mugicrew duplicate <dup> <original>   close a duplicate duplicate: <original>, keeping the supersedes lineage
   mugicrew withdraw <head> [--discard]  drop any unclosed chain head, Errand or Latch (initiative withdraw is its alias)
   mugicrew initiative cancel <initiative> --why <text> [--release <head>]... [--discard]  drop an Initiative and its member chains
@@ -296,6 +305,7 @@ const usage = `usage: mugicrew [-C <dir>] [--watch | <verb> ...]
   mugicrew abort <bead-id>                                  abort a bead's running effort
   mugicrew recover [<bead-id> [--force] [--discard]]        list stranded beads, or repair one
   mugicrew ps [--stages] [--json]                           list active AFK efforts; --stages: every open stage by status
+  mugicrew record-impact <change> <owner> <target>...   bind affected criteria or a no-code decision
   mugicrew ack-change <change-id> <receipt-reference>   acknowledge a verified change. For comments use chat:confirmed:<reply-reference> after user confirmation
   mugicrew handoff <bead> | --gaps    read stage evidence or find missing next owners
   mugicrew stalls enable    create the workspace stall journal and enable collection
@@ -393,7 +403,7 @@ func requireGraph(args []string) error {
 		args[0] == "signal" && len(args) >= 2 && (args[1] == "new" || args[1] == "triage" || args[1] == "offshoot") ||
 		args[0] == "errand" && len(args) >= 2 && (args[1] == "new" || args[1] == "relabel") ||
 		args[0] == "triage" && len(args) >= 2 && (args[1] == "locate" || args[1] == "member") ||
-		args[0] == "ack-change" || args[0] == "probe" || args[0] == "backup" || args[0] == "upgrade" || args[0] == "stalls" || args[0] == "handoff" ||
+		args[0] == "record-impact" || args[0] == "ack-change" || args[0] == "probe" || args[0] == "backup" || args[0] == "upgrade" || args[0] == "stalls" || args[0] == "handoff" ||
 		args[0] == "intake" && len(args) >= 2 && args[1] == "jira" ||
 		args[0] == "latch" && len(args) >= 2 && (args[1] == "jira" || args[1] == "mr") ||
 		args[0] == "surgery" && len(args) >= 2 && (args[1] == "new" || args[1] == "end") ||

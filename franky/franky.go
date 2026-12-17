@@ -398,6 +398,20 @@ func (a *buildAttempt) currentPlan(ctx contract.Ctx, cp, spec bd.Bead) (bd.Bead,
 	if err != nil {
 		return cp, err
 	}
+	_, pinnedBase := git.ParseBase(bead.Description)
+	_, pinnedTip := git.ParseTip(bead.Description)
+	if !pinnedBase && !pinnedTip && !bd.CombinedOwner(bead) && (bead.Kind == contract.KindBuild || bead.Kind == contract.KindCritique) {
+		if effort, e := repo.CurrentEffort(); e == nil && effort == bead.ID {
+			branch := git.BranchName(string(contract.KindCheckpoint), cp.ID)
+			e = repo.AlignRetry(bead.ID, branch)
+			if errors.Is(e, git.ErrVerificationStale) {
+				e = repo.AlignRetry(bead.ID, branch)
+			}
+			if e != nil {
+				return cp, session.HoldBuild(bead, "retry-base", "retry-base", e.Error())
+			}
+		}
+	}
 	base, err := repo.MergeBase(repo.Mainline(), "HEAD")
 	if err != nil {
 		return cp, err
@@ -411,6 +425,9 @@ func (a *buildAttempt) currentPlan(ctx contract.Ctx, cp, spec bd.Bead) (bd.Bead,
 		return cp, nil
 	}
 	cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo)
+	if errors.Is(err, zoro.ErrCorrection) {
+		return cp, session.HoldBuild(bead, "plan-correction-required", "verification-plan", err.Error())
+	}
 	if errors.Is(err, zoro.ErrAdoptionExhausted) {
 		return cp, session.HoldBuild(bead, "retry-exhausted", "verification-plan", err.Error())
 	}

@@ -273,8 +273,7 @@ func usedPartialBudget(plan []bd.PlannedCheck) bool {
 	return false
 }
 
-func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids []string, prior []bd.PlannedCheck) error {
-	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. %s\nSpec %s: %s\n%s", cp.ID, base, bd.PlanRepo(s), methodGuidance(s), s.ID, s.Title, s.Description), s)
+func proposalInput(cp, s bd.Bead, base string, ids []string, prior []bd.PlannedCheck) (string, []string, map[string]int, string, string, error) {
 	old := base + string(cp.Metadata[bd.Adoption])
 	input := old
 	slots, request := replacementSlots(bd.PlanRepo(s), prior)
@@ -286,7 +285,7 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids
 		if raw := cp.Metadata[bd.Adoption]; raw != nil && len(slots) == 0 {
 			var a bd.AdoptedPlan
 			if err := json.Unmarshal(raw, &a); err != nil {
-				return err
+				return "", nil, nil, "", "", err
 			}
 			rows = a.Rows // CheckpointPlan validated this exact mapping.
 		} else {
@@ -303,6 +302,15 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids
 	if cp.Metadata[bd.Adoption] == nil && s.Metadata[bd.ReviewedPlan] == nil && usedPartialBudget(prior) {
 		input = old
 	}
+	return input, earlier, slots, request, rows, nil
+}
+
+func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids []string, prior []bd.PlannedCheck) error {
+	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. %s\nSpec %s: %s\n%s", cp.ID, base, bd.PlanRepo(s), methodGuidance(s), s.ID, s.Title, s.Description), s)
+	input, earlier, slots, request, rows, err := proposalInput(cp, s, base, ids, prior)
+	if err != nil {
+		return err
+	}
 	history, previous, err := feedbackHistory(cp.ID, s, input, earlier...)
 	if err != nil {
 		return err
@@ -314,8 +322,57 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids
 			return note == `expected slot and replacement method, got ""`
 		})
 	}
+	original := input
+	key := bd.PlanDigest(s, original)
+	var supplied proposal
+	if raw := cp.Metadata[proposalKey]; raw != nil {
+		var explicit proposal
+		if err := json.Unmarshal(raw, &explicit); err != nil {
+			return err
+		}
+		if explicit.Input == key {
+			supplied = explicit
+			valid, err := correction(s, base, original, supplied.Rows, ids, prior)
+			valid.FreshBudget = supplied.FreshBudget
+			if err != nil || valid != supplied || len(history) == 0 {
+				return fmt.Errorf("%w: invalid correction", ErrCorrection)
+			}
+
+			if len(history) >= 2 && !supplied.FreshBudget {
+				return fmt.Errorf("%w: input %s", ErrAdoptionExhausted, key)
+			}
+			if len(history) >= 2 {
+				input = original + "\x00proposal:" + supplied.Digest
+				previous = append(previous, history...)
+				history, _, err = feedbackHistory(cp.ID, s, input)
+				if err != nil {
+					return err
+				}
+			} else if err = checkRejected(cp.ID, s, original, supplied); err != nil {
+				return err
+			}
+			rows = supplied.Rows
+			slots = nil
+		}
+	}
+	// The first rejection and its validated candidate share one durable write.
+	if len(history) == 1 {
+		if _, saved, ok := strings.Cut(history[0], "\nValidated supplement: "); ok {
+			var p proposal
+			if json.Unmarshal([]byte(saved), &p) != nil {
+				return ErrCorrection
+			}
+			valid, e := correction(s, base, original, p.Rows, ids, prior)
+			if e != nil || p != valid {
+				return ErrCorrection
+			}
+			supplied = p
+			rows = p.Rows
+			slots = nil
+		}
+	}
 	exhausted := func(why string) error {
-		return fmt.Errorf("%w on %s after two rejections. Resolve the recorded feedback before resuming on a corrected Spec, adoption or base. %s", ErrAdoptionExhausted, cp.ID, why)
+		return fmt.Errorf("%w on %s after two rejections. Correct input %s before resuming. %s", ErrAdoptionExhausted, cp.ID, key, why)
 	}
 	if len(history) >= 2 {
 		return exhausted(history[len(history)-1])
@@ -324,13 +381,19 @@ func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids
 		source += "\nPrevious rejection to address (advisory only): " + note
 	}
 	reject := func(problem error) error {
-		if err := bd.AddComment(cp.ID, feedbackPrefix(s, input)+fmt.Sprintf("%.1600s", problem.Error())); err != nil {
+		if err := bd.AddComment(cp.ID, feedbackPrefix(s, input)+problem.Error()); err != nil {
 			return errors.Join(problem, err)
 		}
 		if len(history) == 1 {
 			return exhausted(problem.Error())
 		}
 		return problem
+	}
+	if len(history) == 1 && input != original && rows == supplied.Rows && !strings.Contains(history[0], "\nValidated supplement: ") {
+		return fmt.Errorf("%w: input %s: %s", ErrCorrection, key, history[0])
+	}
+	if len(history) == 1 && len(ids) > 0 && (len(slots) == 0 || strings.Contains(history[0], "candidate=")) && history[0] != "review approved a different verification digest" && supplied.Input != key {
+		return fmt.Errorf("%w: input %s: %s", ErrCorrection, key, history[0])
 	}
 	if len(ids) == 0 {
 		if len(prior) > 0 {
@@ -378,15 +441,54 @@ Verify A B | local | Name the target and observable outcome here`)
 	if err := bd.ValidatePlanMethods(bd.PlanRepo(s), plan); err != nil {
 		return reject(err)
 	}
-	a := bd.AdoptedPlan{Base: base, Rows: rows, Methods: true}
-	a.Digest = a.DigestFor(cp.ID, s)
-	pass := "PLAN APPROVED " + a.Digest
-	verdict, err := readPlan(ctx, b.ID, source+"\nIndependently check these proposed rows against every requirement and repository gate on the current base. Every outcome including each named suite is mandatory. Reject unsupported substitutions, conflicting outcomes, broad intermediate runs, missing integration, regression or final checks and changes to scope. Return exactly "+pass+" if complete, otherwise one concrete blocker.\n"+rows)
-	if err != nil {
-		return err
-	}
-	if verdict != pass {
-		return reject(fmt.Errorf("verification plan rejected for %s: %.1500s", cp.ID, verdict))
+	var a bd.AdoptedPlan
+	for {
+		a = bd.AdoptedPlan{Base: base, Rows: rows, Methods: true}
+		a.Digest = a.DigestFor(cp.ID, s)
+		pass := "PLAN APPROVED " + a.Digest
+		verdict, err := readPlan(ctx, b.ID, source+"\nIndependently check these proposed rows against every requirement and repository gate on the current base. Every outcome including each named suite is mandatory. Reject unsupported substitutions, conflicting outcomes, broad intermediate runs, missing integration, regression or final checks and changes to scope. Return exactly "+pass+" if complete, otherwise one concrete blocker. For missing checks only, reject with SUPPLEMENT on its own line followed by only the missing Verify rows for existing IDs.\n"+rows)
+		if err != nil {
+			return err
+		}
+		if verdict == pass {
+			break
+		}
+		// A stale approval has no verdict about this input. Never accept it.
+		if strings.HasPrefix(verdict, "PLAN APPROVED ") {
+			return reject(errors.New("review approved a different verification digest"))
+		}
+		if len(ids) == 0 {
+			return reject(fmt.Errorf("verification plan rejected for %s: %.1500s", cp.ID, verdict))
+		}
+		stamp := bd.PlanDigest(s, key+"\x00"+canonical(plan))
+		problem := fmt.Errorf("verification plan rejected for %s input %s: candidate=%s %.1400s", cp.ID, key, stamp, verdict)
+		if len(history) > 0 {
+			return reject(problem)
+		}
+		extra, ok := strings.CutPrefix(verdict, "SUPPLEMENT\n")
+		if !ok || !strings.HasPrefix(extra, "Verify ") {
+			return errors.Join(ErrCorrection, reject(problem))
+		}
+		amended, err := correction(s, base, original, rows+"\n"+extra, ids, plan)
+		if err != nil {
+			return errors.Join(ErrCorrection, reject(problem), err)
+		}
+		if err := checkRejected(cp.ID, s, original, amended); err != nil {
+			return errors.Join(reject(problem), err)
+		}
+		saved, err := json.Marshal(amended)
+		if err != nil || len(saved) > 65536 {
+			return errors.Join(ErrCorrection, reject(problem))
+		}
+		if err := bd.AddComment(cp.ID, feedbackPrefix(s, input)+problem.Error()+"\nValidated supplement: "+string(saved)); err != nil {
+			return err
+		}
+		history = append(history, problem.Error())
+		rows = amended.Rows
+		plan, err = bd.AdoptionRows(s, rows)
+		if err != nil {
+			return err
+		}
 	}
 	// Only the compare and write hold the global land lock.
 	return bd.WithLandLock(func(lock bd.Serializer) error {
@@ -411,7 +513,7 @@ Verify A B | local | Name the target and observable outcome here`)
 		if !current.Open() || bd.Paused(current) {
 			return fmt.Errorf("checkpoint %s no longer active", cp.ID)
 		}
-		if string(current.Metadata[bd.Adoption]) != string(cp.Metadata[bd.Adoption]) {
+		if string(current.Metadata[proposalKey]) != string(cp.Metadata[proposalKey]) || string(current.Metadata[bd.Adoption]) != string(cp.Metadata[bd.Adoption]) {
 			return fmt.Errorf("concurrent plan update on %s", cp.ID)
 		}
 		// Review owns coverage of the adopted plan. Preserve existing combined obligations.

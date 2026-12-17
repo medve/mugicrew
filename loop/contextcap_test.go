@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/bd/bdtest"
@@ -325,5 +326,77 @@ func TestTickOrphanedClaimHoldsNoCapSlot(t *testing.T) {
 	l.wg.Wait()
 	if len(claimed) != 1 || claimed[0] != "b1" {
 		t.Errorf("claimed %v, want b1: an orphaned claim must not hold the corpus slot", claimed)
+	}
+}
+
+func TestAdmissionReasonsDoNotChangeSelection(t *testing.T) {
+	_, b := capFixture(t, map[string]int{"corpus": 2})
+	w := bd.Bead{ID: "watch", Kind: contract.KindMRWatch, Status: "open"}
+	cands := []bd.Bead{b["a1"], b["a2"], b["a3"], w, b["b1"]}
+	l := &Loop{}
+	for range 2 {
+		cc := newContextCap(nil, nil)
+		reasons := map[string]string{}
+		picked := selectTracked(cands, 4, 1, nil, cc, reasons)
+		if pickIDs(picked) != "a1,a2,watch" || reasons["a3"] != "context" || reasons["b1"] != "pool" {
+			t.Fatal(pickIDs(picked), reasons)
+		}
+		l.noteAdmission(time.Unix(100, 0), cands, cands, reasons, map[string]bool{"a1": true, "watch": true}, 3, cc)
+		if l.admission["a2"].reason != "policy" || l.admission["watch"].reason != "dispatch" {
+			t.Fatal(l.admission)
+		}
+	}
+	reasons := map[string]string{"a1": "quota"}
+	l.noteAdmission(time.Unix(100, 0), cands[:1], cands, reasons, nil, 4, nil)
+	if len(l.admission) != 1 || l.admission["a1"].reason != "quota" {
+		t.Fatal(l.admission)
+	}
+	if got := pickIDs(selectTracked(cands, 4, 0, nil, newContextCap(nil, nil), map[string]string{})); got != "a1,a2,watch,b1" {
+		t.Fatal(got)
+	}
+}
+
+func TestTimedAdmissionWithAndWithoutWatch(t *testing.T) {
+	_, b := capFixture(t, map[string]int{"corpus": 2})
+	watch := bd.Bead{ID: "watch", Kind: contract.KindMRWatch, Status: "open"}
+	locked := bd.Bead{ID: "locked", Kind: contract.KindCheckpoint}
+	start := time.Unix(100, 0).UTC()
+	var buf bytes.Buffer
+	before := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(before) })
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&buf, nil)))
+	for _, poll := range []bool{false, true} {
+		l := &Loop{}
+		now := start
+		for n := range 2 {
+			running := []bd.Bead{b["a1"], b["a2"]}
+			if n == 1 {
+				running = running[:1]
+			}
+			cands := []bd.Bead{locked, b["a3"]}
+			if poll {
+				cands = append(cands, watch)
+			}
+			reasons := map[string]string{}
+			cc := newContextCap(running, nil)
+			picked := selectTracked(cands, 4, len(running)+1, map[string]bool{"checkpoint/locked": true}, cc, reasons)
+			sent := map[string]bool{}
+			for _, x := range picked {
+				sent[x.ID] = true
+			}
+			if reasons["locked"] != "branch" || sent["watch"] != poll || sent["a3"] != (n == 1) || cc.available["a3"] != n {
+				t.Fatal(sent, reasons, cc.available)
+			}
+			candidateAt := now
+			now = now.Add(time.Millisecond)
+			l.noteAdmission(candidateAt, cands, cands, reasons, sent, 3-len(running), cc)
+			if !strings.Contains(buf.String(), candidateAt.Format(time.RFC3339Nano)) {
+				t.Fatal("candidate time lost")
+			}
+			if sent["a3"] && now.Sub(start) != time.Minute+time.Millisecond {
+				t.Fatal("poll changed admission")
+			}
+			now = start.Add(time.Minute)
+		}
 	}
 }

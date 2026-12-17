@@ -1856,7 +1856,23 @@ func TestAdoptPriorRowsOnMovedBase(t *testing.T) {
 	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || !strings.Contains(h.invs[0].Prompt, rows) {
 		t.Fatal("prior method lost", err)
 	}
+	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); !errors.Is(err, ErrCorrection) || len(h.invs) != 1 {
+		t.Fatal("unchanged rejection repeated", err)
+	}
+	if err := exec.Command("git", "branch", "checkpoint/ws-cp").Run(); err != nil {
+		t.Fatal(err)
+	}
+	ids, prior, _ := bd.CheckpointPlan(cp, s)
+	input, _, _, _, _, _ := proposalInput(cp, s, base, ids, prior)
+	key := bd.PlanDigest(s, input)
 	a.Base = base
+	a.Rows += "\nVerify AC1 | ci | missing integration"
+	if err := SubmitVerification([]string{cp.ID, key}, strings.NewReader(a.Rows)); err != nil {
+		t.Fatal(err)
+	}
+	if err := SubmitVerification([]string{cp.ID, key}, strings.NewReader(a.Rows)); err == nil {
+		t.Fatal("duplicate proposal")
+	}
 	h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, s)
 	got, err := Adopt(stubCtx{h}, b, cp, s, base, repo)
 	if err != nil || len(h.invs) != 2 || !bd.Adopted(got, s, base) || f.Bead(s.ID).Description != s.Description {

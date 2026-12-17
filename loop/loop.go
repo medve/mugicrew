@@ -88,34 +88,35 @@ type Loop struct {
 
 	wg            sync.WaitGroup
 	mu            sync.Mutex
-	inflight      map[string]bd.Bead  // effort id → bead
-	held          map[string]int      // bead id → consecutive effort.held skips (a restart loses at most PauseAfter-1)
-	failing       map[string]int      // bead id → consecutive failed efforts (ADR 0078; same restart loss)
-	onState       func(State)         // Run's callback; nil-safe
-	draining      bool                // set once a stop drains; onState is re-told the in-flight set as it shrinks
-	gen           atomic.Pointer[gen] // the current signal generation (ADR 0236); swapped under mu, read anywhere
-	running       atomic.Int32        // efforts in flight; drain waits on it, not on wg (ADR 0236 §5)
-	notify        chan struct{}       // non-blocking send after each effort ends: wakes drain
-	checking      bool                // a mainline eval/build is in flight (at most one)
-	skipped       string              // the last human-step release logged as upgrade.skipped, once per value
-	ctxWaits      map[string]string   // bead id -> the capped context its progression.waiting was logged for (ADR 0473)
-	waiting       string              // the target an upgrade.waiting was logged for
-	waitSince     time.Time           // when waiting was armed: the 24h cap counts from it
-	resumeCause   string              // overrides "cancel" in the next loop.resumed, set by an upgrade drain that reverted
-	upgradeTo     string              // set while the restart drain is an Upgrade's, until its install
-	upgradeFailed string              // the target whose npm install failed: not retried unattended until a newer one
-	failed        string              // main rev whose eval/build failed; never retried (ADR 0062 §3)
-	restart       *Restart            // the build of main made and not yet exec'd
-	built         chan struct{}       // closed once restart is set: polling ends for the restart drain
-	asked         bool                // a restart request is pending on the check in flight: its same-outPath ending logs restart.current (ADR 0289)
-	asks          chan struct{}       // SIGUSR2 requests, one slot so repeats merge; answered by request
-	swapID        selfexe.Identity    // SwapPath's identity at startup
-	swapKnown     bool                // swapID was read: without it nothing is compared
-	swapWaitedOn  string              // the last answer swapReady logged as swap.waiting, so a stall logs once
-	swapping      bool                // restart is a swap restart: Rev is filled in once the new binary answers --version
-	halted        chan struct{}       // closed once an unattended Upgrade's tripped doctor stops the loop: polling ends, no restart
-	stoppedFor    string              // why halted closed: the stop reason the lock body carries
-	restartTo     string              // set while draining for a restart; a stop clears it (ADR 0062 §6), a cancel of that stop drain sets it again (ADR 0236 §3)
+	inflight      map[string]bd.Bead        // effort id → bead
+	held          map[string]int            // bead id → consecutive effort.held skips (a restart loses at most PauseAfter-1)
+	failing       map[string]int            // bead id → consecutive failed efforts (ADR 0078; same restart loss)
+	onState       func(State)               // Run's callback; nil-safe
+	draining      bool                      // set once a stop drains; onState is re-told the in-flight set as it shrinks
+	gen           atomic.Pointer[gen]       // the current signal generation (ADR 0236); swapped under mu, read anywhere
+	running       atomic.Int32              // efforts in flight; drain waits on it, not on wg (ADR 0236 §5)
+	notify        chan struct{}             // non-blocking send after each effort ends: wakes drain
+	checking      bool                      // a mainline eval/build is in flight (at most one)
+	skipped       string                    // the last human-step release logged as upgrade.skipped, once per value
+	admission     map[string]admissionEvent // tick only
+	ctxWaits      map[string]string         // bead id -> the capped context its progression.waiting was logged for (ADR 0473)
+	waiting       string                    // the target an upgrade.waiting was logged for
+	waitSince     time.Time                 // when waiting was armed: the 24h cap counts from it
+	resumeCause   string                    // overrides "cancel" in the next loop.resumed, set by an upgrade drain that reverted
+	upgradeTo     string                    // set while the restart drain is an Upgrade's, until its install
+	upgradeFailed string                    // the target whose npm install failed: not retried unattended until a newer one
+	failed        string                    // main rev whose eval/build failed; never retried (ADR 0062 §3)
+	restart       *Restart                  // the build of main made and not yet exec'd
+	built         chan struct{}             // closed once restart is set: polling ends for the restart drain
+	asked         bool                      // a restart request is pending on the check in flight: its same-outPath ending logs restart.current (ADR 0289)
+	asks          chan struct{}             // SIGUSR2 requests, one slot so repeats merge; answered by request
+	swapID        selfexe.Identity          // SwapPath's identity at startup
+	swapKnown     bool                      // swapID was read: without it nothing is compared
+	swapWaitedOn  string                    // the last answer swapReady logged as swap.waiting, so a stall logs once
+	swapping      bool                      // restart is a swap restart: Rev is filled in once the new binary answers --version
+	halted        chan struct{}             // closed once an unattended Upgrade's tripped doctor stops the loop: polling ends, no restart
+	stoppedFor    string                    // why halted closed: the stop reason the lock body carries
+	restartTo     string                    // set while draining for a restart; a stop clears it (ADR 0062 §6), a cancel of that stop drain sets it again (ADR 0236 §3)
 
 	holdChecked map[string]time.Time // Hold Errand id → last hold check end (ADR 0393); pruned when the Errand leaves the open set, memory only
 
@@ -760,9 +761,16 @@ func (l *Loop) tick() error {
 		}
 	}
 	l.mu.Unlock()
+	candidateAt := time.Now().UTC()
+	all := cands
+	reasons := map[string]string{}
 	if l.limitHeld() { // housekeeping above has run; claude dispatch waits for the reset
-		cands = slices.DeleteFunc(cands, func(b bd.Bead) bool { // Mechanical kinds run no session (FR 17 amendment)
-			return !mechanical(b)
+		cands = slices.DeleteFunc(slices.Clone(cands), func(b bd.Bead) bool { // Mechanical kinds run no session (FR 17 amendment)
+			if mechanical(b) {
+				return false
+			}
+			reasons[b.ID] = "quota"
+			return true
 		})
 	}
 	// "." is the Workspace root: Run chdirs there (chdirRepoRoot) before any tick.
@@ -772,11 +780,12 @@ func (l *Loop) tick() error {
 	if l.ObserveCapacity != nil {
 		l.ObserveCapacity(active, capacity)
 	}
-	picked := selectDispatchCapped(cands, capacity, active, held, cc)
+	picked := selectTracked(cands, capacity, active, held, cc, reasons)
 	l.noteContextWaits(cc, cands)
 	// The AFK picks and, when the opt-in policy is on, its eligible Signals and Surveys share the
 	// pool in one order of effective priority, then age: a P0 Signal is not starved by a P2 build.
-	l.dispatchShared(ready, open, picked, inflight)
+	sent := l.dispatchShared(ready, open, picked, inflight)
+	l.noteAdmission(candidateAt, all, open, reasons, sent, capacity-active, cc)
 	return nil
 }
 
@@ -1555,6 +1564,9 @@ func selectDispatch(cands []bd.Bead, pool, inflight int, held map[string]bool) [
 // whose context already runs max_afk efforts is skipped without spending a pool slot,
 // falling through to the next. A nil cap admits all.
 func selectDispatchCapped(cands []bd.Bead, pool, inflight int, held map[string]bool, cc *contextCap) []bd.Bead {
+	return selectTracked(cands, pool, inflight, held, cc, nil)
+}
+func selectTracked(cands []bd.Bead, pool, inflight int, held map[string]bool, cc *contextCap, reasons map[string]string) []bd.Bead {
 	branches := maps.Clone(held)
 	if branches == nil {
 		branches = map[string]bool{}
@@ -1562,13 +1574,26 @@ func selectDispatchCapped(cands []bd.Bead, pool, inflight int, held map[string]b
 	var picked []bd.Bead
 	for _, b := range cands {
 		if inflight+len(picked) >= pool {
+			if reasons != nil {
+				reasons[b.ID] = "pool"
+				continue
+			}
 			break
 		}
 		br := containerStep(b)
 		if ownerOf(b) == "" || branches[br] {
+			if reasons != nil {
+				reasons[b.ID] = "branch"
+				if ownerOf(b) == "" {
+					reasons[b.ID] = "owner"
+				}
+			}
 			continue
 		}
 		if !cc.admit(b) {
+			if reasons != nil {
+				reasons[b.ID] = "context"
+			}
 			continue
 		}
 		picked = append(picked, b)

@@ -265,3 +265,101 @@ func TestSupplementCannotHideMissingOrCollapsedChecks(t *testing.T) {
 		}
 	}
 }
+
+func TestCorrectionSharesReviewBudget(t *testing.T) {
+	repo, base := adoptionRepo(t)
+	const body = "Acceptance IDs: A\nVerify A | ci | first check"
+	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: body}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+	b := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Parent: cp.ID}
+	bdtest.New(t, s, cp, bdtest.Claimed(b))
+	h := &recordingHarness{out: "SUPPLEMENT\nVerify A | ci | second check"}
+	h.lay = func() {
+		if len(h.invs) == 2 {
+			h.err = errors.New("interrupted")
+		}
+	}
+	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || len(h.invs) != 2 {
+		t.Fatal("missing interruption", err)
+	}
+	h = &recordingHarness{out: "still incomplete"}
+	for range 2 {
+		if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); !errors.Is(err, ErrAdoptionExhausted) {
+			t.Fatal(err)
+		}
+		if len(h.invs) != 1 || !strings.HasSuffix(h.invs[0].Prompt, body+"\nVerify A | ci | second check") {
+			t.Fatal("unexpected candidate or extra review", len(h.invs))
+		}
+	}
+	if err := exec.Command("git", "branch", "checkpoint/ws-cp").Run(); err != nil {
+		t.Fatal(err)
+	}
+	ids, prior, _ := bd.CheckpointPlan(cp, s)
+	input, _, _, _, _, _ := proposalInput(cp, s, base, ids, prior)
+	key := bd.PlanDigest(s, input)
+	submit := func(rows string) error { return SubmitVerification([]string{cp.ID, key}, strings.NewReader(rows)) }
+	if submit(body+"\nVerify A | ci | second   check") == nil || submit("Acceptance IDs: A\nVerify A | ci | unrelated") == nil {
+		t.Fatal("accepted rejected or weakened proposal")
+	}
+	a := bd.AdoptedPlan{Base: base, Rows: body + "\nVerify A | ci | third check", Methods: true}
+	if err := submit(a.Rows); err != nil {
+		t.Fatal(err)
+	}
+	h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, s)
+	for range 2 {
+		if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(h.invs) != 2 {
+		t.Fatal("sibling repeated approval")
+	}
+}
+
+func TestSubmitPinnedEffortAfterCheckpointMoved(t *testing.T) {
+	_, base := adoptionRepo(t)
+	const body = "Acceptance IDs: A\nVerify A | ci | first check"
+	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: body}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+	b := bd.Bead{ID: "ws-b", Kind: contract.KindCritique, Parent: cp.ID, Status: "open", Description: git.TipPin(base)}
+	bdtest.New(t, s, cp, b)
+	for _, args := range [][]string{{"branch", git.EffortBranch(b.ID)}, {"-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "move"}, {"branch", "checkpoint/ws-cp"}} {
+		if err := exec.Command("git", args...).Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ids, prior, _ := bd.CheckpointPlan(cp, s)
+	input, _, _, _, _, _ := proposalInput(cp, s, base, ids, prior)
+	if err := bd.AddComment(cp.ID, feedbackPrefix(s, input)+"missing check"); err != nil {
+		t.Fatal(err)
+	}
+	if err := SubmitVerification([]string{cp.ID, bd.PlanDigest(s, input)}, strings.NewReader(body+"\nVerify A | ci | second check")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestExplicitCorrectionCannotRestartItsBudget(t *testing.T) {
+	repo, base := adoptionRepo(t)
+	const body = "Acceptance IDs: A\nVerify A | ci | first check"
+	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: body}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+	b := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Parent: cp.ID}
+	bdtest.New(t, s, cp, bdtest.Claimed(b))
+	if err := exec.Command("git", "branch", "checkpoint/ws-cp").Run(); err != nil {
+		t.Fatal(err)
+	}
+	h := &recordingHarness{out: "missing coverage"}
+	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); !errors.Is(err, ErrCorrection) {
+		t.Fatal(err)
+	}
+	ids, prior, _ := bd.CheckpointPlan(cp, s)
+	input, _, _, _, _, _ := proposalInput(cp, s, base, ids, prior)
+	if err := SubmitVerification([]string{cp.ID, bd.PlanDigest(s, input)}, strings.NewReader(body+"\nVerify A | ci | second check")); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); !errors.Is(err, ErrAdoptionExhausted) || len(h.invs) != 2 {
+			t.Fatal(err, len(h.invs))
+		}
+	}
+}

@@ -21,12 +21,15 @@ import (
 )
 
 type SprintBoard struct {
+	WorkOwners   map[string]WorkOwner `json:",omitempty"`
 	Tracked      []jira.SprintTicket  `json:",omitempty"`
+	Impacts      []Impact             `json:",omitempty"`
 	Pending      []Change             `json:",omitempty"`
 	Gaps         []string             `json:",omitempty"`
 	StaleWatches []WatchGap           `json:",omitempty"`
 	Watches      map[string]time.Time `json:",omitempty"`
 	handled      []Change
+	replaced     []bd.Bead
 	Project      string
 	At           time.Time
 	Error        string
@@ -347,7 +350,11 @@ func (l *Loop) sweep(open []bd.Bead) {
 		s.due = time.Now().Add(5 * time.Minute)
 		s.pending = make(chan SprintBoard, 1)
 		keys, gap := trackedKeys(s.board, open, s.followups)
-		go func(ch chan SprintBoard, b SprintBoard) { ch <- pollJira(b, keys, gap) }(s.pending, s.board)
+		go func(ch chan SprintBoard, b SprintBoard) {
+			result := pollJira(b, keys, gap)
+			result.replacements(b, open)
+			ch <- result
+		}(s.pending, s.board)
 		return
 	}
 	var b SprintBoard
@@ -406,7 +413,9 @@ func (l *Loop) sweep(open []bd.Bead) {
 	}
 	b.findIdle(rows, byID, s.board)
 
+	b.resolveFeedback(byID)
 	b.route(l.CommonDir, open)
+	b.checkImpacts()
 	for i, t := range b.Tickets {
 		var old jira.SprintTicket
 		for _, previous := range s.board.Tickets {
@@ -561,40 +570,3 @@ func (b *SprintBoard) findIdle(rows []StageRow, open map[string]bd.Bead, old Spr
 }
 
 var errOwner = errors.New("unresolved duplicate owner")
-
-// A closed Jira mirror may have been folded into another Initiative. Follow
-// its recorded duplicate target, never a ticket key guessed from a title.
-func duplicateOwner(key string, open map[string]bd.Bead) (string, error) {
-	history, err := bd.HistoryByRef("jira-" + key)
-	if err != nil {
-		return "", err
-	}
-	owner := ""
-	for _, x := range history {
-		target, ok := strings.CutPrefix(x.CloseReason, bd.DuplicateReason+" ")
-		if !ok || x.Status != "closed" {
-			continue
-		}
-		ids := strings.Fields(target)
-		if len(ids) == 0 || strings.HasPrefix(ids[0], "-") {
-			return "", errOwner
-		}
-		original, err := bd.Show(ids[0])
-		if err != nil {
-			return "", err
-		}
-		head := original.Parent
-		if open[head].Kind != contract.KindInitiative {
-			var found bool
-			head, found, err = bd.LiveHead(original.ID)
-			if err != nil || !found {
-				return "", errOwner
-			}
-		}
-		if !open[head].Open() || owner != "" && owner != head {
-			return "", errOwner
-		}
-		owner = head
-	}
-	return owner, nil
-}

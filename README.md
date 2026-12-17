@@ -56,3 +56,9 @@ Many of the foundational agentic software engineering concepts implemented in `m
 This work is also partly inspired by Steve Yegge's Gas Town, and uses the same Beads package for agent-first issue tracking.
 
 Thank you!
+
+### Confirming Jira delivery
+
+Acknowledgement clears the inbox only. Inspect Impacts in the existing sprint board for remaining work. During the existing review, bind the change ID and notified owner to all affected checkpoint criteria with `mugicrew record-impact CHANGE OWNER CP:A,B OTHER:C`. A checkpoint outside the owner's direct membership must reference the change ID in its description. Keep one entry per checkpoint. An edit gets a separate ID. For each affected criterion the independent Review must include the exact token `change:CHANGE` in its evidence alongside the observed result. A pre-existing approval cannot cover a new revision. Scope may grow but cannot drop an obligation.
+
+Add `ci:APPROVAL` or `deployed:APPROVAL` to the original scope when required. The referenced closed Approval must contain an exact line `Verified ci CHANGE CP LANDED_SHA` (or deployed) for every target, based on actual external results. Until the evidence exists the item stays open. For an explicit approved decision requiring no implementation use `mugicrew record-impact CHANGE OWNER no-code:PIVOT` with a closed approved Pivot containing the line `No code required CHANGE OWNER`. Do not manufacture a decision to clear a reminder. Missing evidence stays visible. The command writes local scope metadata only.

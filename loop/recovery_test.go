@@ -353,3 +353,87 @@ func TestDuplicateSprintOwner(t *testing.T) {
 		t.Fatal(b.Tickets)
 	}
 }
+
+func TestRouteFoldedJiraMirror(t *testing.T) {
+	ini := mk("ini", contract.KindInitiative, "open")
+	ini.ExternalRef = "jira-EX-2"
+	cp := child(ini, "cp", contract.KindCheckpoint, "open")
+	signal := mk("sig", contract.KindSignal, "closed")
+	signal.ExternalRef = "jira-EX-1"
+	signal.CloseReason = "duplicate: cp"
+	bdtest.New(t, ini, cp, signal)
+	open := []bd.Bead{ini, cp}
+	b := SprintBoard{Tickets: []jira.SprintTicket{recoveryTicket()}, Pending: []Change{{Ticket: "EX-1", ID: "change"}}}
+	for range 2 {
+		b.resolveFeedback(idleMap(open))
+		b.route(t.TempDir(), open)
+	}
+	notes, err := bd.Comments("cp")
+	if err != nil || len(notes) != 1 || b.Pending[0].Owner != "cp" || !b.Pending[0].Delivered || TicketOf(cp, idleMap(open)) != "EX-2" {
+		t.Fatal(b, notes, err)
+	}
+	b.resolveFeedback(idleMap([]bd.Bead{ini}))
+	b.route(t.TempDir(), []bd.Bead{ini})
+	if b.Pending[0].Delivered || b.Pending[0].Owner != "" {
+		t.Fatal("routed to absent checkpoint")
+	}
+}
+
+func TestFeedbackNoBindingFromTitleOrCycle(t *testing.T) {
+	sig := mk("sig", contract.KindSignal, "open")
+	sig.ExternalRef = "jira-EX-1"
+	sig.Title = "EX-2 duplicate of cp"
+	bdtest.New(t, sig)
+	if _, err := resolveOwner("EX-1", idleMap([]bd.Bead{sig})); err == nil {
+		t.Fatal("inferred a binding")
+	}
+	sig.Parent = sig.ID
+	if _, err := ownerPath(sig.ID, idleMap([]bd.Bead{sig})); err == nil {
+		t.Fatal("accepted cycle")
+	}
+}
+
+func TestFeedbackPartialHeldAndConflicting(t *testing.T) {
+	a := mk("a", contract.KindInitiative, "open")
+	a.ExternalRef = "jira-EX-1"
+	a.Labels = []string{"paused:manual"}
+	b := mk("b", contract.KindInitiative, "open")
+	b.ExternalRef = a.ExternalRef
+	open := idleMap([]bd.Bead{a, b})
+	bdtest.New(t, a, b)
+	if _, err := resolveOwner("EX-1", open); err == nil {
+		t.Fatal("two destinations")
+	}
+	if o, err := ownerPath("a", open); err != nil || !o.Held {
+		t.Fatal(o, err)
+	}
+	board := SprintBoard{GraphError: true, Pending: []Change{{Ticket: "EX-1"}}}
+	board.resolveFeedback(open)
+	if o, ok := board.WorkOwners["EX-1"]; !ok || o.destination() != "" {
+		t.Fatal("partial graph")
+	}
+}
+
+func TestDirectInitiativeStillNeedsRecovery(t *testing.T) {
+	a := mk("ini", contract.KindInitiative, "open")
+	a.ExternalRef = "jira-EX-1"
+	bdtest.New(t, a)
+	b := SprintBoard{Tickets: []jira.SprintTicket{recoveryTicket()}}
+	b.findIdle(nil, idleMap([]bd.Bead{a}), SprintBoard{})
+	if b.Tickets[0].Idle != "no-stage" {
+		t.Fatal(b.Tickets)
+	}
+}
+func TestFeedbackForkedLineage(t *testing.T) {
+	a := mk("ini", contract.KindInitiative, "open")
+	s := mk("sig", contract.KindSignal, "closed")
+	s.ExternalRef = "jira-EX-1"
+	x := child(a, "x", contract.KindCheckpoint, "open")
+	y := child(a, "y", contract.KindCheckpoint, "open")
+	x.CausedBy = s.ID
+	y.CausedBy = s.ID
+	bdtest.New(t, a, s, x, y)
+	if _, err := resolveOwner("EX-1", idleMap([]bd.Bead{a, x, y})); err == nil {
+		t.Fatal("chose one of two checkpoints")
+	}
+}

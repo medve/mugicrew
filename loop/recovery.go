@@ -344,6 +344,10 @@ func fileRecovery(t jira.SprintTicket, id, owner string) string {
 		}
 		byID := idleMap(open)
 		current, ok := recoveryOwner(t, byID)
+		resolved, resolveErr := resolveOwner(t.Key, byID)
+		if resolveErr != nil || resolved.Held || resolved.Checkpoint != "" || resolved.Initiative != owner {
+			return nil
+		}
 		if !ok || current != owner || episode(t, byID) != id {
 			return nil
 		}

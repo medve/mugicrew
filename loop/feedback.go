@@ -18,6 +18,7 @@ import (
 )
 
 type Change struct {
+	Observed                         time.Time
 	ID, Ticket, Kind, Comment, Owner string
 	Mention, Delivered               bool
 }
@@ -61,6 +62,7 @@ func trackedKeys(prev SprintBoard, open []bd.Bead, followups string) ([]string, 
 
 func (b *SprintBoard) changes(prev SprintBoard) {
 	b.Pending = slices.Clone(prev.Pending)
+	b.Impacts = slices.Clone(prev.Impacts)
 	old := map[string]jira.SprintTicket{}
 	for _, t := range slices.Concat(prev.Tickets, prev.Tracked) {
 		old[t.Key] = t
@@ -73,7 +75,7 @@ func (b *SprintBoard) changes(prev SprintBoard) {
 			add := func(kind, comment, version string, mention bool) {
 				id := fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join([]string{t.Key, kind, comment, version}, "/"))))[:24]
 				if !slices.ContainsFunc(b.Pending, func(c Change) bool { return c.ID == id }) {
-					b.Pending = append(b.Pending, Change{ID: id, Ticket: t.Key, Kind: kind, Comment: comment, Mention: mention})
+					b.Pending = append(b.Pending, Change{Observed: b.At, ID: id, Ticket: t.Key, Kind: kind, Comment: comment, Mention: mention})
 				}
 			}
 			if p.Description != "" && r.Assignment != p.Assignment && (!t.MentionOnly || !before.MentionOnly) {
@@ -215,26 +217,52 @@ func (b *SprintBoard) routeWith(common string, open []bd.Bead, read func(string)
 	// Keep the main loop bounded even on the first day of a busy sprint.
 	budget := 4
 	var pending, retry []Change
+	for n := range min(len(b.Impacts), 4) {
+		i := &b.Impacts[n]
+		o, known := b.WorkOwners[i.Ticket]
+		if known && retainedImpact(i.Change, o) {
+			continue
+		}
+		target := o.destination()
+		if !known && len(owners[i.Ticket]) == 1 {
+			target = owners[i.Ticket][0]
+		}
+		if target == "" || o.Held || budget <= 0 || !slices.ContainsFunc(b.Tickets, func(t jira.SprintTicket) bool { return t.Key == i.Ticket }) || slices.Contains(b.Gaps, i.Ticket+" comments") {
+			continue
+		}
+		if target != i.Owner {
+			i.Owner = target
+			i.Delivered = false
+		}
+		if !i.Delivered {
+			budget--
+			i.Delivered = deliverChange(i.Change, read, write)
+		}
+	}
 	for _, c := range b.Pending {
 		assigned := slices.ContainsFunc(b.Tickets, func(t jira.SprintTicket) bool { return t.Key == c.Ticket })
 		incomplete := slices.Contains(b.Gaps, c.Ticket+" comments") || (!assigned && slices.Contains(b.Gaps, "tracked Jira issues"))
 		if raw, err := os.ReadFile(receipt(common, c)); err == nil && len(raw) > 0 && !incomplete {
 			slog.Info("sprint.handled", "ticket", c.Ticket, "change", c.ID, "receipt", string(raw))
+			b.rememberImpact(c)
 			b.handled = append(b.handled, c)
 			continue
 		}
 		candidates := owners[c.Ticket]
+		if resolved, ok := b.WorkOwners[c.Ticket]; ok {
+			candidates = nil
+			if id := resolved.destination(); id != "" {
+				candidates = []string{id}
+			}
+		}
 		if len(candidates) == 1 && c.Kind != "left-scope" {
 			if c.Owner != candidates[0] {
 				c.Owner = candidates[0]
 				c.Delivered = false
 			}
-			if assigned && !c.Delivered && budget > 0 {
+			if assigned && !incomplete && !b.WorkOwners[c.Ticket].Held && !c.Delivered && budget > 0 {
 				budget--
-				note := fmt.Sprintf("Jira %s %s %s (change %s). Check the source and latest decisions before continuing. Flag requests for the user to the orchestrator. Preserve all holds and permissions.", c.Ticket, c.Kind, c.Comment, c.ID)
-				if existing, err := read(c.Owner); err == nil {
-					c.Delivered = slices.ContainsFunc(existing, func(x bd.Comment) bool { return x.Text == note }) || write(c.Owner, note) == nil
-				}
+				c.Delivered = deliverChange(c, read, write)
 				if !c.Delivered {
 					retry = append(retry, c)
 					b.Gaps = append(b.Gaps, c.Ticket+" owner delivery")
@@ -250,6 +278,11 @@ func (b *SprintBoard) routeWith(common string, open []bd.Bead, read func(string)
 	b.Pending = append(pending, retry...)
 }
 
+func deliverChange(c Change, read func(string) ([]bd.Comment, error), write func(string, string) error) bool {
+	note := fmt.Sprintf("Jira %s %s %s (change %s). Check the source and latest decisions before continuing. Flag requests for the user to the orchestrator. Preserve all holds and permissions.", c.Ticket, c.Kind, c.Comment, c.ID)
+	existing, err := read(c.Owner)
+	return err == nil && (slices.ContainsFunc(existing, func(x bd.Comment) bool { return x.Text == note }) || write(c.Owner, note) == nil)
+}
 func (b *SprintBoard) checkWatches(common string, byID map[string]bd.Bead, prev SprintBoard) {
 	events, _, _, _, err := eventlog.ReadNewest(filepath.Join(common, "mugicrew", "events.jsonl"), 2048)
 	if err != nil {
@@ -261,6 +294,11 @@ func (b *SprintBoard) checkWatches(common string, byID map[string]bd.Bead, prev 
 	b.Watches = watchTimes(b.At, byID, prev.Watches, events)
 	for id, at := range b.Watches {
 		if b.At.Sub(at) >= 15*time.Minute {
+			if !b.GraphError && b.Error == "" && watchIndependent(byID[id], byID) && slices.ContainsFunc(b.replaced, func(x bd.Bead) bool {
+				return x.ID == id && x.Parent == byID[id].Parent && x.Description == byID[id].Description
+			}) {
+				continue
+			}
 			b.StaleWatches = append(b.StaleWatches, WatchGap{id, TicketOf(byID[id], byID), at})
 		}
 	}

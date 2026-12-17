@@ -9,7 +9,10 @@
 package usopp
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"text/template"
@@ -162,9 +165,25 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 		return err
 	}
 	prompt := contract.WithDecisionSources(reviewPrompt(args), bead.DecisionSourceIDs(specID)...)
+	deferred := cp.HasLabel(bd.DeferredSuite) || cp.ID == "" && string(bead.Metadata["deferred_suite"]) == "true"
+	key := reviewKey(pin, specID, ids, checks, deferred)
+	if deferred {
+		prompt += "\nThis checkpoint deferred its combined suite. A clean review requires passed followed by a space and the matching receipt. Never use not-applicable."
+		if cp.ID != "" {
+			if id := bd.CombinedCarrier(cp, contexts.RepoOf(cp), pin); id != "" {
+				prompt += " Inspect verification_checks on " + id + "."
+			}
+		}
+	}
+	if previous := string(bead.Metadata["proof_rejection"]); previous != "" {
+		var note proofRejection
+		if json.Unmarshal([]byte(previous), &note) == nil && note.Key == key && note.Category == "invalid-proof" {
+			prompt += "\nThe previous acceptance proof failed validation. Check the pinned HEAD, exact IDs, suite status and receipt format."
+		}
+	}
 	if len(ids) > 0 {
-		prompt += "\nFor a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{\"AC1\":\"<reference and observed outcome>\"}}. Include exactly these IDs: " + strings.Join(ids, " ") + ". Use not-applicable followed by the repository reason only when no suite applies and none was deferred. Check the combined tree against the verified tree, commands, scope and environment. File a blocking Critique for any missing local coverage or missing criterion. Read verification_checks metadata on the delivering efforts for each unmapped source. Reject inspection-only evidence for required tests. Never run a full suite during Review."
-	} else if string(bead.Metadata["deferred_suite"]) == "true" {
+		prompt += "\nFor a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{\"AC1\":\"<reference and observed outcome>\"}}. Include exactly these IDs: " + strings.Join(ids, " ") + ". Use not-applicable followed by the repository reason only when no suite applies and none was deferred. Check the combined tree against the verified tree, commands, scope and environment. For a scoped Jira change, include change:<change-id> next to the observed result for each criterion verified against that revision. File a blocking Critique for any missing local coverage or missing criterion. Read verification_checks metadata on the delivering efforts for each unmapped source. Reject inspection-only evidence for required tests. Never run a full suite during Review."
+	} else if deferred {
 		prompt += "\nVerify the combined suite receipt and file a blocking Critique for missing coverage. Never run a full suite during Review. For a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{}}.\n"
 	}
 	if focus != "" {
@@ -190,7 +209,7 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 	if raised, err := bd.RaiseIfPivoted(ctx, fresh, specID); err != nil || raised {
 		return err
 	}
-	return approveWithProof(ctx, fresh, pin, ids, line)
+	return approveWithProof(ctx, fresh, pin, ids, line, key)
 }
 
 // pinOf is the Checkpoint branch's live tip: read in the child repo for a repo
@@ -252,9 +271,16 @@ func focusReview(a *reviewArgs) (string, error) {
 // obsoleteStaleApprovals') are serialized by the Review's claim plus graph
 // ordering: no Build or critique is open while a Review runs (ADR 0070).
 func approveIfClean(ctx contract.Ctx, bead bd.Bead, pin string) error {
-	return approveWithProof(ctx, bead, pin, nil, "")
+	return approveWithProof(ctx, bead, pin, nil, "", "")
 }
-func approveWithProof(ctx contract.Ctx, bead bd.Bead, pin string, ids []string, line string) error {
+
+type proofRejection struct{ Key, Category string }
+
+func reviewKey(pin, spec string, ids []string, checks []bd.PlannedCheck, deferred bool) string {
+	encoded, _ := json.Marshal([]any{pin, spec, ids, checks, deferred})
+	return fmt.Sprintf("%x", sha256.Sum256(encoded))
+}
+func approveWithProof(ctx contract.Ctx, bead bd.Bead, pin string, ids []string, line string, key string) error {
 	critiques, err := bd.OpenChildrenOfKindBeads(bead.Parent, contract.KindCritique)
 	if err != nil {
 		return err
@@ -275,6 +301,9 @@ func approveWithProof(ctx contract.Ctx, bead bd.Bead, pin string, ids []string, 
 		next := approvalSuccessor(cp.Title, pin, bead.ID)
 		if len(ids) > 0 || cp.HasLabel(bd.DeferredSuite) {
 			if err := bd.CheckProof(line, pin, ids, cp.HasLabel(bd.DeferredSuite)); err != nil {
+				if key != "" {
+					return errors.Join(err, bd.SetMetadataUnder(bead.ID, "proof_rejection", proofRejection{key, "invalid-proof"}, bd.UnderClaim(bead.ID)))
+				}
 				return err
 			}
 			if err := bd.CheckCombinedTree(cp, contexts.RepoOf(cp), pin); err != nil {
