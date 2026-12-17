@@ -160,6 +160,7 @@ func promptTmpl(name, src string) *template.Template {
 type promptArgs struct {
 	VerificationRepo string
 	Combined         bool
+	DeferredSuite    bool
 	BeadID           string    // the Build, Critique or Conflict
 	Checkpoint       string    // a Build's or Critique's Checkpoint, its effort's container
 	Base             string    // the SHA a Conflict, or a Base-pinned Critique, rebases onto
@@ -373,9 +374,7 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 			for _, c := range plan {
 				fmt.Fprintf(&scope, "%s %s — %s\n", c.ID, c.Method, c.Evidence)
 			}
-			if cp.HasLabel(bd.DeferredSuite) {
-				scope.WriteString("This existing Checkpoint needs combined evidence on its final tree. For this Checkpoint only, full_suite refers to combined coverage. Report passed only when proven on this tree. On an intermediate slice use deferred and name the remaining checks.\n")
-			}
+			args.DeferredSuite = cp.HasLabel(bd.DeferredSuite)
 			if cp.HasLabel(bd.DeferredCorpus) {
 				scope.WriteString("Only for combined verification, include the required unfiltered Corpus database result as a check named make test-db.\n")
 			}
