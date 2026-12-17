@@ -224,12 +224,18 @@ func (b *SprintBoard) routeWith(common string, open []bd.Bead, read func(string)
 			continue
 		}
 		candidates := owners[c.Ticket]
+		if resolved, ok := b.WorkOwners[c.Ticket]; ok {
+			candidates = nil
+			if id := resolved.destination(); id != "" {
+				candidates = []string{id}
+			}
+		}
 		if len(candidates) == 1 && c.Kind != "left-scope" {
 			if c.Owner != candidates[0] {
 				c.Owner = candidates[0]
 				c.Delivered = false
 			}
-			if assigned && !c.Delivered && budget > 0 {
+			if assigned && !incomplete && !b.WorkOwners[c.Ticket].Held && !c.Delivered && budget > 0 {
 				budget--
 				note := fmt.Sprintf("Jira %s %s %s (change %s). Check the source and latest decisions before continuing. Flag requests for the user to the orchestrator. Preserve all holds and permissions.", c.Ticket, c.Kind, c.Comment, c.ID)
 				if existing, err := read(c.Owner); err == nil {

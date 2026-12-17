@@ -21,6 +21,7 @@ import (
 )
 
 type SprintBoard struct {
+	WorkOwners   map[string]WorkOwner `json:",omitempty"`
 	Tracked      []jira.SprintTicket  `json:",omitempty"`
 	Pending      []Change             `json:",omitempty"`
 	Gaps         []string             `json:",omitempty"`
@@ -406,6 +407,7 @@ func (l *Loop) sweep(open []bd.Bead) {
 	}
 	b.findIdle(rows, byID, s.board)
 
+	b.resolveFeedback(byID)
 	b.route(l.CommonDir, open)
 	for i, t := range b.Tickets {
 		var old jira.SprintTicket
@@ -561,40 +563,3 @@ func (b *SprintBoard) findIdle(rows []StageRow, open map[string]bd.Bead, old Spr
 }
 
 var errOwner = errors.New("unresolved duplicate owner")
-
-// A closed Jira mirror may have been folded into another Initiative. Follow
-// its recorded duplicate target, never a ticket key guessed from a title.
-func duplicateOwner(key string, open map[string]bd.Bead) (string, error) {
-	history, err := bd.HistoryByRef("jira-" + key)
-	if err != nil {
-		return "", err
-	}
-	owner := ""
-	for _, x := range history {
-		target, ok := strings.CutPrefix(x.CloseReason, bd.DuplicateReason+" ")
-		if !ok || x.Status != "closed" {
-			continue
-		}
-		ids := strings.Fields(target)
-		if len(ids) == 0 || strings.HasPrefix(ids[0], "-") {
-			return "", errOwner
-		}
-		original, err := bd.Show(ids[0])
-		if err != nil {
-			return "", err
-		}
-		head := original.Parent
-		if open[head].Kind != contract.KindInitiative {
-			var found bool
-			head, found, err = bd.LiveHead(original.ID)
-			if err != nil || !found {
-				return "", errOwner
-			}
-		}
-		if !open[head].Open() || owner != "" && owner != head {
-			return "", errOwner
-		}
-		owner = head
-	}
-	return owner, nil
-}
