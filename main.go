@@ -403,7 +403,7 @@ func requireGraph(args []string) error {
 		args[0] == "signal" && len(args) >= 2 && (args[1] == "new" || args[1] == "triage" || args[1] == "offshoot") ||
 		args[0] == "errand" && len(args) >= 2 && (args[1] == "new" || args[1] == "relabel") ||
 		args[0] == "triage" && len(args) >= 2 && (args[1] == "locate" || args[1] == "member") ||
-		args[0] == "record-impact" || args[0] == "ack-change" || args[0] == "probe" || args[0] == "backup" || args[0] == "upgrade" || args[0] == "stalls" || args[0] == "handoff" ||
+		args[0] == "plan-supplement" || args[0] == "record-impact" || args[0] == "ack-change" || args[0] == "probe" || args[0] == "backup" || args[0] == "upgrade" || args[0] == "stalls" || args[0] == "handoff" ||
 		args[0] == "intake" && len(args) >= 2 && args[1] == "jira" ||
 		args[0] == "latch" && len(args) >= 2 && (args[1] == "jira" || args[1] == "mr") ||
 		args[0] == "surgery" && len(args) >= 2 && (args[1] == "new" || args[1] == "end") ||

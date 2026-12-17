@@ -166,6 +166,11 @@ when the pivot has an Ask Critique:
 
     mugicrew pivot dismiss <pivotID> --gist "<gist>" [--critique "$critique"] [--rewrite <askID>="$rewrite"]... --drafted-by %[1]s
 
+Only if the human explicitly confirms a Jira revision needs no additional code,
+use the gist `No code required CHANGE OWNER — decision reference and reason`
+for that revision on this Pivot. A dismissal alone says nothing about Jira.
+Never open or dismiss a Pivot to clear a reminder.
+
 The verb refiles the FR as a Critique Draft (required with no Ask Critique, refused
 with one), rewrites or closes each Ask, comments on each raising Errand, and closes
 the pivot `dismissed: <gist>`, last.

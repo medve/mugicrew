@@ -167,3 +167,38 @@ func TestImpactAtLandedRevision(t *testing.T) {
 		t.Fatal("competing successors")
 	}
 }
+
+func TestImpactDismissalNeedsExplicitLinkedDecision(t *testing.T) {
+	now := time.Now()
+	c := Change{ID: "rev", Owner: "ws-o", Observed: now}
+	p := bd.Bead{ID: "ws-p", Kind: contract.KindPivot, Status: "closed", Closed: now}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Parent: c.Owner}
+	f := bdtest.New(t, p, cp)
+	if err := f.AddEdge(cp.ID, p.ID, "blocks"); err != nil {
+		t.Fatal(err)
+	}
+	for _, gist := range []string{"as specced", "No code required rev ws-o — ", "No code required old ws-o — chat 1", "No code required rev ws-o — chat 1"} {
+		f.Mutate(p.ID, func(b *bd.Bead) { b.CloseReason = bd.DismissedCloseReason(gist) })
+		if decisionVerified(c, p.ID) != (gist == "No code required rev ws-o — chat 1") {
+			t.Fatal(gist)
+		}
+	}
+	f.Mutate(cp.ID, func(b *bd.Bead) { b.Parent = "other" })
+	if decisionVerified(c, p.ID) {
+		t.Fatal("unrelated pivot")
+	}
+}
+
+func TestOwnerNoticeShowsScopeCommandOnce(t *testing.T) {
+	c := Change{Ticket: "EX-1", ID: "rev", Owner: "ws-o", Kind: "description"}
+	var notes []bd.Comment
+	read := func(string) ([]bd.Comment, error) { return notes, nil }
+	write := func(_, text string) error { notes = append(notes, bd.Comment{Text: text}); return nil }
+	if !deliverChange(c, read, write) || !deliverChange(c, read, write) || len(notes) != 1 || !strings.Contains(notes[0].Text, "mugicrew record-impact rev ws-o CP:AC") {
+		t.Fatal(notes)
+	}
+	notes[0].Text, _, _ = strings.Cut(notes[0].Text, " During owner review")
+	if !deliverChange(c, read, write) || len(notes) != 1 {
+		t.Fatal("replayed old notice")
+	}
+}
