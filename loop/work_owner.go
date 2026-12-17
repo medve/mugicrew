@@ -135,7 +135,11 @@ func duplicateOwner(key string, open map[string]bd.Bead) (string, error) {
 
 func (b *SprintBoard) resolveFeedback(open map[string]bd.Bead) {
 	b.WorkOwners = map[string]WorkOwner{}
-	for _, c := range b.Pending {
+	changes := append([]Change(nil), b.Pending...)
+	for _, i := range b.Impacts[:min(len(b.Impacts), 4)] {
+		changes = append(changes, i.Change)
+	}
+	for _, c := range changes {
 		if _, ok := b.WorkOwners[c.Ticket]; ok {
 			continue
 		}

@@ -37,6 +37,9 @@ Start the dispatch loop and steer what it runs.
 - `mugicrew ack-change <change-id> <receipt-reference>`
   Record a verified outcome for a pending Jira revision. New comments and edits to comments require explicit user confirmation with `chat:confirmed:<reply-reference>`. Check the next sprint board for confirmation.
 
+- `mugicrew record-impact <change> <owner> <checkpoint:criteria>...`
+  Bind the decision to the affected acceptance criteria or record an approved no-code disposition.
+
 - `mugicrew handoff <bead> | --gaps`
   Read the latest handoffs and settled research and decision pointers for a stage. Use `--gaps` to find declared next actions with missing, unknown or withdrawn owners and open Initiatives with no remaining child. Compare those Initiatives against their Done when criteria. Neither mode changes a task.
 

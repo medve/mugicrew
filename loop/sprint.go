@@ -23,6 +23,7 @@ import (
 type SprintBoard struct {
 	WorkOwners   map[string]WorkOwner `json:",omitempty"`
 	Tracked      []jira.SprintTicket  `json:",omitempty"`
+	Impacts      []Impact             `json:",omitempty"`
 	Pending      []Change             `json:",omitempty"`
 	Gaps         []string             `json:",omitempty"`
 	StaleWatches []WatchGap           `json:",omitempty"`
@@ -409,6 +410,7 @@ func (l *Loop) sweep(open []bd.Bead) {
 
 	b.resolveFeedback(byID)
 	b.route(l.CommonDir, open)
+	b.checkImpacts()
 	for i, t := range b.Tickets {
 		var old jira.SprintTicket
 		for _, previous := range s.board.Tickets {
