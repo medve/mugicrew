@@ -42,8 +42,17 @@ same HEAD and equivalent checks. Never count a passing substep as a pass
 for a failed command. Unexpected failures, skipped or empty runs leave
 required checks pending. Leave CI-only checks pending.
 
-`full_suite` describes the required local scope for this slice. A Build or
-Critique does not by itself require a broad run. If the repository or reviewed
+{{if .Combined -}}
+`full_suite` describes combined coverage on this Checkpoint's final tree.
+{{else if .DeferredSuite -}}
+For this legacy Checkpoint, `full_suite` covers the combined tree. If combined
+checks remain on this intermediate slice, report `full_suite.status` as
+`deferred` and name the outstanding checks in `evidence`.
+{{else -}}
+`full_suite` describes the required local scope for this slice. Report
+`passed` when that scope passes, even if a later slice owns a final check.
+{{end -}}
+A Build or Critique does not by itself require a broad run. If the repository or reviewed
 plan requires broad coverage, the final change runs that required local
 coverage once on the combined tree. Identify that requirement before running
 it and name any outstanding final check in the handoff.
@@ -52,7 +61,9 @@ Run ordinary checks directly by default, including Corpus `make check-repository
 Python unit tests, focused specs, lightweight Bats and lint. Inspect the target
 or dry run for actual work. On Linux share one lock only for heavy work such as
 migrations, full builds, broad suites and heavy integration or browser stacks.
-Use the repository's isolated fixtures and cleanup.
+Group compatible browser scenarios on the same HEAD in one focused run
+when the project runner supports it. Preserve its phase order, isolated
+fixtures and cleanup. Never share a mutable stack across worktrees.
 
 Capture output and exit status on the first run, before reading the log with
 `tail`. Reuse the runner's log or use a unique file. Use this Bash example
@@ -80,6 +91,9 @@ On resume, check the previous job and this checkout's Git directory for
 `/tmp/mugicrew-test-db.{{.BeadID}}.*`. Rejoin a running check by its job ID.
 If the tool moves a command to the background, wait for its completion
 notification. Never poll by process name or launch a duplicate.
+For long commands with nested waits, give the outer `exec` more time than
+the inner `write_stdin` (e.g. 60 s outside, 55 s inside). If the outer call
+yields, use `wait` on the same cell with a long interval.
 Reuse only a matching HEAD, command and scope with a known final exit.
 An interrupted log leaves verification pending.
 

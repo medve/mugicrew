@@ -265,7 +265,11 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				t.Fatal("prompt must include one verification scope section")
 			}
 			flat := strings.Join(strings.Fields(prompt), " ")
+			if strings.Contains(flat, "`full_suite.status` as `deferred`") {
+				t.Fatal("ordinary checks cannot defer local coverage")
+			}
 			for _, want := range []string{
+				"Group compatible browser scenarios on the same HEAD", "outer `exec` more time", "same cell",
 				"reproduce the failing check first", "required local coverage once", "only failed, missing or invalidated checks", "same HEAD and equivalent checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
 				"time flock --verbose /tmp/mugicrew-heavy.lock", "lock wait and total elapsed time",
@@ -1242,7 +1246,15 @@ func TestTailTiesCritiquesWhenSessionClosesItsOwnBead(t *testing.T) {
 }
 
 func TestCombinedVerificationResumesCorpusChecks(t *testing.T) {
-	prompt := implementPrompt(promptArgs{Combined: true, BeadID: "mc-verify", VerificationRepo: "caselaw-corpus"})
+	args := promptArgs{DeferredSuite: true, BeadID: "mc-verify", VerificationRepo: "caselaw-corpus"}
+	if !strings.Contains(implementPrompt(args), "`deferred` and name the outstanding checks") {
+		t.Fatal("intermediate legacy work must report outstanding combined checks")
+	}
+	args.Combined = true
+	prompt := implementPrompt(args)
+	if strings.Contains(prompt, "`deferred` and name the outstanding checks") {
+		t.Fatal("combined owner cannot defer its own checks")
+	}
 	if !strings.Contains(prompt, "Rejoin a running check") || !strings.Contains(prompt, "`full_suite.status` must be `passed`") || strings.Contains(prompt, "no_change") {
 		t.Fatal("combined verification must reuse the running check and require a passing suite without a code delivery claim")
 	}

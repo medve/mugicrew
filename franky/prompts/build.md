@@ -129,9 +129,7 @@ the field named. The required fields, by result:
   `checks` (one or more `{"name","status","evidence"}`), `build_check`,
   `full_suite` and `self_review` (each `{"status","evidence"}`). `status` is
   `passed` (or `not-applicable`, except for `self_review`), and `evidence` is the
-  command run and what it observed. {{if .Combined}}`full_suite.status` must be `passed`.{{else}}Only when the Checkpoint explicitly defers
-  combined coverage may an intermediate slice report `full_suite.status` as
-  `deferred` with the outstanding checks.{{if not .Replace}} `no_change` is optional.{{end}}{{end}} There is
+  command run and what it observed. {{if .Combined}}`full_suite.status` must be `passed`.{{else if .DeferredSuite}}Follow the legacy `full_suite` exception in Verification scope.{{end}}{{if not (or .Combined .Replace)}} `no_change` is optional.{{end}} There is
   no `reason` field: the explanation goes in `evidence`.
 - `retry`, `hold` and `behind-mainline`: `build_result` and `detail`, plus `cause` for a
   retry or a hold on a separate technical repair.
@@ -149,11 +147,10 @@ cannot resolve in place and report the hold so the controller preserves it.{{end
   only when the test ran and observed the expected result. A required check that
   did not run, failed unexpectedly, or ran against a different tree cannot count
   as passed.
-- In a successful result, optionally add `"handoff":{"next":"<unfinished action>","owner":"<existing bead ID if known>"}`
-  when the successor has a specific action beyond normal Checkpoint review.
-  Include an `artifact`, `decisions`, or `research` string only if it points
-  to existing evidence the successor needs. Keep each entry brief and omit
-  unknown fields. Use evidence you already have. Franky records the verified
+- For a specific follow-up beyond normal review, a successful result may include
+  `"handoff":{"next":"<unfinished action>","owner":"<existing bead ID>","artifact":"<receipt>"}`.
+  Keep `artifact`, `decisions` and `research` inside `handoff`. Omit unknown
+  fields and link only evidence the successor needs. Franky records the verified
   revision and suite evidence from your report when it accepts the Build.
 {{- if and (not .Replace) (not .Combined)}}
 - When the Checkpoint already contains this slice's whole scope (a sibling or
