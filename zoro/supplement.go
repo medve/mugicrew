@@ -12,6 +12,7 @@ import (
 	"jayulabs.org/mugicrew/contexts"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/route"
 )
 
 const proposalKey = "verification_proposal_v1"
@@ -67,7 +68,7 @@ func correction(s bd.Bead, base, input, rows string, ids []string, prior []bd.Pl
 // live checkpoint, never from the caller's unrelated working directory HEAD.
 func SubmitVerification(args []string, r io.Reader) error {
 	if len(args) != 2 {
-		return errors.New("usage: mugicrew plan-supplement CHECKPOINT INPUT-DIGEST < complete-plan.txt")
+		return errors.New("usage: mugicrew plan-supplement CHECKPOINT-OR-PINNED-CRITIQUE INPUT-DIGEST < complete-plan.txt")
 	}
 	raw, err := io.ReadAll(io.LimitReader(r, 65537))
 	if err != nil {
@@ -76,7 +77,17 @@ func SubmitVerification(args []string, r io.Reader) error {
 	if len(raw) > 65536 {
 		return errors.New("verification proposal too large")
 	}
-	id := args[0]
+	target, err := bd.Show(args[0])
+	if err != nil {
+		return err
+	}
+	id := target.ID
+	if target.Kind == contract.KindCritique {
+		if d, e := route.Route(target); e != nil || d.Mode != route.Replace {
+			return errors.New("expected pinned Critique")
+		}
+		id = target.Parent
+	}
 	return git.WithPlanLock(id, func() error {
 		return bd.WithLandLock(func(lock bd.Serializer) error {
 			cp, err := bd.Show(id)
@@ -107,7 +118,7 @@ func SubmitVerification(args []string, r io.Reader) error {
 				return errors.New("Spec is still open")
 			}
 			repo := contexts.RepoOf(cp)
-			base, err := repo.MergeBase(repo.Mainline(), git.BranchName(string(cp.Kind), id))
+			base, err := VerificationBase(repo, target, git.BranchName(string(cp.Kind), id))
 			if err != nil {
 				return err
 			}
@@ -121,19 +132,24 @@ func SubmitVerification(args []string, r io.Reader) error {
 				return err
 			}
 			if args[1] != bd.PlanDigest(spec, input) {
-				// Pinned rewrites and combined owners keep their effort base. An
-				// ordinary effort may already contain a newer mainline.
+				if target.Kind == contract.KindCritique {
+					return errors.New("verification input changed")
+				}
+				// Only non-replacement efforts can supply an alternate base by branch.
 				matched := false
 				for _, b := range children {
 					if b.Parent != id || !b.Unclosed() || b.Draft() || (b.Kind != contract.KindBuild && b.Kind != contract.KindCritique) {
+						continue
+					}
+					_, pb := git.ParseBase(b.Description)
+					_, pt := git.ParseTip(b.Description)
+					if pb && pt && b.Kind == contract.KindCritique {
 						continue
 					}
 					alt, e := repo.MergeBase(repo.Mainline(), git.EffortBranch(b.ID))
 					if e != nil {
 						continue
 					}
-					_, pb := git.ParseBase(b.Description)
-					_, pt := git.ParseTip(b.Description)
 					if !pb && !pt && !bd.CombinedOwner(b) && !repo.IsAncestor(base, alt) {
 						continue
 					}

@@ -57,3 +57,9 @@ func (r Repo) AlignRetry(id, checkpoint string) error {
 	_, err = r.VerifyEffortHead(id, target)
 	return err
 }
+
+// PublishedRewrite identifies a previous successful CAS whose close was interrupted.
+func (r Repo) PublishedRewrite(id, tip string) bool {
+	proof, err := r.Head(verifiedReplacePrefix + id)
+	return err == nil && proof == tip
+}

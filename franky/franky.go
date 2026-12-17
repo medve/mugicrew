@@ -299,8 +299,8 @@ func intentOf(checkpointID string) (specID string, surgeries []bd.Bead, err erro
 // buildAttempt keeps the inputs seen by the worker across the verification
 // boundary. A queued result re-enters the same finish path under a fresh claim.
 type buildAttempt struct {
-	started             bd.Bead
-	specID, scope, base string
+	started                       bd.Bead
+	specID, scope, base, startTip string
 }
 
 func verificationScope(b, cp, spec bd.Bead) string {
@@ -412,7 +412,11 @@ func (a *buildAttempt) currentPlan(ctx contract.Ctx, cp, spec bd.Bead) (bd.Bead,
 			}
 		}
 	}
-	base, err := repo.MergeBase(repo.Mainline(), "HEAD")
+	a.startTip, _ = repo.Head("refs/heads/" + git.BranchName(string(contract.KindCheckpoint), cp.ID))
+	base, err := zoro.VerificationBase(repo, bead, "HEAD")
+	if errors.Is(err, git.ErrOffPin) {
+		return cp, session.OffPinBuild(bead, repo)
+	}
 	if err != nil {
 		return cp, err
 	}
@@ -425,6 +429,9 @@ func (a *buildAttempt) currentPlan(ctx contract.Ctx, cp, spec bd.Bead) (bd.Bead,
 		return cp, nil
 	}
 	cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo)
+	if errors.Is(err, git.ErrOffPin) {
+		return cp, session.OffPinBuild(bead, repo)
+	}
 	if errors.Is(err, zoro.ErrCorrection) {
 		return cp, session.HoldBuild(bead, "plan-correction-required", "verification-plan", err.Error())
 	}

@@ -14,6 +14,7 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/session"
 )
 
@@ -161,7 +162,17 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			if err != nil {
 				return err
 			}
+			if d, e := route.Route(fresh); e == nil && d.Mode == route.Replace {
+				if now, e := repo.Head("refs/heads/" + d.Container); e == nil && now != d.Tip && !repo.PublishedRewrite(fresh.ID, now) {
+					return session.OffPinBuild(fresh, repo)
+				}
+			}
 			base, err := repo.MergeBase(repo.Mainline(), report.Head)
+			if err == nil && base != a.base && a.startTip != "" {
+				if now, e := repo.Head("refs/heads/" + git.BranchName(string(contract.KindCheckpoint), fresh.Parent)); e == nil && now != a.startTip && repo.IsAncestor(now, report.Head) {
+					return retryBuild(fresh, "checkpoint-moved", "submitted HEAD includes a new Checkpoint tip with a different review base")
+				}
+			}
 			if err != nil || base != a.base {
 				return retryBuild(fresh, "verification-gap", "submitted HEAD no longer matches the reviewed base")
 			}

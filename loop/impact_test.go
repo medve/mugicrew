@@ -42,7 +42,12 @@ func TestImpactAfterAckRestart(t *testing.T) {
 	b = SprintBoard{At: time.Now().UTC()}
 	b.changes(prev)
 	b.WorkOwners = prev.WorkOwners
-	bdtest.New(t, bd.Bead{ID: c.Owner, Kind: contract.KindInitiative, Status: "open"}, bd.Bead{ID: "ws-p", Kind: contract.KindPivot, Status: "closed", Closed: now, CloseReason: bd.ApprovedReason, Description: "No code required " + c.ID + " " + c.Owner})
+	f := bdtest.New(t, bd.Bead{ID: c.Owner, Kind: contract.KindInitiative, Status: "open"},
+		bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Parent: c.Owner},
+		bd.Bead{ID: "ws-p", Kind: contract.KindPivot, Status: "closed", Closed: now, CloseReason: bd.DismissedCloseReason("No code required " + c.ID + " " + c.Owner + " — chat 23, clarification only")})
+	if err := f.AddEdge("ws-cp", "ws-p", "blocks"); err != nil {
+		t.Fatal(err)
+	}
 	b.checkImpacts()
 	if len(b.Impacts) != 1 || b.Impacts[0].State != "verify-scope" {
 		t.Fatal(b)
@@ -165,5 +170,67 @@ func TestImpactAtLandedRevision(t *testing.T) {
 	f.Seed(bd.Bead{ID: "ws-left", Status: "open", Kind: contract.KindCheckpoint, CausedBy: cp.ID}, bd.Bead{ID: "ws-right", Status: "open", Kind: contract.KindCheckpoint, CausedBy: cp.ID})
 	if retainedImpact(c, WorkOwner{}) {
 		t.Fatal("competing successors")
+	}
+}
+
+func TestImpactDismissalNeedsExplicitLinkedDecision(t *testing.T) {
+	now := time.Now()
+	c := Change{ID: "rev", Owner: "ws-o", Observed: now}
+	p := bd.Bead{ID: "ws-p", Kind: contract.KindPivot, Status: "closed", Closed: now}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Parent: c.Owner}
+	f := bdtest.New(t, p, cp)
+	if err := f.AddEdge(cp.ID, p.ID, "blocks"); err != nil {
+		t.Fatal(err)
+	}
+	f.Mutate(p.ID, func(b *bd.Bead) {
+		b.CloseReason = bd.ApprovedReason
+		b.Description = "No code required rev ws-o"
+	})
+	if decisionVerified(c, p.ID) {
+		t.Fatal("description alone cannot establish a human decision")
+	}
+	for _, gist := range []string{"as specced", "No code required rev ws-o — ", "No code required old ws-o — chat 1", "No code required rev ws-o — chat 1"} {
+		f.Mutate(p.ID, func(b *bd.Bead) { b.CloseReason = bd.DismissedCloseReason(gist) })
+		if decisionVerified(c, p.ID) != (gist == "No code required rev ws-o — chat 1") {
+			t.Fatal(gist)
+		}
+	}
+	f.Mutate(cp.ID, func(b *bd.Bead) { b.Parent = "other" })
+	if decisionVerified(c, p.ID) {
+		t.Fatal("unrelated pivot")
+	}
+}
+
+func TestOwnerNoticeShowsScopeCommandOnce(t *testing.T) {
+	c := Change{Ticket: "EX-1", ID: "rev", Owner: "ws-o", Kind: "description"}
+	var notes []bd.Comment
+	read := func(string) ([]bd.Comment, error) { return notes, nil }
+	write := func(_, text string) error { notes = append(notes, bd.Comment{Text: text}); return nil }
+	if !deliverChange(c, read, write) || !deliverChange(c, read, write) || len(notes) != 1 || !strings.Contains(notes[0].Text, "mugicrew record-impact rev ws-o CP:AC") {
+		t.Fatal(notes)
+	}
+	notes[0].Text, _, _ = strings.Cut(notes[0].Text, " During owner review")
+	if !deliverChange(c, read, write) || len(notes) != 1 {
+		t.Fatal("replayed old notice")
+	}
+}
+
+func TestFeedbackLineageBounds(t *testing.T) {
+	var chain []bd.Bead
+	for n := range 129 {
+		b := bd.Bead{ID: fmt.Sprintf("ws-%d", n), Status: "closed", Kind: contract.KindCheckpoint}
+		if n > 0 {
+			b.CausedBy = chain[n-1].ID
+		}
+		chain = append(chain, b)
+	}
+	f := bdtest.New(t, chain...)
+	if _, err := bd.FeedbackHeads(chain[0]); err == nil || !strings.Contains(err.Error(), "too deep") {
+		t.Fatal(err)
+	}
+	f.Mutate(chain[0].ID, func(b *bd.Bead) { b.CausedBy = chain[1].ID })
+	f.Mutate(chain[2].ID, func(b *bd.Bead) { b.CausedBy = "" })
+	if _, err := bd.FeedbackHeads(chain[0]); err == nil || !strings.Contains(err.Error(), "cyclic") {
+		t.Fatal(err)
 	}
 }

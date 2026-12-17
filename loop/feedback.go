@@ -280,8 +280,12 @@ func (b *SprintBoard) routeWith(common string, open []bd.Bead, read func(string)
 
 func deliverChange(c Change, read func(string) ([]bd.Comment, error), write func(string, string) error) bool {
 	note := fmt.Sprintf("Jira %s %s %s (change %s). Check the source and latest decisions before continuing. Flag requests for the user to the orchestrator. Preserve all holds and permissions.", c.Ticket, c.Kind, c.Comment, c.ID)
+	legacy := note
+	if c.Comment != "" || c.Kind == "description" {
+		note += fmt.Sprintf(" During owner review, map confirmed scope with mugicrew record-impact %s %s CP:AC[,AC]... for all affected checkpoints. Keep unresolved decisions open. Follow README for external evidence or an explicit human no-code decision.", c.ID, c.Owner)
+	}
 	existing, err := read(c.Owner)
-	return err == nil && (slices.ContainsFunc(existing, func(x bd.Comment) bool { return x.Text == note }) || write(c.Owner, note) == nil)
+	return err == nil && (slices.ContainsFunc(existing, func(x bd.Comment) bool { return x.Text == note || x.Text == legacy }) || write(c.Owner, note) == nil)
 }
 func (b *SprintBoard) checkWatches(common string, byID map[string]bd.Bead, prev SprintBoard) {
 	events, _, _, _, err := eventlog.ReadNewest(filepath.Join(common, "mugicrew", "events.jsonl"), 2048)

@@ -543,9 +543,11 @@ Verification feedback entry. From the workspace root, submit the complete
 Acceptance IDs header and Verify rows for that input.
 
 ```
-mugicrew plan-supplement CHECKPOINT INPUT-DIGEST < complete-plan.txt
+mugicrew plan-supplement CHECKPOINT-OR-PINNED-CRITIQUE INPUT-DIGEST < complete-plan.txt
 ```
 
+For a Critique with both Base and Tip pins, pass its ID so review uses the
+prescribed rebase target. Otherwise pass the Checkpoint ID.
 Keep every existing obligation. Replace only unsupported methods. The command
 records a candidate without altering the approved plan or releasing a hold.
 After checking prerequisites and permissions, use the ordinary operator

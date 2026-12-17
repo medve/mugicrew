@@ -1,5 +1,8 @@
 {{define "intent" -}}
 {{if .SpecID -}}
+For Jira change notices on the Checkpoint or Initiative, check the source and current decisions.
+If confirmed scope is missing, have the owner map it with mugicrew record-impact CHANGE OWNER CP:AC[,AC]...
+Never infer a human decision or expand scope.
 Spec this Checkpoint implements: {{.SpecID}}  (read it with: bd show {{.SpecID}})
 {{- end}}
 {{- if and .SpecID .Surgeries}}
@@ -141,6 +144,10 @@ Name the retained effort commit, the failed or missing check, the command and
 observed result or log, and the next action and its owner. Read the existing
 verification comments and retained work before repeating a check or filing work.
 
+- Before a broad baseline rerun or a new repair Signal, compare the failing
+  assertion and its history with mainline. If the Checkpoint lacks a required
+  upstream fix, report `behind-mainline` with the commit and evidence. A pass
+  on a different assertion cannot replace the required final branch check.
 - Repair local failures here first. Use native `retry` only if resuming later is necessary.
   Retry cleanup discards every Draft. Leave the evidence and the action on this
   bead so the retry can run directly from the retained work.

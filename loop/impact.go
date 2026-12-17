@@ -164,7 +164,23 @@ func RecordImpact(common string, args []string) error {
 
 func decisionVerified(c Change, id string) bool {
 	d, err := bd.Show(id)
-	return err == nil && d.Status == "closed" && d.Kind == contract.KindPivot && slices.Contains(strings.Split(d.Description, "\n"), "No code required "+c.ID+" "+c.Owner) && d.CloseReason == bd.ApprovedReason && !d.Closed.Before(c.Observed)
+	if err != nil || d.Status != "closed" || d.Kind != contract.KindPivot || d.Closed.Before(c.Observed) {
+		return false
+	}
+	marker := "No code required " + c.ID + " " + c.Owner
+	source, ok := strings.CutPrefix(d.CloseReason, bd.DismissedCloseReason(marker+" — "))
+	if !ok || strings.TrimSpace(source) == "" {
+		return false
+	}
+	cp, found, err := bd.PivotCheckpoint(id)
+	if err != nil || !found {
+		return false
+	}
+	if cp == c.Owner {
+		return true
+	}
+	target, err := bd.Show(cp)
+	return err == nil && target.Parent == c.Owner
 }
 
 // Match the approved tree even when landing squashes the original commits.
