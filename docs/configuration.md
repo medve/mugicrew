@@ -455,18 +455,14 @@ counts child CPU charged on exit and can include earlier work. These figures
 overlap. Do not sum them. For attribution during a spike compare host cgroup
 usage deltas and container statistics over the same interval.
 
-Historical queued runs have one measurement each. No raw commands or test output enter the
-journal. CPU and peak RSS reflect OS process accounting, excluding separate
-services. Missing test totals mean no single recognized complete summary.
-Historical elapsed times use existing timestamps. No retroactive CPU estimate.
-For direct checks, use reported_checks in Checkpoint statistics or ReportedChecks in sprint statistics. These count reported entries including not-applicable items.
+Use `reported_checks` in Checkpoint statistics or `ReportedChecks` in sprint
+statistics for current verification reports. Both include not-applicable
+entries. A check may cover several tests or reuse earlier evidence.
 
-For a single complete pg_prove summary, `tests` counts assertions including
-TODO and skipped cases. Recognized Jest, Vitest and direct Go JSON summaries
-report outcomes separately. Missing or ambiguous totals stay unknown.
-For multiple complete TAP reports, `tap_reports` and `tap_assertions` count
-reported work across runs. Repeated assertions may occur. No unique test
-count or pass verdict is inferred from this sum.
+`mugicrew stalls tests` reads historical rows until normal journal expiry.
+Sync no longer imports queue events or reconstructs measurements from files.
+For individual timings, use existing evidence or native runner logs when
+available. Missing timings are unknown. Do not rerun tests for timing.
 
 Run `mugicrew stalls status` to check record counts, detail bytes and latest
 timestamps. Override either default in the machine-local

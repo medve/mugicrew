@@ -3,7 +3,6 @@ package main
 import (
 	"encoding/json"
 	"io"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -16,13 +15,12 @@ import (
 type sprintMetric struct {
 	stats.Row
 	stats.EffortFailures
-	ReportedChecks, Heavy, Tests, MissingClass, MissingWait, Grilling, NeedsDecision, ResumeAttempts, ResumedClosed, QAReturns, TestingEntries int
-	WaitMS                                                                                                                                     int64
-	StopsMS                                                                                                                                    map[string]int64
-	FirstStageToTestingMS                                                                                                                      []int64
+	ReportedChecks, Grilling, NeedsDecision, ResumeAttempts, ResumedClosed, QAReturns, TestingEntries int
+	StopsMS                                                                                           map[string]int64
+	FirstStageToTestingMS                                                                             []int64
 }
 
-func sprintMetrics(w io.Writer, path string, events []eventlog.Event, since time.Time, skipped int) error {
+func sprintMetrics(w io.Writer, events []eventlog.Event, since time.Time, skipped int) error {
 	bs, err := bd.ListAll()
 	if err != nil {
 		return err
@@ -33,7 +31,7 @@ func sprintMetrics(w io.Writer, path string, events []eventlog.Event, since time
 	}
 	group := map[string][]eventlog.Event{}
 	for _, e := range events {
-		if e.Time.Before(since) {
+		if e.Time.Before(since) || strings.HasPrefix(e.Msg, "test_queue.") {
 			continue
 		}
 		ticket := loop.TicketOf(byID[e.Bead], byID)
@@ -87,24 +85,6 @@ func sprintMetrics(w io.Writer, path string, events []eventlog.Event, since time
 				}
 			case "verification.completed":
 				m.ReportedChecks += reportedChecks(e)
-			case "test_queue.completed":
-				m.Tests++
-				r := completedRun(filepath.Dir(path), e, stallRow{Detail: "{}"})
-				var info struct {
-					Class string
-					Wait  *int64 `json:"wait_ms"`
-				}
-				_ = json.Unmarshal([]byte(r.Detail), &info)
-				if info.Class == "" {
-					m.MissingClass++
-				} else if info.Class == "heavy" {
-					m.Heavy++
-				}
-				if info.Wait != nil {
-					m.WaitMS += *info.Wait
-				} else {
-					m.MissingWait++
-				}
 			}
 		}
 		rows[key] = m

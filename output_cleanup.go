@@ -79,3 +79,13 @@ func readRecord(root *os.Root, path string, out any) bool {
 	data, err := root.ReadFile(path)
 	return err == nil && json.Unmarshal(data, out) == nil
 }
+
+// Keep the historical receipt types so malformed records cannot authorize log removal.
+type historicalTest struct {
+	ID, Owner, Class     string
+	Argv                 []string
+	Attempt              int
+	ClassifierVersion    int    `json:"classifier_version"`
+	ClassificationReason string `json:"classification_reason"`
+	CommandSignature     string `json:"command_signature"`
+}

@@ -37,7 +37,7 @@ func TestCheckpointStatsWindow(t *testing.T) {
 		t.Fatal(all)
 	}
 	r := report.Rows[0]
-	if r.Out != 10 || r.CostUSD != 1.2 || r.CostPartial != 1 || r.Sessions != 2 || len(r.Profiles) != 2 || r.FirstReview != "clean" || r.Reviews != 1 || r.Returns != 0 || r.ApprovalRework != 1 || r.Retries != 1 || r.FailedEfforts != 1 || r.FailedTests != 1 || r.ReportedChecks != 3 {
+	if r.Out != 10 || r.CostUSD != 1.2 || r.CostPartial != 1 || r.Sessions != 2 || len(r.Profiles) != 2 || r.FirstReview != "clean" || r.Reviews != 1 || r.Returns != 0 || r.ApprovalRework != 1 || r.Retries != 1 || r.FailedEfforts != 1 || r.ReportedChecks != 3 {
 		t.Fatalf("%+v", r)
 	}
 }
