@@ -218,7 +218,8 @@ func (s *sprintPoll) mergeByUrgency(afk, pol []bd.Bead, eff func(bd.Bead) int) [
 // policy's eligible beads, merged by urgency, each taking a slot while the pool lasts
 // (ADR 0471). With the policy off it is the AFK dispatch alone. inflight is the AFK
 // efforts holding slots.
-func (l *Loop) dispatchShared(ready, open, picked []bd.Bead, inflight int) {
+func (l *Loop) dispatchShared(ready, open, picked []bd.Bead, inflight int) map[string]bool {
+	sent := map[string]bool{}
 	var env ProgressionEnv
 	var eligible []bd.Bead
 	on := false
@@ -230,9 +231,10 @@ func (l *Loop) dispatchShared(ready, open, picked []bd.Bead, inflight int) {
 			if l.leaving() { // a stop (or a restart) mid-tick claims nothing more
 				break
 			}
+			sent[b.ID] = true
 			l.dispatch(b)
 		}
-		return
+		return sent
 	}
 	shared := Pool(".") - inflight - env.Working // the slots the AFK dispatch sees free
 	noTmux := false
@@ -244,6 +246,7 @@ func (l *Loop) dispatchShared(ready, open, picked []bd.Bead, inflight int) {
 			break // the pool is spent: the rest wait for the next tick, in the same order
 		}
 		if !s.policy {
+			sent[s.b.ID] = true
 			l.dispatch(s.b)
 			shared--
 			env.Free--
@@ -260,6 +263,7 @@ func (l *Loop) dispatchShared(ready, open, picked []bd.Bead, inflight int) {
 		env.Free--
 		env.Working++
 	}
+	return sent
 }
 
 // policyWorking is PolicyWorking over the session table the loop reads: the slots the

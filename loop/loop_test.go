@@ -1036,10 +1036,10 @@ func TestStopDrainsInflight(t *testing.T) {
 	if len(states) != 0 {
 		t.Fatalf("extra States: %+v", <-states)
 	}
-	if got := eventlogtest.Names(*evs); !slices.Equal(got, []string{"loop.draining"}) {
-		t.Fatalf("events = %v; want loop.draining", got)
+	if got := eventlogtest.Names(*evs); !slices.Equal(got, []string{"loop.admission", "loop.draining"}) {
+		t.Fatalf("events = %v; want admission and draining", got)
 	}
-	if a := (*evs)[0].Attrs; a["inflight"] != 1 || !reflect.DeepEqual(a["beads"], []string{b.ID}) {
+	if a := (*evs)[1].Attrs; a["inflight"] != 1 || !reflect.DeepEqual(a["beads"], []string{b.ID}) {
 		t.Fatalf("loop.draining attrs = %v; want inflight=1 beads=[%s]", a, b.ID)
 	}
 }
@@ -1065,14 +1065,14 @@ func TestSecondStopForces(t *testing.T) {
 	if !g.Bead(b.ID).HasLabel("paused:" + bd.PausedAbandoned) {
 		t.Fatalf("labels = %v; want paused:%s on the abandoned bead", g.Bead(b.ID).Labels, bd.PausedAbandoned)
 	}
-	if got := eventlogtest.Names(*evs); !slices.Equal(got, []string{"loop.draining", "effort.abandoned", "loop.forced"}) {
-		t.Fatalf("events = %v; want draining, abandoned, forced", got)
+	if got := eventlogtest.Names(*evs); !slices.Equal(got, []string{"loop.admission", "loop.draining", "effort.abandoned", "loop.forced"}) {
+		t.Fatalf("events = %v; want admission, draining, abandoned, forced", got)
 	}
-	ab := (*evs)[1]
+	ab := (*evs)[2]
 	if ab.Level != slog.LevelWarn || ab.Attrs["effort"] != id || ab.Attrs["bead"] != b.ID || ab.Attrs["crewmate"] != ownerOf(b) || ab.Attrs["paused"] != true || ab.Attrs["error"] != nil {
 		t.Fatalf("effort.abandoned = %+v; want Warn effort=%s bead=%s crewmate=%s paused=true, no error", ab, id, b.ID, ownerOf(b))
 	}
-	if f := (*evs)[2]; f.Level != slog.LevelWarn || f.Attrs["inflight"] != 1 {
+	if f := (*evs)[3]; f.Level != slog.LevelWarn || f.Attrs["inflight"] != 1 {
 		t.Fatalf("loop.forced = %+v; want Warn inflight=1", f)
 	}
 }
@@ -1093,10 +1093,10 @@ func TestForceWithFailedPause(t *testing.T) {
 	if err := <-errc; !errors.Is(err, ErrForced) {
 		t.Fatalf("forced Run = %v; want ErrForced", err)
 	}
-	if got := eventlogtest.Names(*evs); !slices.Equal(got, []string{"loop.draining", "effort.abandoned", "loop.forced"}) {
-		t.Fatalf("events = %v; want draining, abandoned, forced", got)
+	if got := eventlogtest.Names(*evs); !slices.Equal(got, []string{"loop.admission", "loop.draining", "effort.abandoned", "loop.forced"}) {
+		t.Fatalf("events = %v; want admission, draining, abandoned, forced", got)
 	}
-	if a := (*evs)[1].Attrs; a["paused"] != false || a["error"] != "bd down" {
+	if a := (*evs)[2].Attrs; a["paused"] != false || a["error"] != "bd down" {
 		t.Fatalf("effort.abandoned attrs = %v; want paused=false error=%q", a, "bd down")
 	}
 	if g.Bead(b.ID).HasLabel("paused:" + bd.PausedAbandoned) {

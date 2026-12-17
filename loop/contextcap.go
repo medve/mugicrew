@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"time"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/cfglayer"
@@ -38,8 +39,9 @@ type contextCap struct {
 	anc  map[string]ancestorContext
 	// refused is each refused bead and the context it waited on; admitted is the beads
 	// the cap let through, both for the loop's wait event.
-	refused  map[string]capRefusal
-	admitted map[string]bool
+	refused   map[string]capRefusal
+	admitted  map[string]bool
+	available map[string]int
 }
 
 // capRefusal is a bead the cap held back and the context that was full.
@@ -140,6 +142,10 @@ func (c *contextCap) admit(b bd.Bead) bool {
 	if !ok || !capped {
 		return true
 	}
+	if c.available == nil {
+		c.available = map[string]int{}
+	}
+	c.available[b.ID] = max(0, limit-c.used[name])
 	if c.used[name] >= limit {
 		c.refused[b.ID] = capRefusal{b, name}
 		return false
@@ -179,4 +185,46 @@ func (l *Loop) noteContextWaits(c *contextCap, cands []bd.Bead) {
 		l.ctxWaits[id] = name
 		slog.Info("progression.waiting", append(eventlog.BeadAttrs(c.refused[id].b), "status", string(StatusResourceWait), "cause", "context-afk-full", "holders", name, "max_afk", c.caps[name])...)
 	}
+}
+
+// Tick selection is distinct from the subsequent claim and session start.
+// Never infer a claim from a free slot or an attempted dispatch.
+type admissionEvent struct {
+	reason   string
+	priority int
+}
+
+func (l *Loop) noteAdmission(at time.Time, cands, open []bd.Bead, reasons map[string]string, sent map[string]bool, free int, cc *contextCap) {
+	next := make(map[string]admissionEvent, len(cands))
+	env := ProgressionEnv{Open: idleMap(open)}
+	for _, b := range cands {
+		cause := reasons[b.ID]
+		if cause == "" {
+			cause = "policy"
+			if sent[b.ID] {
+				cause = "dispatch"
+			} else if l.leaving() {
+				cause = "drain"
+			}
+		}
+		p := l.sprint.priority(b.ID, env.priorityOf(b))
+		next[b.ID] = admissionEvent{cause, p}
+		if l.admission[b.ID] == next[b.ID] {
+			continue
+		}
+		cap, left := -1, -1
+		if cc != nil && capKind(b.Kind) {
+			if n, ok := cc.available[b.ID]; ok {
+				left = n
+			}
+			if r, ok := cc.refused[b.ID]; ok {
+				cap = cc.caps[r.name]
+			} else if cc.admitted[b.ID] {
+				name, _ := cc.context(b)
+				cap = cc.caps[name]
+			}
+		}
+		slog.Info("loop.admission", "bead", b.ID, "kind", string(b.Kind), "priority", p, "free", max(free, 0), "candidate_at", at, "max_afk", cap, "context_free", left, "cause", cause)
+	}
+	l.admission = next
 }
