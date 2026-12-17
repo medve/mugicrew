@@ -139,10 +139,11 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 			return err
 		}
 	}
-	ids, checks, err := bd.AcceptanceFor(cp, specID)
-	if err != nil {
-		return err
+	scope, gap := bd.AcceptanceFor(cp, specID)
+	if gap != nil && !errors.Is(gap, bd.ErrAcceptanceGap) {
+		return gap
 	}
+	ids, checks := scope.IDs, scope.Checks
 	surgeries, err := bd.SurgeriesOf(bead.Parent)
 	if err != nil {
 		return err
@@ -169,7 +170,9 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 			prompt += "\nThe previous acceptance proof failed validation. Check the pinned HEAD, exact IDs, suite status and receipt format."
 		}
 	}
-	if len(ids) > 0 {
+	if gap != nil {
+		prompt += "\nThe effective Spec has an unresolved acceptance gap: " + gap.Error() + ". Check the original source. Raise the existing Spec pivot for a missing requirement or file a blocking Critique for missing implementation evidence. Do not approve."
+	} else if len(ids) > 0 {
 		prompt += "\nFor a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{\"AC1\":\"<reference and observed outcome>\"}}. Include exactly these IDs: " + strings.Join(ids, " ") + ". Use not-applicable followed by the repository reason only when no suite applies and none was deferred. Check the combined tree against the verified tree, commands, scope and environment. For unmapped Jira notices, report the missing scope to the owner (mugicrew record-impact CHANGE OWNER CP:AC[,AC]...). Read jira_impact_<change-id> metadata on the checkpoint and its Initiative, and follow any change references in the checkpoint to their notified owner. For each entry in Targets for this checkpoint, check that Jira revision and include change:<change-id> beside each affected criterion's observed result only if verified. File a blocking Critique for any missing local coverage or missing criterion. Read verification_checks metadata on the delivering efforts for each unmapped source. Reject inspection-only evidence for required tests. Never run a full suite during Review."
 	} else if deferred {
 		prompt += "\nVerify the combined suite receipt and file a blocking Critique for missing coverage. Never run a full suite during Review. For a clean result finish with one JSON line {\"head\":\"" + pin + "\",\"suite\":\"passed <command and receipt>\",\"evidence\":{}}.\n"
@@ -197,7 +200,7 @@ func runReview(ctx contract.Ctx, bead bd.Bead) error {
 	if raised, err := bd.RaiseIfPivoted(ctx, fresh, specID); err != nil || raised {
 		return err
 	}
-	return approveWithProof(ctx, fresh, pin, ids, line, key)
+	return approveWithProof(ctx, fresh, pin, scope, line, key, gap)
 }
 
 // pinOf is the Checkpoint branch's live tip: read in the child repo for a repo
@@ -259,7 +262,7 @@ func focusReview(a *reviewArgs) (string, error) {
 // obsoleteStaleApprovals') are serialized by the Review's claim plus graph
 // ordering: no Build or critique is open while a Review runs (ADR 0070).
 func approveIfClean(ctx contract.Ctx, bead bd.Bead, pin string) error {
-	return approveWithProof(ctx, bead, pin, nil, "", "")
+	return approveWithProof(ctx, bead, pin, bd.Acceptance{}, "", "", nil)
 }
 
 type proofRejection struct{ Key, Category string }
@@ -268,7 +271,7 @@ func reviewKey(pin, spec string, ids []string, checks []bd.PlannedCheck, deferre
 	encoded, _ := json.Marshal([]any{pin, spec, ids, checks, deferred})
 	return fmt.Sprintf("%x", sha256.Sum256(encoded))
 }
-func approveWithProof(ctx contract.Ctx, bead bd.Bead, pin string, ids []string, line string, key string) error {
+func approveWithProof(ctx contract.Ctx, bead bd.Bead, pin string, scope bd.Acceptance, line string, key string, gap error) error {
 	critiques, err := bd.OpenChildrenOfKindBeads(bead.Parent, contract.KindCritique)
 	if err != nil {
 		return err
@@ -279,6 +282,10 @@ func approveWithProof(ctx contract.Ctx, bead bd.Bead, pin string, ids []string, 
 	}
 	approvalID := ""
 	if len(critiques) == 0 && len(pivots) == 0 {
+		if gap != nil {
+			return gap
+		}
+		ids := scope.IDs
 		cp, err := bd.Show(bead.Parent) // the Approval inherits the Checkpoint's title
 		if err != nil {
 			return err
@@ -302,7 +309,16 @@ func approveWithProof(ctx contract.Ctx, bead bd.Bead, pin string, ids []string, 
 					return err
 				}
 			}
-			next.Description += "\n" + bd.ReceiptPrefix + line
+			var proof bd.AcceptanceProof
+			if err := json.Unmarshal([]byte(line), &proof); err != nil {
+				return err
+			}
+			proof.Scope = scope.Scope
+			raw, err := json.Marshal(proof)
+			if err != nil {
+				return err
+			}
+			next.Description += "\n" + bd.ReceiptPrefix + string(raw)
 		}
 		if approvalID, _, err = bd.SpawnChildIfAbsent(bead.Parent, next); err != nil {
 			return err

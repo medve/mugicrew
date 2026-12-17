@@ -54,16 +54,12 @@ conflict remains, identify the conflicting sources and the affected action.
 
 ### A decision that is still open
 
-Present it as one packet, in this order:
-
-1. Impact on the user or the operator.
-2. The exact decision needed.
-3. Sources checked, and any conflicts between them.
-4. The simplest adequate option.
-5. The alternatives and what each gains.
-6. Risks, complexity, cost and reversibility.
-7. Your recommendation and why.
-8. What continues without the decision.
+Keep the investigation on the record. Give the human one short decision:
+the remaining choice, its impact and your recommended answer with the decisive
+source. Include a real alternative or risk only when it could change the choice.
+Link supporting evidence instead of repeating the history. Reuse the original
+question number and send only changed or unresolved parts. For a colleague's
+request prepare a reply for approval. Continue independent work.
 
 ### How an open decision reaches the human here
 

@@ -1473,19 +1473,15 @@ func TestCheckpointBaseNestedFetchesUnderPush(t *testing.T) {
 	}
 }
 
-func TestRepositoryMethods(t *testing.T) {
-	s := bd.Bead{Labels: []string{"repo:caselaw-infra-repos"}}
-	if bd.ValidatePlanMethods(bd.PlanRepo(s), []bd.PlannedCheck{{Method: "infra-check"}, {Method: "ci"}}) != nil || bd.ValidatePlanMethods(bd.PlanRepo(s), []bd.PlannedCheck{{Method: "project-regression", Evidence: "make all"}}) == nil {
-		t.Fatal("repo support must follow the method")
-	}
-}
-
 func TestWholeSpecReviewInSlicing(t *testing.T) {
 	for _, response := range []string{"ready", "SPEC BLOCKED: missing source", "SPEC DECISION: contradictory prices", "changed"} {
 		t.Run(response, func(t *testing.T) {
 			f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
 			f.Mutate("ws-spec", func(b *bd.Bead) { b.Description = "Acceptance IDs: A B\nVerify A,B | local | check behavior" })
 			h := &recordingHarness{out: response}
+			if response == "ready" {
+				h.out = "SPEC REVIEW: checked decision on chart"
+			}
 			if response == "ready" || response == "changed" {
 				h.lay = func() {
 					layBuilds(t, f, 1)
@@ -1501,6 +1497,12 @@ func TestWholeSpecReviewInSlicing(t *testing.T) {
 			s := f.Bead("ws-spec")
 			if (err == nil) != (response == "ready") || s.Open() != (response != "ready") {
 				t.Fatal(response, err, s.Status)
+			}
+			if response == "ready" {
+				notes, _ := bd.Comments(s.ID)
+				if len(notes) != 1 || notes[0].Text != h.out {
+					t.Fatal(notes)
+				}
 			}
 			if strings.HasPrefix(response, "SPEC ") {
 				notes, _ := bd.Comments(s.ID)

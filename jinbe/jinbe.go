@@ -175,12 +175,26 @@ var (
 )
 
 // reviewDue is bd.ReviewDue over the effort refs effortRefs reads.
-func reviewDue(id string, atHead func(string, string) bool) (bool, error) {
+func reviewDue(cp bd.Bead, atHead func(string, string) bool) (bool, error) {
 	efforts, err := effortRefs()
 	if err != nil {
 		return false, err
 	}
-	return bd.ReviewDue(id, efforts, atHead)
+	if !bd.Protected(cp) {
+		return bd.ReviewDue(cp.ID, efforts, atHead)
+	}
+	// checkpointApproval already rejected the closed receipts at this pin.
+	// Preserve open Approvals, pivots and undrained work as usual.
+	kids, err := bd.ListChildren(cp.ID)
+	if err != nil {
+		return false, err
+	}
+	pivots, err := bd.OpenPivots(cp.ID)
+	if err != nil {
+		return false, err
+	}
+	kids = slices.DeleteFunc(kids, func(k bd.Bead) bool { return k.Kind == contract.KindApproval && k.ApprovedClosed() })
+	return bd.ReviewDueOver(kids, efforts, pivots, func(body string) bool { return atHead(body, checkpointBranch(cp.ID)) }), nil
 }
 
 // membersDrained is bd.MembersDrained over the effort refs effortRefs reads.
@@ -629,6 +643,8 @@ func reconcileLandingOnce(l bd.Bead) (nested []any, _ error) {
 		}
 		if approval != nil {
 			body = git.DecisionPacket(approval.Description)
+		} else if bd.Protected(cp) {
+			return nested, closeIfOpen(l, "obsolete: fresh acceptance proof required")
 		}
 	} else {
 		approval, err := ChartApproval(cp)
@@ -2504,7 +2520,7 @@ func pinnedFixForward(rbID string) (*git.RevertConflict, error) {
 // open Approval at head waits for the human; a stale one gets a fresh Review,
 // whose pass obsoletes it.
 func spawnReviewIfDue(cp bd.Bead) error {
-	due, err := reviewDue(cp.ID, contexts.AtHead(cp, approvedAtHead))
+	due, err := reviewDue(cp, contexts.AtHead(cp, approvedAtHead))
 	if err != nil {
 		return err
 	}
@@ -2700,15 +2716,24 @@ func checkpointApproval(cp bd.Bead) (*bd.Bead, error) {
 				if err != nil {
 					return nil, err
 				}
-				ids, _, err := bd.AcceptanceFor(cp, spec)
+				scope, err := bd.AcceptanceFor(cp, spec)
+				if errors.Is(err, bd.ErrAcceptanceGap) {
+					continue
+				}
 				if err != nil {
 					return nil, err
 				}
 				pin, _ := git.ParseCommit(a.Description)
 				if err := bd.CheckCombinedTree(cp, contexts.RepoOf(cp), pin); err != nil {
+					if errors.Is(err, bd.ErrMissingSuite) {
+						return nil, nil
+					}
 					return nil, err
 				}
-				if err := bd.CheckPacketProof(a, pin, ids, cp.HasLabel(bd.DeferredSuite)); err != nil {
+				if err := scope.Check(a, pin, cp.HasLabel(bd.DeferredSuite)); err != nil {
+					if errors.Is(err, bd.ErrStaleProof) {
+						continue
+					}
 					return nil, err
 				}
 			}

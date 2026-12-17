@@ -952,14 +952,25 @@ func TestColonProofProducesOneApproval(t *testing.T) {
 	f := reviewGraph(t)
 	const receipt = `{"head":"beefcafe","suite":"passed: run-34","evidence":{"A":"validated against expected output"}}`
 	h := &recordingHarness{}
-	if err := approveWithProof(stubCtx{h}, f.Bead("ws-rev"), "beefcafe", []string{"A"}, receipt, "key"); err != nil {
+	if err := approveWithProof(stubCtx{h}, f.Bead("ws-rev"), "beefcafe", bd.Acceptance{IDs: []string{"A"}}, receipt, "key", nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := runReviewBead(t, h); err != nil {
 		t.Fatal(err)
 	}
 	a := approvals(t)
-	if len(h.invs) != 0 || len(a) != 1 || bd.CheckPacketProof(a[0], "beefcafe", []string{"A"}, false) != nil {
+	if len(h.invs) != 0 || len(a) != 1 || (bd.Acceptance{IDs: []string{"A"}}).Check(a[0], "beefcafe", false) != nil {
 		t.Fatal("lost approval or retried", len(h.invs), len(a))
+	}
+}
+
+func TestMissingMappingReachesReviewWithoutApproval(t *testing.T) {
+	stubGit(t, "beefcafe")
+	f := reviewGraph(t)
+	ctxRepo(t, "")
+	f.Mutate("ws-spec", func(b *bd.Bead) { b.Description = "Acceptance IDs: A B\nVerify A | local | unit" })
+	h := &recordingHarness{}
+	if err := runReviewBead(t, h); !errors.Is(err, bd.ErrAcceptanceGap) || len(h.invs) != 1 || !strings.Contains(h.invs[0].Prompt, "missing Verify row for B") || len(approvals(t)) > 0 {
+		t.Fatal("unmapped criterion", err)
 	}
 }

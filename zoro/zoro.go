@@ -155,6 +155,14 @@ func sliceSpec(ctx contract.Ctx, spec bd.Bead) (bool, error) {
 		}
 		return false, errors.New(last)
 	}
+	for line := range strings.SplitSeq(output, "\n") {
+		if strings.HasPrefix(line, "SPEC REVIEW: ") {
+			if err := bd.AddComment(spec.ID, line); err != nil {
+				return false, err
+			}
+			break
+		}
+	}
 	return strings.TrimSpace(last) == adoptionOnlyMarker, nil
 }
 

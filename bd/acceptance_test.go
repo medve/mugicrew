@@ -37,7 +37,7 @@ func TestPlanModesAndIndependentOutcomes(t *testing.T) {
 		t.Fatal("new plans must use modes")
 	}
 	plan, err := ParsePlan(old, true)
-	if err != nil || len(plan) != 1 || plan[0].Method != "corpus-db" || ValidatePlanMethods("caselaw-corpus", plan) != nil || ValidatePlanMethods("caselaw-manage", plan) == nil {
+	if err != nil || len(plan) != 1 || plan[0].Method != "corpus-db" {
 		t.Fatal("lost legacy method or repository check", plan, err)
 	}
 }
@@ -81,10 +81,10 @@ func TestSuiteDelimiterAndPacket(t *testing.T) {
 	} {
 		line := `{"head":"abc","suite":"` + tc.status + `","evidence":{"A":"proof-101"}}`
 		a := Bead{Description: ReceiptPrefix + line}
-		if err := CheckPacketProof(a, "abc", []string{"A"}, true); (err == nil) != tc.ok {
+		if err := (Acceptance{IDs: []string{"A"}}).Check(a, "abc", true); (err == nil) != tc.ok {
 			t.Errorf("%q: %v", tc.status, err)
 		}
-		if CheckPacketProof(a, "xyz", []string{"A"}, true) == nil || CheckPacketProof(a, "abc", []string{"B"}, true) == nil {
+		if (Acceptance{IDs: []string{"A"}}).Check(a, "xyz", true) == nil || (Acceptance{IDs: []string{"B"}}).Check(a, "abc", true) == nil {
 			t.Fatal("stale or incomplete proof")
 		}
 	}
@@ -120,5 +120,9 @@ func TestLegacyScopeAndFreshCombinedReceipt(t *testing.T) {
 	s.Description += "\nAcceptance IDs: B"
 	if _, _, err := CheckpointPlan(cp, s); err == nil {
 		t.Fatal("lost criterion")
+	}
+	s.Description += "\nVerify B | ci | smoke"
+	if ids, checks, err := CheckpointPlan(cp, s); err != nil || len(ids) != 2 || len(checks) != 4 {
+		t.Fatal(ids, checks, err)
 	}
 }

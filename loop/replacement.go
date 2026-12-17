@@ -84,11 +84,11 @@ func replacedWatch(w bd.Bead) bool {
 		if !ok || e != nil {
 			return nil, nil
 		}
-		ids, checks, e := bd.AcceptanceFor(x, s)
+		scope, e := bd.AcceptanceFor(x, s)
 		if e != nil {
 			return nil, nil
 		}
-		return ids, checks
+		return scope.IDs, scope.Checks
 	}
 	ids, checks := plan(old)
 	next, all := plan(cp)

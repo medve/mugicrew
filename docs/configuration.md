@@ -334,7 +334,7 @@ Spec assigns acceptance criteria, focused checks and any required final
 coverage. Build and Critique run the repository's tools directly, repair
 failures in the same session and report evidence on the committed tree.
 Review checks this evidence against the combined change. Run broad checks
-only where the project or reviewed plan requires them.
+only where the project or Spec requires them.
 
 Run ordinary checks directly. Corpus `make check-repository` runs Python checks.
 Inspect the target or native dry run for migrations, full builds, broad suites

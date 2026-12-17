@@ -47,8 +47,9 @@ Only if blocked, make no writes and end with one line:
 - SPEC DECISION: <unresolved material choice, sources, recommendation and consequence>
 - SPEC BLOCKED: <specific contradiction or unavailable evidence, attempts and next technical action>
 
-Use the first for a human decision only. Otherwise proceed and briefly explain
-the review and sources in the session result. Preserve the required final line
+Use the first for a human decision only. Otherwise proceed. Include a short line
+`SPEC REVIEW: <decision sources, scope and reason for this approach>` in the
+session result. Preserve the required final line
 for adopted Errands.
 
 ## Judge the slice

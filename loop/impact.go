@@ -132,9 +132,9 @@ func RecordImpact(common string, args []string) error {
 			if err != nil || !ok {
 				return fmt.Errorf("no Spec for %s", id)
 			}
-			manifest, _, err := bd.AcceptanceFor(cp, spec)
+			manifest, err := bd.AcceptanceFor(cp, spec)
 			for _, ac := range ids {
-				if err != nil || !slices.Contains(manifest, ac) {
+				if err != nil || !slices.Contains(manifest.IDs, ac) {
 					return fmt.Errorf("unknown criterion %s on %s", ac, id)
 				}
 			}
@@ -201,12 +201,12 @@ func verifiedImpact(cp bd.Bead, ids []string, since time.Time, change string) bo
 	if err != nil || !found {
 		return false
 	}
-	manifest, checks, err := bd.AcceptanceFor(cp, spec)
+	manifest, err := bd.AcceptanceFor(cp, spec)
 	if err != nil {
 		return false
 	}
 	for _, id := range ids {
-		if !slices.Contains(manifest, id) {
+		if !slices.Contains(manifest.IDs, id) {
 			return false
 		}
 	}
@@ -215,7 +215,7 @@ func verifiedImpact(cp bd.Bead, ids []string, since time.Time, change string) bo
 		return false
 	}
 	if change == "" {
-		for _, check := range checks {
+		for _, check := range manifest.Checks {
 			if !slices.Contains(ids, check.ID) || (check.Method != "ci" && check.Method != "deployed") {
 				continue
 			}
@@ -231,7 +231,7 @@ func verifiedImpact(cp bd.Bead, ids []string, since time.Time, change string) bo
 			continue
 		}
 		pin, ok := git.ParseCommit(a.Description)
-		if !ok || bd.CheckPacketProof(a, pin, manifest, cp.HasLabel(bd.DeferredSuite)) != nil {
+		if !ok || manifest.Check(a, pin, cp.HasLabel(bd.DeferredSuite)) != nil {
 			continue
 		}
 		if change != "" {
@@ -273,11 +273,11 @@ func impactState(i Impact, scope impactScope, verify func(string, []string) bool
 			if err != nil || !ok {
 				return "awaiting-evidence"
 			}
-			_, checks, err := bd.AcceptanceFor(cp, spec)
+			manifest, err := bd.AcceptanceFor(cp, spec)
 			if err != nil {
 				return "awaiting-evidence"
 			}
-			for _, check := range checks {
+			for _, check := range manifest.Checks {
 				if slices.Contains(ids, check.ID) && (check.Method == "ci" || check.Method == "deployed") && !slices.ContainsFunc(scope.External, func(ref string) bool { return strings.HasPrefix(ref, check.Method+":") }) {
 					return "awaiting-" + check.Method
 				}

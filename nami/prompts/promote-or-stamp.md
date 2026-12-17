@@ -8,8 +8,9 @@ session's stamp-or-spawn IS the state change.
 
 The one rule: **`%[4]s` is NEVER derived from "0 open children."** A
 Chart can be transiently drained while real fog stands, and stamping such a Chart
-is the exact bug this run exists to prevent. When in doubt, PROMOTE or ESCALATE —
-a spurious defog bead is cheap; a false stamp lands an under-charted Spec.
+is the exact bug this run exists to prevent. For each gap, identify the affected requirement and check whether the
+answer already exists. Resolve it from the sources here if possible. Only
+promote work with a distinct next lookup or escalate a real unresolved choice.
 
 Chart under judgment: %[1]s  (read it with: bd show %[1]s)
 
@@ -23,7 +24,8 @@ Judge from the graph, not from memory:
   charting actually recorded a resolution there; it is often stale.
 
 - **The Chart's closed children (REQUIRED input, not optional).** Gather them
-  yourself and read each one's title + close reason — they are authoritative:
+  yourself. The title and close reason locate a finding. Verify material
+  conclusions against the linked primary evidence and later applicable decisions:
 
       bd dep list %[1]s --direction=up --json     # then keep only the CLOSED parent-child children
 

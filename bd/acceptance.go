@@ -252,20 +252,12 @@ func CombinedKey(cp, s Bead, base, tree string) string {
 	return ReviewedTree(tree, SuiteDigest(s, base))
 }
 
-func AdoptionRows(s Bead, rows string) ([]PlannedCheck, error) {
-	ids, err := AcceptanceIDs(s.Description)
-	if err != nil {
-		return nil, err
-	}
+func adoptionRows(rows string) ([]PlannedCheck, error) {
 	for i, line := range strings.Split(rows, "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" && !strings.HasPrefix(line, "Verify ") && !strings.HasPrefix(line, "Acceptance IDs:") {
-			return nil, fmt.Errorf("invalid adoption row %d for %s: expected Acceptance IDs or Verify", i+1, s.ID)
+			return nil, fmt.Errorf("invalid adoption row %d: expected Acceptance IDs or Verify", i+1)
 		}
-	}
-	names, err := AcceptanceIDs(rows)
-	if err != nil || len(ids) > 0 && !slices.Equal(ids, names) {
-		return nil, fmt.Errorf("changed acceptance IDs for %s", s.ID)
 	}
 	return ParsePlan(rows, true)
 }
@@ -276,30 +268,28 @@ func CheckpointPlan(cp, s Bead) ([]string, []PlannedCheck, error) {
 		if json.Unmarshal(raw, &a) != nil || a.Base == "" || a.Digest == "" {
 			return nil, nil, fmt.Errorf("unreadable legacy checks on %s", cp.ID)
 		}
-		plan, err := AdoptionRows(s, a.Rows)
+		plan, err := adoptionRows(a.Rows)
 		if err != nil {
 			return nil, nil, err
 		}
 		ids, _ := AcceptanceIDs(a.Rows)
 		if a.Digest != a.DigestFor(cp.ID, s) {
-			// Amendments may add obligations. Never let historical rows mask them.
-			current, err := ParsePlan(s.Description, false)
+			// An amendment can add criteria and checks. Read the union once,
+			// retaining legacy-only obligations even for a Spec without IDs.
+			body := a.Rows + "\n" + s.Description
+			ids, err = AcceptanceIDs(body)
 			if err != nil {
 				return nil, nil, err
 			}
-			for _, check := range current {
-				if !slices.Contains(plan, check) {
-					plan = append(plan, check)
-				}
-			}
+			plan, err = ParsePlan(body, true)
 		}
-		return ids, plan, nil
+		return ids, plan, err
 	}
 	ids, err := AcceptanceIDs(s.Description)
 	if err != nil {
 		return nil, nil, err
 	}
-	plan, err := ParsePlan(s.Description, s.Metadata[ReviewedPlan] != nil)
+	plan, err := ParsePlan(s.Description, len(ids) > 0 || s.Metadata[ReviewedPlan] != nil || NativeContext(s))
 	return ids, plan, err
 }
 
@@ -312,28 +302,62 @@ func ObsoleteSuite(cp, s Bead, base string) bool {
 	if json.Unmarshal(cp.Metadata[Adoption], &a) != nil || !a.Methods || a.Base != base || a.Digest != a.DigestFor(cp.ID, s) {
 		return false
 	}
-	plan, err := AdoptionRows(s, a.Rows)
+	plan, err := adoptionRows(a.Rows)
 	return err == nil && !HasLocalMethod(plan)
 }
 
-func AcceptanceFor(cp Bead, id string) ([]string, []PlannedCheck, error) {
+var ErrAcceptanceGap = errors.New("unmapped acceptance criteria")
+var ErrStaleProof = errors.New("acceptance requirements changed")
+
+type Acceptance struct {
+	IDs     []string
+	Checks  []PlannedCheck
+	Scope   string
+	amended bool
+}
+
+func AcceptanceFor(cp Bead, id string) (Acceptance, error) {
+	var a Acceptance
 	if id == "" {
-		return nil, nil, nil
+		if cp.HasLabel(ProofRequired) || cp.Metadata[Adoption] != nil {
+			return a, fmt.Errorf("%w: missing Spec on %s", ErrAcceptanceGap, cp.ID)
+		}
+		return a, nil
 	}
 	s, err := VerificationSpec(id)
 	if err != nil {
-		return nil, nil, err
+		return a, err
 	}
-	ids, checks, err := CheckpointPlan(cp, s)
-	if err == nil && len(ids) == 0 && cp.HasLabel(ProofRequired) && !cp.HasLabel(DeferredSuite) {
-		return nil, nil, fmt.Errorf("missing required acceptance IDs for %s", cp.ID)
+	a.IDs, a.Checks, err = CheckpointPlan(cp, s)
+	if err != nil {
+		return a, fmt.Errorf("%w: %v", ErrAcceptanceGap, err)
 	}
-	return ids, checks, err
+	if len(a.IDs) == 0 && (cp.HasLabel(ProofRequired) || NativeContext(cp)) {
+		return a, fmt.Errorf("%w: missing IDs for %s", ErrAcceptanceGap, id)
+	}
+	a.Scope = PlanDigest(s, string(cp.Metadata[Adoption]))
+	a.amended = strings.Contains(s.Description, "\nAMENDMENT (")
+	return a, nil
+}
+
+// Bind the receipt, never permission to start, to the effective Spec.
+// Legacy proofs have no scope field and cannot cover amendments.
+func (a Acceptance) Check(packet Bead, pin string, deferred bool) error {
+	line, err := PacketProof(packet)
+	if err != nil {
+		return err
+	}
+	var p AcceptanceProof
+	if json.Unmarshal([]byte(line), &p) == nil && (p.Scope != "" && p.Scope != a.Scope || p.Scope == "" && a.amended) {
+		return ErrStaleProof
+	}
+	return CheckProof(line, pin, a.IDs, deferred)
 }
 
 const ReceiptPrefix = "Acceptance proof: "
 
 type AcceptanceProof struct {
+	Scope    string            `json:"scope,omitempty"`
 	Head     string            `json:"head"`
 	Suite    string            `json:"suite"`
 	Evidence map[string]string `json:"evidence"`
@@ -471,17 +495,6 @@ func PacketProof(a Bead) (string, error) {
 	return written, nil
 }
 
-func CheckPacketProof(a Bead, pin string, ids []string, deferred bool) error {
-	line, err := PacketProof(a)
-	if err != nil {
-		return err
-	}
-	if line == "" {
-		return fmt.Errorf("missing acceptance proof at %s", pin)
-	}
-	return CheckProof(line, pin, ids, deferred)
-}
-
 func HasLocalMethod(plan []PlannedCheck) bool {
 	return slices.ContainsFunc(plan, func(c PlannedCheck) bool { return c.Method != "manual" && c.Method != "ci" && c.Method != "deployed" })
 }
@@ -500,13 +513,4 @@ func legacyRepo(method string) string {
 		return "caselaw-corpus"
 	}
 	return ""
-}
-
-func ValidatePlanMethods(repo string, plan []PlannedCheck) error {
-	for _, row := range plan {
-		if want := legacyRepo(row.Method); want != "" && repo != "" && repo != want {
-			return fmt.Errorf("verification method %s is unavailable for %s", row.Method, repo)
-		}
-	}
-	return nil
 }
