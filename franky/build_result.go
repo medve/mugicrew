@@ -163,7 +163,7 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			}
 			base, err := repo.MergeBase(repo.Mainline(), report.Head)
 			if err == nil && base != a.base && a.startTip != "" {
-				if now, e := repo.Head("refs/heads/checkpoint/" + fresh.Parent); e == nil && now != a.startTip && repo.IsAncestor(now, report.Head) {
+				if now, e := repo.Head("refs/heads/" + git.BranchName(string(contract.KindCheckpoint), fresh.Parent)); e == nil && now != a.startTip && repo.IsAncestor(now, report.Head) {
 					return retryBuild(fresh, "checkpoint-moved", "submitted HEAD includes a new Checkpoint tip with a different review base")
 				}
 			}

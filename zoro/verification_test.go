@@ -391,8 +391,9 @@ func TestPinnedSupplementUsesRewriteTarget(t *testing.T) {
 	if err := submit(); err != nil {
 		t.Fatal(err)
 	}
-	if f.Bead(cp.ID).Metadata[proposalKey] == nil {
-		t.Fatal("missing proposal on parent")
+	var got proposal
+	if err := json.Unmarshal(f.Bead(cp.ID).Metadata[proposalKey], &got); err != nil || got.Base != base || got.Input != bd.PlanDigest(s, input) || got.Digest == "" {
+		t.Fatal("wrong proposal on parent", got, err)
 	}
 	if err := exec.Command("git", "branch", "-f", "checkpoint/ws-cp", base).Run(); err != nil {
 		t.Fatal(err)

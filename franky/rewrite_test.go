@@ -2,21 +2,24 @@ package franky
 
 import (
 	"encoding/json"
-	"jayulabs.org/mugicrew/bd"
-	"jayulabs.org/mugicrew/bd/bdtest"
-	"jayulabs.org/mugicrew/contract"
 	"os"
 	"os/exec"
 	"strings"
 	"testing"
+
+	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/bd/bdtest"
+	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/zoro"
 )
 
 func TestReviewBeforeRewrite(t *testing.T) {
-	for _, kind := range []string{"ordinary", "pinned", "tip-only", "moved", "unexpected"} {
+	for _, kind := range []string{"ordinary", "unchanged", "conflict", "pinned", "tip-only", "moved", "unexpected"} {
 		t.Run(kind, func(t *testing.T) {
 			ctxRepo(t, "")
 			g := func(args ...string) string {
-				out, e := exec.Command("git", append([]string{"-c", "user.name=test", "-c", "user.email=test@example.org"}, args...)...).CombinedOutput()
+				out, e := exec.Command("git", args...).CombinedOutput()
 				if e != nil {
 					t.Fatalf("%v %v %s", args, e, out)
 				}
@@ -35,10 +38,14 @@ func TestReviewBeforeRewrite(t *testing.T) {
 			g("commit", "-qm", "new")
 			base := g("rev-parse", "HEAD")
 			g("switch", "-qc", "effort/ws-build", old)
-			if err := os.WriteFile("worker.txt", []byte("work"), 0644); err != nil {
+			worker := "worker.txt"
+			if kind == "conflict" {
+				worker = "base.txt"
+			}
+			if err := os.WriteFile(worker, []byte("work"), 0644); err != nil {
 				t.Fatal(err)
 			}
-			g("add", "worker.txt")
+			g("add", worker)
 			g("commit", "-qm", "work")
 			tip := g("rev-parse", "HEAD")
 			cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: "ws-spec", Container: true}
@@ -48,7 +55,7 @@ func TestReviewBeforeRewrite(t *testing.T) {
 			case "pinned":
 				b.Description = "Tip: " + tip + "\nBase: " + base
 				g("branch", "checkpoint/ws-cp", tip)
-			case "ordinary":
+			case "ordinary", "conflict":
 				g("branch", "checkpoint/ws-cp", base)
 			default:
 				g("branch", "checkpoint/ws-cp", old)
@@ -65,6 +72,12 @@ func TestReviewBeforeRewrite(t *testing.T) {
 			h := &recordingHarness{text: "PLAN APPROVED " + a.DigestFor(cp.ID, spec)}
 			w := buildAttempt{started: b, specID: spec.ID}
 			review, err := w.currentPlan(stubCtx{h}, cp, spec)
+			if kind == "conflict" {
+				if err == nil || len(h.invs) != 0 || g("rev-parse", "HEAD") != tip || g("status", "--porcelain") != "" {
+					t.Fatal("conflict must preserve work before review", err)
+				}
+				return
+			}
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -75,6 +88,10 @@ func TestReviewBeforeRewrite(t *testing.T) {
 					t.Fatal("expected target review before worker rebase")
 				}
 				g("rebase", base)
+			case "unchanged", "tip-only":
+				if len(h.invs) != 0 {
+					t.Fatal("unnecessary adoption")
+				}
 			case "moved":
 				g("branch", "-f", "checkpoint/ws-cp", base)
 				g("merge", "--no-edit", base)
@@ -96,9 +113,23 @@ func TestReviewBeforeRewrite(t *testing.T) {
 				t.Fatal("wrong publication or unnecessary retry")
 			}
 			g("show", "checkpoint/ws-cp:worker.txt")
-			if kind != "tip-only" {
+			if kind == "pinned" {
+				// Recreate an open owner after the Git publication but before close.
+				bdtest.New(t, spec, review, bdtest.Claimed(b))
+				if got, e := zoro.VerificationBase(git.Repo(""), b, "HEAD"); e != nil || got != base {
+					t.Fatal("published rewrite", got, e)
+				}
+			}
+			if kind == "pinned" || kind == "ordinary" {
 				g("show", "checkpoint/ws-cp:base.txt")
 			}
 		})
+	}
+}
+
+func TestBaselineRepairInstructions(t *testing.T) {
+	p := implementPrompt(promptArgs{Combined: true, VerificationRepo: "caselaw-corpus"})
+	if !strings.Contains(p, "compare the failing") || !strings.Contains(p, "behind-mainline") || !strings.Contains(p, "required final branch check") {
+		t.Fatal("missing upstream repair guidance")
 	}
 }

@@ -150,7 +150,6 @@ func SubmitVerification(args []string, r io.Reader) error {
 					if e != nil {
 						continue
 					}
-
 					if !pb && !pt && !bd.CombinedOwner(b) && !repo.IsAncestor(base, alt) {
 						continue
 					}
