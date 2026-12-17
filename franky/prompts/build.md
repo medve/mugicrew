@@ -10,6 +10,12 @@ Bead to implement: {{.BeadID}}  (read it with: bd show {{.BeadID}})
 {{end}}{{template "intent" .}}
 {{if not .Combined}}
 
+Before rebasing or editing, and whenever new constraints surface, stay within
+the approved scope. Prefer an adequate local fix and skip unrelated cleanup.
+If progress requires unapproved scope, materially greater complexity, cost or
+risk, stop before that change. Return the ordinary human hold below with the
+criterion, evidence, simplest option and trade-off. A slice grants no new authority.
+
 {{- if .Base}}
 
 ## Rebase first

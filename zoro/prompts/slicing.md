@@ -41,7 +41,11 @@ Check that the proposed behavior solves the problem, the simplest existing
 project mechanism suffices, and every AC has an observable result. Resolve
 routine technical gaps in the Build descriptions with sources and focused
 checks. Preserve CI, deployment and manual obligations. Do not silently change
-a requirement, introduce unnecessary infrastructure or waive evidence.
+a requirement or waive evidence. A proposed Spec cannot authorize its own
+expansion. Drop optional extras and use the simplest adequate approach within
+the agreed requirements. If meeting them needs an unapproved change such as wider scope, a new service
+or contract, a broad rewrite, or materially higher risk or upkeep, use SPEC
+DECISION before slicing. Explain why the smaller option falls short.
 
 Only if blocked, make no writes and end with one line:
 - SPEC DECISION: <unresolved material choice, sources, recommendation and consequence>
