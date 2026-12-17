@@ -11,6 +11,7 @@ import (
 	"jayulabs.org/mugicrew/contexts"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/route"
 )
 
 func methodGuidance(s bd.Bead) string {
@@ -152,6 +153,43 @@ func ObsoleteSuite(cp, s bd.Bead, plan []bd.PlannedCheck) bool {
 		bd.ExplicitMethods(cp, s) && !bd.HasLocalMethod(plan)
 }
 
+// VerificationBase reviews the target of a prescribed rewrite before the
+// worker rebases. A Tip alone does not authorize a replacement.
+func VerificationBase(repo git.Repo, b bd.Bead, ref string) (string, error) {
+	if b.Kind == contract.KindCritique {
+		d, err := route.Route(b)
+		if err != nil {
+			return "", err
+		}
+		if d.Mode == route.Replace {
+			owner, err := bd.Show(b.ID)
+			if err != nil {
+				return "", err
+			}
+			if !owner.Unclosed() || owner.Draft() || owner.Kind != b.Kind || owner.Parent != b.Parent || owner.Description != b.Description {
+				return "", git.ErrOffPin
+			}
+			tip, err := repo.Head("refs/heads/" + d.Container)
+			if err != nil {
+				return "", err
+			}
+			if tip != d.Tip {
+				if !repo.PublishedRewrite(b.ID, tip) {
+					return "", git.ErrOffPin
+				}
+				return repo.MergeBase(repo.Mainline(), tip)
+			}
+			base, _ := git.ParseBase(b.Description)
+			target, err := repo.Head(base + "^{commit}")
+			if err != nil || target != base {
+				return "", git.ErrOffPin
+			}
+			return target, nil
+		}
+	}
+	return repo.MergeBase(repo.Mainline(), ref)
+}
+
 // Adopt an older published Spec in its next native effort. Do not reopen or
 // rewrite the Spec. The planner and the reviewer run in separate fresh sessions.
 func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo) (bd.Bead, error) {
@@ -164,7 +202,7 @@ func Adopt(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo) (bd.B
 		if err != nil {
 			return err
 		}
-		now, err := repo.MergeBase(repo.Mainline(), "HEAD")
+		now, err := VerificationBase(repo, b, "HEAD")
 		if err != nil {
 			return err
 		}
@@ -307,6 +345,9 @@ func proposalInput(cp, s bd.Bead, base string, ids []string, prior []bd.PlannedC
 
 func propose(ctx contract.Ctx, b, cp, s bd.Bead, base string, repo git.Repo, ids []string, prior []bd.PlannedCheck) error {
 	source := contexts.Focus(fmt.Sprintf("Checkpoint %s, base %s. Your checkout is the nested directory %s/ under this workspace. Read its test rules and linked changes. Preserve every criterion and gate. No edits or tests. %s\nSpec %s: %s\n%s", cp.ID, base, bd.PlanRepo(s), methodGuidance(s), s.ID, s.Title, s.Description), s)
+	if d, err := route.Route(b); err == nil && b.Kind == contract.KindCritique && d.Mode == route.Replace {
+		source += fmt.Sprintf("\nThis rewrite has not necessarily run yet. Inspect the target rules with git show %s:<path> and the pending changes with git diff %s...%s in the owning repository. Do not infer target rules from the current checkout.", base, base, d.Tip)
+	}
 	input, earlier, slots, request, rows, err := proposalInput(cp, s, base, ids, prior)
 	if err != nil {
 		return err
@@ -492,7 +533,7 @@ Verify A B | local | Name the target and observable outcome here`)
 	}
 	// Only the compare and write hold the global land lock.
 	return bd.WithLandLock(func(lock bd.Serializer) error {
-		now, err := repo.MergeBase(repo.Mainline(), "HEAD")
+		now, err := VerificationBase(repo, b, "HEAD")
 		if err != nil {
 			return err
 		}

@@ -363,3 +363,41 @@ func TestExplicitCorrectionCannotRestartItsBudget(t *testing.T) {
 		}
 	}
 }
+
+func TestPinnedSupplementUsesRewriteTarget(t *testing.T) {
+	repo, tip := adoptionRepo(t)
+	const body = "Acceptance IDs: A\nVerify A | ci | first check"
+	s := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: body}
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
+	for _, args := range [][]string{{"branch", "checkpoint/ws-cp"}, {"-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "target"}} {
+		if err := exec.Command("git", args...).Run(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	base, err := repo.Head("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := bd.Bead{ID: "ws-b", Kind: contract.KindCritique, Parent: cp.ID, Status: "open", Description: git.TipPin(tip) + "\n" + git.BasePin(base)}
+	f := bdtest.New(t, s, cp, b)
+	ids, prior, _ := bd.CheckpointPlan(cp, s)
+	input, _, _, _, _, _ := proposalInput(cp, s, base, ids, prior)
+	if err := bd.AddComment(cp.ID, feedbackPrefix(s, input)+"missing check"); err != nil {
+		t.Fatal(err)
+	}
+	submit := func() error {
+		return SubmitVerification([]string{b.ID, bd.PlanDigest(s, input)}, strings.NewReader(body+"\nVerify A | ci | second check"))
+	}
+	if err := submit(); err != nil {
+		t.Fatal(err)
+	}
+	if f.Bead(cp.ID).Metadata[proposalKey] == nil {
+		t.Fatal("missing proposal on parent")
+	}
+	if err := exec.Command("git", "branch", "-f", "checkpoint/ws-cp", base).Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := submit(); !errors.Is(err, git.ErrOffPin) {
+		t.Fatal("stale tip", err)
+	}
+}

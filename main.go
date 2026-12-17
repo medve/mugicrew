@@ -293,7 +293,7 @@ const usage = `usage: mugicrew [-C <dir>] [--watch | <verb> ...]
   mugicrew pivot dismiss <pivot-id> --gist <g> [--critique <file>] [--rewrite <ask>=<file>]... --drafted-by <lead>  refile or rewrite a pivot's FR as Critiques and close it dismissed
   mugicrew pivot amend <pivot-id> --gist <g> --amendment "<FR> — <decision> — rejected: <options>" [--critique <file>] --drafted-by <lead>  write a pivot's AMENDMENT on its Spec and Asks and close it amended
   mugicrew pivot raise <errand> [--pivot <f>] [--critique <f>] [--merge-into <pivot> <f>]  probe an Errand's held Checkpoint, or raise a pivot or Critique on it
-  mugicrew plan-supplement <checkpoint> <input-digest>   submit corrected Verify rows on stdin for independent review
+  mugicrew plan-supplement <checkpoint-or-pinned-critique> <input-digest>   submit corrected Verify rows on stdin for independent review
   mugicrew duplicate <dup> <original>   close a duplicate duplicate: <original>, keeping the supersedes lineage
   mugicrew withdraw <head> [--discard]  drop any unclosed chain head, Errand or Latch (initiative withdraw is its alias)
   mugicrew initiative cancel <initiative> --why <text> [--release <head>]... [--discard]  drop an Initiative and its member chains
