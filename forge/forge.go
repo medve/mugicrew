@@ -597,11 +597,14 @@ func callField(p Project, method, endpoint, field, text string, fields ...string
 	}
 	args = append(args, strings.TrimSuffix(path, "/"))
 	var stderr bytes.Buffer
-	cmd := exec.Command("glab", args...)
+	ctx := context.Background()
 	if method == "GET" && (strings.HasPrefix(endpoint, "merge_requests") || strings.HasPrefix(endpoint, "repository/branches/")) {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		cmd = exec.CommandContext(ctx, "glab", args...)
+	}
+	cmd := exec.CommandContext(ctx, "glab", args...)
+	if ctx.Done() != nil {
 		cmd.WaitDelay = time.Second
 	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a loop's Ctrl-C drains; it must not kill a Forge write mid-flight (ADR 0050)
@@ -612,6 +615,9 @@ func callField(p Project, method, endpoint, field, text string, fields ...string
 		return nil, fmt.Errorf("forge: run glab (is it installed and logged in to %s?): %w", p.Host, err)
 	}
 	status, body := parse(out)
+	if status == 0 && err != nil && ctx.Err() != nil {
+		return nil, fmt.Errorf("forge: %s: %w", method, ctx.Err())
+	}
 	switch {
 	case status >= 200 && status < 300:
 		return body, nil

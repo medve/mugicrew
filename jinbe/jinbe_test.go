@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -3144,7 +3145,7 @@ func TestGitlabLandingPresentsTheMR(t *testing.T) {
 			if tc.jira != "" {
 				wantTitle += " (" + tc.jira + ")"
 			}
-			if want := (git.MRPresentation{Title: wantTitle, Body: tc.want}); got != want {
+			if want := (git.MRPresentation{Title: wantTitle, Body: tc.want}); !reflect.DeepEqual(got, want) {
 				t.Errorf("presentation = %+v, want %+v", got, want)
 			}
 		})
@@ -3688,5 +3689,42 @@ func TestChangedObligationsAtSameCommitNeedReview(t *testing.T) {
 	reviews, err := bd.ChildrenOfKind(cp.ID, contract.KindReview)
 	if err != nil || len(reviews) != 1 {
 		t.Fatal("expected one replacement Review", reviews, err)
+	}
+}
+
+func TestApprovalReadRetryRequiresCurrentClaimAndPin(t *testing.T) {
+	for _, change := range []string{"none", "claim", "decision", "hold", "pin"} {
+		t.Run(change, func(t *testing.T) {
+			r := &jinbeSeamRec{head: "cafef00d", gated: true}
+			a := bd.Bead{ID: "ws-appr", Kind: contract.KindApproval, Parent: "ws-cp", Description: git.CommitPin(r.head), Metadata: bd.Meta{bd.ClaimKey: []byte(`"claim"`)}}
+			g := seedJinbe(t, r, a, openCheckpoint())
+			old := pinnedGitlab
+			t.Cleanup(func() { pinnedGitlab = old })
+			stop := errors.New("probe complete")
+			pinnedGitlab = func(_ git.Repo, _ string, p git.MRPresentation) git.LandStrategy {
+				return func(string, string) (string, error) {
+					switch change {
+					case "claim":
+						g.Mutate(a.ID, func(b *bd.Bead) { b.Metadata = bd.Meta{bd.ClaimKey: []byte(`"other"`)} })
+					case "decision":
+						g.Mutate(a.ID, func(b *bd.Bead) { b.Notes = "Decision pending" })
+					case "hold":
+						g.Mutate(a.Parent, func(b *bd.Bead) { b.Labels = []string{"paused:manual"} })
+					case "pin":
+						r.head = "deadbeef"
+					}
+					if p.CheckRetry == nil {
+						t.Fatal("missing retry guard")
+					}
+					if err := p.CheckRetry(); (err == nil) != (change == "none") {
+						t.Fatalf("retry check: %v", err)
+					}
+					return "", stop
+				}
+			}
+			if err := OpenApprovalMR(g.Bead(a.Parent), g.Bead(a.ID), false); !errors.Is(err, stop) {
+				t.Fatal(err)
+			}
+		})
 	}
 }

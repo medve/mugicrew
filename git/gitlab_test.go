@@ -1023,3 +1023,74 @@ func TestLandedReadsOwnGraphLandedUnderPush(t *testing.T) {
 		t.Fatalf("LandedBase %q %v, LandedTrailers %v %v", sha, err, m, terr)
 	}
 }
+
+// Exercise the publication path with a real local remote. A failed read after
+// push must not run the push again, even if the remote has changed meanwhile.
+func TestApprovalPublicationReads(t *testing.T) {
+	for _, tc := range []struct {
+		fault                     string
+		refs, pushes, gets, posts int
+		success                   bool
+	}{
+		{"gitaly", 2, 1, 1, 1, true}, {"denied", 1, 0, 0, 0, false},
+		{"timeout", 1, 1, 2, 1, true}, {"persistent", 1, 1, 2, 0, false},
+		{"limited", 1, 1, 1, 0, false}, {"ambiguous", 1, 1, 1, 1, false},
+		{"push", 1, 1, 0, 0, false},
+		{"stale", 2, 0, 0, 0, false}, {"changed", 1, 1, 2, 0, false},
+	} {
+		t.Run(tc.fault, func(t *testing.T) {
+			_, argv := gitlabForge(t)
+			mustGit(t, "branch", "chart/x")
+			pin := mustGit(t, "rev-parse", "chart/x")
+			dir := t.TempDir()
+			for _, name := range []string{"git", "glab"} {
+				path, err := exec.LookPath(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Setenv("REAL_"+name, path)
+				if err := os.WriteFile(filepath.Join(dir, name), []byte(approvalProbe), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+			t.Setenv("TRACE_DIR", dir)
+			t.Setenv("FAULT", tc.fault)
+			check := func() error {
+				if tc.fault == "stale" || tc.fault == "changed" {
+					return errors.New("invalidated approval")
+				}
+				return nil
+			}
+			_, err := Land("chart/x", "Chart: x", Repo("").PinnedGitlab(pin, MRPresentation{Title: "test", Undraft: true, CheckRetry: check}))
+			if err == nil || errors.Is(err, ErrLandPending) != tc.success {
+				t.Fatalf("publication: %v", err)
+			}
+			for op, want := range map[string]int{"refs": tc.refs, "push": tc.pushes, "get": tc.gets, "post": tc.posts} {
+				raw, _ := os.ReadFile(filepath.Join(dir, op))
+				if len(raw) != want {
+					t.Errorf("%s = %d, want %d, error %v (fake %s)", op, len(raw), want, err, argv)
+				}
+			}
+		})
+	}
+}
+
+const approvalProbe = `#!/bin/sh
+case "$*" in
+  ls-remote*) printf x >> "$TRACE_DIR/refs"
+    case "$FAULT" in
+      gitaly|stale) if [ "$(cat "$TRACE_DIR/refs")" = x ]; then echo "remote: ERROR: The git server, Gitaly, is not available at this time." >&2; exit 128; fi;;
+      denied) echo "permission denied" >&2; exit 128;;
+    esac;;
+  push*) printf x >> "$TRACE_DIR/push"; if [ "$FAULT" = push ]; then echo "Push operation timed out" >&2; exit 1; fi;;
+  *"-X GET"*merge_requests*) printf x >> "$TRACE_DIR/get"
+    case "$FAULT" in
+      timeout|changed) if [ "$(cat "$TRACE_DIR/get")" = x ]; then echo "dial tcp: i/o timeout." >&2; exit 1; fi;;
+      persistent) echo "dial tcp: i/o timeout" >&2; exit 1;;
+      limited) printf 'HTTP/2.0 429 Limited\n\n{}'; exit 1;;
+    esac;;
+  *"-X POST"*) printf x >> "$TRACE_DIR/post"; if [ "$FAULT" = ambiguous ]; then echo "i/o timeout" >&2; exit 1; fi;;
+esac
+case "$0" in */git) exec "$REAL_git" "$@";; *) exec "$REAL_glab" "$@";; esac
+`

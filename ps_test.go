@@ -215,3 +215,33 @@ func TestPsStagesJSONAndTable(t *testing.T) {
 		t.Errorf("bad flag = %v, want the usage naming --stages", err)
 	}
 }
+
+func TestBoardSharedWait(t *testing.T) {
+	stages := map[string]loop.Observation{}
+	ids := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"}
+	for _, id := range ids {
+		stages[id] = loop.Observation{Ticket: "A", Checkpoint: "cp", Cause: "paused:not-built", Next: "diagnose", Since: time.Now()}
+	}
+	for _, id := range ids[:2] {
+		o := stages[id]
+		o.CheckpointWait = "pool"
+		stages[id] = o
+	}
+	stages["e"] = loop.Observation{Ticket: "A", Checkpoint: "cp", Cause: "paused:manual", Next: "manual hold"}
+	stages["f"] = loop.Observation{Ticket: "A", Checkpoint: "cp", Cause: "afk-effort-live", Next: "observe"}
+	stages["g"] = loop.Observation{Ticket: "B", Checkpoint: "cp", Cause: "other"}
+	stages["h"] = loop.Observation{Ticket: "A", Checkpoint: "cp", Cause: "paused:not-built", Next: "wait for repair"}
+	stages["i"] = stages["h"]
+	stages["j"] = loop.Observation{Ticket: "A", Checkpoint: "cp", Cause: "off-ready-frontier", Next: "wait for "}
+	stages["k"] = stages["j"]
+	var out bytes.Buffer
+	printTicketStages(&out, "A", ids, stages)
+	for _, s := range []string{"cp (2 stages)", "check parent outcome", "c ", "d ", "manual hold", "observe", "wait for repair"} {
+		if !strings.Contains(out.String(), s) {
+			t.Errorf("missing %q in %s", s, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "other") || strings.Count(out.String(), "diagnose") != 4 || strings.Count(out.String(), "last admission") != 1 || strings.Count(out.String(), "off-ready-frontier") != 2 {
+		t.Fatal(out.String())
+	}
+}

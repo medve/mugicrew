@@ -1610,6 +1610,8 @@ func (r Repo) landGitlab(subject string) LandStrategy {
 // a GitLab Draft, and a reused MR is rewritten Draft too (a re-approval's re-draft); a reused MR
 // that is still a Draft stays one unless Undraft is set.
 type MRPresentation struct {
+	// Approval supplies a guard for the first write after a retried read.
+	CheckRetry  func() error
 	Title, Body string
 	Draft       bool
 	Undraft     bool // a reused Draft MR is rewritten ready (an auto-approved Approval's open)
@@ -1654,7 +1656,26 @@ func (r Repo) landGitlabAt(branch string, pres MRPresentation, trailer, pin stri
 	block := TrailerBlock(tip, trailer, graph)
 	pending := &LandPending{}
 	checked := false // the project read happens once, and only before a push or create
-	if out, err := r.runForge(remote, "ls-remote", remote, "refs/heads/"+branch); err != nil {
+	// Repeat only the failed read, never re-enter Land.
+	var out string
+	if pres.CheckRetry != nil {
+		u, _ := r.run("config", "--get", "remote."+remote+".url")
+		read := func() (string, error) {
+			return r.runWithin(fetchDeadline, GlabHelperEnv(u), "ls-remote", remote, "refs/heads/"+branch)
+		}
+		out, err = read()
+		var exit *exec.ExitError
+		if errors.Is(err, errFetchDeadline) || (errors.As(err, &exit) && bytes.Contains(exit.Stderr, []byte("ERROR: The git server, Gitaly, is not available at this time."))) {
+			slog.Info("approval.read_retry", "operation", "ls-remote", "branch", branch)
+			out, err = read()
+			if err == nil {
+				err = pres.CheckRetry()
+			}
+		}
+	} else {
+		out, err = r.runForge(remote, "ls-remote", remote, "refs/heads/"+branch)
+	}
+	if err != nil {
 		return "", err
 	} else if f := strings.Fields(out); len(f) == 0 || f[0] != pin {
 		if err := checkForgeProject(proj); err != nil {
@@ -1673,6 +1694,14 @@ func (r Repo) landGitlabAt(branch string, pres MRPresentation, trailer, pin stri
 		return assertBlock(proj, mr, block)
 	}
 	mr, err := forge.FindOpenMR(proj, branch)
+	var api *forge.Error
+	if pres.CheckRetry != nil && (errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &api) && api.Status == 0 && strings.HasSuffix(strings.TrimSuffix(api.Msg, "."), "i/o timeout"))) {
+		slog.Info("approval.read_retry", "operation", "GET merge_requests", "branch", branch)
+		mr, err = forge.FindOpenMR(proj, branch)
+		if err == nil {
+			err = pres.CheckRetry()
+		}
+	}
 	if err != nil {
 		return "", err
 	}

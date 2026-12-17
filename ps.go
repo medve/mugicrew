@@ -217,16 +217,52 @@ func printBoard(w io.Writer, asJSON bool) error {
 			next += " verify QA return " + t.Return + " " + t.QAAction
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t\t\t\t%s\n", t.Key, priority, t.BlockedCount, depth, boost, t.Status, next)
-		for _, id := range ids {
-			ob := b.Stages[id]
-			if ob.Ticket != t.Key {
-				continue
-			}
-			fmt.Fprintf(tw, "\t\t\t\t\t\t%s\t%s\t%s\t%s\n", id+" "+ob.Kind, ob.Cause, time.Since(ob.Since).Round(time.Minute), ob.Next)
-		}
+		printTicketStages(tw, t.Key, ids, b.Stages)
 		for _, m := range t.MRs {
 			fmt.Fprintf(tw, "\t\t\t\t\t\t%s\n", m)
 		}
 	}
 	return tw.Flush()
+}
+
+// Only combine waits with an identified common dependency. Matching pause
+// labels alone don't show that two failures have the same underlying cause.
+func printTicketStages(w io.Writer, ticket string, ids []string, stages map[string]loop.Observation) {
+	type key struct{ checkpoint, cause, next, id string }
+	var order []key
+	groups := map[key][]string{}
+	shown := map[string]bool{}
+	for _, id := range ids {
+		o := stages[id]
+		if o.Ticket != ticket {
+			continue
+		}
+		k := key{o.Checkpoint, o.Cause, o.Next, id}
+		if o.Checkpoint != "" && o.CheckpointWait == "pool" && !shown[o.Checkpoint] {
+			fmt.Fprintf(w, "\t\t\t\t\t\t%s checkpoint\tlast admission: pool\t\tcheck parent outcome after a slot frees up\n", o.Checkpoint)
+			shown[o.Checkpoint] = true
+		}
+		holder, wait := strings.CutPrefix(o.Next, "wait for ")
+		if o.Checkpoint != "" && (o.Cause == "afk-pool-full" || wait && strings.TrimSpace(holder) != "" && holder != "owner") {
+			k.id = ""
+		}
+		if groups[k] == nil {
+			order = append(order, k)
+		}
+		groups[k] = append(groups[k], id)
+	}
+	for _, k := range order {
+		members := groups[k]
+		first := stages[members[0]]
+		label, since := members[0]+" "+first.Kind, first.Since
+		if len(members) > 1 {
+			label = fmt.Sprintf("%s (%d stages)", k.checkpoint, len(members))
+			for _, id := range members[1:] {
+				if t := stages[id].Since; t.Before(since) {
+					since = t
+				}
+			}
+		}
+		fmt.Fprintf(w, "\t\t\t\t\t\t%s\t%s\t%s\t%s\n", label, k.cause, time.Since(since).Round(time.Minute), k.next)
+	}
 }
