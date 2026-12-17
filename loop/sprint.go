@@ -43,6 +43,8 @@ type SprintBoard struct {
 type Observation struct {
 	Ticket, Kind, Cause, Next, Tip string
 	Since                          time.Time
+	Checkpoint                     string `json:",omitempty"`
+	CheckpointWait                 string `json:",omitempty"`
 }
 type sprintPoll struct {
 	board     SprintBoard
@@ -395,6 +397,14 @@ func (l *Loop) sweep(open []bd.Bead) {
 		progress[ticket] = max(progress[ticket], n)
 		old := s.board.Stages[r.ID]
 		ob := observe(r, x, ticket, old, b.At)
+		// Containers aren't stage rows. Surface their last admission alongside
+		// the children without changing eligibility or inferring a resolution.
+		if parent, ok := byID[x.Parent]; ok && parent.Kind == contract.KindCheckpoint {
+			ob.Checkpoint = parent.ID
+			if l.admission[parent.ID].reason == "pool" {
+				ob.CheckpointWait = "pool"
+			}
+		}
 		if old.Cause != ob.Cause {
 			if old.Cause != "" && old.Next != "observe" {
 				slog.Info("sprint.wait_ended", "bead", r.ID, "cause", old.Cause, "dur_ms", b.At.Sub(old.Since).Milliseconds())

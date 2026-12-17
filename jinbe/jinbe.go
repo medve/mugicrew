@@ -25,6 +25,7 @@ import (
 	"log/slog"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -1379,6 +1380,33 @@ func OpenApprovalMR(container, approval bd.Bead, draft bool) error {
 	branch, trailer := git.BranchName(string(container.Kind), container.ID), git.TrailerFor(string(container.Kind), container.ID)
 	subject := git.LandSubject(string(container.Kind), container.Title, bd.ContextOf(container), key, branch)
 	pres := git.MRPresentation{Title: subject, Body: git.DecisionPacket(approval.Description), Draft: draft, Undraft: !draft}
+	if bd.ClaimTokenOf(approval) != "" && approval.Status == "in_progress" {
+		pres.CheckRetry = func() error {
+			// Only a recovered read pays for rechecking the original snapshot.
+			for _, before := range []bd.Bead{container, approval} {
+				now, err := bd.Show(before.ID)
+				if err != nil {
+					return err
+				}
+				if bd.Paused(now) || !reflect.DeepEqual(before, now) {
+					return fmt.Errorf("MR read retry: %s changed or paused", before.ID)
+				}
+			}
+			if held, err := bd.PausedAncestor(container, bd.Show); err != nil {
+				return err
+			} else if held != "" {
+				return fmt.Errorf("MR read retry: %s paused", held)
+			}
+			tip, err := lg.head("refs/heads/" + branch)
+			if err != nil {
+				return err
+			}
+			if tip != pin {
+				return fmt.Errorf("MR read retry: %s moved", branch)
+			}
+			return nil
+		}
+	}
 	_, err = lg.land(branch, trailer, pinnedGitlab(lg.repo, pin, pres))
 	var pending *git.LandPending
 	if !errors.As(err, &pending) {
