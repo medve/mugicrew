@@ -940,3 +940,26 @@ func TestLegacyDeferredReviewRequestsEmptyEvidence(t *testing.T) {
 		t.Fatal("missing proof format for a legacy Spec")
 	}
 }
+
+func TestReviewRetryAdviceBoundToPlan(t *testing.T) {
+	k := reviewKey("pin", "spec", []string{"a"}, nil, true)
+	if k == reviewKey("pin", "spec", []string{"b"}, nil, true) || k == reviewKey("other", "spec", []string{"a"}, nil, true) {
+		t.Fatal("stale advice")
+	}
+}
+
+func TestColonProofProducesOneApproval(t *testing.T) {
+	f := reviewGraph(t)
+	const receipt = `{"head":"beefcafe","suite":"passed: run-34","evidence":{"A":"validated against expected output"}}`
+	h := &recordingHarness{}
+	if err := approveWithProof(stubCtx{h}, f.Bead("ws-rev"), "beefcafe", []string{"A"}, receipt, "key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := runReviewBead(t, h); err != nil {
+		t.Fatal(err)
+	}
+	a := approvals(t)
+	if len(h.invs) != 0 || len(a) != 1 || bd.CheckPacketProof(a[0], "beefcafe", []string{"A"}, false) != nil {
+		t.Fatal("lost approval or retried", len(h.invs), len(a))
+	}
+}

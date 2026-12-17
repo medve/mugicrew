@@ -70,3 +70,21 @@ func TestCombinedSuiteNeedsNativeTreeWhenCorpusDeferred(t *testing.T) {
 	k.Status = "open"
 	check(false)
 }
+
+func TestSuiteDelimiterAndPacket(t *testing.T) {
+	for _, tc := range []struct {
+		status string
+		ok     bool
+	}{
+		{"passed deferred combined suite run-34", true}, {`passed\trun`, true}, {"passed ref", true}, {"passed: ref", true}, {"passed:  ref", true}, {"passed:ref", false}, {"passed :", false}, {"passed: ", false}, {"passed:: ref", false}, {"passed: failed run", false}, {"failed ref", false}, {"not-applicable none", false},
+	} {
+		line := `{"head":"abc","suite":"` + tc.status + `","evidence":{"A":"proof-101"}}`
+		a := Bead{Description: ReceiptPrefix + line}
+		if err := CheckPacketProof(a, "abc", []string{"A"}, true); (err == nil) != tc.ok {
+			t.Errorf("%q: %v", tc.status, err)
+		}
+		if CheckPacketProof(a, "xyz", []string{"A"}, true) == nil || CheckPacketProof(a, "abc", []string{"B"}, true) == nil {
+			t.Fatal("stale or incomplete proof")
+		}
+	}
+}

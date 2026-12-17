@@ -338,10 +338,27 @@ func CheckProof(line, pin string, ids []string, deferred bool) error {
 	if len(line) > 16384 || json.Unmarshal([]byte(line), &p) != nil || p.Head != pin || pin == "" || len(strings.TrimSpace(p.Suite)) < 8 {
 		return fmt.Errorf("missing pinned acceptance proof or suite reference")
 	}
-	if deferred && !strings.HasPrefix(p.Suite, "passed ") {
+	sep := strings.IndexAny(p.Suite, " \t")
+	if sep < 0 {
+		return fmt.Errorf("invalid suite evidence")
+	}
+	status, ref := p.Suite[:sep], p.Suite[sep+1:]
+	if status == "passed:" {
+		status = "passed"
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" || strings.HasPrefix(ref, ":") {
+		return fmt.Errorf("invalid suite evidence")
+	}
+	first := strings.TrimSuffix(strings.Fields(ref)[0], ":")
+	switch strings.ToLower(first) {
+	case "failed", "not-applicable", "skipped":
+		return fmt.Errorf("ambiguous suite evidence")
+	}
+	if deferred && status != "passed" {
 		return fmt.Errorf("deferred coverage requires a passing combined suite")
 	}
-	if !strings.HasPrefix(p.Suite, "passed ") && !strings.HasPrefix(p.Suite, "not-applicable ") {
+	if status != "passed" && status != "not-applicable" {
 		return fmt.Errorf("invalid suite evidence")
 	}
 	if len(p.Evidence) != len(ids) {
@@ -360,6 +377,19 @@ func CheckProof(line, pin string, ids []string, deferred bool) error {
 const SuiteTree = "suite-tree:"
 
 func CheckCombinedTree(cp Bead, repo git.Repo, pin string) error {
+	return checkCombined(cp, repo, pin, nil)
+}
+
+// CombinedCarrier is a hint for Review. The approval gate checks the live tree again.
+func CombinedCarrier(cp Bead, repo git.Repo, pin string) string {
+	var id string
+	if checkCombined(cp, repo, pin, &id) != nil {
+		return ""
+	}
+	return id
+}
+
+func checkCombined(cp Bead, repo git.Repo, pin string, carrier *string) error {
 	if !cp.HasLabel(DeferredSuite) {
 		return nil
 	}
@@ -383,7 +413,7 @@ func CheckCombinedTree(cp Bead, repo git.Repo, pin string) error {
 		}
 	}
 	if cp.Metadata[Adoption] == nil && spec.Metadata[ReviewedPlan] == nil {
-		return combinedProof(cp, kids, tree, pin)
+		return findCombined(cp, kids, tree, pin, carrier)
 	}
 	base, err := repo.MergeBase(repo.Mainline(), pin)
 	if err != nil {
@@ -393,17 +423,23 @@ func CheckCombinedTree(cp Bead, repo git.Repo, pin string) error {
 	if !valid {
 		return fmt.Errorf("%w: stale reviewed scope on %s", ErrMissingSuite, cp.ID)
 	}
-	return combinedProof(cp, kids, key, pin)
+	return findCombined(cp, kids, key, pin, carrier)
 }
 
 var ErrMissingSuite = errors.New("combined local suite missing")
 
 func combinedProof(cp Bead, kids []Bead, tree, pin string) error {
+	return findCombined(cp, kids, tree, pin, nil)
+}
+func findCombined(cp Bead, kids []Bead, tree, pin string, carrier *string) error {
 	for _, k := range kids {
 		if cp.HasLabel(DeferredCorpus) && !k.HasLabel(CorpusTree+tree) {
 			continue
 		}
 		if k.Status == "closed" && (k.Kind == contract.KindBuild || k.Kind == contract.KindCritique || k.Kind == contract.KindConflict) && k.HasLabel(SuiteTree+tree) {
+			if carrier != nil {
+				*carrier = k.ID
+			}
 			return nil
 		}
 	}
