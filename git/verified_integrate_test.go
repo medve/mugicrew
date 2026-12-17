@@ -94,3 +94,60 @@ func TestTrailersAheadListsTheCommitsBaseLacksWithTheirTrailers(t *testing.T) {
 		t.Fatalf("older commit = %+v, want the hand commit with no trailers", got[1])
 	}
 }
+
+func TestAlignRetryKeepsBothHistories(t *testing.T) {
+	for _, conflict := range []bool{false, true} {
+		t.Run(map[bool]string{false: "clean", true: "conflict"}[conflict], func(t *testing.T) {
+			root := integrateRepo(t)
+			if err := os.WriteFile("mine", []byte("retained"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			mustGit(t, "add", "mine")
+			mustGit(t, "commit", "-qm", "work")
+			head := mustGit(t, "rev-parse", "HEAD")
+			siblingMoves(t, "other", "sibling")
+			r := Repo("")
+			if err := r.AlignRetry("b1", integCP); err != nil || mustGit(t, "rev-parse", "HEAD") != head {
+				t.Fatal("changed same-base effort", err)
+			}
+			path := "new"
+			if conflict {
+				path = "mine"
+			}
+			if err := os.WriteFile(root+"/"+path, []byte("new"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			mustGit(t, "-C", root, "add", path)
+			mustGit(t, "-C", root, "commit", "-qm", "new main")
+			mustGit(t, "update-ref", "refs/heads/"+integCP, r.Mainline())
+			if err := os.WriteFile("mine", []byte("dirty"), 0644); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.AlignRetry("b1", integCP); err == nil {
+				t.Fatal("dirty work overwritten")
+			}
+			if data, _ := os.ReadFile("mine"); string(data) != "dirty" {
+				t.Fatal("lost local changes")
+			}
+			mustGit(t, "restore", "mine")
+			err := r.AlignRetry("b1", integCP)
+			if conflict {
+				if err == nil || mustGit(t, "rev-parse", "HEAD") != head || mustGit(t, "status", "--porcelain") != "" {
+					t.Fatal("conflict changed retained checkout")
+				}
+				return
+			}
+			if err != nil || !r.IsAncestor(head, "HEAD") || !r.IsAncestor(integCP, "HEAD") {
+				t.Fatal(err)
+			}
+			aligned := mustGit(t, "rev-parse", "HEAD")
+			if err := r.AlignRetry("b1", integCP); err != nil || mustGit(t, "rev-parse", "HEAD") != aligned {
+				t.Fatal("not idempotent", err)
+			}
+			sha, _, err := r.IntegrateVerifiedBuild(integCP, "b1", "Build", "Build: b1", aligned, "", "", false)
+			if err != nil || sha == "" || mustGit(t, "rev-parse", sha+"^{tree}") != mustGit(t, "rev-parse", aligned+"^{tree}") {
+				t.Fatal("aligned publication", err)
+			}
+		})
+	}
+}

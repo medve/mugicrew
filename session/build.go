@@ -415,6 +415,7 @@ var holdRecords = map[string][3]string{
 	"retry-unrecorded":         {"none: the retry budget could not be recorded", "Beads refused the retry marker write", "an operator: repair Beads, then run-now or lift paused:not-built"},
 	"needs-human":              {"none: the worker reported a boundary only a person can cross", "the human decision or access named in the first line", "that decision or access, then run-now or lift paused:not-built"},
 	"technical-repair":         {"the worker reported a separate verification prerequisite", "the technical prerequisite named in the first line", "confirm the repair receipt and resolve the dependency named in the first line, then resume the held verification"},
+	"retry-base":               {"alignment before verification", "the retained effort or checkpoint changed", "preserve local edits and resolve the checkout before retrying"},
 	"integration":              {"publication of the attested tree to the Checkpoint", "the Checkpoint state named in the first line", "an operator: resolve that state, then run-now or lift paused:not-built"},
 	"worker-closed":            {"reopened the bead and kept the retained work", "the worker closed its own bead before Franky published a verified tree", "run-now once the work is verified, or lift paused:not-built"},
 	"conflict-unpublished":     {"the integrate backstop's turn after the first deferral", "the resolver again returned with its rewrite off the Checkpoint", "an operator: find why mugicrew integrate does not publish this rewrite, then run-now or lift paused:not-built"},
