@@ -38,10 +38,8 @@ func TestProgressionBriefCarriesTheBoundary(t *testing.T) {
 			"The newest comment does not automatically replace an older decision",
 			"Missing access is an evidence gap", "Reconcile conflicting sources",
 			// decision packet
-			"Impact on the user or the operator", "The exact decision needed",
-			"Sources checked, and any conflicts between them", "The simplest adequate option",
-			"The alternatives and what each gains", "Risks, complexity, cost and reversibility",
-			"Your recommendation and why", "What continues without the decision",
+			"one short decision", "remaining choice", "recommended answer", "decisive source",
+			"only changed or unresolved parts", "prepare a reply for approval", "Continue independent work",
 			// the Signal section's conditions are checked below
 			// escalation shape
 			"Never end a turn with a question in plain text", "A decision blocks only what depends on it",

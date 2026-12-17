@@ -297,7 +297,7 @@ func intentOf(checkpointID string) (specID string, surgeries []bd.Bead, err erro
 }
 
 // buildAttempt keeps the inputs seen by the worker across the verification
-// boundary. A queued result re-enters the same finish path under a fresh claim.
+// boundary.
 type buildAttempt struct {
 	started                       bd.Bead
 	specID, scope, base, startTip string
@@ -350,17 +350,26 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		if err != nil {
 			return err
 		}
-		if bd.NativeContext(spec) || cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil {
-			cp, err = work.currentPlan(ctx, cp, spec)
+		if bd.NativeContext(spec) || cp.HasLabel(bd.DeferredSuite) || strings.Contains(spec.Description, "Acceptance IDs:") || cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil {
+			err = work.prepareBranch(cp)
 			if err != nil {
 				return err
 			}
-			_, plan, err := bd.CheckpointPlan(cp, spec)
-			if err != nil {
-				return err
+			if bd.ObsoleteSuite(cp, spec, work.base) {
+				if err := bd.RemoveLabel(cp.ID, bd.DeferredSuite); err != nil {
+					return err
+				}
+				cp, err = bd.Show(cp.ID)
+				if err != nil {
+					return err
+				}
+			}
+			_, plan, planErr := bd.CheckpointPlan(cp, spec)
+			if planErr != nil {
+				fmt.Fprintf(&scope, "\nLegacy check mapping needs review (%v). Read the effective Spec and checkpoint metadata. Preserve all obligations and report any unresolved gap.\n", planErr)
 			}
 			work.scope = verificationScope(bead, cp, spec)
-			scope.WriteString("\nReviewed verification plan\n")
+			scope.WriteString("\nVerification scope from the Spec. Use current project tools and verify legacy suggestions against the actual checkout.\n")
 			for _, c := range plan {
 				fmt.Fprintf(&scope, "%s %s — %s\n", c.ID, c.Method, c.Evidence)
 			}
@@ -381,22 +390,16 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	return work.runAndFinish(ctx, inv)
 }
 
-// A changed merge base invalidates the review. Reuse the ordinary adoption
-// path for published Specs instead of asking a Build to repair its own plan.
-func (a *buildAttempt) currentPlan(ctx contract.Ctx, cp, spec bd.Bead) (bd.Bead, error) {
+// Prepare retained work without asking a planner for permission to start.
+func (a *buildAttempt) prepareBranch(cp bd.Bead) error {
 	bead := a.started
-	_, prior, parseErr := bd.CheckpointPlan(cp, spec)
-	valid := parseErr == nil && bd.ValidatePlanMethods(bd.PlanRepo(spec), prior) == nil
-	if valid && cp.Metadata[bd.Adoption] == nil && !bd.HasLocalMethod(prior) && !bd.NativeContext(spec) {
-		return cp, nil
-	}
 	wd, err := os.Getwd()
 	if err != nil {
-		return cp, err
+		return err
 	}
 	repo, err := session.BuildRepo(bead, wd)
 	if err != nil {
-		return cp, err
+		return err
 	}
 	_, pinnedBase := git.ParseBase(bead.Description)
 	_, pinnedTip := git.ParseTip(bead.Description)
@@ -408,40 +411,20 @@ func (a *buildAttempt) currentPlan(ctx contract.Ctx, cp, spec bd.Bead) (bd.Bead,
 				e = repo.AlignRetry(bead.ID, branch)
 			}
 			if e != nil {
-				return cp, session.HoldBuild(bead, "retry-base", "retry-base", e.Error())
+				return session.HoldBuild(bead, "retry-base", "retry-base", e.Error())
 			}
 		}
 	}
 	a.startTip, _ = repo.Head("refs/heads/" + git.BranchName(string(contract.KindCheckpoint), cp.ID))
 	base, err := zoro.VerificationBase(repo, bead, "HEAD")
 	if errors.Is(err, git.ErrOffPin) {
-		return cp, session.OffPinBuild(bead, repo)
+		return session.OffPinBuild(bead, repo)
 	}
 	if err != nil {
-		return cp, err
+		return err
 	}
 	a.base = base
-	if valid && cp.Metadata[bd.Adoption] == nil && bd.Reviewed(spec, base) {
-		return cp, nil
-	}
-	adopted := bd.Adopted(cp, spec, base)
-	if valid && adopted && !zoro.ObsoleteSuite(cp, spec, prior) {
-		return cp, nil
-	}
-	cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo)
-	if errors.Is(err, git.ErrOffPin) {
-		return cp, session.OffPinBuild(bead, repo)
-	}
-	if errors.Is(err, zoro.ErrCorrection) {
-		return cp, session.HoldBuild(bead, "plan-correction-required", "verification-plan", err.Error())
-	}
-	if errors.Is(err, zoro.ErrAdoptionExhausted) {
-		return cp, session.HoldBuild(bead, "retry-exhausted", "verification-plan", err.Error())
-	}
-	if err == nil && !bd.Adopted(cp, spec, base) {
-		err = fmt.Errorf("verification plan changed during adoption")
-	}
-	return cp, err
+	return nil
 }
 
 // runConflict is the conflict handler: read the "Base: <sha>" pin off the bead body

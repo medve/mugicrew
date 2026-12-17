@@ -334,7 +334,7 @@ Spec assigns acceptance criteria, focused checks and any required final
 coverage. Build and Critique run the repository's tools directly, repair
 failures in the same session and report evidence on the committed tree.
 Review checks this evidence against the combined change. Run broad checks
-only where the project or reviewed plan requires them.
+only where the project or Spec requires them.
 
 Run ordinary checks directly. Corpus `make check-repository` runs Python checks.
 Inspect the target or native dry run for migrations, full builds, broad suites
@@ -532,24 +532,15 @@ on the same Checkpoint name the respective findings and the earlier blocking
 Critique was accepted or fixed before the later Review. It retains its original
 handler and verification requirements. Operational retries do not qualify.
 
-### Correcting a verification hold
+### Review before implementation
 
-When the plan reviewer identifies only missing gates, it can reject the
-proposal with SUPPLEMENT and the missing Verify rows. A second independent
-review checks the expanded plan under the same two-attempt limit.
+The slicing agent independently checks the authored Spec against decisions,
+scope, code and acceptance criteria before filing work. It resolves routine
+details in the Build descriptions. Only a material blocker stops this Spec.
+Read its comment and address the cited gap with the existing owner. A human
+choice appears as decision-required. Once answered, record the decision and
+clear its decision label before releasing the technical pause. Never clear
+a manual hold on this path.
 
-For a held Checkpoint, obtain the input digest from the plan hold or the
-Verification feedback entry. From the workspace root, submit the complete
-Acceptance IDs header and Verify rows for that input.
-
-```
-mugicrew plan-supplement CHECKPOINT-OR-PINNED-CRITIQUE INPUT-DIGEST < complete-plan.txt
-```
-
-For a Critique with both Base and Tip pins, pass its ID so review uses the
-prescribed rebase target. Otherwise pass the Checkpoint ID.
-Keep every existing obligation. Replace only unsupported methods. The command
-records a candidate without altering the approved plan or releasing a hold.
-After checking prerequisites and permissions, use the ordinary operator
-release for the affected effort. A fresh reviewer must approve the candidate.
-Manual holds remain under their owner's control.
+Build and Critique use the Spec and any legacy obligations as guidance.
+A new base may invalidate results. It does not require another plan review.

@@ -3619,7 +3619,7 @@ func TestCombinedVerificationHasOneOwner(t *testing.T) {
 	}
 }
 
-func TestDrainedLegacyCheckpointAdoptsBeforeReview(t *testing.T) {
+func TestDrainedLegacyCheckpointGoesDirectlyToReview(t *testing.T) {
 	cp := openCheckpoint()
 	cp.Labels = []string{"context:caselaw-corpus"}
 	cp.CausedBy = "ws-s"
@@ -3628,8 +3628,8 @@ func TestDrainedLegacyCheckpointAdoptsBeforeReview(t *testing.T) {
 	if err := spawnReviewIfDue(cp); err != nil {
 		t.Fatal(err)
 	}
-	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindCritique)
-	if err != nil || len(kids) != 1 || !bd.CombinedOwner(kids[0]) {
+	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindReview)
+	if err != nil || len(kids) != 1 {
 		t.Fatal(kids, err)
 	}
 }
@@ -3653,5 +3653,40 @@ func TestRevisedPlanCanReplaceSuccessfulOwnerAtSameCommit(t *testing.T) {
 	}
 	if err := verifyCombined(cp, "pin"); !errors.Is(err, bd.ErrMissingSuite) {
 		t.Fatal("withdrawn owner replaced", err)
+	}
+}
+
+func TestChangedObligationsAtSameCommitNeedReview(t *testing.T) {
+	oa := approvedAtHead
+	t.Cleanup(func() { approvedAtHead = oa })
+	approvedAtHead = func(string, string) bool { return true }
+	cp := openCheckpoint()
+	cp.Labels = []string{bd.ProofRequired}
+	cp.CausedBy = "ws-s"
+	s := bd.Bead{ID: "ws-s", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-project"}, Description: "Acceptance IDs: A\nVerify A | manual | observe"}
+	f := seedJinbe(t, &jinbeSeamRec{head: "deadbeef"}, cp, s, bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "closed", Parent: cp.ID})
+	a, err := bd.AcceptanceFor(cp, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ap := bd.Bead{ID: "ws-ap", Parent: cp.ID, Kind: contract.KindApproval, Status: "closed", CloseReason: bd.ApprovedReason, Description: "Commit: deadbeef\n" + bd.ReceiptPrefix + `{"head":"deadbeef","scope":"` + a.Scope + `","suite":"passed: run-34","evidence":{"A":"verified output"}}`}
+	f.Seed(ap)
+	if got, err := checkpointApproval(cp); err != nil || got == nil {
+		t.Fatal("missing approval", err)
+	}
+	if err := bd.AddComment(s.ID, "AMENDMENT (source)\nVerify A | deployed | observe"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := checkpointApproval(cp); err != nil || got != nil {
+		t.Fatal("must return to Review", got, err)
+	}
+	for range 2 {
+		if err := reconcileCheckpoint(cp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reviews, err := bd.ChildrenOfKind(cp.ID, contract.KindReview)
+	if err != nil || len(reviews) != 1 {
+		t.Fatal("expected one replacement Review", reviews, err)
 	}
 }

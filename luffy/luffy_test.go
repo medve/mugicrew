@@ -172,16 +172,16 @@ func TestRetainProof(t *testing.T) {
 	const original = `{"head":"0123abc","suite":"passed tests","evidence":{}}`
 	saved, _ := json.Marshal(original)
 	a := bd.Bead{ID: "ap", Description: afkPacket(afkPin, afkLine), Metadata: bd.Meta{bd.ReviewProof: saved}}
-	if err := bd.CheckPacketProof(a, afkPin, nil, false); err != nil {
+	if err := (bd.Acceptance{}).Check(a, afkPin, false); err != nil {
 		t.Fatal(err)
 	}
-	if bd.CheckPacketProof(a, "feed123", nil, false) == nil {
+	if (bd.Acceptance{}).Check(a, "feed123", false) == nil {
 		t.Fatal("stale pin")
 	}
 	changed := a
 	changed.Description += bd.ReceiptPrefix + strings.Replace(original, "passed tests", "passed altered", 1)
 	for attempt := 0; attempt < 2; attempt++ {
-		if bd.CheckPacketProof(changed, afkPin, nil, false) == nil {
+		if (bd.Acceptance{}).Check(changed, afkPin, false) == nil {
 			t.Fatal("changed receipt trusted on attempt", attempt)
 		}
 	}
@@ -190,7 +190,7 @@ func TestRetainProof(t *testing.T) {
 		t.Fatal("empty packet accepted")
 	}
 	a.Description += bd.ReceiptPrefix + original
-	if bd.CheckPacketProof(a, afkPin, nil, false) == nil {
+	if (bd.Acceptance{}).Check(a, afkPin, false) == nil {
 		t.Fatal("duplicate receipt")
 	}
 }
@@ -1119,5 +1119,29 @@ func TestAppendHistoryWritesUnderTheApprovalsClaim(t *testing.T) {
 	}
 	if got := u.Bead("ws-appr").Description; got != afkPacket(afkPin, "") {
 		t.Errorf("refused write changed the description: %q", got)
+	}
+}
+
+func TestStaleUnattendedApprovalReturnsToReview(t *testing.T) {
+	for _, held := range []string{"", "paused:manual", registry.DecisionLabel, registry.AutoApproveFailedLabel} {
+		t.Run("label-"+held, func(t *testing.T) {
+			r := &afkRun{}
+			stubAFK(t, r)
+			r.f.Mutate("ws-appr", func(b *bd.Bead) {
+				if held != "" {
+					b.Labels = append(b.Labels, held)
+				}
+			})
+			a := r.f.Bead("ws-appr")
+			err := staleApproval(stubCtx{}, r.f.Bead("ws-cp"), a, bd.ErrStaleProof)
+			got := r.f.Bead(a.ID)
+			if held != "" {
+				if !got.Open() || !errors.Is(err, bd.ErrStaleProof) {
+					t.Fatal("lost decision", got, err)
+				}
+			} else if err != nil || got.Open() || got.ApprovedClosed() {
+				t.Fatal("stale receipt still active", got, err)
+			}
+		})
 	}
 }

@@ -43,7 +43,13 @@ Check the entire pinned diff, including inherited changes, against the effective
 scope. Trace pending sibling changes to their owners. Permission to use a base
 does not authorize shipping those changes. An exact limit still applies to tests.
 Recheck affected findings on a new pin and cite any applicable authorization.
-For a clear deviation file a blocking Critique to restore the agreed scope.
+Even inside the expected files, compare new layers, dependencies and persistent
+state with the simplest adequate project mechanism. Check the original mandate
+before treating the Spec as approval for wider behavior or material risk.
+For a confirmed implementation defect (scope drift or avoidable material
+complexity), file a blocking Critique
+to restore the agreed solution. Cite the concrete cost and adequate alternative.
+Leave equivalent design preferences alone.
 If the requirements conflict or need a material choice, use the existing pivot
 route on the affected FR. Never mark either clean as a mere concern. Routine
 technical choices within the agreed scope need no escalation.

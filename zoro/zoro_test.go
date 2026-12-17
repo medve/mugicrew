@@ -1,7 +1,6 @@
 package zoro
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -1474,408 +1473,44 @@ func TestCheckpointBaseNestedFetchesUnderPush(t *testing.T) {
 	}
 }
 
-func TestRepositoryMethods(t *testing.T) {
-	s := bd.Bead{Labels: []string{"repo:caselaw-infra-repos"}}
-	if bd.ValidatePlanMethods(bd.PlanRepo(s), []bd.PlannedCheck{{Method: "infra-check"}, {Method: "ci"}}) != nil || bd.ValidatePlanMethods(bd.PlanRepo(s), []bd.PlannedCheck{{Method: "project-regression", Evidence: "make all"}}) == nil {
-		t.Fatal("repo support must follow the method")
-	}
-}
-
-func TestCorpusCorrectionFeedback(t *testing.T) {
-	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
-	f.Mutate("ws-spec", func(s *bd.Bead) {
-		s.Labels = append(s.Labels, "repo:caselaw-corpus")
-		s.Description = "Acceptance IDs: A B\nVerify A B | manual | observe"
-	})
-	s := f.Bead("ws-spec")
-	h := &recordingHarness{out: "Verify A B | project-paired | wrong stack"}
-	const reason = `replace legacy method "project-paired"`
-	if err := reviewPlan(stubCtx{h}, s, "base"); err == nil || !strings.Contains(err.Error(), reason) {
-		t.Fatal(err)
-	}
-	if p := h.invs[0].Prompt; strings.Contains(p, "project-paired") || !strings.Contains(p, "make test-db") {
-		t.Fatal(p)
-	}
-	h.out = "Verify A B | local | pgTAP proves one record"
-	if err := reviewPlan(stubCtx{h}, s, "base"); err != errPlanCorrected || !strings.Contains(h.invs[1].Prompt, reason) {
-		t.Fatal(err, h.invs[1].Prompt)
-	}
-	s = f.Bead("ws-spec")
-	h.out = "PLAN APPROVED " + bd.PlanDigest(s, "base")
-	if err := reviewPlan(stubCtx{h}, s, "base"); err != nil || strings.Contains(h.invs[2].Prompt, reason) {
-		t.Fatal("stale rejection", err)
-	}
-}
-
-func TestIndependentVerificationReview(t *testing.T) {
-	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
-	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A B\nVerify A B | manual | visible" })
-	spec := f.Bead("ws-spec")
-	h := &recordingHarness{out: "approved"}
-	if reviewPlan(stubCtx{h}, spec, "base") == nil || len(h.invs) != 1 || !h.invs[0].ReadOnly {
-		t.Fatal("accepted unbound verdict")
-	}
-	h.out = "PLAN APPROVED " + bd.PlanDigest(spec, "base")
-	if err := reviewPlan(stubCtx{h}, spec, "base"); err != nil {
-		t.Fatal(err)
-	}
-	spec = f.Bead("ws-spec")
-	if !bd.Reviewed(spec, "base") || bd.Reviewed(spec, "moved") {
-		t.Fatal("invalid review binding")
-	}
-	if err := reviewPlan(stubCtx{h}, spec, "base"); err != nil || len(h.invs) != 2 {
-		t.Fatal("repeated approved review", err)
-	}
-	spec.Description += "\nchanged scope"
-	if _, err := bd.EffectivePlan(spec); err == nil {
-		t.Fatal("accepted changed plan")
-	}
-}
-
-func TestProposedCorrectionNeedsNewReviewer(t *testing.T) {
-	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
-	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A B\nVerify A B | manual | vague" })
-	old := f.Bead("ws-spec")
-	for _, invalid := range []string{"Need an owner", "Missing B\nVerify A | manual | see A", "Verify A B | manual | see both outcomes\nUnresolved blocker"} {
-		if err := correctPlan(old, "base", invalid); err == nil || f.Bead(old.ID).Description != old.Description {
-			t.Fatal("accepted incomplete correction", invalid)
-		}
-	}
-	if err := correctPlan(old, "base", "Verify rows for review:\n\nVerify A | manual | see A\n\nVerify B | manual | see B"); err != errPlanCorrected {
-		t.Fatal("correction approved itself")
-	}
-	updated := f.Bead(old.ID)
-	if notes, err := bd.Comments(old.ID); err != nil || len(notes) == 0 || !strings.Contains(notes[len(notes)-1].Text, "Verify rows for review:") {
-		t.Fatal("missing correction rationale", err)
-	}
-	if updated.Description != "Acceptance IDs: A B\nVerify A | manual | see A\nVerify B | manual | see B" || bd.Reviewed(updated, "base") {
-		t.Fatal(updated)
-	}
-	if err := correctPlan(updated, "base", "Verify A B | manual | another correction"); err == nil || f.Bead(old.ID).Description != updated.Description {
-		t.Fatal("unbounded rewrite")
-	}
-}
-
-func TestOverlappingCorrectionRows(t *testing.T) {
-	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
-	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A B C\nVerify A B C | manual | vague" })
-	s := f.Bead("ws-spec")
-	rows := "Verify A B | local | lint\nVerify B C | local | test\nVerify B | ci | check pipeline"
-	for _, bad := range []string{"Verify A B | ci | partial", rows + "\nVerify X | ci | extra", rows + "\nVerify A | unknown | unsupported"} {
-		if err := correctPlan(s, "base", bad); err == nil || f.Bead(s.ID).Description != s.Description {
-			t.Fatal(bad)
-		}
-	}
-	if err := correctPlan(s, "base", rows); err != errPlanCorrected || f.Bead(s.ID).Description != "Acceptance IDs: A B C\n"+rows {
-		t.Fatal("changed or merged distinct outcomes", err)
-	}
-}
-
-func TestContradictionReachesReviewBeforeSlicing(t *testing.T) {
-	rec := &specSeamRec{}
-	f := stubSpecSeams(t, rec, "chart", true, nil)
-	rows := "Verify A | local | check roots\nVerify A | local | skip roots"
-	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A\n" + rows })
-	h := &recordingHarness{out: "Blocker: conflicting requirements for root checks"}
-	err := reconcileSpec(stubCtx{h}, f.Bead("ws-spec"))
-	if err == nil || !strings.Contains(err.Error(), "conflicting requirements") || len(rec.cuts) != 0 || len(h.invs) != 1 || !h.invs[0].ReadOnly || !strings.Contains(h.invs[0].Prompt, rows) || !f.Bead("ws-spec").Open() {
-		t.Fatal("review blocker must prevent slicing", err)
-	}
-}
-
-func TestAdoptPublishedSpec(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	if err := exec.Command("git", "init", "-qb", "main").Run(); err != nil {
-		t.Fatal(err)
-	}
-	if err := exec.Command("git", "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base").Run(); err != nil {
-		t.Fatal(err)
-	}
-	repo := git.Repo(dir)
-	base, err := repo.MergeBase(repo.Mainline(), "HEAD")
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Description: "Observe the changed field", Labels: []string{"context:caselaw-project"}}
-	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: spec.ID}
-	b := bd.Bead{ID: "ws-b", Parent: cp.ID, Kind: contract.KindBuild, Status: "open"}
-	f := bdtest.New(t, spec, cp, bdtest.Claimed(b))
-	const rows = "Acceptance IDs: AC1\n  \r\n  Verify AC1 | project-files | field visible"
-	if _, err := bd.AdoptionRows(spec, rows+"\nAdditional checks pending"); err == nil {
-		t.Fatal("silently dropped a condition")
-	}
-	a := bd.AdoptedPlan{Rows: rows, Base: base, Methods: true}
-	h := &recordingHarness{}
-	h.lay = func() {
-		h.out = rows
-		if len(h.invs)%2 == 0 {
-			h.out = "wrong"
-		}
-	}
-	if _, err := Adopt(stubCtx{h}, b, cp, spec, base, repo); err == nil || f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
-		t.Fatal("unbound approval")
-	}
-	h.lay = func() {
-		h.out = rows
-		if len(h.invs)%2 == 0 {
-			h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, spec)
-		}
-	}
-	done := make(chan error, 3)
-	for i := range 3 {
-		go func() {
-			child := b
-			child.ID = fmt.Sprintf("ws-child-%d", i)
-			got, err := Adopt(stubCtx{h}, child, cp, spec, base, repo)
-			if err == nil && !bd.Adopted(got, spec, base) {
-				err = errors.New("sibling missed reviewed plan")
+func TestWholeSpecReviewInSlicing(t *testing.T) {
+	for _, response := range []string{"ready", "SPEC BLOCKED: missing source", "SPEC DECISION: contradictory prices", "changed"} {
+		t.Run(response, func(t *testing.T) {
+			f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
+			f.Mutate("ws-spec", func(b *bd.Bead) { b.Description = "Acceptance IDs: A B\nVerify A,B | local | check behavior" })
+			h := &recordingHarness{out: response}
+			if response == "ready" {
+				h.out = "SPEC REVIEW: checked decision on chart"
 			}
-			done <- err
-		}()
-	}
-	for range 3 {
-		if err := <-done; err != nil {
-			t.Error(err)
-		}
-	}
-	got := f.Bead(cp.ID)
-	if len(h.invs) < 3 || !strings.Contains(h.invs[2].Prompt, "verification plan rejected for ws-cp: wrong") {
-		t.Fatal("rejection lost between sibling sessions")
-	}
-	if len(h.invs) != 4 || !h.invs[2].ReadOnly || !h.invs[3].ReadOnly || strings.Contains(h.invs[2].Prompt, "corpus-db") {
-		t.Fatal("expected one scoped proposal and one independent review", len(h.invs))
-	}
-	if f.Bead(spec.ID).Description != spec.Description || got.Metadata[bd.Adoption] == nil {
-		t.Fatal(got)
-	}
-	ids, plan, err := bd.AcceptanceFor(got, spec.ID)
-	if err != nil || len(ids) != 1 || len(plan) != 1 {
-		t.Fatal(ids, plan, err)
-	}
-	if got.HasLabel(bd.DeferredSuite) || !got.HasLabel(bd.ProofRequired) || !bd.Adopted(got, spec, base) || bd.Adopted(got, spec, "new") || bd.SuiteKey(got, "tree") == "tree" {
-		t.Fatal("adoption lacked a scoped gate")
-	}
-	if checks, err := bd.AdoptionRows(spec, rows+"\nVerify AC1 | project-files | second outcome"); err != nil || len(checks) != 2 {
-		t.Fatal("multiple obligations for one criterion were lost", err)
-	}
-	if err := bd.AddComment(spec.ID, "AMENDMENT (pivot): require an integration"); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := bd.AcceptanceFor(got, spec.ID); err == nil {
-		t.Fatal("missed amendment")
-	}
-	spec.Description += "changed"
-	if _, _, err := bd.CheckpointPlan(got, spec); err == nil {
-		t.Fatal("accepted stale source")
-	}
-	if _, err := bd.AdoptionRows(bd.Bead{Description: "Acceptance IDs: A B"}, rows); err == nil {
-		t.Fatal("lost criterion")
-	}
-}
-
-func TestCorrectionRedispatchesWithoutFailureOrSlicing(t *testing.T) {
-	rec := &specSeamRec{}
-	f := stubSpecSeams(t, rec, "chart", true, nil)
-	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A\nVerify A | manual | vague" })
-	h := &recordingHarness{out: "Verify A | manual | observe the confirmed result"}
-	if err := reconcileSpec(stubCtx{h}, f.Bead("ws-spec")); err != nil {
-		t.Fatal(err)
-	}
-	s := f.Bead("ws-spec")
-	if !s.Open() || len(rec.cuts) != 0 || len(h.invs) != 1 || s.Metadata["plan_correction"] == nil || bd.Reviewed(s, "landsha") {
-		t.Fatal("correction bypassed the independent review", s)
-	}
-	if err := reconcileSpec(stubCtx{h}, s); err == nil || len(h.invs) != 2 {
-		t.Fatal("repeated rejection must stop", err)
-	}
-}
-func TestInvalidPlanStopsBeforeIndependentReview(t *testing.T) {
-	for _, tc := range []struct {
-		name, row, problem string
-	}{
-		{"wrong repository", "Verify A | project-regression | check changed behavior", "verification method project-regression is unavailable for caselaw-infra-repos"},
-		{"unknown criterion", "Verify B | infra-check | check roots", `undeclared Verify ID "B"`},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			spec := bd.Bead{
-				ID:          "ws-spec",
-				Labels:      []string{"repo:caselaw-infra-repos"},
-				Description: "Acceptance IDs: A\n" + tc.row,
+			if response == "ready" || response == "changed" {
+				h.lay = func() {
+					layBuilds(t, f, 1)
+					if response == "changed" {
+						f.Mutate("ws-spec", func(b *bd.Bead) { b.Description += " amended" })
+					}
+				}
 			}
-			h := &recordingHarness{}
-			err := reviewPlan(stubCtx{h}, spec, "base")
-			if err == nil || err.Error() != tc.problem || len(h.invs) != 0 {
-				t.Fatalf("reviewPlan error = %v, invocations = %d", err, len(h.invs))
+			err := reconcileSpec(stubCtx{h}, f.Bead("ws-spec"))
+			if len(h.invs) != 1 || !strings.Contains(h.invs[0].Prompt, "Independently review the whole Spec") || !strings.Contains(h.invs[0].Prompt, "bd show chart") {
+				t.Fatal("expected one grounded review and slice")
+			}
+			s := f.Bead("ws-spec")
+			if (err == nil) != (response == "ready") || s.Open() != (response != "ready") {
+				t.Fatal(response, err, s.Status)
+			}
+			if response == "ready" {
+				notes, _ := bd.Comments(s.ID)
+				if len(notes) != 1 || notes[0].Text != h.out {
+					t.Fatal(notes)
+				}
+			}
+			if strings.HasPrefix(response, "SPEC ") {
+				notes, _ := bd.Comments(s.ID)
+				n, _ := bd.BuildChildren(cpOf(t))
+				if len(notes) != 1 || notes[0].Text != response || n != 0 || !bd.PausedBy(s, bd.PausedFailing) || s.HasLabel("progression:decision") != strings.Contains(response, "DECISION") {
+					t.Fatal(s, notes)
+				}
 			}
 		})
-	}
-}
-
-func TestCorrectedDigestGetsOneRepairAndFreshReview(t *testing.T) {
-	f := stubSpecSeams(t, &specSeamRec{}, "chart", true, nil)
-	f.Mutate("ws-spec", func(s *bd.Bead) { s.Description = "Acceptance IDs: A\nVerify A | manual | vague" })
-	h := &recordingHarness{}
-	run := func(out string) error { h.out = out; return reviewPlan(stubCtx{h}, f.Bead("ws-spec"), "base") }
-	if run("Verify A | manual | first") != errPlanCorrected {
-		t.Fatal("first correction")
-	}
-	if run("Verify A | manual | missing coverage") == nil || len(h.invs) != 2 {
-		t.Fatal("review required")
-	}
-	if run("Verify A | manual | repaired") != errPlanCorrected || !strings.Contains(h.invs[2].Prompt, "as its author") {
-		t.Fatal("no author repair")
-	}
-	if run("Verify A | manual | another") == nil || len(h.invs) != 4 {
-		t.Fatal("fresh review required")
-	}
-	if run("PLAN APPROVED "+bd.PlanDigest(f.Bead("ws-spec"), "base")) == nil || len(h.invs) != 4 {
-		t.Fatal("unchanged rejection polled again")
-	}
-	s := f.Bead("ws-spec")
-	h.out = "PLAN APPROVED " + bd.PlanDigest(s, "new")
-	if err := reviewPlan(stubCtx{h}, s, "new"); err != nil || len(h.invs) != 5 {
-		t.Fatal("new base requires fresh review", err)
-	}
-}
-
-func TestAdoptWrongRepositoryOnPublishedSpec(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	if err := exec.Command("git", "init", "-qb", "main").Run(); err != nil {
-		t.Fatal(err)
-	}
-	if err := exec.Command("git", "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base").Run(); err != nil {
-		t.Fatal(err)
-	}
-	repo := git.Repo(dir)
-	base, _ := repo.Head("HEAD")
-	spec := bd.Bead{ID: "ws-s", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: A B\nVerify A | corpus-db | prove resend\nVerify B | manual | observe grants"}
-	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: spec.ID}
-	b := bd.Bead{ID: "ws-b", Parent: cp.ID, Kind: contract.KindBuild, Status: "open"}
-	f := bdtest.New(t, spec, cp, bdtest.Claimed(b))
-	h := &recordingHarness{out: "1 ci\n2 ci"}
-	if _, err := Adopt(stubCtx{h}, b, cp, spec, base, repo); err == nil || !strings.Contains(err.Error(), "replacement slot") {
-		t.Fatal("allowed replacing a compatible obligation", err)
-	}
-	a := bd.AdoptedPlan{Base: base, Rows: strings.Replace(spec.Description, "corpus-db", "ci", 1), Methods: true}
-	h.lay = func() {
-		h.out = "1 ci"
-		if len(h.invs) == 3 {
-			h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, spec)
-		}
-	}
-	got, err := Adopt(stubCtx{h}, b, cp, spec, base, repo)
-	if err != nil || !bd.Adopted(got, spec, base) || got.HasLabel(bd.DeferredSuite) || !got.HasLabel(bd.ProofRequired) || f.Bead(spec.ID).Description != spec.Description || len(h.invs) != 3 {
-		t.Fatal("repair not independently adopted", err)
-	}
-	// Simulate interruption between the metadata write and label cleanup.
-	if err := bd.AddLabel(cp.ID, bd.DeferredSuite); err != nil {
-		t.Fatal(err)
-	}
-	saved := f.Bead(cp.ID)
-	_, plan, err := bd.CheckpointPlan(saved, spec)
-	if err != nil || !ObsoleteSuite(saved, spec, plan) {
-		t.Fatal("missed stale local gate", err)
-	}
-	fixed, err := Adopt(stubCtx{h}, b, saved, spec, base, repo)
-	if err != nil || fixed.HasLabel(bd.DeferredSuite) || !fixed.HasLabel(bd.ProofRequired) || len(h.invs) != 3 {
-		t.Fatal("did not resume cleanup", err)
-	}
-	if err := bd.AddLabel(cp.ID, bd.DeferredSuite); err != nil {
-		t.Fatal(err)
-	}
-	if err := bd.AddLabel(cp.ID, bd.DeferredCorpus); err != nil {
-		t.Fatal(err)
-	}
-	if ObsoleteSuite(f.Bead(cp.ID), spec, plan) {
-		t.Fatal("lost separate database obligation")
-	}
-}
-
-func TestAdoptionCarriesRejectionsAcrossHeaderRepair(t *testing.T) {
-	t.Chdir(t.TempDir())
-	spec := bd.Bead{ID: "ws-s", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: AC1 AC8\nVerify AC1 AC8 | corpus-db | pgTAP 32"}
-	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: spec.ID}
-	b := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open", Parent: cp.ID}
-	f := bdtest.New(t, spec, cp, bdtest.Claimed(b))
-	for _, note := range []string{"missing AC8", "missing AC1"} {
-		if err := bd.AddComment(cp.ID, feedbackPrefix(spec, "base")+note); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := bd.AddComment(cp.ID, feedbackPrefix(spec, "base\nAcceptance IDs: AC1 AC8")+"keep pgTAP"); err != nil {
-		t.Fatal(err)
-	}
-	if err := bd.AddComment(cp.ID, feedbackPrefix(spec, "other")+"stale"); err != nil {
-		t.Fatal(err)
-	}
-	ids, plan, err := bd.CheckpointPlan(cp, spec)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h := &recordingHarness{}
-	for _, reply := range []string{"Acceptance IDs: AC8 AC1\nVerify AC1 AC8 | manual | pgTAP 32", "Verify AC1 AC8 | manual | pgTAP 32\nAcceptance IDs: AC8 AC1"} {
-		h.out = reply
-		if err := propose(stubCtx{h}, b, cp, spec, "base", git.Repo("."), ids, plan); err == nil || !strings.Contains(err.Error(), "expected slot") {
-			t.Fatal(err)
-		}
-	}
-	if err := propose(stubCtx{h}, b, cp, spec, "base", git.Repo("."), ids, plan); err == nil || !strings.Contains(err.Error(), "needs a changed input") || len(h.invs) != 2 || f.Bead(cp.ID).Metadata[bd.Adoption] != nil {
-		t.Fatal("retry budget bypassed", err)
-	}
-	p := h.invs[0].Prompt
-	if !strings.Contains(p, "missing AC8") || !strings.Contains(p, "missing AC1") || !strings.Contains(p, "keep pgTAP") || strings.Contains(p, "stale") || strings.Contains(p, "Acceptance IDs: A B") {
-		t.Fatal(p)
-	}
-}
-
-func TestAdoptPriorRowsOnMovedBase(t *testing.T) {
-	dir := t.TempDir()
-	t.Chdir(dir)
-	for _, args := range [][]string{{"init", "-qb", "main"}, {"-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base"}} {
-		if err := exec.Command("git", args...).Run(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	repo := git.Repo(dir)
-	base, _ := repo.Head("HEAD")
-	s := bd.Bead{ID: "ws-s", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-corpus"}, Description: "Acceptance IDs: AC1 AC10\nVerify AC1 AC10 | project-files | docs"}
-	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: s.ID}
-	b := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open", Parent: cp.ID}
-	const rows = "Verify AC1 | corpus-db | pgTAP\nVerify AC10 | corpus-check | docs"
-	a := bd.AdoptedPlan{Base: "old", Methods: true, Rows: "Acceptance IDs: AC1 AC10\n" + rows}
-	a.Digest = a.DigestFor(cp.ID, s)
-	raw, err := json.Marshal(a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cp.Metadata = bd.Meta{bd.Adoption: raw}
-	f := bdtest.New(t, s, cp, bdtest.Claimed(b))
-	h := &recordingHarness{out: "Verify AC1 AC10 | manual | docs"}
-	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); err == nil || !strings.Contains(h.invs[0].Prompt, rows) {
-		t.Fatal("prior method lost", err)
-	}
-	if _, err := Adopt(stubCtx{h}, b, cp, s, base, repo); !errors.Is(err, ErrCorrection) || len(h.invs) != 1 {
-		t.Fatal("unchanged rejection repeated", err)
-	}
-	if err := exec.Command("git", "branch", "checkpoint/ws-cp").Run(); err != nil {
-		t.Fatal(err)
-	}
-	ids, prior, _ := bd.CheckpointPlan(cp, s)
-	input, _, _, _, _, _ := proposalInput(cp, s, base, ids, prior)
-	key := bd.PlanDigest(s, input)
-	a.Base = base
-	a.Rows += "\nVerify AC1 | ci | missing integration"
-	if err := SubmitVerification([]string{cp.ID, key}, strings.NewReader(a.Rows)); err != nil {
-		t.Fatal(err)
-	}
-	if err := SubmitVerification([]string{cp.ID, key}, strings.NewReader(a.Rows)); err == nil {
-		t.Fatal("duplicate proposal")
-	}
-	h.out = "PLAN APPROVED " + a.DigestFor(cp.ID, s)
-	got, err := Adopt(stubCtx{h}, b, cp, s, base, repo)
-	if err != nil || len(h.invs) != 2 || !bd.Adopted(got, s, base) || f.Bead(s.ID).Description != s.Description {
-		t.Fatal(err)
 	}
 }

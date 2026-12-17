@@ -10,6 +10,12 @@ Bead to implement: {{.BeadID}}  (read it with: bd show {{.BeadID}})
 {{end}}{{template "intent" .}}
 {{if not .Combined}}
 
+Before rebasing or editing, and whenever new constraints surface, stay within
+the approved scope. Prefer an adequate local fix and skip unrelated cleanup.
+If progress requires unapproved scope, materially greater complexity, cost or
+risk, stop before that change. Return the ordinary human hold below with the
+criterion, evidence, simplest option and trade-off. A slice grants no new authority.
+
 {{- if .Base}}
 
 ## Rebase first
@@ -231,4 +237,4 @@ or closes it `pivoted:` if you raised a pivot{{end}}. Jinbe spawns the Review on
 the Checkpoint drains. The unchanged Critique verdicts above are the only
 closes you make yourself.{{end}}
 
-Map acceptance IDs to the existing checks and leave the compact ID-to-evidence mapping on the Build for Review. For visible changes actually exercise the UI, compare the affected states with Figma and link screenshots. A single walkthrough may cover many IDs. Never infer a working consumer from provider tests. Keep mandatory per-change checks. Follow the reviewed plan below when present. Otherwise the final Build checks cumulative scope, including deferred work from predecessor handoffs.
+Map acceptance IDs to the existing checks and leave the compact ID-to-evidence mapping on the Build for Review. For visible changes actually exercise the UI, compare the affected states with Figma and link screenshots. A single walkthrough may cover many IDs. Never infer a working consumer from provider tests. Keep mandatory per-change checks. Use the Spec and assigned checks. The final Build covers remaining cumulative gaps, including deferred work from predecessor handoffs.
