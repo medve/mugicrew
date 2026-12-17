@@ -135,7 +135,7 @@ func SubmitVerification(args []string, r io.Reader) error {
 				if target.Kind == contract.KindCritique {
 					return errors.New("verification input changed")
 				}
-				// Only unpinned efforts can supply an alternate base by branch.
+				// Only non-replacement efforts can supply an alternate base by branch.
 				matched := false
 				for _, b := range children {
 					if b.Parent != id || !b.Unclosed() || b.Draft() || (b.Kind != contract.KindBuild && b.Kind != contract.KindCritique) {

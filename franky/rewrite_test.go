@@ -15,7 +15,7 @@ import (
 )
 
 func TestReviewBeforeRewrite(t *testing.T) {
-	for _, kind := range []string{"ordinary", "unchanged", "conflict", "pinned", "tip-only", "moved", "unexpected"} {
+	for _, kind := range []string{"ordinary", "repin", "stale", "unchanged", "conflict", "pinned", "tip-only", "moved", "unexpected"} {
 		t.Run(kind, func(t *testing.T) {
 			ctxRepo(t, "")
 			g := func(args ...string) string {
@@ -52,7 +52,7 @@ func TestReviewBeforeRewrite(t *testing.T) {
 			spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-corpus"}}
 			b := bd.Bead{ID: "ws-build", Kind: contract.KindCritique, Parent: cp.ID, Status: "open"}
 			switch kind {
-			case "pinned":
+			case "pinned", "repin", "stale":
 				b.Description = "Tip: " + tip + "\nBase: " + base
 				g("branch", "checkpoint/ws-cp", tip)
 			case "ordinary", "conflict":
@@ -71,9 +71,19 @@ func TestReviewBeforeRewrite(t *testing.T) {
 			a.Base = base
 			h := &recordingHarness{text: "PLAN APPROVED " + a.DigestFor(cp.ID, spec)}
 			w := buildAttempt{started: b, specID: spec.ID}
+			if kind == "repin" {
+				next := g("commit-tree", g("rev-parse", "HEAD^{tree}"), "-p", tip, "-m", "sibling")
+				g("branch", "-f", "checkpoint/ws-cp", next)
+				_, err := w.currentPlan(stubCtx{h}, cp, spec)
+				cur := f.Bead(b.ID)
+				if pin, _ := git.ParseTip(cur.Description); err == nil || pin != next || bd.Paused(cur) || len(h.invs) != 0 {
+					t.Fatal("expected clean re-pin", err, cur.Description)
+				}
+				return
+			}
 			review, err := w.currentPlan(stubCtx{h}, cp, spec)
 			if kind == "conflict" {
-				if err == nil || len(h.invs) != 0 || g("rev-parse", "HEAD") != tip || g("status", "--porcelain") != "" {
+				if err == nil || !bd.PausedBy(f.Bead(b.ID), bd.PausedNotBuilt) || len(h.invs) != 0 || g("rev-parse", "HEAD") != tip || g("status", "--porcelain") != "" {
 					t.Fatal("conflict must preserve work before review", err)
 				}
 				return
@@ -83,11 +93,14 @@ func TestReviewBeforeRewrite(t *testing.T) {
 			}
 			w.scope = verificationScope(b, review, spec)
 			switch kind {
-			case "pinned":
+			case "pinned", "stale":
 				if g("rev-parse", "HEAD") != tip || len(h.invs) != 1 || !strings.Contains(h.invs[0].Prompt, "git show "+base) {
 					t.Fatal("expected target review before worker rebase")
 				}
 				g("rebase", base)
+				if kind == "stale" {
+					g("branch", "-f", "checkpoint/ws-cp", base)
+				}
 			case "unchanged", "tip-only":
 				if len(h.invs) != 0 {
 					t.Fatal("unnecessary adoption")
@@ -100,6 +113,13 @@ func TestReviewBeforeRewrite(t *testing.T) {
 			}
 			reported := g("rev-parse", "HEAD")
 			err = w.completeBuild(stubCtx{h}, f.Bead(b.ID), strings.ReplaceAll(verifiedLine(""), verifiedHead, reported))
+			if kind == "stale" {
+				cur := f.Bead(b.ID)
+				if err == nil || !bd.PausedBy(cur, bd.PausedNotBuilt) || cur.HasLabel(bd.VerificationRetryUsedLabel) || g("rev-parse", "HEAD") != reported {
+					t.Fatal("lost retained rewrite or spent retry", err)
+				}
+				return
+			}
 			if kind == "moved" || kind == "unexpected" {
 				if err == nil || strings.Contains(err.Error(), "new Checkpoint tip") != (kind == "moved") || f.Bead(b.ID).Metadata["verification_checks"] != nil {
 					t.Fatal("expected distinct refusal before recording", err)

@@ -167,7 +167,7 @@ func VerificationBase(repo git.Repo, b bd.Bead, ref string) (string, error) {
 				return "", err
 			}
 			if !owner.Unclosed() || owner.Draft() || owner.Kind != b.Kind || owner.Parent != b.Parent || owner.Description != b.Description {
-				return "", git.ErrOffPin
+				return "", errors.New("rewrite owner changed")
 			}
 			tip, err := repo.Head("refs/heads/" + d.Container)
 			if err != nil {
@@ -182,7 +182,7 @@ func VerificationBase(repo git.Repo, b bd.Bead, ref string) (string, error) {
 			base, _ := git.ParseBase(b.Description)
 			target, err := repo.Head(base + "^{commit}")
 			if err != nil || target != base {
-				return "", git.ErrOffPin
+				return "", fmt.Errorf("invalid rewrite Base %q", base)
 			}
 			return target, nil
 		}

@@ -415,7 +415,7 @@ func (a *buildAttempt) currentPlan(ctx contract.Ctx, cp, spec bd.Bead) (bd.Bead,
 	a.startTip, _ = repo.Head("refs/heads/" + git.BranchName(string(contract.KindCheckpoint), cp.ID))
 	base, err := zoro.VerificationBase(repo, bead, "HEAD")
 	if errors.Is(err, git.ErrOffPin) {
-		return cp, session.HoldBuild(bead, "retry-base", "retry-base", err.Error())
+		return cp, session.OffPinBuild(bead, repo)
 	}
 	if err != nil {
 		return cp, err
@@ -430,7 +430,7 @@ func (a *buildAttempt) currentPlan(ctx contract.Ctx, cp, spec bd.Bead) (bd.Bead,
 	}
 	cp, err = zoro.Adopt(ctx, bead, cp, spec, base, repo)
 	if errors.Is(err, git.ErrOffPin) {
-		return cp, session.HoldBuild(bead, "retry-base", "retry-base", err.Error())
+		return cp, session.OffPinBuild(bead, repo)
 	}
 	if errors.Is(err, zoro.ErrCorrection) {
 		return cp, session.HoldBuild(bead, "plan-correction-required", "verification-plan", err.Error())

@@ -398,6 +398,10 @@ func TestPinnedSupplementUsesRewriteTarget(t *testing.T) {
 	if err := exec.Command("git", "branch", "-f", "checkpoint/ws-cp", base).Run(); err != nil {
 		t.Fatal(err)
 	}
+	h := &recordingHarness{}
+	if _, err := Adopt(stubCtx{h}, b, f.Bead(cp.ID), s, base, repo); !errors.Is(err, git.ErrOffPin) || len(h.invs) != 0 {
+		t.Fatal("reviewed stale rewrite", err)
+	}
 	if err := submit(); !errors.Is(err, git.ErrOffPin) {
 		t.Fatal("stale tip", err)
 	}

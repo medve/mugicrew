@@ -14,6 +14,7 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/session"
 )
 
@@ -160,6 +161,11 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			repo, err := session.BuildRepo(fresh, wt)
 			if err != nil {
 				return err
+			}
+			if d, e := route.Route(fresh); e == nil && d.Mode == route.Replace {
+				if now, e := repo.Head("refs/heads/" + d.Container); e == nil && now != d.Tip && !repo.PublishedRewrite(fresh.ID, now) {
+					return session.OffPinBuild(fresh, repo)
+				}
 			}
 			base, err := repo.MergeBase(repo.Mainline(), report.Head)
 			if err == nil && base != a.base && a.startTip != "" {

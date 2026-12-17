@@ -241,6 +241,34 @@ func HoldBuildBehindMainline(b bd.Bead, detail string) error {
 	return errors.New("Checkpoint needs a mainline rebase")
 }
 
+// OffPinBuild shares the single re-pin with the legacy backstop, but never
+// deletes a retained effort or assumes the new tip delivered its scope.
+func OffPinBuild(b bd.Bead, repo git.Repo) error {
+	cur, err := bd.Show(b.ID)
+	if err != nil {
+		return err
+	}
+	if !cur.Unclosed() || cur.Draft() || bd.Paused(cur) || cur.Parent != b.Parent || cur.Description != b.Description || cur.Kind != b.Kind {
+		return errors.New("rewrite owner changed")
+	}
+	tip, err := containerTip(repo, git.BranchName("checkpoint", cur.Parent))
+	if err != nil {
+		return err
+	}
+	old, ok := git.ParseTip(cur.Description)
+	if ok && tip != old && repo.IsAncestor(old, tip) {
+		if body, once := repin(cur.Description, tip); once {
+			if _, err := repo.VerifyEffortHead(cur.ID, old); err == nil {
+				if err := bd.SetDescription(cur.ID, body, bd.UnderClaim(cur.ID)); err != nil {
+					return err
+				}
+				return fmt.Errorf("re-pinned clean Critique to %s before verification", tip)
+			}
+		}
+	}
+	return HoldBuild(cur, "retry-base", "off-pin", fmt.Sprintf("Checkpoint tip %s differs from pin %s. Preserve effort/%s and reconcile its work with the current tip before retrying", tip, old, cur.ID))
+}
+
 // FinishBuildTree keeps unpublished commits on the effort branch and leaves a
 // dirty or interrupted checkout intact. A retained checkout needs attention
 // before the same effort branch can be checked out again.
