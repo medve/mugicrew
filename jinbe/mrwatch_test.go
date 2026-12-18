@@ -10,12 +10,66 @@ import (
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/bd/bdtest"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/eventlog/eventlogtest"
 	"jayulabs.org/mugicrew/forge"
 	"jayulabs.org/mugicrew/git"
 )
 
 func openWatch() bd.Bead {
 	return bd.Bead{ID: "ws-watch", Kind: contract.KindMRWatch, Status: "in_progress", Parent: "ws-cp", Description: "MR: !7\n"}
+}
+
+func TestObserveMRWatchPublishesOnlyExactStatus(t *testing.T) {
+	for _, tc := range []struct {
+		name, ref, state string
+		iid              int
+		draft            bool
+		getErr           error
+		wantReads        int
+		wantObserved     bool
+	}{
+		{name: "open draft", ref: "!7", iid: 7, state: forge.StateOpened, draft: true, wantReads: 1, wantObserved: true},
+		{name: "merged", ref: "!7", iid: 7, state: forge.StateMerged, wantReads: 1, wantObserved: true},
+		{name: "failed read", ref: "!7", getErr: errors.New("unavailable"), wantReads: 1},
+		{name: "different response IID", ref: "!7", iid: 8, state: forge.StateOpened, wantReads: 1},
+		{name: "different project", ref: "other/project!7", iid: 7, state: forge.StateOpened},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cp, w := openCheckpoint(), openWatch()
+			w.Description = "MR: " + tc.ref
+			r := &jinbeSeamRec{mr: &forge.MR{IID: tc.iid, State: tc.state, Draft: tc.draft, SHA: sha40}, mrErr: tc.getErr}
+			stubJinbeSeams(t, r)
+			g := bdtest.New(t, cp, w)
+			events := eventlogtest.Capture(t)
+			err := (Jinbe{}).ObserveMRWatch(w, cp)
+			if (err == nil) != tc.wantObserved {
+				t.Errorf("ObserveMRWatch error = %v, want success %v", err, tc.wantObserved)
+			}
+			if r.mrReads != tc.wantReads || (tc.wantReads > 0 && !slices.Equal(r.projects, []forge.Project{workspaceProject})) {
+				t.Errorf("read %d MRs from %v, want %d from the Workspace project", r.mrReads, r.projects, tc.wantReads)
+			}
+			if calls := g.Calls(); len(calls) != 0 {
+				t.Errorf("status read accessed Beads: %v", calls)
+			}
+			var observed []eventlogtest.Event
+			for _, e := range *events {
+				if e.Name == "mrwatch.observed" {
+					observed = append(observed, e)
+				}
+			}
+			if tc.wantObserved {
+				if len(observed) != 1 {
+					t.Fatalf("observations = %v, want one", observed)
+				}
+				attrs := observed[0].Attrs
+				if attrs["mr"] != forge.MRCanonical(workspaceProject, 7) || attrs["state"] != tc.state || attrs["sha"] != sha40 || attrs["draft"] != tc.draft {
+					t.Errorf("status attrs = %v", attrs)
+				}
+			} else if len(observed) != 0 {
+				t.Errorf("failed or mismatched read logged observations: %v", observed)
+			}
+		})
+	}
 }
 
 // watchTick is one MR Watch tick over an MR in state with count user notes.

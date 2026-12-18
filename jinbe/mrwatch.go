@@ -53,6 +53,29 @@ func closeMRWatches(containerID, reason string) error {
 	return nil
 }
 
+// ObserveMRWatch reads status for a Watch whose pending Landing cannot cover
+// its MR. It publishes only the observation event and requires no bead claim.
+func (Jinbe) ObserveMRWatch(w, cp bd.Bead) error {
+	lg, ok, err := legsFor(cp, true)
+	if err != nil || !ok {
+		return err
+	}
+	path, iid := git.RecordedMRPath(w.Description)
+	if iid <= 0 || path != lg.mrPath {
+		return fmt.Errorf("MR Watch reference %q does not identify an MR in %s", git.MRRef(path, iid), lg.proj.Path())
+	}
+	mr, err := forgeMR(lg.proj, iid)
+	if err != nil {
+		return err
+	}
+	if mr == nil || mr.IID != iid || mr.State == "" || mr.SHA == "" {
+		return fmt.Errorf("missing or mismatched MR status for %s", forge.MRCanonical(lg.proj, iid))
+	}
+	slog.Info("mrwatch.observed", "bead", w.ID, "parent", cp.ID, "mr", forge.MRCanonical(lg.proj, iid),
+		"state", mr.State, "sha", mr.SHA, "draft", mr.Draft)
+	return nil
+}
+
 // reconcileMRWatch is the MR Watch's one read of its container's MR (Spec D4). It skips
 // while an open container has a pending Landing (mirrorMR reads the MR then, once per
 // period). Over a still-open MR it runs the Forge Review arm then the close-out arm; once the
