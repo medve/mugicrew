@@ -39,8 +39,14 @@ findings→beads protocol below instead of a report.
 The Spec axis's source is {{.SpecID}}: read its body with `bd show {{.SpecID}}`.
 Read crew doc checkpoint-rules.md: judge the **effective** Spec (its AMENDMENT
 rule), and file Critiques and pivots as it says, with the commands below.
-Check the entire pinned diff, including inherited changes, against the effective
-scope. Trace pending sibling changes to their owners. Permission to use a base
+Review the entire pinned diff, including inherited changes. For the Spec pass
+(include this in any delegated brief), trace required behavior from entry point
+to observable result through unchanged callers and callees where relevant.
+Check what happens when inputs conflict, access is missing or a dependency
+returns incomplete data. Reuse applicable evidence. Finish the pass across
+the affected requirements even after finding a blocker.
+
+Trace pending sibling changes to their owners. Permission to use a base
 does not authorize shipping those changes. An exact limit still applies to tests.
 Recheck affected findings on a new pin and cite any applicable authorization.
 Even inside the expected files, compare new layers, dependencies and persistent
@@ -115,7 +121,6 @@ If a previous accepted or fixed finding recurs, verify the same cause against
 the earlier fix and the current pin. Append `,repeat-of:<prior-critique-id>`
 and explain the evidence in the description. A different bug in the same file,
 a test rerun, a tool failure or an unavailable environment does not qualify.
-Never add either label to the aggregate nits.
 
 - File **one Critique per confirmed blocking finding**:
 
@@ -125,14 +130,9 @@ Never add either label to the aggregate nits.
 
 If it fails with *already exists* or *1213*, re-run the same create: nothing was written, and the retry gets a fresh ID.
 
-- **Nits & smells** (naming, minor duplication, style, non-blocking smells) do NOT
-  each get their own bead. Instead, file **exactly ONE aggregate "nits & smells"
-  critique** listing them, with the same create above (including
-  `--deps discovered-from:{{.ReviewID}}`) — and file it **only when you also filed ≥1 blocking
-  critique this pass**. This is a severity gate: a clean pass (zero blocking
-  findings) files NOTHING at all — never the nit bead — so nits never stall an
-  unattended run, but they still get cleaned up during the rework a blocking
-  critique triggers.
+- Never file a Critique for cosmetic preferences. Mention an optional cleanup
+  only inside a blocking finding when it falls within the same required edit.
+  It adds no acceptance condition, separate change or extra checks.
 
 {{if .SpecID -}}
 ## Raise a pivot when the Spec itself is wrong

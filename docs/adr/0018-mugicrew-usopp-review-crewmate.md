@@ -1,6 +1,6 @@
 # ADR 0018: mugicrew Usopp — a hybrid AFK reviewer that files findings as beads and lets Go drive the clean→Approval transition
 
-Status: Accepted
+Status: Accepted, with the conditional nit bead in §4 superseded on 2026-12-18.
 Date: 2026-09-24
 
 Builds on: ADR 0002 (owner-from-kind routing), ADR 0003 (stateless dispatch +
@@ -63,6 +63,12 @@ dependency is **interim**, folded into `.agents/docs/mugicrew/` by offshoot Sign
 — named here so Usopp and Sanji can't drift silently.
 
 **4. Findings → Critiques — per-blocking-finding, plus one conditional nit bead.**
+
+> Update (2026-12-18). Internal Review now files only confirmed blockers.
+> A separate cosmetic Critique consumed a worker session and verification
+> even though it could not block approval on its own. Optional cleanup belongs
+> only with the same required edit. Forge feedback still follows ADR 0317.
+
 The agent files **one `kind:critique` child of the Checkpoint per confirmed
 blocking finding** (a real bug, a spec miss, a documented-standard breach).
 Judgement-call smells and nits do **not** block; they are collected into a

@@ -64,6 +64,16 @@ func RetryInteractiveStart(once, beforeRetry func() error, readPane func() (stri
 }
 
 func newRoutingTimeout(before, after string) bool {
+	// Codex CLI 0.179.0 prints this before account/read. Other output may
+	// indicate that a turn already started.
+	const configWarning = "Warning: -c/--config is deprecated for approvals_reviewer, model_reasoning_effort. Save defaults in config.toml."
 	prior, current := visibleRows(before), visibleRows(after)
-	return len(current) == len(prior)+1 && slices.Equal(current[:len(prior)], prior) && routingTimeoutLine.MatchString(current[len(prior)].plain)
+	if len(current) <= len(prior) || !slices.Equal(current[:len(prior)], prior) {
+		return false
+	}
+	added := current[len(prior):]
+	if added[0].plain == configWarning {
+		added = added[1:]
+	}
+	return len(added) == 1 && routingTimeoutLine.MatchString(added[0].plain)
 }

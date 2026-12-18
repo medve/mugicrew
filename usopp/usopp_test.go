@@ -836,7 +836,7 @@ func TestTailTiesCritiquesWhenSessionClosesItsOwnBead(t *testing.T) {
 	}
 }
 
-// Both Critique creates (per-finding and aggregate) carry the Review's edge.
+// Only blocking findings get Critiques, each linked to the originating Review.
 func TestReviewPromptCritiqueCreatesCarryReviewEdge(t *testing.T) {
 	p := reviewPrompt(reviewArgs{ReviewID: "ws-rev", CheckpointID: "ws-cp", SpecID: "ws-spec", Branch: "checkpoint/ws-cp", Pin: "deadbeef"})
 	i := strings.Index(p, "bd create --type task --labels kind:critique")
@@ -851,17 +851,17 @@ func TestReviewPromptCritiqueCreatesCarryReviewEdge(t *testing.T) {
 	if !strings.Contains(create, "--deps discovered-from:ws-rev") {
 		t.Errorf("per-finding create lacks the Review edge: %q", create)
 	}
-	j := strings.Index(p, "aggregate")
-	if j < 0 {
-		t.Fatal("review prompt lacks the aggregate Critique section")
+	for _, want := range []string{"unchanged callers and callees", "delegated brief", "repeat-of:<prior-critique-id>"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("Spec review missing %q", want)
+		}
 	}
-	m := strings.Index(p[j:], "severity gate")
-	if m < 0 {
-		t.Fatal("review prompt lacks the severity gate after the aggregate section")
-	}
-	agg := p[j : j+m]
-	if !strings.Contains(agg, "--deps discovered-from:ws-rev") {
-		t.Errorf("aggregate create lacks the Review edge: %q", agg)
+	for _, prompt := range []string{p, reviewPrompt(reviewArgs{ReviewID: "ws-rev", CheckpointID: "ws-cp"})} {
+		if !strings.Contains(prompt, "one Critique per confirmed blocking finding") ||
+			!strings.Contains(prompt, "Never file a Critique for cosmetic preferences") ||
+			strings.Contains(prompt, "aggregate \"nits & smells\"") {
+			t.Error("internal Review must file blockers only")
+		}
 	}
 }
 

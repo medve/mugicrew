@@ -51,6 +51,7 @@ func TestRetryStart(t *testing.T) {
 }
 
 func TestRetryInteractiveStartRequiresNewBootstrapFailure(t *testing.T) {
+	const warning = "Warning: -c/--config is deprecated for approvals_reviewer, model_reasoning_effort. Save defaults in config.toml.\n"
 	const diagnostic = "Error: account/read failed: account/read failed: workspace routing discovery timed out (code -32603)\n"
 	const priorDiagnostic = "Error: account/read failed during TUI bootstrap: account/read failed: workspace routing discovery timed out (code -32603)\n"
 	exit := exec.Command("sh", "-c", "exit 1").Run()
@@ -64,6 +65,11 @@ func TestRetryInteractiveStartRequiresNewBootstrapFailure(t *testing.T) {
 		calls, guards                int
 	}{
 		{name: "current release", output: diagnostic, exit: exit, calls: 2, guards: 1},
+		{name: "CLI 0.179.0", output: warning + diagnostic, exit: exit, calls: 2, guards: 1},
+		{name: "CLI 0.179.0 exhausted", output: warning + diagnostic, exit: exit, failed: true, calls: 3, guards: 2},
+		{name: "unknown warning", output: "Warning: different config\n" + diagnostic, exit: exit, calls: 1},
+		{name: "extra output", output: warning + diagnostic + "turn started\n", exit: exit, calls: 1},
+		{name: "stale warning and timeout", before: warning + diagnostic, exit: exit, calls: 1},
 		{name: "previous release", output: priorDiagnostic, exit: exit, calls: 2, guards: 1},
 		{name: "exhaustion", output: diagnostic, exit: exit, failed: true, calls: 3, guards: 2},
 		{name: "stale diagnostic", before: diagnostic, exit: exit, calls: 1},
