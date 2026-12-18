@@ -120,7 +120,8 @@ type Loop struct {
 
 	holdChecked map[string]time.Time // Hold Errand id → last hold check end (ADR 0393); pruned when the Errand leaves the open set, memory only
 
-	checked map[string]time.Time // latch or Landing id → last effort end (Spec mc-8ymw.9 D5); memory only, so a restart makes every latch due once
+	checked      map[string]time.Time // paced effort or status read → last attempt end; memory only
+	watchReading string               // id of the one Watch status check in flight
 
 	launches  map[string]*launched // policy-launched sessions the loop remembers, to tell their evidence stages apart (progression.go); memory only
 	waits     map[string]string    // bead id → last progression.waiting cause logged, so a cause logs once per change; memory only
@@ -745,13 +746,15 @@ func (l *Loop) tick() error {
 	resumeProfiles(l.Ctx, ready)
 	pauseContexts(ready, open, paused, inProgress)
 	l.clearHolds(open)
-	cands, err := l.candidates(Readmit(ready, open), slices.Concat(open, paused, inProgress))
+	known := slices.Concat(open, paused, inProgress)
+	cands, err := l.candidates(Readmit(ready, open), known)
 	if err != nil {
 		return err
 	}
 	orphaned := Orphans(inProgress)
 	inflight := CountInflight(inProgress, orphaned)
 	l.sweep(open)
+	cands, checkWatches := l.filterCoveredWatches(cands, known)
 	cands = l.sprint.byEffectivePriority(cands, open)
 	held := map[string]bool{}
 	l.mu.Lock()
@@ -785,6 +788,7 @@ func (l *Loop) tick() error {
 	// The AFK picks and, when the opt-in policy is on, its eligible Signals and Surveys share the
 	// pool in one order of effective priority, then age: a P0 Signal is not starved by a P2 build.
 	sent := l.dispatchShared(ready, open, picked, inflight)
+	checkWatches()
 	l.noteAdmission(candidateAt, all, open, reasons, sent, capacity-active, cc)
 	return nil
 }
@@ -987,6 +991,125 @@ func (l *Loop) candidates(ready, known []bd.Bead) ([]bd.Bead, error) {
 	return out, nil
 }
 
+// mrWatchObserver is Jinbe's read-only status check, outside the claimed
+// reconciliation path. The loop still uses the normal entry point for writes.
+type mrWatchObserver interface {
+	ObserveMRWatch(watch, parent bd.Bead) error
+}
+
+// filterCoveredWatches mirrors the pending-Landing guard in reconcileMRWatch.
+// An eligible Landing can cover its own MR. For other pending Landings, the
+// Watch keeps checking its exact MR without taking a claim.
+func (l *Loop) filterCoveredWatches(candidates, known []bd.Bead) ([]bd.Bead, func()) {
+	observer, ok := l.Crew["jinbe"].(mrWatchObserver)
+	if !ok || !slices.ContainsFunc(candidates, func(b bd.Bead) bool { return b.Kind == contract.KindMRWatch }) {
+		return candidates, func() {}
+	}
+	l.mu.Lock()
+	reading := l.watchReading
+	l.mu.Unlock()
+	landings := map[string][]bd.Bead{}
+	parents := map[string]bd.Bead{}
+	for _, b := range known {
+		if b.Kind == contract.KindLanding && b.Open() {
+			landings[b.Parent] = append(landings[b.Parent], b)
+		}
+		if isContainer(b) {
+			parents[b.ID] = b
+		}
+	}
+	gitlab := sync.OnceValue(func() bool {
+		name, err := git.LandStrategyName()
+		return err == nil && name == git.LandStrategyGitlab
+	})
+	var watches []bd.Bead
+	filtered := slices.DeleteFunc(candidates, func(w bd.Bead) bool {
+		if w.Kind != contract.KindMRWatch {
+			return false
+		}
+		if reading == w.ID {
+			return true
+		}
+		pending := landings[w.Parent]
+		if len(pending) == 0 || !gitlab() {
+			return false
+		}
+		cp, ok := parents[w.Parent]
+		if !ok || !cp.Unclosed() || git.RecordedMR(w.Description) <= 0 {
+			return false
+		}
+		if reading == "" {
+			watches = append(watches, w)
+		}
+		return true
+	})
+	return filtered, func() {
+		if len(watches) != 0 && !l.leaving() {
+			l.checkPendingWatches(observer, watches, parents, landings)
+		}
+	}
+}
+
+// checkPendingWatches runs after dispatch. Candidacy alone says nothing about
+// whether a Landing could get a slot or claim. Use the local in-flight set and
+// Landing pacing, and fall back to the exact read when the board reports a gap.
+func (l *Loop) checkPendingWatches(observer mrWatchObserver, watches []bd.Bead, parents map[string]bd.Bead, landings map[string][]bd.Bead) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var next bd.Bead
+	var last time.Time
+	for _, w := range watches {
+		cp := parents[w.Parent]
+		path, iid := git.RecordedMRPath(w.Description)
+		stale := slices.ContainsFunc(l.sprint.board.StaleWatches, func(g WatchGap) bool { return g.ID == w.ID })
+		covered := !bd.Paused(cp) && !stale && slices.ContainsFunc(landings[w.Parent], func(b bd.Bead) bool {
+			landingPath, landingIID := git.RecordedMRPath(b.Description)
+			if bd.Paused(b) || landingPath != path || landingIID != iid {
+				return false
+			}
+			if at, ok := l.checked[b.ID]; ok && now().Sub(at) < l.LandingPoll {
+				return true
+			}
+			for _, running := range l.inflight {
+				if running.ID == b.ID {
+					return true
+				}
+			}
+			return false
+		})
+		attempted := l.checked[watchStatusKey(w)]
+		if !covered && (attempted.IsZero() || now().Sub(attempted) >= l.LandingPoll) && (next.ID == "" || attempted.Before(last)) {
+			next, last = w, attempted
+		}
+	}
+	if next.ID != "" {
+		l.readWatchStatus(observer, next, parents[next.Parent])
+	}
+}
+
+// Use a separate pacing key so the last read-only attempt never delays claimed
+// reconciliation after the Landing closes.
+func watchStatusKey(w bd.Bead) string {
+	ref, _ := git.ParseLine(w.Description, git.MRKey)
+	return "mrwatch-read:" + w.ID + ":" + w.Parent + ":" + ref
+}
+
+// readWatchStatus starts one background read with l.mu held by the tick.
+func (l *Loop) readWatchStatus(observer mrWatchObserver, w, cp bd.Bead) {
+	l.watchReading = w.ID
+	l.wg.Add(1)
+	go func() {
+		defer l.wg.Done()
+		if err := observer.ObserveMRWatch(w, cp); err != nil {
+			slog.Warn("mrwatch.status_failed", "bead", w.ID, "err", err)
+		}
+		l.markChecked(watchStatusKey(w))
+		l.mu.Lock()
+		l.watchReading = ""
+		l.mu.Unlock()
+	}()
+}
+
 // ClearHolds is the hold clearing step the tick runs as housekeeping (ADR 0393): Jinbe
 // owns it, main wires it, and nil is no step. due and checked carry the loop's pacing.
 var ClearHolds func(open []bd.Bead, due func(id string) bool, checked func(id string))
@@ -1032,7 +1155,9 @@ func (l *Loop) pruneChecked(ready []bd.Bead) {
 		if strings.HasPrefix(id, "rebase:") && now().Sub(checked) < time.Minute {
 			continue
 		}
-		if now().Sub(checked) >= retention && !slices.ContainsFunc(ready, func(b bd.Bead) bool { return b.ID == id }) {
+		if now().Sub(checked) >= retention && !slices.ContainsFunc(ready, func(b bd.Bead) bool {
+			return b.ID == id || (b.Kind == contract.KindMRWatch && watchStatusKey(b) == id)
+		}) {
 			delete(l.checked, id)
 		}
 	}
