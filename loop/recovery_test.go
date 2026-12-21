@@ -472,11 +472,13 @@ func TestRepairSignalDelivery(t *testing.T) {
 	if !repairDelivered(x, "new", v) {
 		t.Error("charted repair")
 	}
-	other := spec
+	other := fix
 	other.ID = "other"
+	v.beads[other.ID] = other
+	v.landed[other.ID] = v.landed[fix.ID]
 	g.Seed(other)
 	if repairDelivered(x, "new", v) {
-		t.Error("two Specs")
+		t.Error("two delivered Checkpoints")
 	}
 	other.CausedBy = ""
 	g.Seed(other)
