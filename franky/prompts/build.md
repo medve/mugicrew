@@ -133,7 +133,7 @@ cannot prove delivery. Report any unresolved check or missing delivery using the
 applicable existing retry or hold with evidence. Preserve active holds. Franky
 records a verified claim as a `No change:` comment, and independent Review follows.
 
-{{end}}End your final message with one JSON object and
+{{end}}If the bead remains open, end your final message with one JSON object and
 nothing after it. Write it as plain text, not inside a code fence. A result that
 cannot be read, or has an unknown or missing field, is sent back to you once with
 the field named. The required fields, by result:

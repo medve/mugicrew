@@ -269,9 +269,12 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				t.Fatal("ordinary checks cannot defer local coverage")
 			}
 			for _, want := range []string{
-				"Group compatible browser scenarios on the same HEAD", "outer `exec` more time", "same cell",
+				"Check existing runner evidence first", "Group compatible HTTP and browser scenarios on the same HEAD",
+				"Keep incompatible fixtures in separate stacks", "Never share a mutable stack across worktrees", "outer `exec` more time", "same cell",
 				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks", "same HEAD and equivalent checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
+				"a safe label identifying the command or target and scope", "Keep credentials and sensitive arguments out of the label",
+				"(( $# >= 2 ))", "target=$1 shift", "Reuse a receipt only if it identifies the matching HEAD, command and scope and records the final exit",
 				`time flock --verbose /tmp/mugicrew-heavy.lock "$@"`, "lock wait and total elapsed time",
 				`|| rc=$? printf 'done: exit=%s\n' "$rc" } >"$log" 2>&1 tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
 				"Rejoin a running check", "request background execution up front", "7200000 ms", "Only exit 75", "under the same heavy lock",

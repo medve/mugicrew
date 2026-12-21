@@ -60,16 +60,19 @@ Run ordinary checks directly by default, including Corpus `make check-repository
 Python unit tests, focused specs, lightweight Bats and lint. Inspect the target
 or dry run for actual work. On Linux share one lock only for heavy work such as
 migrations, full builds, broad suites and heavy integration or browser stacks.
-Group compatible browser scenarios on the same HEAD in one focused run
-when the project runner supports it. Preserve its phase order, isolated
-fixtures and cleanup. Never share a mutable stack across worktrees.
+Check existing runner evidence first. Group compatible HTTP and browser scenarios
+on the same HEAD in one focused run when the runner supports it. Preserve phase
+order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
+mutable stack across worktrees.
 
 Capture output and exit status on the first run, before reading the log with
-`tail`. Reuse the runner's log or pass the required heavy command and its
-arguments to this Bash wrapper. Set `target` to the check's safe label.
+`tail`. Reuse the runner's log or pass a safe label identifying the command or
+target and scope to this Bash wrapper, followed by the command and its arguments.
+Keep credentials and sensitive arguments out of the label.
 
-    (( $# )) || { printf 'Pass the required check and arguments.\n' >&2; exit 2; }
-    target='required check'
+    (( $# >= 2 )) && [[ $1 =~ [[:alnum:]] ]] || { printf 'Pass a safe check label and the command.\n' >&2; exit 2; }
+    target=$1
+    shift
     dir=$(git rev-parse --absolute-git-dir) || exit 1
     log=$(mktemp "$dir/test-db.XXXXXXXX" || mktemp "/tmp/mugicrew-test-db.{{.BeadID}}.XXXXXXXX") || exit 1
     printf 'log=%s\n' "$log"
@@ -95,7 +98,8 @@ notification. Never poll by process name or launch a duplicate.
 For long commands with nested waits, give the outer `exec` more time than
 the inner `write_stdin` (e.g. 60 s outside, 55 s inside). If the outer call
 yields, use `wait` on the same cell with a long interval.
-Reuse only a matching HEAD, command and scope with a known final exit.
+Reuse a receipt only if it identifies the matching HEAD, command and scope and
+records the final exit.
 An interrupted log leaves verification pending.
 
 {{if and (ne .VerificationRepo "caselaw-corpus") (ne .VerificationRepo "caselaw-manage") -}}

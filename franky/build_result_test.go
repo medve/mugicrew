@@ -147,10 +147,13 @@ func TestCombinedVerificationOnly(t *testing.T) {
 
 func TestNoChangeIsOfferedToBuildsButNotToPinnedCritiqueRewrites(t *testing.T) {
 	build := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp"})
-	verdict, evidence, found := strings.Cut(build, "## Evidence-only completion\n")
-	evidence, _, _ = strings.Cut(evidence, "End your final message")
-	if !found || strings.Count(build, `"no_change"`) != 1 {
+	verdict, report, foundAction := strings.Cut(build, "## Evidence-only completion\n")
+	evidence, _, foundReport := strings.Cut(report, "If the bead remains open, end your final message with one JSON object")
+	if !foundAction || strings.Count(build, `"no_change"`) != 1 {
 		t.Fatal("the Build prompt must give one no_change example in the evidence-only action")
+	}
+	if !foundReport {
+		t.Fatal("the JSON report must apply only when the bead remains open")
 	}
 	if !strings.Contains(verdict, "Keep a Critique for missing verification open and follow Evidence-only completion below") {
 		t.Fatal("the verdict guidance must direct missing verification to the evidence-only action")
