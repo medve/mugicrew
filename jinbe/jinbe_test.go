@@ -650,6 +650,26 @@ func TestLandingTrailerPresentClosesWithoutLanding(t *testing.T) {
 	}
 }
 
+func TestLandingReadFailureBeforeStalePin(t *testing.T) {
+	timeout := errors.New("read Bead Graph root: i/o timeout")
+	r := &jinbeSeamRec{head: "newtip", landedErr: timeout}
+	g := seedJinbe(t, r, openLanding("oldpin"), bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "in_progress"})
+	if err := landingRun(r, "oldpin"); !errors.Is(err, timeout) {
+		t.Fatalf("lost read error: %v", err)
+	}
+	if l, _ := g.Show("ws-land"); !l.Open() || len(r.landed) != 0 {
+		t.Fatalf("failed read mutated landing: %v %v", l.Status, r.landed)
+	}
+	r.landedErr = nil
+	r.fetchLands = true
+	if err := landingRun(r, "oldpin"); err != nil {
+		t.Fatal(err)
+	}
+	if l, _ := g.Show("ws-land"); l.CloseReason != "landed: landsha" {
+		t.Fatalf("recovery: %s", l.CloseReason)
+	}
+}
+
 // A pin behind the branch head closes the Landing obsolete, with no land call.
 func TestLandingPinBehindHeadIsObsolete(t *testing.T) {
 	r := &jinbeSeamRec{head: "newtip"}

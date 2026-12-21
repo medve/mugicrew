@@ -597,6 +597,8 @@ func reconcileLandingOnce(l bd.Bead) (nested []any, _ error) {
 		return nested, landedClose(l, cp, branch, sha, name, lg) // before step 2: a stale pin merged is landed, not obsolete
 	} else if foreign := (*git.ForeignLanding)(nil); errors.As(err, &foreign) {
 		return nested, bd.HoldForeign(cp, foreign) // the Landing stays open (ADR 0187 §3)
+	} else if !errors.Is(err, git.ErrNotLanded) {
+		return nested, err // only a confirmed miss permits stale-pin cleanup
 	}
 	pin, _ := git.ParseCommit(l.Description)
 	head, err := lg.head("refs/heads/" + branch)
