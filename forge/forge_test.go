@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // fakeGlab puts a shell script named glab first on PATH. It prints responses/<n>
@@ -688,14 +690,38 @@ func TestPreflightTimeouts(t *testing.T) {
 			log := fakeGlab(t, tc.first, next, next, ok)
 			var err error
 			if tc.auth {
-				err = CheckAuth(proj.Host)
+				err = PreflightAuth(proj.Host)
 			} else {
-				err = CheckSettings(proj)
+				err = PreflightSettings(proj)
 			}
 			argv, _ := os.ReadFile(log)
 			if (err != nil) != tc.wantError || strings.Count(string(argv), "\n") != tc.wantCalls {
 				t.Fatalf("calls: %s error: %v", argv, err)
 			}
 		})
+	}
+}
+
+func TestPreflightRejectsPartialSuccess(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nprintf 'HTTP/2.0 200 OK\\n\\n{}'\nexec sleep 10\n"
+	if err := os.WriteFile(filepath.Join(dir, "glab"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := readSettings(ctx, proj); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected deadline, got %v", err)
+	}
+}
+
+func TestDoctorAuthDoesNotRetry(t *testing.T) {
+	log := fakeGlab(t, "API call failed: context deadline exceeded", "HTTP 200 OK")
+	if CheckAuth(proj.Host) == nil {
+		t.Fatal("unexpected success")
+	}
+	if argv, _ := os.ReadFile(log); strings.Count(string(argv), "\n") != 1 {
+		t.Fatal("doctor retried")
 	}
 }

@@ -521,6 +521,9 @@ func ReadSettings(p Project) (Settings, error) {
 
 func readSettings(ctx context.Context, p Project) (Settings, error) {
 	body, err := callFieldContext(ctx, p, "GET", "", "description", "")
+	if ctx.Err() != nil {
+		return Settings{}, ctx.Err()
+	}
 	if err != nil {
 		return Settings{}, err
 	}
@@ -551,8 +554,8 @@ func preflightRead(read func(context.Context) error) error {
 	}, ctx.Err)
 }
 
-// CheckSettings checks the project's trailer policy before starting a loop.
-func CheckSettings(p Project) error {
+// PreflightSettings checks the project's trailer policy before starting a loop.
+func PreflightSettings(p Project) error {
 	return preflightRead(func(ctx context.Context) error {
 		s, err := readSettings(ctx, p)
 		if err != nil {
@@ -563,20 +566,27 @@ func CheckSettings(p Project) error {
 }
 
 // CheckAuth fails loudly when glab is missing or not logged in to host.
-func CheckAuth(host string) error {
-	return preflightRead(func(ctx context.Context) error {
-		cmd := exec.CommandContext(ctx, "glab", "auth", "status", "--hostname", host)
+func CheckAuth(host string) error { return checkAuth(context.Background(), host) }
+
+// PreflightAuth checks login before starting a loop.
+func PreflightAuth(host string) error {
+	return preflightRead(func(ctx context.Context) error { return checkAuth(ctx, host) })
+}
+
+func checkAuth(ctx context.Context, host string) error {
+	cmd := exec.CommandContext(ctx, "glab", "auth", "status", "--hostname", host)
+	if ctx.Done() != nil {
 		cmd.WaitDelay = time.Second
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a loop's Ctrl-C drains; it must not kill a Forge call (ADR 0050)
-		out, err := cmd.CombinedOutput()
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err != nil {
-			return fmt.Errorf("forge: glab is not usable for %s (installed and logged in?): %w: %s", host, err, strings.TrimSpace(string(out)))
-		}
-		return nil
-	})
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return fmt.Errorf("forge: glab is not usable for %s (installed and logged in?): %w: %s", host, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 // ProjectRefusal is a project setting that would drop the land trailer from
