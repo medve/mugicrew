@@ -52,10 +52,9 @@ checks remain on this intermediate slice, report `full_suite.status` as
 `full_suite` describes the required local scope for this slice. Report
 `passed` when that scope passes, even if a later slice owns a final check.
 {{end -}}
-A Build or Critique does not by itself require a broad run. If the repository or reviewed
-plan requires broad coverage, the final change runs that required local
-coverage once on the combined tree. Identify that requirement before running
-it and name any outstanding final check in the handoff.
+Read the repository and effective Spec for assigned checks and expected outcomes.
+Run required combined coverage once on the final tree when this effort owns it.
+Name any outstanding combined check in the handoff.
 
 Run ordinary checks directly by default, including Corpus `make check-repository`,
 Python unit tests, focused specs, lightweight Bats and lint. Inspect the target
@@ -66,16 +65,18 @@ when the project runner supports it. Preserve its phase order, isolated
 fixtures and cleanup. Never share a mutable stack across worktrees.
 
 Capture output and exit status on the first run, before reading the log with
-`tail`. Reuse the runner's log or use a unique file. Use this Bash example
-only when the plan already requires the heavy foreground check.
+`tail`. Reuse the runner's log or pass the required heavy command and its
+arguments to this Bash wrapper. Set `target` to the check's safe label.
 
+    (( $# )) || { printf 'Pass the required check and arguments.\n' >&2; exit 2; }
+    target='required check'
     dir=$(git rev-parse --absolute-git-dir) || exit 1
     log=$(mktemp "$dir/test-db.XXXXXXXX" || mktemp "/tmp/mugicrew-test-db.{{.BeadID}}.XXXXXXXX") || exit 1
     printf 'log=%s\n' "$log"
     {
-        printf 'head=%s command=make test-db PGTAP_FILES=%s\n' "$(git rev-parse HEAD)" "${PGTAP_FILES:-ALL}"
+        printf 'head=%s target=%s PGTAP_FILES=%s\n' "$(git rev-parse HEAD)" "$target" "${PGTAP_FILES:-ALL}"
         rc=0
-        time flock --verbose /tmp/mugicrew-heavy.lock make test-db || rc=$?
+        time flock --verbose /tmp/mugicrew-heavy.lock "$@" || rc=$?
         printf 'done: exit=%s\n' "$rc"
     } >"$log" 2>&1
     tail -n 20 "$log"

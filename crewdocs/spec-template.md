@@ -60,9 +60,9 @@ or `deployed` for checks on an environment. Read the owning repository's
 instructions and verify the target exists. Name the test, job or evidence
 source, scope and expected result. Keep shell commands out of Verify lines.
 
-Assign focused checks to the changing slice. Explain any required broad check
-and assign it once to the final combined change. Name the owner of pending
-checks. Keep them pending until observed.
+Assign focused checks to the changing slice. For each required broad check,
+record the command, expected outcome and execution stage in Testing Decisions.
+Name the owner of pending checks. Keep them pending until observed.
 
 ## Out of Scope
 

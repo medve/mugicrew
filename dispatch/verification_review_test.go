@@ -534,6 +534,9 @@ func TestNativeBuildNoChangeRetryTextStatesTheRuleOnce(t *testing.T) {
 	if n := strings.Count(strings.ToLower(got[0]), "name a "); n > 1 || strings.Contains(got[0], "checkpoint tip that") {
 		t.Fatalf("retry text repeats or garbles the rule: %q", got[0])
 	}
+	if !strings.Contains(got[0], "Omit no_change only if this effort delivers changes of its own") {
+		t.Fatalf("retry text must preserve the evidence-only claim: %q", got[0])
+	}
 }
 
 // Live diagnosis: workers wrapped the result in a ```json fence, or wrote a field the

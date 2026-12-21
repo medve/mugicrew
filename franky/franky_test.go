@@ -270,9 +270,9 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 			}
 			for _, want := range []string{
 				"Group compatible browser scenarios on the same HEAD", "outer `exec` more time", "same cell",
-				"reproduce the failing check first", "required local coverage once", "only failed, missing or invalidated checks", "same HEAD and equivalent checks",
+				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks", "same HEAD and equivalent checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
-				"time flock --verbose /tmp/mugicrew-heavy.lock", "lock wait and total elapsed time",
+				`time flock --verbose /tmp/mugicrew-heavy.lock "$@"`, "lock wait and total elapsed time",
 				`|| rc=$? printf 'done: exit=%s\n' "$rc" } >"$log" 2>&1 tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
 				"Rejoin a running check", "request background execution up front", "7200000 ms", "Only exit 75", "under the same heavy lock",
 				"test-db.XXXXXXXX", "/tmp/mugicrew-test-db.mc-" + kind + ".*", "Never poll by process name",
@@ -287,7 +287,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 					t.Errorf("prompt misses verification guidance %q", want)
 				}
 			}
-			for _, legacy := range []string{"queue-test", "controller runs", "Run the typecheck (or build)", "the tests, the full suite", "use its owning Nx target"} {
+			for _, legacy := range []string{"queue-test", "controller runs", "Run the typecheck (or build)", "the tests, the full suite", "use its owning Nx target", "/tmp/mugicrew-heavy.lock make test-db"} {
 				if strings.Contains(flat, legacy) {
 					t.Errorf("prompt retains blanket check guidance %q", legacy)
 				}
