@@ -70,9 +70,8 @@ is needed. Report a failed check with its reproduction.
 {{else}}
 ## A Critique that needs no change
 
-{{if not .Replace}}A missing verification receipt is work. Keep that Critique open, run the
-requested focused check and return verified with no_change evidence
-or hold with the unresolved failure.
+{{if not .Replace}}Keep a Critique for missing verification open and follow Evidence-only completion below.
+
 {{end}}
 If this is a filed Critique and, on reading the code, it is not needed or is
 already fixed, commit nothing and close it yourself with a verdict-prefixed
@@ -120,7 +119,21 @@ Checkpoint's changes.
 {{- end}}
 {{end}}Do not run `mugicrew integrate` yourself.
 
-{{if not .Combined}}For a Build or changed Critique, {{end}}end your final message with one JSON object and
+{{if not (or .Combined .Replace)}}## Evidence-only completion
+
+If a sibling already delivered the whole scope and your effort adds only evidence,
+commit nothing. Run the missing checks on your clean HEAD with the current
+Checkpoint tip's exact tree. Include all required checks and the self-review in
+the `verified` result below and add, for example,
+`"no_change":{"evidence":"ws-build delivered this scope (Build: ws-build at <commit> on the Checkpoint)"}`.
+Check that the named sibling is closed, delivered the scope, and has its own
+trailer in `git log <mainline>..checkpoint/{{.Checkpoint}}`. You can cite that
+trailered commit instead. A log receipt, a hand commit or a mainline commit alone
+cannot prove delivery. Report any unresolved check or missing delivery using the
+applicable existing retry or hold with evidence. Preserve active holds. Franky
+records a verified claim as a `No change:` comment, and independent Review follows.
+
+{{end}}If the bead remains open, end your final message with one JSON object and
 nothing after it. Write it as plain text, not inside a code fence. A result that
 cannot be read, or has an unknown or missing field, is sent back to you once with
 the field named. The required fields, by result:
@@ -129,7 +142,7 @@ the field named. The required fields, by result:
   `checks` (one or more `{"name","status","evidence"}`), `build_check`,
   `full_suite` and `self_review` (each `{"status","evidence"}`). `status` is
   `passed` (or `not-applicable`, except for `self_review`), and `evidence` is the
-  command run and what it observed. {{if .Combined}}`full_suite.status` must be `passed`.{{else if .DeferredSuite}}Follow the legacy `full_suite` exception in Verification scope.{{end}}{{if not (or .Combined .Replace)}} `no_change` is optional.{{end}} There is
+  command run and what it observed. {{if .Combined}}`full_suite.status` must be `passed`.{{else if .DeferredSuite}}Follow the legacy `full_suite` exception in Verification scope.{{end}} There is
   no `reason` field: the explanation goes in `evidence`.
 - `retry`, `hold` and `behind-mainline`: `build_result` and `detail`, plus `cause` for a
   retry or a hold on a separate technical repair.
@@ -152,18 +165,6 @@ cannot resolve in place and report the hold so the controller preserves it.{{end
   Keep `artifact`, `decisions` and `research` inside `handoff`. Omit unknown
   fields and link only evidence the successor needs. Franky records the verified
   revision and suite evidence from your report when it accepts the Build.
-{{- if and (not .Replace) (not .Combined)}}
-- When the Checkpoint already contains this slice's whole scope (a sibling or
-  an earlier commit delivered it) and your effort adds nothing, commit nothing
-  and add `"no_change":{"evidence":"<where the scope already lives>"}` to the
-  result. The evidence must name a closed sibling Build that
-  delivered the scope, or a commit on the Checkpoint but not on mainline
-  (`git log <mainline>..HEAD`) that carries that sibling's `Build:` trailer; a
-  commit already on mainline or a hand commit does not count. Franky checks it, records the claim as a `No change:` comment and publishes no
-  commit. It refuses the claim unless your clean HEAD has exactly the
-  Checkpoint tip's tree. Every required check and the self-review must still
-  have passed on that HEAD. Independent review still runs at the Checkpoint.
-{{- end}}
 - For an authorized recoverable local verification failure, return
   `{"build_result":"retry","cause":"test-environment","detail":"<failed or missing check, observed cause, authorized next action>"}`.
   Use `test-environment`, `migration-conflict`, or `local-check` as appropriate.

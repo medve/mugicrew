@@ -153,12 +153,24 @@ func TestPromptRenders(t *testing.T) {
 
 func TestReviewPromptShowsVerificationPlan(t *testing.T) {
 	args := reviewArgs{SpecID: "ws-spec"}
-	if p := reviewPrompt(args); strings.Contains(p, "these planned checks") {
-		t.Fatal("legacy Spec shows verification plan instructions")
+	for _, args := range []reviewArgs{args, {}} {
+		p := reviewPrompt(args)
+		if strings.Contains(p, "Planned checks:") {
+			t.Fatal("the planned checks heading must require rows")
+		}
+		for _, want := range []string{
+			"`verification_checks`", "required jobs or services on the pinned tree",
+			"A successful substep leaves omitted jobs and services unproven", "one evidence-only Critique",
+			"closed sibling that delivered the scope", "owner and next step",
+		} {
+			if !strings.Contains(p, want) {
+				t.Errorf("review without planned rows missing %q", want)
+			}
+		}
 	}
 	args.Checks = []bd.PlannedCheck{{ID: "AC3", Method: "ci", Evidence: "the integration job passes"}, {ID: "AC3", Method: "ci", Evidence: "type check passes"}}
 	p := reviewPrompt(args)
-	for _, want := range []string{`AC3 | ci | "the integration job passes"`, `AC3 | ci | "type check passes"`, "every distinct outcome", "as pending with their owner and next step"} {
+	for _, want := range []string{"Planned checks:", `AC3 | ci | "the integration job passes"`, `AC3 | ci | "type check passes"`, "each criterion's distinct outcomes"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("review prompt missing %q", want)
 		}

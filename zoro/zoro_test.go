@@ -1009,6 +1009,20 @@ func TestSlicingPromptRenders(t *testing.T) {
 	}
 }
 
+func TestSlicingPromptAssignsCombinedVerification(t *testing.T) {
+	p := strings.Join(strings.Fields(slicingPrompt("mc-x")), " ")
+	for _, want := range []string{
+		"name the responsible Build in its body, with the Spec's command and expected outcome",
+		"sole Build or the existing Build where the relevant dependencies converge",
+		"let Review check existing coverage and identify any specific gap",
+		"Do not add a dependency or stage just to assign verification",
+	} {
+		if !strings.Contains(p, want) {
+			t.Errorf("slicing prompt missing %q", want)
+		}
+	}
+}
+
 // An in-process effort killed under abort (ADR 0083) surfaces as a failure: a
 // harness Run error makes Zoro's Run return non-nil, never a success.
 func TestRunPropagatesHarnessError(t *testing.T) {

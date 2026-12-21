@@ -287,7 +287,7 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 // retryAdvice tells the next worker what to do for a retry whose cause the worker
 // did not write itself.
 var retryAdvice = map[string]string{
-	"invalid-no-change-evidence": " Name in the no_change evidence a closed sibling Build that delivered the scope and whose trailer is on the Checkpoint, or a commit that is on the Checkpoint but not on mainline and carries that sibling's trailer; or drop the claim and verify your own change.",
+	"invalid-no-change-evidence": " Cite a closed sibling that delivered the scope and has its trailer on the Checkpoint ahead of mainline, or cite that trailered commit. Omit no_change only if this effort delivers changes of its own. If you cannot verify the delivery, report the blocker.",
 	"checkpoint-moved":           " Re-sync onto the current Checkpoint tip, report the new HEAD with focused evidence. If the Checkpoint already holds this slice's whole scope, report verified with no_change evidence naming the delivering commit or closed sibling Build.",
 	"unbound-verification":       " Report the HEAD that is committed, clean and, for a Conflict, already published by mugicrew integrate.",
 }

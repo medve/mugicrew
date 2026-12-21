@@ -52,30 +52,34 @@ checks remain on this intermediate slice, report `full_suite.status` as
 `full_suite` describes the required local scope for this slice. Report
 `passed` when that scope passes, even if a later slice owns a final check.
 {{end -}}
-A Build or Critique does not by itself require a broad run. If the repository or reviewed
-plan requires broad coverage, the final change runs that required local
-coverage once on the combined tree. Identify that requirement before running
-it and name any outstanding final check in the handoff.
+Read the repository and effective Spec for assigned checks and expected outcomes.
+Run required combined coverage once on the final tree when this effort owns it.
+Name any outstanding combined check in the handoff.
 
 Run ordinary checks directly by default, including Corpus `make check-repository`,
 Python unit tests, focused specs, lightweight Bats and lint. Inspect the target
 or dry run for actual work. On Linux share one lock only for heavy work such as
 migrations, full builds, broad suites and heavy integration or browser stacks.
-Group compatible browser scenarios on the same HEAD in one focused run
-when the project runner supports it. Preserve its phase order, isolated
-fixtures and cleanup. Never share a mutable stack across worktrees.
+Check existing runner evidence first. Group compatible HTTP and browser scenarios
+on the same HEAD in one focused run when the runner supports it. Preserve phase
+order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
+mutable stack across worktrees.
 
 Capture output and exit status on the first run, before reading the log with
-`tail`. Reuse the runner's log or use a unique file. Use this Bash example
-only when the plan already requires the heavy foreground check.
+`tail`. Reuse the runner's log or pass a safe label identifying the command or
+target and scope to this Bash wrapper, followed by the command and its arguments.
+Keep credentials and sensitive arguments out of the label.
 
+    (( $# >= 2 )) && [[ $1 =~ [[:alnum:]] ]] || { printf 'Pass a safe check label and the command.\n' >&2; exit 2; }
+    target=$1
+    shift
     dir=$(git rev-parse --absolute-git-dir) || exit 1
     log=$(mktemp "$dir/test-db.XXXXXXXX" || mktemp "/tmp/mugicrew-test-db.{{.BeadID}}.XXXXXXXX") || exit 1
     printf 'log=%s\n' "$log"
     {
-        printf 'head=%s command=make test-db PGTAP_FILES=%s\n' "$(git rev-parse HEAD)" "${PGTAP_FILES:-ALL}"
+        printf 'head=%s target=%s PGTAP_FILES=%s\n' "$(git rev-parse HEAD)" "$target" "${PGTAP_FILES:-ALL}"
         rc=0
-        time flock --verbose /tmp/mugicrew-heavy.lock make test-db || rc=$?
+        time flock --verbose /tmp/mugicrew-heavy.lock "$@" || rc=$?
         printf 'done: exit=%s\n' "$rc"
     } >"$log" 2>&1
     tail -n 20 "$log"
@@ -94,7 +98,8 @@ notification. Never poll by process name or launch a duplicate.
 For long commands with nested waits, give the outer `exec` more time than
 the inner `write_stdin` (e.g. 60 s outside, 55 s inside). If the outer call
 yields, use `wait` on the same cell with a long interval.
-Reuse only a matching HEAD, command and scope with a known final exit.
+Reuse a receipt only if it identifies the matching HEAD, command and scope and
+records the final exit.
 An interrupted log leaves verification pending.
 
 {{if and (ne .VerificationRepo "caselaw-corpus") (ne .VerificationRepo "caselaw-manage") -}}

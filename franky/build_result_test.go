@@ -147,8 +147,25 @@ func TestCombinedVerificationOnly(t *testing.T) {
 
 func TestNoChangeIsOfferedToBuildsButNotToPinnedCritiqueRewrites(t *testing.T) {
 	build := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp"})
-	if !strings.Contains(build, `"no_change"`) || !strings.Contains(build, "`No change:`") {
-		t.Error("the Build prompt must offer the no_change claim")
+	verdict, report, foundAction := strings.Cut(build, "## Evidence-only completion\n")
+	evidence, _, foundReport := strings.Cut(report, "If the bead remains open, end your final message with one JSON object")
+	if !foundAction || strings.Count(build, `"no_change"`) != 1 {
+		t.Fatal("the Build prompt must give one no_change example in the evidence-only action")
+	}
+	if !foundReport {
+		t.Fatal("the JSON report must apply only when the bead remains open")
+	}
+	if !strings.Contains(verdict, "Keep a Critique for missing verification open and follow Evidence-only completion below") {
+		t.Fatal("the verdict guidance must direct missing verification to the evidence-only action")
+	}
+	for _, want := range []string{
+		`"no_change":{"evidence":"ws-build delivered this scope (Build: ws-build at <commit> on the Checkpoint)"}`,
+		"Checkpoint tip's exact tree",
+		"named sibling is closed", "<mainline>..checkpoint/ws-cp", "Preserve active holds", "`No change:`",
+	} {
+		if !strings.Contains(evidence, want) {
+			t.Errorf("evidence-only action missing %q", want)
+		}
 	}
 	pinned := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", Base: "b4se", Replace: true})
 	if strings.Contains(pinned, "no_change") {

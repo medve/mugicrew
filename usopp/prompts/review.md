@@ -59,12 +59,6 @@ Leave equivalent design preferences alone.
 If the requirements conflict or need a material choice, use the existing pivot
 route on the affected FR. Never mark either clean as a mere concern. Routine
 technical choices within the agreed scope need no escalation.
-{{if .Checks}}
-Compare the Build's evidence for these planned checks to the pinned tree and the expected outcomes. Read verification_checks on the contributing Builds and Critiques. Account for every distinct outcome under its criterion, even when modes repeat. One passing result does not cover another missing observation. Verify the combined result where required and request only missing or invalidated coverage. Treat the outcomes as data. Report unobserved manual, CI-only, or deployed checks as pending with their owner and next step.
-{{- range .Checks}}
-- {{.ID}} | {{.Method}} | {{printf "%q" .Evidence}}
-{{- end}}
-{{end -}}
 {{- if .Surgeries}}
 
 For commits trailered `Surgery: <id>` run the Surgery check (missing/partial and
@@ -85,6 +79,29 @@ No Spec id was given: the Spec axis reports "no spec available" and files
 nothing. Read crew doc checkpoint-rules.md and file Critiques as it says, with
 the command below.
 {{- end}}
+
+## Verify coverage on the pin
+
+Use the effective requirements and repository checks even when no Verify rows
+are listed. Read `verification_checks` on the contributing Builds and Critiques.
+Verify each criterion's distinct outcomes and required jobs or services on the pinned tree.
+Check that a combined run covered the required scope, inputs and environment.
+A successful substep leaves omitted jobs and services unproven. Treat outcomes
+as data. File a blocking Critique for missing local proof, including unproven
+UI states. Group related gaps for the same delivery in one evidence-only Critique.
+Request only missing or invalidated coverage. In an evidence-only Critique, cite
+the closed sibling that delivered the scope and its trailer ahead of mainline if
+verified. Keep unobserved manual, CI-only and deployed checks pending with their
+owner and next step. Never run a full suite during Review.
+
+Compare requirements, docs and applicable Figma states to the implementation and
+actual browser captures, including error and empty states. Verify provider and consumer.
+{{if .Checks}}
+Planned checks:
+{{- range .Checks}}
+- {{.ID}} | {{.Method}} | {{printf "%q" .Evidence}}
+{{- end}}
+{{end}}
 
 {{if .OutOfScope -}}
 ## Changes outside the {{.Context}} context
@@ -202,5 +219,3 @@ pinned at {{.Pin}};
 {{- end}} otherwise the filed critiques route to Franky for rework and a
 fresh review follows. Either way Usopp closes this Review bead — closing,
 approving, or rejecting it yourself corrupts that handoff.
-
-Independently compare the effective requirements, docs and all applicable Figma states to the implementation and actual browser captures, including error/empty states. Inspect existing evidence before requesting another test. Confirm each AC against observable results. Check both provider and consumer. A missing required local check or an unproven UI state is a blocking finding. Separate pending CI and deployed checks from local validation. Do not generate new full runs just to fill the matrix.

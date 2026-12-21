@@ -67,7 +67,13 @@ Break the work into **tracer-bullet** Builds.
 - A completed Build is demoable or verifiable on its own.
 - Each Build is sized to fit in a single fresh context window.
 - Any prefactoring is sequenced first.
-- Assign focused checks to the slice that changes the behavior. Assign any required broad check once to the final combined change. Keep CI-only work in CI.
+- Assign focused checks to the slice that changes the behavior. For required
+  combined local coverage, name the responsible Build in its body, with the
+  Spec's command and expected outcome. Use the sole Build or the existing
+  Build where the relevant dependencies converge. If parallel Builds have no
+  such owner, let Review check existing coverage and identify any specific gap.
+  Keep CI-only work in CI.
+  Do not add a dependency or stage just to assign verification.
 
 </vertical-slice-rules>
 
