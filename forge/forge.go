@@ -159,6 +159,7 @@ type MR struct {
 	SquashCommitSHA     string    `json:"squash_commit_sha"`
 	MergeCommitSHA      string    `json:"merge_commit_sha"`
 	UserNotesCount      int       `json:"user_notes_count"` // gates the discussions read (Spec FR 22)
+	AutoMerge           bool      `json:"merge_when_pipeline_succeeds"`
 	HeadPipeline        *Pipeline `json:"head_pipeline"`
 	SHA                 string    `json:"sha"` // the source branch's current head
 	TargetBranch        string    `json:"target_branch"`

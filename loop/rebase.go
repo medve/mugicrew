@@ -118,3 +118,26 @@ func rebaseTarget(b bd.Bead, e ProgressionEnv, v View) (string, []string) {
 	}
 	return tip, required
 }
+
+// AllowsChartRebase applies the Survey policy to a Chart already at Landing.
+func (p Progression) AllowsChartRebase(chart bd.Bead) (bool, error) {
+	if !p.AutoRebase || !p.Routine || !p.Covers(contract.KindSurvey) || p.Unusable != "" {
+		return false, nil
+	}
+	env := ProgressionEnv{Policy: p, Open: map[string]bd.Bead{}}
+	for b := chart; ; {
+		if !b.Open() || b.Draft() || bd.Paused(b) || b.HasLabel(DecisionLabel) || env.Open[b.ID].ID != "" {
+			return false, nil
+		}
+		env.Open[b.ID] = b
+		if b.Parent == "" {
+			break
+		}
+		parent, err := bd.Show(b.Parent)
+		if err != nil {
+			return false, err
+		}
+		b = parent
+	}
+	return env.inScope(chart) && env.priorityOf(chart) <= p.MaxPriority, nil
+}

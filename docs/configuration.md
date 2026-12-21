@@ -179,6 +179,8 @@ With `enabled = true` and `auto_rebase = true`, the loop can file a native
 Checkpoint rebase when a required landed change is missing or a Build or
 Critique reports a verified mainline gap. Priority and initiative and label
 filters apply. Generic build failures never trigger it. See [ADR 0474](adr/0474-checkpoint-rebase.md).
+With routine Survey processing also enabled, a stale Chart may receive one
+[rebase after failed MR CI](adr/0475-chart-ci-rebase.md) against a verified green target.
 
 With `routine = true`, a Survey with no remaining questions submits its map
 to the normal Chart judge. The Survey policy also covers Grilling records
