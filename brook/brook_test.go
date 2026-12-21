@@ -73,8 +73,7 @@ func TestRunIsLoudHITLError(t *testing.T) {
 	}
 }
 
-// Spec D1: the guide closes an Errand completed, and an Errand Go already
-// closed is done at resume (step 0) and at Done (re-read, no second close).
+// Keep the final close exception narrow in the prompt as launched by the TUI.
 func TestErrandPromptClosesCompletedAndHandlesClosed(t *testing.T) {
 	h, err := launch(t, contract.KindErrand)
 	if err != nil {
@@ -85,8 +84,26 @@ func TestErrandPromptClosesCompletedAndHandlesClosed(t *testing.T) {
 		"bd close ws-task --reason completed",
 		"0. Run `bd show ws-task` first. If the Errand is already closed",
 		"say no step needs walking, and end the session\n   without writing any record",
-		"re-read it with `bd show ws-task`. If it is already closed, say\n   so, name its close reason",
+		"Before either close path, re-read the Errand with `bd show ws-task --json`",
+		"If already closed, name its close reason",
 		"do not close it again",
+		"the Errand for `paused:*` and walk its parent chain with `bd show <id> --json`",
+		"Include closed ancestors: `paused:manual` and `paused:context` on an ancestor\n   still hold the Errand",
+		"If held or unable to verify hold state, report the\n   reason and leave it open",
+		"Run a final pass: every Check, in order. Any failure goes back to Each step.",
+		"Skip only the final close question when all of the following are verified",
+		"read-only diagnostic or inventory Errand with at least one step",
+		"Every Do and Check is read-only, and the Errand made no external change\n     or communication",
+		"There is no Ask step, human decision, approval still due, or manual hold",
+		"Land, release, and QA handoff or acceptance errands are ineligible",
+		"Every current step has a value-free `passed:` record supported by the\n     final checks",
+		"record its verified result in the usual format before closing",
+		"bd dep list ws-task --direction=up --json",
+		"`blocks` or `conditional-blocks` edge from a non-closed dependent bars\n     this path",
+		"If any criterion in step 3 is unmet or uncertain, including a failed\n   evidence or dependency read, ask the human whether to close and wait for\n   their yes, then repeat step 2 before closing",
+		"With all read-only criteria met or the human's yes, and no active hold",
+		"show the command, ask for approval, then run it",
+		"Never infer QA acceptance from a comment, a merge or a green test",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("Errand prompt missing %q", want)
