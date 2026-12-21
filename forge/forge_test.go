@@ -657,3 +657,45 @@ func TestContains(t *testing.T) {
 		}
 	}
 }
+
+func TestPreflightTimeouts(t *testing.T) {
+	const auth = "  x gl.example.com: API call failed: context deadline exceeded\n"
+	const dial = "ERROR\n Get \"https://gl.example.com/api/v4/projects/ns%2Fp\": dial tcp 192.0.2.1:443: i/o timeout."
+	const ok = "HTTP/2.0 200 OK\n\n" + `{"squash_option":"always","squash_commit_template":"%{description}"}`
+	for _, tc := range []struct {
+		name      string
+		auth      bool
+		first     string
+		wantCalls int
+		wantError bool
+	}{
+		{"auth deadline", true, auth, 2, false},
+		{"auth refused", true, "not logged in", 1, true},
+		{"project dial timeout", false, dial, 2, false},
+		{"exhausted", false, dial, 3, true},
+		{"forbidden", false, "HTTP/2.0 403 Forbidden\n\n{}", 1, true},
+		{"missing", false, "HTTP/2.0 404 Not Found\n\n{}", 1, true},
+		{"rate limited", false, "HTTP/2.0 429 Too Many Requests\n\n{}", 1, true},
+		{"server response", false, "HTTP/2.0 500 Error\n\n" + dial, 1, true},
+		{"invalid response", false, "HTTP/2.0 200 OK\n\nbad", 1, true},
+		{"bad settings", false, "HTTP/2.0 200 OK\n\n{}", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := ok
+			if tc.wantCalls == 3 {
+				next = tc.first
+			}
+			log := fakeGlab(t, tc.first, next, next, ok)
+			var err error
+			if tc.auth {
+				err = CheckAuth(proj.Host)
+			} else {
+				err = CheckSettings(proj)
+			}
+			argv, _ := os.ReadFile(log)
+			if (err != nil) != tc.wantError || strings.Count(string(argv), "\n") != tc.wantCalls {
+				t.Fatalf("calls: %s error: %v", argv, err)
+			}
+		})
+	}
+}

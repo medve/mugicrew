@@ -1897,7 +1897,7 @@ func preflightProject(r Repo, proj forge.Project) error {
 	if _, err := r.FetchMainline(); err != nil {
 		return err
 	}
-	if err := checkForgeProject(proj); err != nil {
+	if err := forge.CheckSettings(proj); err != nil {
 		return err
 	}
 	return r.foreignScan(r.mainline())
