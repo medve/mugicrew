@@ -19,6 +19,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"jayulabs.org/mugicrew/internal/retry"
 )
 
 // Project is a GitLab project: its host and URL-encoded <namespace>/<project> (the :id).
@@ -514,7 +516,14 @@ type Settings struct {
 
 // ReadSettings is GET /projects/:id.
 func ReadSettings(p Project) (Settings, error) {
-	body, err := call(p, "GET", "", "")
+	return readSettings(context.Background(), p)
+}
+
+func readSettings(ctx context.Context, p Project) (Settings, error) {
+	body, err := callFieldContext(ctx, p, "GET", "", "description", "")
+	if ctx.Err() != nil {
+		return Settings{}, ctx.Err()
+	}
 	if err != nil {
 		return Settings{}, err
 	}
@@ -525,11 +534,55 @@ func ReadSettings(p Project) (Settings, error) {
 	return s, nil
 }
 
+// Only startup reads get a retry budget. Leave time for glab pipe cleanup.
+func preflightRead(read func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second-time.Second)
+	defer cancel()
+	return retry.Do(func() error { return read(ctx) }, func(err error) bool {
+		var api *Error
+		if errors.As(err, &api) {
+			return api.Status == 0 && strings.Contains(api.Msg, "dial tcp") &&
+				strings.HasSuffix(strings.TrimSuffix(api.Msg, "."), "i/o timeout")
+		}
+		var exit *exec.ExitError
+		return errors.As(err, &exit) && strings.Contains(err.Error(), "API call failed: context deadline exceeded")
+	}, func(d time.Duration) {
+		select {
+		case <-time.After(d):
+		case <-ctx.Done():
+		}
+	}, ctx.Err)
+}
+
+// PreflightSettings checks the project's trailer policy before starting a loop.
+func PreflightSettings(p Project) error {
+	return preflightRead(func(ctx context.Context) error {
+		s, err := readSettings(ctx, p)
+		if err != nil {
+			return err
+		}
+		return ValidateSettings(s)
+	})
+}
+
 // CheckAuth fails loudly when glab is missing or not logged in to host.
-func CheckAuth(host string) error {
-	cmd := exec.Command("glab", "auth", "status", "--hostname", host)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // a loop's Ctrl-C drains; it must not kill a Forge call (ADR 0050)
+func CheckAuth(host string) error { return checkAuth(context.Background(), host) }
+
+// PreflightAuth checks login before starting a loop.
+func PreflightAuth(host string) error {
+	return preflightRead(func(ctx context.Context) error { return checkAuth(ctx, host) })
+}
+
+func checkAuth(ctx context.Context, host string) error {
+	cmd := exec.CommandContext(ctx, "glab", "auth", "status", "--hostname", host)
+	if ctx.Done() != nil {
+		cmd.WaitDelay = time.Second
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
 		return fmt.Errorf("forge: glab is not usable for %s (installed and logged in?): %w: %s", host, err, strings.TrimSpace(string(out)))
 	}
@@ -577,6 +630,10 @@ func call(p Project, method, endpoint, description string, fields ...string) ([]
 
 // callField is call with the text sent as the named form field.
 func callField(p Project, method, endpoint, field, text string, fields ...string) ([]byte, error) {
+	return callFieldContext(context.Background(), p, method, endpoint, field, text, fields...)
+}
+
+func callFieldContext(ctx context.Context, p Project, method, endpoint, field, text string, fields ...string) ([]byte, error) {
 	args := []string{"api", "-i", "--hostname", p.Host, "-X", method}
 	args = append(args, fields...)
 	if text != "" {
@@ -597,7 +654,6 @@ func callField(p Project, method, endpoint, field, text string, fields ...string
 	}
 	args = append(args, strings.TrimSuffix(path, "/"))
 	var stderr bytes.Buffer
-	ctx := context.Background()
 	if method == "GET" && (strings.HasPrefix(endpoint, "merge_requests") || strings.HasPrefix(endpoint, "repository/branches/")) {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, 30*time.Second)

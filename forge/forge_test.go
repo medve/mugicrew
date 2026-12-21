@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // fakeGlab puts a shell script named glab first on PATH. It prints responses/<n>
@@ -655,5 +657,71 @@ func TestContains(t *testing.T) {
 		if ok, err := Contains(proj, "L", "D"); ok || !errors.Is(err, want) {
 			t.Errorf("err = %v, %v; want %v", ok, err, want)
 		}
+	}
+}
+
+func TestPreflightTimeouts(t *testing.T) {
+	const auth = "  x gl.example.com: API call failed: context deadline exceeded\n"
+	const dial = "ERROR\n Get \"https://gl.example.com/api/v4/projects/ns%2Fp\": dial tcp 192.0.2.1:443: i/o timeout."
+	const ok = "HTTP/2.0 200 OK\n\n" + `{"squash_option":"always","squash_commit_template":"%{description}"}`
+	for _, tc := range []struct {
+		name      string
+		auth      bool
+		first     string
+		wantCalls int
+		wantError bool
+	}{
+		{"auth deadline", true, auth, 2, false},
+		{"auth refused", true, "not logged in", 1, true},
+		{"project dial timeout", false, dial, 2, false},
+		{"exhausted", false, dial, 3, true},
+		{"forbidden", false, "HTTP/2.0 403 Forbidden\n\n{}", 1, true},
+		{"missing", false, "HTTP/2.0 404 Not Found\n\n{}", 1, true},
+		{"rate limited", false, "HTTP/2.0 429 Too Many Requests\n\n{}", 1, true},
+		{"server response", false, "HTTP/2.0 500 Error\n\n" + dial, 1, true},
+		{"invalid response", false, "HTTP/2.0 200 OK\n\nbad", 1, true},
+		{"bad settings", false, "HTTP/2.0 200 OK\n\n{}", 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			next := ok
+			if tc.wantCalls == 3 {
+				next = tc.first
+			}
+			log := fakeGlab(t, tc.first, next, next, ok)
+			var err error
+			if tc.auth {
+				err = PreflightAuth(proj.Host)
+			} else {
+				err = PreflightSettings(proj)
+			}
+			argv, _ := os.ReadFile(log)
+			if (err != nil) != tc.wantError || strings.Count(string(argv), "\n") != tc.wantCalls {
+				t.Fatalf("calls: %s error: %v", argv, err)
+			}
+		})
+	}
+}
+
+func TestPreflightRejectsPartialSuccess(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\nprintf 'HTTP/2.0 200 OK\\n\\n{}'\nexec sleep 10\n"
+	if err := os.WriteFile(filepath.Join(dir, "glab"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if _, err := readSettings(ctx, proj); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("expected deadline, got %v", err)
+	}
+}
+
+func TestDoctorAuthDoesNotRetry(t *testing.T) {
+	log := fakeGlab(t, "API call failed: context deadline exceeded", "HTTP 200 OK")
+	if CheckAuth(proj.Host) == nil {
+		t.Fatal("unexpected success")
+	}
+	if argv, _ := os.ReadFile(log); strings.Count(string(argv), "\n") != 1 {
+		t.Fatal("doctor retried")
 	}
 }

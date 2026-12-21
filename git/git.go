@@ -1891,13 +1891,13 @@ func GitlabProjects() ([]GitlabProject, error) {
 
 // preflightProject is one project's preflight over repo r's mainline.
 func preflightProject(r Repo, proj forge.Project) error {
-	if err := forge.CheckAuth(proj.Host); err != nil {
+	if err := forge.PreflightAuth(proj.Host); err != nil {
 		return err
 	}
 	if _, err := r.FetchMainline(); err != nil {
 		return err
 	}
-	if err := checkForgeProject(proj); err != nil {
+	if err := forge.PreflightSettings(proj); err != nil {
 		return err
 	}
 	return r.foreignScan(r.mainline())

@@ -57,7 +57,9 @@ Run required combined coverage once on the final tree when this effort owns it.
 Name any outstanding combined check in the handoff.
 
 Run ordinary checks directly by default, including Corpus `make check-repository`,
-Python unit tests, focused specs, lightweight Bats and lint. Inspect the target
+Python unit tests, focused specs, lightweight Bats, lint and typechecks. Run Nx
+`ci-tags` directly with its `bddgen` dependency when it only lists tests via
+Playwright `--list` without starting a browser or server. Inspect the target
 or dry run for actual work. On Linux share one lock only for heavy work such as
 migrations, full builds, broad suites and heavy integration or browser stacks.
 Check existing runner evidence first. Group compatible HTTP and browser scenarios
