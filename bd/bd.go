@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -83,28 +86,73 @@ func init() {
 // (docs/research/stable-per-graph-identity-for-the-graph-trailer.md).
 const graphRootSQL = "SELECT commit_hash FROM dolt_commit_ancestors WHERE parent_hash IS NULL"
 
-// Only a single local branch at HEAD without merges can use the height-1 row
-// from dolt_log in place of the all-branch ancestor scan.
-const linearGraphRootSQL = "SELECT commit_hash FROM dolt_log WHERE commit_order=1 AND (SELECT COUNT(*) FROM dolt_branches)=1 AND (SELECT hash FROM dolt_branches LIMIT 1)=dolt_hashof('HEAD') AND NOT EXISTS (SELECT 1 FROM dolt_log('--merges') LIMIT 1)"
+// A journal marker is only a lookup hint. In Dolt 2.5.0 commit_order is
+// height. If the longest path spans the entire ancestry there is only one
+// root. Also compare visible rows: shallow clones can omit a parent while
+// the closure still contains it. Restrict this proof to the tested version.
+const rootPrefix = "SELECT commit_hash FROM dolt_log WHERE commit_hash='"
 
-func isGraphRootRead(args []string) bool {
-	return len(args) == 3 && args[0] == "sql" && args[1] == "--csv" &&
-		(args[2] == graphRootSQL || args[2] == linearGraphRootSQL)
+func linearGraphRootSQL(hint string) string {
+	return rootPrefix + hint + `' AND commit_order=1 AND dolt_version()='2.5.0'
+ AND (SELECT COUNT(*) FROM dolt_branches)=1
+ AND (SELECT hash FROM dolt_branches LIMIT 1)=dolt_hashof('HEAD')
+ AND (SELECT COUNT(*) FROM dolt_log)=(
+   SELECT commits_ahead+1 FROM dolt_branch_status('` + hint + `',dolt_hashof('HEAD'))
+   WHERE commits_behind=0 AND commits_ahead+1=(
+     SELECT commit_order FROM dolt_log WHERE commit_hash=dolt_hashof('HEAD')))`
 }
 
-// readGraphRoot is the Bead Graph's Dolt root commit hash, exactly one.
-func readGraphRoot() (string, error) {
-	out, err := run("sql", "--csv", linearGraphRootSQL)
-	if err == nil {
-		root, err := parseGraphRoot(out)
-		if err != nil || root != "" {
-			return root, err
-		}
-	} else if !unsupportedLinearGraphRoot(err) {
-		return "", fmt.Errorf("bd: read Bead Graph root: %w", err)
+func isGraphRootRead(args []string) bool {
+	if len(args) != 3 || args[0] != "sql" || args[1] != "--csv" {
+		return false
 	}
+	if args[2] == graphRootSQL {
+		return true
+	}
+	rest, ok := strings.CutPrefix(args[2], rootPrefix)
+	return ok && len(rest) >= 32 && doltRootHash.MatchString(rest[:32]) && args[2] == linearGraphRootSQL(rest[:32])
+}
 
-	out, err = run("sql", "--csv", graphRootSQL)
+func graphRootHint() string {
+	common, err := git.CommonDir()
+	if err != nil {
+		return ""
+	}
+	path := filepath.Join(common, "mugicrew", "events.jsonl.stalls-enabled")
+	if st, err := os.Lstat(path); err != nil || !st.Mode().IsRegular() || st.Size() != 32 {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 33))
+	if err != nil || !doltRootHash.Match(data) {
+		return ""
+	}
+	return string(data)
+}
+
+func readGraphRoot() (string, error) {
+	if hint := graphRootHint(); hint != "" {
+		out, err := run("sql", "--csv", linearGraphRootSQL(hint))
+		if err == nil {
+			root, err := parseGraphRoot(out)
+			if err != nil {
+				return "", err
+			}
+			if root == hint {
+				return root, nil
+			}
+			if root != "" {
+				return "", errors.New("bd: unexpected Dolt root lookup result")
+			}
+		} else if !unsupportedLinearGraphRoot(err) {
+			return "", fmt.Errorf("bd: read Bead Graph root: %w", err)
+		}
+	}
+	out, err := run("sql", "--csv", graphRootSQL)
 	if err != nil {
 		return "", fmt.Errorf("bd: read Bead Graph root: %w", err)
 	}
@@ -142,9 +190,8 @@ func parseGraphRoot(out string) (string, error) {
 var unsupportedLinearGraphRootSQL = regexp.MustCompile(
 	`^Error: query error: (?:Error [0-9]{4} \([0-9A-Z]{5}\): )?(?:` +
 		`column ["']?(?:commit_order|hash)["']? could not be found in any table in scope|` +
-		`function: 'dolt_hashof' not found|table function: 'dolt_log' not found|` +
-		`table not found: dolt_(?:log|branches)|` +
-		"Invalid argument to dolt_log: error: unknown option `merges'" +
+		`function: 'dolt_(?:hashof|version)' not found|table function: 'dolt_branch_status' not found|` +
+		`table not found: dolt_(?:log|branches)` +
 		`)$`)
 
 func unsupportedLinearGraphRoot(err error) bool {

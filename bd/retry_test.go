@@ -70,6 +70,7 @@ func TestRunInRetry(t *testing.T) {
 var calls int
 
 func TestGraphIdentityReadStartupRetry(t *testing.T) {
+	marker(t, testGraphRoot)
 	origRun, origSleep := runOnce, sleep
 	t.Cleanup(func() { runOnce, sleep = origRun, origSleep })
 	sleep = func(time.Duration) {}
@@ -80,17 +81,17 @@ func TestGraphIdentityReadStartupRetry(t *testing.T) {
 		failures  int
 		wantCalls int
 	}{
-		{"transient linear", linearGraphRootSQL, exitErr(graphReadTimeout), 1, 2},
-		{"persistent linear", linearGraphRootSQL, exitErr(graphReadTimeout), 3, 3},
+		{"transient linear", linearGraphRootSQL(testGraphRoot), exitErr(graphReadTimeout), 1, 2},
+		{"persistent linear", linearGraphRootSQL(testGraphRoot), exitErr(graphReadTimeout), 3, 3},
 		{"transient all branches", graphRootSQL, exitErr(graphReadTimeout), 1, 2},
 		{"persistent all branches", graphRootSQL, exitErr(graphReadTimeout), 3, 3},
-		{"ambiguous", linearGraphRootSQL, exitErr(graphReadTimeout + "\nindeterminate"), 1, 1},
-		{"different error", linearGraphRootSQL, exitErr("Error: query error: invalid connection"), 1, 1},
+		{"ambiguous", linearGraphRootSQL(testGraphRoot), exitErr(graphReadTimeout + "\nindeterminate"), 1, 1},
+		{"different error", linearGraphRootSQL(testGraphRoot), exitErr("Error: query error: invalid connection"), 1, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls := 0
 			runOnce = func(_ string, args ...string) (string, error) {
-				if tc.query == graphRootSQL && slices.Equal(args, []string{"sql", "--csv", linearGraphRootSQL}) && calls == 0 {
+				if tc.query == graphRootSQL && slices.Equal(args, []string{"sql", "--csv", linearGraphRootSQL(testGraphRoot)}) && calls == 0 {
 					return "commit_hash\n", nil
 				}
 				if !slices.Equal(args, []string{"sql", "--csv", tc.query}) {
