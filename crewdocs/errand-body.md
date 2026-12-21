@@ -2,10 +2,10 @@
 
 # The Errand body
 
-An Errand is a free-standing HITL bead that walks a human through changing the
-external world: anything outside the bead graph and the code. Its body is plain
-markdown that a guide session reads; nothing parses or lints it. Write it so the
-guide can run each step and prove it done.
+An Errand is a free-standing HITL bead that walks a human through changing or
+inspecting the external world: anything outside the bead graph and the code.
+Its body is plain markdown that a guide session reads; nothing parses or lints
+it. Write it so the guide can run each step and prove it done.
 
 ## Format
 
