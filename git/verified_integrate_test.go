@@ -45,9 +45,19 @@ func TestVerifyCheckpointSuite(t *testing.T) {
 	}
 }
 
-// The no_change acceptance passes only against the tip the claim was compared with:
-// a container that moved under it is errMoved, so the caller retries against the new
-// tip instead of accepting a claim verified against a stale one.
+func TestUnchangedBuildNeedsDeliveryEvidence(t *testing.T) {
+	integrateRepo(t)
+	head := mustGit(t, "rev-parse", "HEAD")
+	_, _, err := Repo("").IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", head, "", "", false)
+	if !errors.Is(err, ErrMissingIntegration) || errors.Is(err, ErrVerificationStale) {
+		t.Fatalf("expected missing delivery, got %v", err)
+	}
+	if got := mustGit(t, "rev-parse", integCP); got != head {
+		t.Fatal("unexpected integration", got)
+	}
+}
+
+// An intervening tip change invalidates the no_change claim.
 func TestAcceptNoChangeRefusesAMovedTip(t *testing.T) {
 	integrateRepo(t)
 	tip := mustGit(t, "rev-parse", integCP)

@@ -164,8 +164,10 @@ observed result or log, and the next action and its owner. Read the existing
 verification comments and retained work before repeating a check or filing work.
 
 - Before a broad baseline rerun or a new repair Signal, compare the failing
-  assertion and its history with mainline. If the Checkpoint lacks a required
-  upstream fix, report `behind-mainline` with the commit and evidence. A pass
+  assertion and its history with mainline. {{if .Checkpoint}}If the Checkpoint lacks a required
+  upstream fix, report `behind-mainline` with the commit and evidence.{{else}}A Conflict
+  already owns the rewrite. Keep its pinned base. If a separate repair is
+  required, follow the repair instructions below.{{end}} A pass
   on a different assertion cannot replace the required final branch check.
 - Repair local failures here first. Use native `retry` only if resuming later is necessary.
   Retry cleanup discards every Draft. Leave the evidence and the action on this

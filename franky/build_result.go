@@ -197,6 +197,9 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return err
 	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
+		if errors.Is(err, git.ErrMissingIntegration) && !bd.Paused(fresh) {
+			return retryBuild(fresh, "invalid-no-change-evidence", err.Error())
+		}
 		if (errors.Is(err, git.ErrVerificationStale) || errors.Is(err, git.ErrContended)) && !bd.Paused(fresh) {
 			return retryBuild(fresh, "checkpoint-moved", err.Error())
 		}

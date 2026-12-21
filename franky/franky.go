@@ -44,6 +44,9 @@ func (Franky) Run(ctx contract.Ctx, bead contract.Bead) error {
 	if err != nil {
 		return err
 	}
+	if b.Kind == contract.KindConflict && bd.Paused(b) {
+		return fmt.Errorf("Conflict %s is paused", b.ID)
+	}
 	if b.Metadata[session.HoldKey] != nil {
 		if err := bd.ClearMetadataUnder(b.ID, session.HoldKey, bd.UnderClaim(b.ID)); err != nil {
 			return err
@@ -435,6 +438,15 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 	if !ok {
 		return fmt.Errorf("franky: conflict bead %s carries no Base: pin", bead.ID)
 	}
+	// A merge can win the race with an already queued rebase. The normal
+	// backstop rechecks the landing under the land lock and owns any delta.
+	if name, err := git.LandStrategyName(); err != nil {
+		return err
+	} else if name == git.LandStrategyGitlab {
+		if landed, err := conflictLanded(bead); err != nil || landed {
+			return err
+		}
+	}
 	specID, surgeries, err := intentOf(bead.Parent)
 	if err != nil {
 		return err
@@ -446,6 +458,28 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 		return err
 	}
 	return (buildAttempt{started: bead, specID: specID}).runAndFinish(ctx, inv)
+}
+
+func conflictLanded(b bd.Bead) (bool, error) {
+	cp, err := bd.Show(b.Parent)
+	if err != nil {
+		return false, err
+	}
+	repo, err := session.BuildRepo(b, ".")
+	if err != nil {
+		return false, err
+	}
+	if repo == "." && contexts.RepoOf(cp) != "" {
+		return false, fmt.Errorf("missing nested Conflict checkout for %s", b.ID)
+	}
+	if err := repo.FetchForAutoRebase(); err != nil {
+		return false, err
+	}
+	_, err = repo.LandedBase(git.TrailerFor(string(contract.KindCheckpoint), b.Parent))
+	if errors.Is(err, git.ErrNotLanded) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // runAndFinish is the tail both handlers share: run the session (a bead closed
