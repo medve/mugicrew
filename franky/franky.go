@@ -44,8 +44,15 @@ func (Franky) Run(ctx contract.Ctx, bead contract.Bead) error {
 	if err != nil {
 		return err
 	}
-	if b.Kind == contract.KindConflict && bd.Paused(b) {
-		return fmt.Errorf("Conflict %s is paused", b.ID)
+	if b.Kind == contract.KindConflict {
+		if bd.PausedBy(b, bd.PausedManual) || bd.PausedBy(b, bd.PausedAbandoned) || bd.PausedBy(b, bd.PausedContext) {
+			return fmt.Errorf("Conflict %s is paused", b.ID)
+		}
+		if held, err := bd.PausedAncestor(b, bd.Show); err != nil {
+			return err
+		} else if held != "" {
+			return fmt.Errorf("Conflict %s is held by %s", b.ID, held)
+		}
 	}
 	if b.Metadata[session.HoldKey] != nil {
 		if err := bd.ClearMetadataUnder(b.ID, session.HoldKey, bd.UnderClaim(b.ID)); err != nil {
