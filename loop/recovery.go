@@ -119,6 +119,19 @@ func retryableBuild(x bd.Bead) bool {
 	return bd.PausedBy(x, bd.PausedNotBuilt) && h.Reason == "technical-repair" && h.Repair != ""
 }
 
+// A missing, ambiguous or unfinished handoff cannot prove delivery.
+func closedSuccessor(id string, view View) bd.Bead {
+	next, err := bd.SuccessorsOf(id)
+	if err != nil || len(next) != 1 {
+		return bd.Bead{}
+	}
+	b, err := view.Bead(next[0].ID)
+	if err != nil || b.Status != "closed" {
+		return bd.Bead{}
+	}
+	return b
+}
+
 // A closed Signal only hands work on. Follow the actual successor chain
 // and require the landed commit in the consuming repo's checkpoint.
 func repairDelivered(x bd.Bead, tip string, view View) bool {
@@ -127,16 +140,14 @@ func repairDelivered(x bd.Bead, tip string, view View) bool {
 		return false
 	}
 	if repair.Kind == contract.KindSignal {
-		for _, k := range []contract.Kind{contract.KindChart, contract.KindSpec, contract.KindCheckpoint} {
-			id, ok, err := bd.SuccessorOf(repair.ID, k)
-			if err != nil || !ok {
-				return false
-			}
-			repair, err = view.Bead(id)
-			if err != nil || repair.Status != "closed" {
-				return false
-			}
+		repair = closedSuccessor(repair.ID, view)
+		if repair.Kind == contract.KindChart { // Fast-lane Signals go directly to Spec.
+			repair = closedSuccessor(repair.ID, view)
 		}
+		if repair.Kind != contract.KindSpec {
+			return false
+		}
+		repair = closedSuccessor(repair.ID, view)
 	}
 	if repair.Kind != contract.KindCheckpoint || !strings.HasPrefix(repair.CloseReason, bd.LandedReason+" ") {
 		return false

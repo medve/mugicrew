@@ -437,3 +437,96 @@ func TestFeedbackForkedLineage(t *testing.T) {
 		t.Fatal("chose one of two checkpoints")
 	}
 }
+
+func TestRepairSignalDelivery(t *testing.T) {
+	recoveryWorkspace(t)
+	ini := mk("xx-1", contract.KindInitiative, "open")
+	ini.ExternalRef = "jira-EX-1"
+	cp := child(ini, "xx-1.1", contract.KindCheckpoint, "open")
+	x := child(cp, "xx-1.1.1", contract.KindCritique, "open")
+	x.Labels = []string{"paused:not-built"}
+	sig := mk("sig", contract.KindSignal, "closed")
+	chart := mk("chart", contract.KindChart, "closed")
+	spec := mk("spec", contract.KindSpec, "closed")
+	fix := mk("fix", contract.KindCheckpoint, "closed")
+	spec.CausedBy, fix.CausedBy = sig.ID, spec.ID
+	fix.CloseReason = "landed: sha"
+	g := bdtest.New(t, ini, cp, bdtest.Claimed(x), sig, spec, fix)
+	if err := bd.SetMetadataUnder(x.ID, session.HoldKey, session.BuildHold{Reason: "technical-repair", Repair: sig.ID}, bd.UnderClaim(x.ID)); err != nil {
+		t.Fatal(err)
+	}
+	x.Metadata = g.Bead(x.ID).Metadata
+	g.Seed(x)
+	open := []bd.Bead{ini, cp, x}
+	v := fakeView{beads: idleMap([]bd.Bead{cp, sig, chart, spec, fix}), tips: map[string]string{cp.ID: "new"}, landed: map[string]Trailer{fix.ID: {Landed: true, Sha: "sha"}}, contains: map[string]bool{"sha@new": true}}
+	if !repairDelivered(x, "new", v) || repairDelivered(x, "old", v) {
+		t.Error("direct Spec must require delivery to this consumer")
+	}
+	chart.CausedBy = sig.ID
+	g.Seed(chart)
+	if repairDelivered(x, "new", v) {
+		t.Error("ambiguous Signal")
+	}
+	spec.CausedBy = chart.ID
+	g.Seed(spec)
+	if !repairDelivered(x, "new", v) {
+		t.Error("charted repair")
+	}
+	other := fix
+	other.ID = "other"
+	v.beads[other.ID] = other
+	v.landed[other.ID] = v.landed[fix.ID]
+	g.Seed(other)
+	if repairDelivered(x, "new", v) {
+		t.Error("two delivered Checkpoints")
+	}
+	other.CausedBy = ""
+	g.Seed(other)
+	g.FailOn("Edges", spec.ID, os.ErrNotExist)
+	if repairDelivered(x, "new", v) {
+		t.Error("failed lookup")
+	}
+	g.Heal("Edges", spec.ID)
+	chart.CausedBy = ""
+	g.Seed(chart)
+	if repairDelivered(x, "new", v) {
+		t.Error("missing successor")
+	}
+	spec.CausedBy = sig.ID
+	g.Seed(chart, spec)
+
+	saved, prior := readSessions, newLiveView
+	t.Cleanup(func() { readSessions, newLiveView = saved, prior })
+	readSessions = func() (map[string]session.Info, error) { return nil, nil }
+	newLiveView = func(_ func() *git.EffortSet, _ ...[]bd.Bead) View { return v }
+	tk := recoveryTicket()
+	tk.Idle = ""
+	poll := func(old SprintBoard) SprintBoard {
+		b := SprintBoard{At: old.At.Add(time.Second), Tickets: []jira.SprintTicket{tk}, Stages: map[string]Observation{x.ID: {Ticket: tk.Key, Cause: "paused:not-built"}}}
+		b.observeRecovery(old, idleMap(open))
+		return b
+	}
+	seed := poll(SprintBoard{At: time.Now().Add(-time.Minute)})
+	tk.MRs = []string{"!1"}
+	if len(poll(seed).Recovery) > 0 {
+		t.Fatal("active MR")
+	}
+	tk.MRs = nil
+	first := poll(seed)
+	b := poll(first)
+	r := b.Recovery[tk.Key]
+	if first.Recovery[tk.Key].Confirmed || !r.Confirmed || r.Build != x.ID {
+		t.Fatal("expected two observations", r)
+	}
+	v.beads[spec.ID] = mk(spec.ID, contract.KindSpec, "open")
+	if resumeChangedBuild(tk, r, open) != "check-checkpoint" || !bd.Paused(g.Bead(x.ID)) {
+		t.Fatal("delivery changed before retry")
+	}
+	v.beads[spec.ID] = spec
+	l := &Loop{CommonDir: ".git"}
+	l.sprint.board = b
+	l.finishRecovery(recoveryResult{tk.Key, r.Episode, "unenrolled"}, open)
+	if fresh := g.Bead(x.ID); bd.Paused(fresh) || !fresh.HasLabel("sprint:retried") {
+		t.Fatal("eligible repair did not resume", b.Recovery)
+	}
+}
