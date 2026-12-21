@@ -558,6 +558,12 @@ func SuccessorOf(id string, want contract.Kind) (succID string, found bool, err 
 	return kindAlong(id, Up, "caused-by", want)
 }
 
+// SuccessorsOf returns every caused-by successor, including closed ones.
+// Callers proving a unique handoff must not pick the first matching kind.
+func SuccessorsOf(id string) ([]Bead, error) {
+	return depTargets(id, string(Up), "caused-by")
+}
+
 // InitiativeOf is the Initiative a successor of b is born into (Spec D2, FR11):
 // b's parent if that parent is an unclosed kind:initiative, else "". Every
 // successor spawn sets Successor.Parent through it, so a member chain stays
