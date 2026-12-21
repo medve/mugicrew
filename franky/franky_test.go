@@ -594,8 +594,42 @@ func TestRunPivotRaiseWithoutSpecFails(t *testing.T) {
 	}
 }
 
-// Run(conflict) reads the Base: pin off the bead body and hands it to the resolve
-// agent, then drives the same tail.
+func TestConflictLandingCheckBeforeModel(t *testing.T) {
+	ws, kid := contextstest.Workspace(t)
+	remote := t.TempDir()
+	contextstest.Git(t, ws, "clone", "-q", kid, remote)
+	contextstest.Git(t, kid, "remote", "add", "origin", remote)
+	strategy := git.LandStrategyName
+	t.Cleanup(func() { git.LandStrategyName = strategy })
+	git.LandStrategyName = func() (string, error) { return git.LandStrategyGitlab, nil }
+	defer git.SetGraphID("ours")()
+	b := bdtest.Claimed(bd.Bead{ID: "ws-conf", Kind: contract.KindConflict, Parent: "ws-cp", Description: "Base: cafef00d\nTip: 1234abcd\n"})
+	cp := bd.Bead{ID: b.Parent, Kind: contract.KindCheckpoint, Status: "open", Labels: []string{contextstest.Label}}
+	g := bdtest.New(t, b, cp)
+	if _, err := conflictLanded(b); err == nil {
+		t.Fatal("missing child must not use host")
+	}
+	contextstest.Git(t, kid, "switch", "-qc", git.EffortBranch(b.ID))
+	if landed, err := conflictLanded(b); err != nil || landed {
+		t.Fatalf("before merge: %t %v", landed, err)
+	}
+	h := verifiedHarness(t)
+	run := func() error { return (Franky{}).Run(stubCtx{h}, contract.Bead{ID: b.ID, Kind: b.Kind}) }
+	for _, id := range []string{"foreign", "ours"} {
+		contextstest.Git(t, remote, "commit", "--allow-empty", "-qm", "merge\n\nCheckpoint: ws-cp\nGraph: "+id)
+		err := run()
+		if (id == "foreign") != (err != nil) || len(h.invs) != 0 {
+			t.Fatalf("%s: %v, sessions %d", id, err, len(h.invs))
+		}
+	}
+	b.Labels = []string{"paused:manual"}
+	b.Metadata = bd.Meta{"mugicrew_build_hold": []byte("{}")}
+	g.Seed(b)
+	if err := run(); err == nil || len(h.invs) > 0 || g.Bead(b.ID).Metadata["mugicrew_build_hold"] == nil {
+		t.Fatalf("manual pause: %v", err)
+	}
+}
+
 func TestRunConflictReadsBasePin(t *testing.T) {
 	conf := bdtest.Claimed(bd.Bead{ID: "ws-conf", Kind: contract.KindConflict, Parent: "ws-cp", Description: "Base: cafef00d\n"})
 	cpGraph(t, true, conf)

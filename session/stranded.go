@@ -4,10 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/nami"
 	"jayulabs.org/mugicrew/remnant"
 	"jayulabs.org/mugicrew/route"
 )
@@ -139,6 +141,87 @@ var errRemnantPending = errors.New("remnant pending")
 const remnantPendingNote = "Held, not conflicted: the container landed before its Remnant was filed. " +
 	"Resume this child once the Remnant exists and its integrate joins it; nothing else is needed."
 
+// A nested Checkpoint has no Remnant. A stale-pin Signal may already
+// carry the same change on the pre-rebase tree.
+func conflictOwner(b bd.Bead, repo git.Repo, landed string) (string, error) {
+	tip, ok := git.ParseTip(b.Description)
+	if !ok || nami.BodyVariant(b.Description) == nami.ConflictReplay {
+		return "", nil
+	}
+	head, err := repo.Head("refs/heads/" + git.EffortBranch(b.ID))
+	if err != nil {
+		return "", err
+	}
+	if head == tip {
+		return bd.ContainerLandedReason, nil
+	}
+	delta, err := repo.RawDelta(landed, head)
+	if err != nil {
+		return "", err
+	}
+	if len(delta) == 0 {
+		return bd.ContainerLandedReason, nil
+	}
+	cp, err := bd.Show(b.Parent)
+	if err != nil {
+		return "", err
+	}
+	landings, err := bd.LandingsOf(cp.ID)
+	if err != nil {
+		return "", err
+	}
+	l, ok := bd.NewestLanding(landings)
+	if !ok {
+		return "", nil
+	}
+	base, ok := repo.LandedTip(landed)
+	if !ok {
+		return "", nil
+	}
+	signals, err := bd.SignalsFrom(l.ID)
+	if err != nil {
+		return "", err
+	}
+	for _, s := range signals {
+		if s.Draft() || s.Title != nami.StalePinTitle(cp) || (!s.Open() && !strings.HasPrefix(s.CloseReason, bd.ChartedReason+" ")) {
+			continue
+		}
+		from, _ := git.ParseLine(s.Description, "Landed Tip:")
+		pin, ok := git.ParseLine(s.Description, "Head:")
+		if !ok || from != base {
+			continue
+		}
+		if covered, err := coversDelta(repo, base, pin, delta); err != nil {
+			return "", err
+		} else if covered {
+			return bd.CarriedByReason(s.ID), nil
+		}
+	}
+	// Jinbe owns the still-open nested Checkpoint's stale pin even before
+	// its Landing has filed the Signal. Only defer changes present there.
+	if len(signals) == 0 && cp.Open() && l.Open() {
+		if covered, err := coversDelta(repo, base, "refs/heads/"+git.BranchName("checkpoint", cp.ID), delta); err != nil {
+			return "", err
+		} else if covered {
+			return bd.CarriedByReason(cp.ID), nil
+		}
+	}
+	return "", nil
+}
+
+func coversDelta(repo git.Repo, base, head string, delta []string) (bool, error) {
+	owned, err := repo.RawDelta(base, head)
+	if err != nil {
+		return false, err
+	}
+	for _, change := range delta {
+		if !slices.Contains(owned, change) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // carryStranded files b's stranded-commits Signal and closes b out of the way, marked
 // so its landed container still drains (Spec D2). Any failure leaves b for the pause.
 // A container with a Remnant takes b onto it instead (remnant set, no Signal).
@@ -148,6 +231,18 @@ func carryStranded(b bd.Bead, kid *Child, s bd.Serializer) (signal, remnantID st
 	}
 	if info, err = landedFacts(b, kid); err != nil {
 		return "", "", info, err
+	}
+	if b.Kind == contract.KindConflict && kid != nil {
+		reason, err := conflictOwner(b, kid.Main, info.Landed)
+		if err != nil {
+			return "", "", info, err
+		}
+		if reason != "" {
+			if err := reopenIfClosed(b.ID, s); err != nil {
+				return "", "", info, err
+			}
+			return "", "", info, bd.Close(b.ID, reason)
+		}
 	}
 	if signal, _, err = bd.SpawnOffshootSignalTitledUnder(b.ID, info.Title, info.Body, bd.AcceptedRace("0462", "3: stranded signal placement")); err != nil {
 		return "", "", info, err

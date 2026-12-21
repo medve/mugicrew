@@ -2850,6 +2850,8 @@ func (r Repo) Integrate(container, id, subject, trailer string) (sha string, ret
 // ErrVerificationStale means the Checkpoint moved beyond the verified tree.
 var ErrVerificationStale = errors.New("Checkpoint moved; verify on its current base")
 
+var ErrMissingIntegration = errors.New("the verified tree matches the Checkpoint but this effort has no integration on it")
+
 // VerifyEffortHead binds a verification to the revision it covers: the checkout
 // is effort/<id>, its HEAD is exactly the attested commit, and the tree is clean.
 // It returns that HEAD.
@@ -2942,7 +2944,7 @@ func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, 
 				return "", err
 			}
 			if n == 0 && !noChange {
-				return "", fmt.Errorf("%w: the verified tree equals the Checkpoint tip but this effort has no integration on it; re-sync onto the tip, or claim no_change with evidence", ErrVerificationStale)
+				return "", ErrMissingIntegration
 			}
 			if noChange {
 				// noChange: the exact verified HEAD (clean, checked above) has the tip's tree,
@@ -3246,6 +3248,16 @@ func ChangedPaths(base, rev string) ([]string, error) {
 		return nil, err
 	}
 	return Repo("").PathsBetween(mb, rev)
+}
+
+// RawDelta compares paths, modes and full object IDs across rebases.
+func (r Repo) RawDelta(base, tip string) ([]string, error) {
+	// Without -z, Git quotes paths containing line breaks. Preserve whitespace.
+	out, err := r.runRaw("diff", "--raw", "--no-abbrev", "--no-renames", "--ignore-submodules=none", "--no-ext-diff", "--end-of-options", base, tip, "--")
+	if err != nil || out == "" {
+		return nil, err
+	}
+	return strings.Split(strings.TrimSuffix(out, "\n"), "\n"), nil
 }
 
 // PathsBetween compares pinned revisions without hiding deletions or moves.

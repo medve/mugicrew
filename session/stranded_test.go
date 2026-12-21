@@ -10,8 +10,83 @@ import (
 	"jayulabs.org/mugicrew/bd/bdtest"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/internal/projecttest"
+	"jayulabs.org/mugicrew/nami"
 	"jayulabs.org/mugicrew/route"
 )
+
+func TestNestedConflictAfterMerge(t *testing.T) {
+	dir, linked := projecttest.Worktrees(t, func(d string) { projecttest.WriteFile(t, d+"/wallet", "original") })
+	repo := git.Repo(dir)
+	sha := func(ref string) string {
+		t.Helper()
+		s, e := repo.Head(ref)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return s
+	}
+	base := sha("HEAD")
+	projecttest.WriteFile(t, dir+"/other", "mainline")
+	projecttest.Git(t, dir, "add", ".")
+	projecttest.Git(t, dir, "-c", "user.name=fixture", "-c", "user.email=test@example.org", "commit", "-qm", "merge\n\nTip: "+base)
+	landed := sha("HEAD")
+	projecttest.Git(t, dir, "switch", "-qc", "effort/mc-b")
+	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", Title: "billing"}
+	l := bd.Bead{ID: "land", Parent: cp.ID, Kind: contract.KindLanding, Status: "open"}
+	b := bd.Bead{ID: "mc-b", Kind: contract.KindConflict, Parent: cp.ID, Status: "open", Description: git.TipPin(base)}
+	graph := bdtest.New(t, cp, l, b)
+	check := func(want string) {
+		t.Helper()
+		got, e := conflictOwner(b, repo, landed)
+		if e != nil || got != want {
+			t.Fatalf("owner %q, %v; want %q", got, e, want)
+		}
+	}
+	check(bd.ContainerLandedReason)
+	projecttest.WriteFile(t, dir+"/wallet", "test")
+	projecttest.Commit(t, dir)
+	projecttest.WriteFile(t, linked+"/wallet", "test")
+	projecttest.WriteFile(t, linked+"/extra", "also carried")
+	projecttest.Commit(t, linked)
+	projecttest.Git(t, linked, "branch", "checkpoint/ws-cp")
+	check(bd.CarriedByReason(cp.ID))
+	l.Status = "closed"
+	graph.Seed(l)
+	check("")
+	sig := bd.Bead{ID: "sg", Title: nami.StalePinTitle(cp), Kind: contract.KindSignal, Status: "open", Description: "Landed Tip: " + base + "\nHead: " + sha("checkpoint/ws-cp")}
+	graph.Seed(sig)
+	if err := graph.AddEdge(sig.ID, l.ID, "discovered-from"); err != nil {
+		t.Fatal(err)
+	}
+	check(bd.CarriedByReason(sig.ID))
+	sig = graph.Bead(sig.ID)
+	sig.Description = "Landed Tip: " + landed + "\nHead: " + sha("checkpoint/ws-cp")
+	l.Status = "open"
+	graph.Seed(sig, l)
+	check("")
+	sig.Description = "Landed Tip: " + base + "\nHead: " + sha("checkpoint/ws-cp")
+	graph.Seed(sig)
+	check(bd.CarriedByReason(sig.ID))
+	projecttest.WriteFile(t, dir+"/more", "unique")
+	projecttest.Commit(t, dir)
+	check("")
+	// A new file absent from the existing carrier must survive exactly once.
+	prev := landedFacts
+	t.Cleanup(func() { landedFacts = prev })
+	landedFacts = func(b bd.Bead, _ *Child) (strandedInfo, error) {
+		return strandedInfo{Landed: landed, Title: "unowned change", Body: "keep effort/mc-b"}, nil
+	}
+	for range 2 {
+		if _, _, _, err := carryStranded(b, &Child{Main: repo}, liveHold()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	signals, err := bd.SignalsFrom(b.ID)
+	if err != nil || len(signals) != 1 || graph.Bead(b.ID).CloseReason != bd.CarriedByReason(signals[0].ID) {
+		t.Fatalf("offshoots %v, %v", signals, err)
+	}
+}
 
 // A landed-refused child's stranded-commits Signal names the range a reader can
 // diff: squash mode from the container ref now (the landed squash's Tip: when
