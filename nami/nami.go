@@ -1328,7 +1328,7 @@ func ChartConflictBody(chartID, base, tip, variant string, clashes []string) str
 	intro += ` (ADR 0011 (mugicrew-chart-conflict-policy), ADR 0219 (mugicrew-the-adr…)). It is resolved AFK; closing it
 re-drains the Chart and reconcileChart re-lands it.`
 	if variant == ConflictRequested {
-		intro = "Requested rebase (ADR 0262 (mugicrew-a-requested-rebase-is-a-human-filed-conflict-variant…)): a human asked for this Chart to be rebased onto mainline;\nit is not a land conflict. It is resolved AFK; closing it re-drains the Chart."
+		intro = "Requested rebase (ADR 0262 (mugicrew-a-requested-rebase-is-a-human-filed-conflict-variant…)): the Chart needs a rebase onto mainline;\nit is not a land conflict. It is resolved AFK; closing it re-drains the Chart."
 	}
 	body := fmt.Sprintf(`%s
 

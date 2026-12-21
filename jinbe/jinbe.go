@@ -826,7 +826,7 @@ func mirrorMR(l, cp bd.Bead, branch, trailer string, lg legs, base string) (done
 			if ran, err := ranOnHead(lg.proj, mr); err != nil {
 				return true, err
 			} else if ran {
-				return pipelineFailed(l, cp, lg, *mr.HeadPipeline)
+				return pipelineFailed(l, cp, lg, base, mr)
 			}
 			landOutcome(lg, l, eventlog.LandStalled, iid, "pipeline", mr.HeadPipeline.ID)
 			return true, nil
@@ -1046,10 +1046,11 @@ func ranOnHead(p forge.Project, mr *forge.MR) (bool, error) {
 // pipelineFailed is the head-pipeline arm of mirrorMR (ADR 0188): the first failure
 // is retried once and recorded (the Landing stays pending); a retried pipeline that
 // fails again for an infra reason files an Errand and stays pending; a real failure files
-// a Critique (Checkpoint) or an Errand (Chart) and closes the Landing obsolete, the MR
+// a Critique (Checkpoint) or a bounded rebase or Errand (Chart) and closes the Landing obsolete, the MR
 // left open. The retry POST precedes the record, so a crash between them retries twice
 // at worst, never silently zero times.
-func pipelineFailed(l, cp bd.Bead, lg legs, pl forge.Pipeline) (bool, error) {
+func pipelineFailed(l, cp bd.Bead, lg legs, base string, mr *forge.MR) (bool, error) {
+	pl := *mr.HeadPipeline
 	if !retriedPipeline(l.Description, pl.ID) {
 		return true, retryPipeline(lg.proj, &l, sharedForm, pl, func() {
 			landOutcome(lg, l, eventlog.LandRetried, git.RecordedMR(l.Description), "pipeline", pl.ID)
@@ -1091,8 +1092,16 @@ func pipelineFailed(l, cp bd.Bead, lg legs, pl forge.Pipeline) (bool, error) {
 		return true, holdPipeline(l, sharedForm, pl)
 	}
 	if cp.Kind == contract.KindChart {
+		if len(held) == 0 && len(jobs) > 0 {
+			if filed, err := rebaseFailedChart(l, cp, lg, base, mr, errandFacts); err != nil {
+				return true, err
+			} else if filed {
+				landOutcome(lg, l, eventlog.LandPipelineFailed, iid, "pipeline", pl.ID, "rebase", true)
+				return true, closeIfOpen(l, "obsolete: pipeline failed")
+			}
+		}
 		if _, _, err := holdErrand(cp, bd.UnderClaim(l.ID), pipelineKey, title, bd.ErrandBody(
-			"The retried pipeline failed on this Chart's branch; main or the CI config is likely broken.", errandFacts,
+			"The Chart pipeline failed after retry. Compare the failing jobs with main before deciding what needs repair.", errandFacts,
 			chartPipelineSteps(ref, pl), tails), l.ID); err != nil {
 			return true, err
 		}
@@ -1154,8 +1163,8 @@ func infraRetryStep(ref string, id int, container string, revert bool) bd.Errand
 // and, for a branch pipeline (not merged-results), rebase the Chart onto the green main.
 func chartPipelineSteps(ref string, pl forge.Pipeline) []bd.ErrandStep {
 	steps := []bd.ErrandStep{{
-		Title: "Fix the breakage on main.",
-		Do:    "file a Signal for the breakage and land its fix.",
+		Title: "Diagnose the failed Chart pipeline.",
+		Do:    "compare the failed jobs with main and inspect the MR diff base. File a Signal only for a confirmed breakage. A green main alone does not explain the MR failure.",
 		Check: fmt.Sprintf("`mugicrew probe pipeline '%s' --main` prints `success`.", ref),
 	}}
 	if !strings.HasSuffix(pl.Ref, "/merge") {
