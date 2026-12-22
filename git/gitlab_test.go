@@ -620,6 +620,9 @@ func TestPreflightGitlabCoversEachProjectAndNamesTheContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	a, _ := os.ReadFile(argv)
+	if strings.Count(string(a), "auth status --hostname gl.example.com\n") != 1 {
+		t.Fatalf("expected one auth check for the shared host: %s", a)
+	}
 	for _, p := range []string{"projects/ns%2Fp\n", "projects/ns%2Fchild\n"} {
 		if n := strings.Count(string(a), p); n != 1 {
 			t.Errorf("%q read %d times, want once", p, n)
@@ -628,7 +631,7 @@ func TestPreflightGitlabCoversEachProjectAndNamesTheContext(t *testing.T) {
 
 	badProject(t, filepath.Join(filepath.Dir(argv), "ns%2Fchild", "x")) // child's project file
 	var ref *forge.ProjectRefusal
-	if err := PreflightGitlab(); !errors.As(err, &ref) || !strings.Contains(err.Error(), "context kid: ") {
+	if err := PreflightGitlab(); !errors.As(err, &ref) || !strings.Contains(err.Error(), "context kid: settings: ") {
 		t.Errorf("bad child template = %v, want a refusal naming kid", err)
 	}
 	os.Remove(filepath.Join(filepath.Dir(argv), "ns%2Fchild", "project"))
