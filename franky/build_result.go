@@ -151,16 +151,16 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			return holdBuild(fresh, "integration", "invalid-no-change-evidence", err.Error())
 		}
 	}
+	if a.base != "" {
+		if err := a.checkSubmittedBase(fresh, wt, report.Head); err != nil {
+			return err
+		}
+	}
 	var spec bd.Bead
 	if a.scope != "" {
 		spec, err = bd.VerificationSpec(a.specID)
 		if err != nil {
 			return err
-		}
-		if a.base != "" {
-			if err := a.checkSubmittedBase(fresh, wt, report.Head); err != nil {
-				return err
-			}
 		}
 		if a.scope != verificationScope(fresh, parent, spec) {
 			return retryBuild(fresh, "verification-gap", "task or verification scope changed during implementation")

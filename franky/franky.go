@@ -24,6 +24,7 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/session"
 	"jayulabs.org/mugicrew/zoro"
 )
@@ -355,6 +356,9 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		args.VerificationRepo = "caselaw-manage"
 	}
 	work := buildAttempt{started: bead, specID: specID}
+	if err := prepareBuildBranch(&work); err != nil {
+		return err
+	}
 	var scope strings.Builder
 	if specID != "" {
 		cp, err := bd.Show(bead.Parent)
@@ -362,10 +366,6 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 			return err
 		}
 		if bd.NativeContext(spec) || cp.HasLabel(bd.DeferredSuite) || strings.Contains(spec.Description, "Acceptance IDs:") || cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil {
-			err = work.prepareBranch(cp)
-			if err != nil {
-				return err
-			}
 			if bd.ObsoleteSuite(cp, spec, work.base) {
 				if err := bd.RemoveLabel(cp.ID, bd.DeferredSuite); err != nil {
 					return err
@@ -399,8 +399,10 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	return work.runAndFinish(ctx, inv)
 }
 
-// Prepare retained work without asking a planner for permission to start.
-func (a *buildAttempt) prepareBranch(cp bd.Bead) error {
+var prepareBuildBranch = (*buildAttempt).prepareBranch
+
+// The integration route determines the base even when no verification plan exists.
+func (a *buildAttempt) prepareBranch() error {
 	bead := a.started
 	wd, err := os.Getwd()
 	if err != nil {
@@ -410,21 +412,28 @@ func (a *buildAttempt) prepareBranch(cp bd.Bead) error {
 	if err != nil {
 		return err
 	}
-	_, pinnedBase := git.ParseBase(bead.Description)
+	d, err := route.Route(bead)
+	if err != nil {
+		return err
+	}
+	squash := d.Mode == route.Squash && !bd.CombinedOwner(bead)
 	_, pinnedTip := git.ParseTip(bead.Description)
-	if !pinnedBase && !pinnedTip && !bd.CombinedOwner(bead) && (bead.Kind == contract.KindBuild || bead.Kind == contract.KindCritique) {
+	_, pinnedBase := git.ParseBase(bead.Description)
+	if squash && !pinnedTip && !pinnedBase {
 		if effort, e := repo.CurrentEffort(); e == nil && effort == bead.ID {
-			branch := git.BranchName(string(contract.KindCheckpoint), cp.ID)
-			e = repo.AlignRetry(bead.ID, branch)
+			e = repo.AlignRetry(bead.ID, d.Container)
 			if errors.Is(e, git.ErrVerificationStale) {
-				e = repo.AlignRetry(bead.ID, branch)
+				e = repo.AlignRetry(bead.ID, d.Container)
 			}
 			if e != nil {
 				return session.HoldBuild(bead, "retry-base", "retry-base", e.Error())
 			}
 		}
 	}
-	a.startTip, _ = repo.Head("refs/heads/" + git.BranchName(string(contract.KindCheckpoint), cp.ID))
+	a.startTip, err = repo.Head("refs/heads/" + d.Container)
+	if err != nil {
+		return err
+	}
 	base, err := zoro.VerificationBase(repo, bead, "HEAD")
 	if errors.Is(err, git.ErrOffPin) {
 		return session.OffPinBuild(bead, repo)
@@ -433,7 +442,7 @@ func (a *buildAttempt) prepareBranch(cp bd.Bead) error {
 		return err
 	}
 	a.base = base
-	if !bd.CombinedOwner(bead) && !(pinnedBase && pinnedTip) && a.startTip != "" {
+	if squash {
 		return checkSquashBase(bead, repo, a.startTip, "HEAD", base)
 	}
 	return nil
