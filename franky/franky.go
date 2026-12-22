@@ -419,7 +419,12 @@ func (a *buildAttempt) prepareBranch() error {
 	squash := d.Mode == route.Squash && !bd.CombinedOwner(bead)
 	_, pinnedTip := git.ParseTip(bead.Description)
 	_, pinnedBase := git.ParseBase(bead.Description)
-	if squash && !pinnedTip && !pinnedBase {
+	// A stopped rebase detaches HEAD at an intermediate commit. Resume the
+	// original effort before judging any changes made by the rebase.
+	ref := "HEAD"
+	if repo.RebaseInProgress() {
+		ref = "refs/heads/" + d.Branch
+	} else if squash && !pinnedTip && !pinnedBase {
 		if effort, e := repo.CurrentEffort(); e == nil && effort == bead.ID {
 			e = repo.AlignRetry(bead.ID, d.Container)
 			if errors.Is(e, git.ErrVerificationStale) {
@@ -434,7 +439,7 @@ func (a *buildAttempt) prepareBranch() error {
 	if err != nil {
 		return err
 	}
-	base, err := zoro.VerificationBase(repo, bead, "HEAD")
+	base, err := zoro.VerificationBase(repo, bead, ref)
 	if errors.Is(err, git.ErrOffPin) {
 		return session.OffPinBuild(bead, repo)
 	}
@@ -443,7 +448,7 @@ func (a *buildAttempt) prepareBranch() error {
 	}
 	a.base = base
 	if squash {
-		return checkSquashBase(bead, repo, a.startTip, "HEAD", base)
+		return checkSquashBase(bead, repo, a.startTip, ref, base)
 	}
 	return nil
 }
