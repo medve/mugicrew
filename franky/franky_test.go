@@ -286,7 +286,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"(( $# >= 2 ))", "target=$1 shift", "Reuse a receipt only if it identifies the matching HEAD, command and scope and records the final exit",
 				`time flock --verbose /tmp/mugicrew-heavy.lock "$@"`, "lock wait and total elapsed time",
 				`|| rc=$? printf 'done: exit=%s\n' "$rc" } >"$log" 2>&1 tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
-				"Rejoin a running check", "request background execution up front", "7200000 ms", "Only exit 75", "under the same heavy lock",
+				"Rejoin a running check", "For commands using `flock`, request background execution up front", "7200000 ms", "Only exit 75", "under the same heavy lock",
 				"test-db.XXXXXXXX", "/tmp/mugicrew-test-db.mc-" + kind + ".*", "Never poll by process name",
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
