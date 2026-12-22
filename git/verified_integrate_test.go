@@ -161,3 +161,33 @@ func TestAlignRetryKeepsBothHistories(t *testing.T) {
 		})
 	}
 }
+
+// An ordinary squash would import upstream files without their ancestry.
+func TestVerifiedSquashDoesNotImportMainline(t *testing.T) {
+	root := integrateRepo(t)
+	r := Repo("")
+	siblingMoves(t, "feature", "original")
+	mustGit(t, "merge", "--ff-only", integCP)
+	tip := mustGit(t, "rev-parse", integCP)
+	if err := os.WriteFile(root+"/unrelated", []byte("upstream"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, "-C", root, "add", "unrelated")
+	mustGit(t, "-C", root, "commit", "-qm", "upstream")
+	mustGit(t, "merge", "--no-edit", r.Mainline())
+	head := mustGit(t, "rev-parse", "HEAD")
+	_, _, err := r.IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", head, "", "", false)
+	if !errors.Is(err, ErrCheckpointBehind) || mustGit(t, "rev-parse", integCP) != tip || mustGit(t, "rev-parse", "HEAD") != head {
+		t.Fatal("upstream changes squashed into the checkpoint", err)
+	}
+	// Once the checkpoint itself includes upstream, an ordinary slice can land.
+	mustGit(t, "update-ref", "refs/heads/"+integCP, head, tip)
+	if err := os.WriteFile("local", []byte("slice"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, "add", "local")
+	mustGit(t, "commit", "-qm", "slice")
+	if _, _, err = r.IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", mustGit(t, "rev-parse", "HEAD"), "", "", false); err != nil {
+		t.Fatal(err)
+	}
+}

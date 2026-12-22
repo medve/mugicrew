@@ -1,6 +1,24 @@
 package git
 
-import "fmt"
+import (
+	"errors"
+	"fmt"
+)
+
+var ErrCheckpointBehind = errors.New("checkpoint must pick up mainline before squash")
+
+// CheckSquashBase leaves divergent efforts to the usual stale-tip handling.
+// A squash keeps only the checkpoint parent, so it would lose the ancestry
+// of mainline changes merged into the effort alone.
+func (r Repo) CheckSquashBase(tip, head, base string) error {
+	if included, err := r.Contains(tip, base); err != nil || included {
+		return err
+	}
+	if includesTip, err := r.Contains(head, tip); err != nil || !includesTip {
+		return err
+	}
+	return fmt.Errorf("%w: effort %s includes %s missing from checkpoint %s", ErrCheckpointBehind, head, base, tip)
+}
 
 // AlignRetry advances a retained effort only when its checkpoint has already
 // picked up a newer mainline base. Compute a clean merge first so a conflict

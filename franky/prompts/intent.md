@@ -88,8 +88,10 @@ Keep credentials and sensitive arguments out of the label.
     exit "$rc"
 
 Include lock wait and total elapsed time in the existing check evidence when
-available. Prefer foreground runs. For background jobs keep the lock around
-the heavy work through completion and read the worker's final status. Project
+available. Prefer foreground runs for unlocked checks. Even a focused test can
+wait longer for the lock than it takes to run. For commands using `flock`,
+request background execution up front with a 120-minute timeout (7200000 ms)
+where supported. Keep the lock through completion and read the final status. Project
 `--background` and `--full` report `done: exit=N` in the job log. A successful
 launch proves only that the job started. Never rerun just to collect timing.
 On resume, check the previous job and this checkout's Git directory for
@@ -133,10 +135,6 @@ An interrupted log leaves verification pending.
   even with PGTAP_FILES. For SQL feedback use the repository pgTAP scope
   and the affected service. Use `PGTAP_FILES` with the focused Compose runner
   under the same heavy lock, even for one file. Preserve the required final SQL integration.
-  For Corpus `make test-db`, request background execution up front with a
-  120-minute command timeout (7200000 ms) where supported. Automatic background
-  after a foreground timeout can still kill the job. On tools that yield,
-  resume the same command. Keep the lock and log through wait and execution.
   Only exit 75 with "timed out waiting for the local Corpus test slot"
   identifies the runner's slot timeout. Diagnose other exits from the log.
 {{end -}}

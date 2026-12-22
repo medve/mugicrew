@@ -15,7 +15,7 @@ import (
 )
 
 func TestPrepareBranchBeforeRewrite(t *testing.T) {
-	for _, kind := range []string{"ordinary", "repin", "stale", "unchanged", "conflict", "pinned", "tip-only", "moved", "unexpected"} {
+	for _, kind := range []string{"ordinary", "repin", "stale", "unchanged", "conflict", "pinned", "tip-only", "moved", "unexpected", "retained"} {
 		t.Run(kind, func(t *testing.T) {
 			ctxRepo(t, "")
 			g := func(args ...string) string {
@@ -63,6 +63,20 @@ func TestPrepareBranchBeforeRewrite(t *testing.T) {
 					b.Description = "Tip: " + old
 				}
 			}
+			if kind == "retained" {
+				b.Kind = contract.KindBuild
+				b.Description = "Tip: " + tip + "\nBase: " + base
+				cp.CausedBy = ""
+				f := bdtest.New(t, cp, bdtest.Claimed(b))
+				g("merge", "--no-edit", base)
+				head := g("rev-parse", "HEAD")
+				h := &recordingHarness{}
+				err := runImplement(stubCtx{h}, b)
+				if err == nil || len(h.invs) != 0 || !bd.PausedBy(f.Bead(b.ID), bd.PausedBehindMainline) || g("rev-parse", "HEAD") != head || g("rev-parse", "checkpoint/ws-cp") != old {
+					t.Fatal("expected checkpoint rebase before starting a worker", err)
+				}
+				return
+			}
 			a := bd.AdoptedPlan{Base: old, Rows: "Acceptance IDs: AC1\nVerify AC1 | local | pass SQL test", Methods: true}
 			a.Digest = a.DigestFor(cp.ID, spec)
 			raw, _ := json.Marshal(a)
@@ -73,14 +87,14 @@ func TestPrepareBranchBeforeRewrite(t *testing.T) {
 			if kind == "repin" {
 				next := g("commit-tree", g("rev-parse", "HEAD^{tree}"), "-p", tip, "-m", "sibling")
 				g("branch", "-f", "checkpoint/ws-cp", next)
-				err := w.prepareBranch(cp)
+				err := w.prepareBranch()
 				cur := f.Bead(b.ID)
 				if pin, _ := git.ParseTip(cur.Description); err == nil || pin != next || bd.Paused(cur) || len(h.invs) != 0 {
 					t.Fatal("expected clean re-pin", err, cur.Description)
 				}
 				return
 			}
-			err := w.prepareBranch(cp)
+			err := w.prepareBranch()
 			if kind == "conflict" {
 				if err == nil || !bd.PausedBy(f.Bead(b.ID), bd.PausedNotBuilt) || len(h.invs) != 0 || g("rev-parse", "HEAD") != tip || g("status", "--porcelain") != "" {
 					t.Fatal("conflict must preserve work before review", err)
@@ -120,6 +134,9 @@ func TestPrepareBranchBeforeRewrite(t *testing.T) {
 				return
 			}
 			if kind == "moved" || kind == "unexpected" {
+				if kind == "unexpected" && (!bd.PausedBy(f.Bead(b.ID), bd.PausedBehindMainline) || f.Bead(b.ID).HasLabel(bd.VerificationRetryUsedLabel)) {
+					t.Fatal("expected upstream hold without spending the retry", err)
+				}
 				if err == nil || strings.Contains(err.Error(), "new Checkpoint tip") != (kind == "moved") || f.Bead(b.ID).Metadata["verification_checks"] != nil {
 					t.Fatal("expected distinct refusal before recording", err)
 				}

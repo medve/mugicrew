@@ -65,10 +65,18 @@ type stubCtx struct{ h contract.Harness }
 
 func (c stubCtx) Harness() contract.Harness { return c.h }
 
+func stubBuildCheckout(t *testing.T) {
+	t.Helper()
+	prev := prepareBuildBranch
+	t.Cleanup(func() { prepareBuildBranch = prev })
+	prepareBuildBranch = func(*buildAttempt) error { return nil }
+}
+
 // cpGraph seeds a Checkpoint "ws-cp" caused-by a Spec "ws-spec" (when withSpec) and
 // the given beads, and installs it as bd's core.
 func cpGraph(t *testing.T, withSpec bool, beads ...bd.Bead) *bdtest.Fake {
 	t.Helper()
+	stubBuildCheckout(t)
 	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", Container: true}
 	seed := []bd.Bead{cp}
 	if withSpec {
@@ -278,7 +286,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"(( $# >= 2 ))", "target=$1 shift", "Reuse a receipt only if it identifies the matching HEAD, command and scope and records the final exit",
 				`time flock --verbose /tmp/mugicrew-heavy.lock "$@"`, "lock wait and total elapsed time",
 				`|| rc=$? printf 'done: exit=%s\n' "$rc" } >"$log" 2>&1 tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
-				"Rejoin a running check", "request background execution up front", "7200000 ms", "Only exit 75", "under the same heavy lock",
+				"Rejoin a running check", "For commands using `flock`, request background execution up front", "7200000 ms", "Only exit 75", "under the same heavy lock",
 				"test-db.XXXXXXXX", "/tmp/mugicrew-test-db.mc-" + kind + ".*", "Never poll by process name",
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
@@ -563,6 +571,7 @@ func TestRunPivotRaiseGatesCheckpointAndClosesPivoted(t *testing.T) {
 // ws-cp →caused-by→ Rollback →related→ old Checkpoint →caused-by→ Spec, which no
 // one-hop caused-by read would find.
 func TestPivotRaiseResolvesSpecThroughRollback(t *testing.T) {
+	stubBuildCheckout(t)
 	piv := bdtest.Draft("ws-build", bd.Bead{ID: "ws-piv", Kind: contract.KindPivot, DiscoveredFrom: []string{"ws-build"}})
 	f := bdtest.New(t,
 		bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: "ws-rb"},
@@ -1014,6 +1023,7 @@ var ctxFocus = "\n\n" + contexts.FocusLine(map[string]string{"mugicrew": "apps/m
 // ADR 0157: build, conflict and surgery prompts are the old render, plus exactly the
 // focus line under a labelled container; no table or an unlabelled one changes nothing.
 func TestFrankyFocusLine(t *testing.T) {
+	stubBuildCheckout(t)
 	run := func(label string) []string {
 		cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: "ws-spec"}
 		if label != "" {
@@ -1048,6 +1058,7 @@ func TestFrankyFocusLine(t *testing.T) {
 // ADR 0157: critique and conflict runs are the old render, plus exactly the focus
 // line under a labelled container; no table or an unlabelled one changes nothing.
 func TestFrankyFocusLineCritiqueConflict(t *testing.T) {
+	stubBuildCheckout(t)
 	run := func(label string) []string {
 		cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: "ws-spec"}
 		if label != "" {
@@ -1304,6 +1315,9 @@ func TestSiblingBuildsReachWorkerWithoutPlanApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := exec.Command("git", "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base").Run(); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command("git", "branch", "checkpoint/ws-cp").Run(); err != nil {
 		t.Fatal(err)
 	}
 	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: A\nVerify A | corpus-db | pgTAP 32 and 34"}
