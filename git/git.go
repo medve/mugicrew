@@ -343,14 +343,27 @@ func RemoveWorktree(path string) error {
 // the same create-and-remove cycle the AFK loop's worktreeRun runs.
 // A var so the placement decision is unit-testable without a real repo.
 var NewWorktree = func(branch string) (path string, teardown func(), err error) {
-	return newTree(func(wt string) error { return AddWorktree(wt, branch) })
+	return newTree("", func(wt string) error { return AddWorktree(wt, branch) })
 }
 
 // NewDetachedWorktree is NewWorktree with HEAD detached at ref's commit (`worktree
 // add --detach`): the tree a land step runs in, holding no branch, so Land never
 // writes its container (Spec D2, ADR 0102 §8). A var, as NewWorktree.
 var NewDetachedWorktree = func(ref string) (path string, teardown func(), err error) {
-	return newTree(func(wt string) error { _, err := run("worktree", "add", "--detach", wt, ref); return err })
+	return newTree("", detachedAt(ref))
+}
+
+func detachedAt(ref string) func(string) error {
+	return func(wt string) error {
+		_, err := run("worktree", "add", "--detach", wt, ref)
+		return err
+	}
+}
+
+// NewEffortHost holds the nested effort, so its parent must survive as long
+// as the child's checkout. Other detached trees stay in the temp directory.
+func NewEffortHost(ref string) (string, func(), error) {
+	return newEffortTree(detachedAt(ref))
 }
 
 // NewEffortWorktree is NewWorktree on bead id's effort/<id>, cut or reused (Spec
@@ -362,7 +375,7 @@ var NewDetachedWorktree = func(ref string) (path string, teardown func(), err er
 // so the recut starts from it. A var, as NewWorktree.
 var NewEffortWorktree = func(id, container, pin string) (path string, teardown func(), err error) {
 	branch := EffortBranch(id)
-	return newTree(func(wt string) error {
+	return newEffortTree(func(wt string) error {
 		if _, err := run("rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 			Repo("").reuseEffort(id, container, pin)
 			return AddWorktree(wt, branch)
@@ -466,9 +479,20 @@ func (r Repo) dropCut(branch string) error {
 	return nil
 }
 
+func newEffortTree(add func(string) error) (string, func(), error) {
+	root, err := run("config", "--local", "--default", "", "--get", "mugicrew.effortRoot")
+	if err != nil {
+		return "", nil, err
+	}
+	if root != "" && !filepath.IsAbs(root) {
+		return "", nil, fmt.Errorf("mugicrew.effortRoot must be absolute: %q", root)
+	}
+	return newTree(root, add)
+}
+
 // newTree is NewWorktree's temp-parent cycle around add.
-func newTree(add func(wt string) error) (path string, teardown func(), err error) {
-	parent, err := os.MkdirTemp("", tempWorktreePrefix)
+func newTree(root string, add func(wt string) error) (path string, teardown func(), err error) {
+	parent, err := os.MkdirTemp(root, tempWorktreePrefix)
 	if err != nil {
 		return "", nil, err
 	}
@@ -1816,7 +1840,7 @@ var readIssuePrefix = func() (string, error) { return "", errBdUnwired }
 var DeclaredRepos = func() map[string]string { return nil }
 
 // PreflightGitlab is `loop start`'s gitlab check (Spec FR 44, D9): for the Workspace's
-// project and each declared nested repo's (deduped by project), check glab auth, fetch
+// shared host check glab auth once. For each project (deduped by project), fetch
 // mainline, check the squash settings, then refuse with *ForeignLanding when mainline
 // holds a trailer carrying our issue_prefix and another graph's Graph:. A child's
 // failure, or a child on another host, is wrapped to name its context. No-op under
@@ -1835,6 +1859,10 @@ func PreflightGitlab() error {
 	entries, err := GitlabProjects()
 	if err != nil {
 		return err
+	}
+	// GitlabProjects always includes the Workspace and rejects other hosts.
+	if err := forge.PreflightAuth(entries[0].Project.Host); err != nil {
+		return fmt.Errorf("glab auth status: %w", err)
 	}
 	for _, e := range entries {
 		if err := preflightProject(e.Repo, e.Project); err != nil {
@@ -1891,16 +1919,16 @@ func GitlabProjects() ([]GitlabProject, error) {
 
 // preflightProject is one project's preflight over repo r's mainline.
 func preflightProject(r Repo, proj forge.Project) error {
-	if err := forge.PreflightAuth(proj.Host); err != nil {
-		return err
-	}
 	if _, err := r.FetchMainline(); err != nil {
-		return err
+		return fmt.Errorf("fetch mainline: %w", err)
 	}
 	if err := forge.PreflightSettings(proj); err != nil {
-		return err
+		return fmt.Errorf("settings: %w", err)
 	}
-	return r.foreignScan(r.mainline())
+	if err := r.foreignScan(r.mainline()); err != nil {
+		return fmt.Errorf("graph scan: %w", err)
+	}
+	return nil
 }
 
 // ForeignScan reports, over ref (a mainline), the first commit whose trailer carries our

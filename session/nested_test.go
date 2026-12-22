@@ -70,6 +70,13 @@ func TestCutTreeMaterializesTheChildAndRefusesAnUnignoredDir(t *testing.T) {
 	}
 
 	os.WriteFile(filepath.Join(ws, ".gitignore"), []byte("child/\n"), 0o644)
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scratch := t.TempDir()
+	t.Setenv("TMPDIR", scratch)
+	g(ws, "config", "--local", "mugicrew.effortRoot", root)
 	host, teardown, err := CutTree("b1", d)
 	if err != nil {
 		t.Fatal(err)
@@ -80,7 +87,23 @@ func TestCutTreeMaterializesTheChildAndRefusesAnUnignoredDir(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(host, ".mugicrew", "config.toml")); err != nil {
 		t.Errorf("host is not a Workspace checkout: %v", err)
 	}
+	// Simulate losing the temporary filesystem between dispatch and recovery.
+	work := filepath.Join(host, "child")
+	g(work, "commit", "--allow-empty", "-m", "saved")
+	if err := os.WriteFile(filepath.Join(work, "new"), []byte("pending"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(scratch); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("TMPDIR", t.TempDir())
+	if filepath.Dir(filepath.Dir(host)) != root || g(work, "status", "--porcelain") != "?? new" {
+		t.Fatalf("lost nested effort in %s", host)
+	}
 	teardown()
+	if g(child, "log", "-1", "--format=%s", "effort/b1") != "saved" {
+		t.Fatal("effort commit lost")
+	}
 	if _, err := os.Stat(host); err == nil {
 		t.Error("teardown left the host")
 	}
