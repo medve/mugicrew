@@ -266,7 +266,7 @@ func OffPinBuild(b bd.Bead, repo git.Repo) error {
 			}
 		}
 	}
-	return HoldBuild(cur, "retry-base", "off-pin", fmt.Sprintf("Checkpoint tip %s differs from pin %s. Preserve effort/%s and reconcile its work with the current tip before retrying", tip, old, cur.ID))
+	return HoldBuild(cur, "retry-base", "off-pin", fmt.Sprintf("Checkpoint tip %s differs from pin %s. Preserve effort/%s. Compare its changes with the new tip and verify the original failure there. Retrying the unchanged pin cannot publish this rewrite.", tip, old, cur.ID))
 }
 
 // FinishBuildTree keeps unpublished commits on the effort branch and leaves a

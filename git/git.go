@@ -2961,6 +2961,13 @@ func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, 
 		if !r.IsAncestor(tip, head) {
 			return "", ErrVerificationStale
 		}
+		upstream, err := r.MergeBase(r.Mainline(), head)
+		if err != nil {
+			return "", err
+		}
+		if err := r.CheckSquashBase(tip, head, upstream); err != nil {
+			return "", err
+		}
 		sha, err := r.casLocked(container, tip, func() (string, error) {
 			return r.run("commit-tree", tree, "-p", tip, "-m", subject, "-m", trailer)
 		})

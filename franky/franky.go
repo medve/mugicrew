@@ -433,7 +433,18 @@ func (a *buildAttempt) prepareBranch(cp bd.Bead) error {
 		return err
 	}
 	a.base = base
+	if !bd.CombinedOwner(bead) && !(pinnedBase && pinnedTip) && a.startTip != "" {
+		return checkSquashBase(bead, repo, a.startTip, "HEAD", base)
+	}
 	return nil
+}
+
+func checkSquashBase(b bd.Bead, repo git.Repo, tip, head, base string) error {
+	err := repo.CheckSquashBase(tip, head, base)
+	if errors.Is(err, git.ErrCheckpointBehind) {
+		return session.HoldBuildBehindMainline(b, err.Error())
+	}
+	return err
 }
 
 // runConflict is the conflict handler: read the "Base: <sha>" pin off the bead body

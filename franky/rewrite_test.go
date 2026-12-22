@@ -15,7 +15,7 @@ import (
 )
 
 func TestPrepareBranchBeforeRewrite(t *testing.T) {
-	for _, kind := range []string{"ordinary", "repin", "stale", "unchanged", "conflict", "pinned", "tip-only", "moved", "unexpected"} {
+	for _, kind := range []string{"ordinary", "repin", "stale", "unchanged", "conflict", "pinned", "tip-only", "moved", "unexpected", "retained"} {
 		t.Run(kind, func(t *testing.T) {
 			ctxRepo(t, "")
 			g := func(args ...string) string {
@@ -80,6 +80,15 @@ func TestPrepareBranchBeforeRewrite(t *testing.T) {
 				}
 				return
 			}
+			if kind == "retained" {
+				g("merge", "--no-edit", base)
+				head := g("rev-parse", "HEAD")
+				err := w.prepareBranch(cp)
+				if err == nil || !bd.PausedBy(f.Bead(b.ID), bd.PausedBehindMainline) || g("rev-parse", "HEAD") != head || g("rev-parse", "checkpoint/ws-cp") != old {
+					t.Fatal("expected checkpoint rebase before starting a worker", err)
+				}
+				return
+			}
 			err := w.prepareBranch(cp)
 			if kind == "conflict" {
 				if err == nil || !bd.PausedBy(f.Bead(b.ID), bd.PausedNotBuilt) || len(h.invs) != 0 || g("rev-parse", "HEAD") != tip || g("status", "--porcelain") != "" {
@@ -120,6 +129,9 @@ func TestPrepareBranchBeforeRewrite(t *testing.T) {
 				return
 			}
 			if kind == "moved" || kind == "unexpected" {
+				if kind == "unexpected" && (!bd.PausedBy(f.Bead(b.ID), bd.PausedBehindMainline) || f.Bead(b.ID).HasLabel(bd.VerificationRetryUsedLabel)) {
+					t.Fatal("expected upstream hold without spending the retry", err)
+				}
 				if err == nil || strings.Contains(err.Error(), "new Checkpoint tip") != (kind == "moved") || f.Bead(b.ID).Metadata["verification_checks"] != nil {
 					t.Fatal("expected distinct refusal before recording", err)
 				}

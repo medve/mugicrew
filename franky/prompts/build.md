@@ -27,6 +27,11 @@ never `git rebase --abort`), then `git rebase --continue` to a clean tree:
     git rebase {{.Base}}
 
 The bead body describes the failure; the slice below fixes it on that tree.
+{{- else}}
+
+Franky squashes this slice onto the Checkpoint. Keep mainline merges and
+rebases on the Checkpoint itself. If this slice needs an upstream fix missing
+from the Checkpoint, report `behind-mainline` with the commit before testing.
 {{- end}}
 
 ## Implement the slice

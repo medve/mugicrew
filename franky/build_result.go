@@ -158,23 +158,8 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			return err
 		}
 		if a.base != "" {
-			repo, err := session.BuildRepo(fresh, wt)
-			if err != nil {
+			if err := a.checkSubmittedBase(fresh, wt, report.Head); err != nil {
 				return err
-			}
-			if d, e := route.Route(fresh); e == nil && d.Mode == route.Replace {
-				if now, e := repo.Head("refs/heads/" + d.Container); e == nil && now != d.Tip && !repo.PublishedRewrite(fresh.ID, now) {
-					return session.OffPinBuild(fresh, repo)
-				}
-			}
-			base, err := repo.MergeBase(repo.Mainline(), report.Head)
-			if err == nil && base != a.base && a.startTip != "" {
-				if now, e := repo.Head("refs/heads/" + git.BranchName(string(contract.KindCheckpoint), fresh.Parent)); e == nil && now != a.startTip && repo.IsAncestor(now, report.Head) {
-					return retryBuild(fresh, "checkpoint-moved", "submitted HEAD includes a new Checkpoint tip with a different review base")
-				}
-			}
-			if err != nil || base != a.base {
-				return retryBuild(fresh, "verification-gap", "submitted HEAD no longer matches the expected base")
 			}
 		}
 		if a.scope != verificationScope(fresh, parent, spec) {
@@ -197,6 +182,9 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return err
 	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
+		if errors.Is(err, git.ErrCheckpointBehind) {
+			return session.HoldBuildBehindMainline(fresh, err.Error())
+		}
 		if errors.Is(err, git.ErrMissingIntegration) && !bd.Paused(fresh) {
 			return retryBuild(fresh, "invalid-no-change-evidence", err.Error())
 		}
@@ -391,4 +379,37 @@ func recordSuite(b, cp bd.Bead, wt, head string, dbPassed bool, spec bd.Bead) er
 		return err
 	}
 	return bd.RecordSuite(b.ID, bd.CombinedKey(cp, spec, base, tree), dbPassed)
+}
+
+func (a buildAttempt) checkSubmittedBase(b bd.Bead, wt, head string) error {
+	repo, err := session.BuildRepo(b, wt)
+	if err != nil {
+		return err
+	}
+	d, err := route.Route(b)
+	if err != nil {
+		return err
+	}
+	tip, err := repo.Head("refs/heads/" + d.Container)
+	if err != nil {
+		return err
+	}
+	if d.Mode == route.Replace && tip != d.Tip && !repo.PublishedRewrite(b.ID, tip) {
+		return session.OffPinBuild(b, repo)
+	}
+	base, err := repo.MergeBase(repo.Mainline(), head)
+	if err == nil && base == a.base {
+		return nil
+	}
+	if err == nil && a.startTip != "" && tip != a.startTip && repo.IsAncestor(tip, head) {
+		return retryBuild(b, "checkpoint-moved", "submitted HEAD includes a new Checkpoint tip with a different review base")
+	}
+	if err == nil && tip == a.startTip && d.Mode == route.Squash && !bd.CombinedOwner(b) {
+		if _, err := repo.VerifyEffortHead(b.ID, head); err == nil {
+			if err := checkSquashBase(b, repo, tip, head, base); err != nil {
+				return err
+			}
+		}
+	}
+	return retryBuild(b, "verification-gap", "submitted HEAD no longer matches the expected base")
 }
