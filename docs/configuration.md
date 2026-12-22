@@ -328,6 +328,24 @@ pnpm/yarn global, npx, unknown and from-source builds always read off. The
 Release notice opt-outs (`MUGICREW_RELEASE_NOTICE=0`, `[release] notice = false`)
 turn it off too, and `MUGICREW_EFFORT` plays no part.
 
+## Effort worktrees
+
+If the workstation clears temporary storage on restart, choose an existing
+absolute directory on a persistent volume with room for concurrent checkouts
+and their dependencies. Run this in the Workspace, using a path visible to
+both the launcher and workers:
+
+```sh
+git config --local mugicrew.effortRoot /absolute/path/to/worktrees
+```
+
+New effort trees, including the hosts of nested efforts, use that directory.
+Landing and other scratch work still use the system temporary directory.
+Normal teardown is unchanged. After a crash, inspect and save uncommitted
+files before recovery. This option preserves the directory across restarts,
+but does not commit changes. Remove the setting with
+`git config --local --unset mugicrew.effortRoot` to restore the default for new work.
+
 ## Local verification
 
 Spec assigns acceptance criteria, focused checks and any required final

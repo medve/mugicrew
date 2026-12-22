@@ -343,14 +343,27 @@ func RemoveWorktree(path string) error {
 // the same create-and-remove cycle the AFK loop's worktreeRun runs.
 // A var so the placement decision is unit-testable without a real repo.
 var NewWorktree = func(branch string) (path string, teardown func(), err error) {
-	return newTree(func(wt string) error { return AddWorktree(wt, branch) })
+	return newTree("", func(wt string) error { return AddWorktree(wt, branch) })
 }
 
 // NewDetachedWorktree is NewWorktree with HEAD detached at ref's commit (`worktree
 // add --detach`): the tree a land step runs in, holding no branch, so Land never
 // writes its container (Spec D2, ADR 0102 §8). A var, as NewWorktree.
 var NewDetachedWorktree = func(ref string) (path string, teardown func(), err error) {
-	return newTree(func(wt string) error { _, err := run("worktree", "add", "--detach", wt, ref); return err })
+	return newTree("", detachedAt(ref))
+}
+
+func detachedAt(ref string) func(string) error {
+	return func(wt string) error {
+		_, err := run("worktree", "add", "--detach", wt, ref)
+		return err
+	}
+}
+
+// NewEffortHost holds the nested effort, so its parent must survive as long
+// as the child's checkout. Other detached trees stay in the temp directory.
+func NewEffortHost(ref string) (string, func(), error) {
+	return newEffortTree(detachedAt(ref))
 }
 
 // NewEffortWorktree is NewWorktree on bead id's effort/<id>, cut or reused (Spec
@@ -362,7 +375,7 @@ var NewDetachedWorktree = func(ref string) (path string, teardown func(), err er
 // so the recut starts from it. A var, as NewWorktree.
 var NewEffortWorktree = func(id, container, pin string) (path string, teardown func(), err error) {
 	branch := EffortBranch(id)
-	return newTree(func(wt string) error {
+	return newEffortTree(func(wt string) error {
 		if _, err := run("rev-parse", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
 			Repo("").reuseEffort(id, container, pin)
 			return AddWorktree(wt, branch)
@@ -466,9 +479,20 @@ func (r Repo) dropCut(branch string) error {
 	return nil
 }
 
+func newEffortTree(add func(string) error) (string, func(), error) {
+	root, err := run("config", "--local", "--default", "", "--get", "mugicrew.effortRoot")
+	if err != nil {
+		return "", nil, err
+	}
+	if root != "" && !filepath.IsAbs(root) {
+		return "", nil, fmt.Errorf("mugicrew.effortRoot must be absolute: %q", root)
+	}
+	return newTree(root, add)
+}
+
 // newTree is NewWorktree's temp-parent cycle around add.
-func newTree(add func(wt string) error) (path string, teardown func(), err error) {
-	parent, err := os.MkdirTemp("", tempWorktreePrefix)
+func newTree(root string, add func(wt string) error) (path string, teardown func(), err error) {
+	parent, err := os.MkdirTemp(root, tempWorktreePrefix)
 	if err != nil {
 		return "", nil, err
 	}
