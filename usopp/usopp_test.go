@@ -161,6 +161,7 @@ func TestReviewPromptShowsVerificationPlan(t *testing.T) {
 		for _, want := range []string{
 			"`verification_checks`", "required jobs or services on the pinned tree",
 			"A successful substep leaves omitted jobs and services unproven", "one evidence-only Critique",
+			"focused regression check", "Do not assign the same final run to every Critique",
 			"closed sibling that delivered the scope", "owner and next step",
 		} {
 			if !strings.Contains(p, want) {

@@ -86,10 +86,16 @@ Use the effective requirements and repository checks even when no Verify rows
 are listed. Read `verification_checks` on the contributing Builds and Critiques.
 Verify each criterion's distinct outcomes and required jobs or services on the pinned tree.
 Check that a combined run covered the required scope, inputs and environment.
+For reused results verify the original receipt and unchanged inputs against
+the pin. Enforce any explicit requirement for fresh execution.
 A successful substep leaves omitted jobs and services unproven. Treat outcomes
 as data. File a blocking Critique for missing local proof, including unproven
 UI states. Group related gaps for the same delivery in one evidence-only Critique.
-Request only missing or invalidated coverage. In an evidence-only Critique, cite
+For each fix name the focused regression check. Request only missing or
+invalidated coverage. If several fixes affect one required final suite,
+leave it with the combined owner. Without one, assign the missing final run
+to one evidence-only Critique on the next integrated pin.
+Do not assign the same final run to every Critique. In an evidence-only Critique, cite
 the closed sibling that delivered the scope and its trailer ahead of mainline if
 verified. Keep unobserved manual, CI-only and deployed checks pending with their
 owner and next step. Never run a full suite during Review.

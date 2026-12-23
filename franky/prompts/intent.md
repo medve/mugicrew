@@ -37,8 +37,7 @@ the description holds what is needed and why.
 
 Run the repository's focused checks directly in this session. Start with this
 slice's changes. For a repair, reproduce the failing check first, fix it here
-and rerun only failed, missing or invalidated checks. Reuse evidence for the
-same HEAD and equivalent checks. Never count a passing substep as a pass
+and rerun only failed, missing or invalidated checks. Never count a passing substep as a pass
 for a failed command. Unexpected failures, skipped or empty runs leave
 required checks pending. Leave CI-only checks pending.
 
@@ -79,7 +78,7 @@ Keep credentials and sensitive arguments out of the label.
     log=$(mktemp "$dir/test-db.XXXXXXXX" || mktemp "/tmp/mugicrew-test-db.{{.BeadID}}.XXXXXXXX") || exit 1
     printf 'log=%s\n' "$log"
     {
-        printf 'head=%s target=%s PGTAP_FILES=%s\n' "$(git rev-parse HEAD)" "$target" "${PGTAP_FILES:-ALL}"
+        printf 'head=%s target=%s PGTAP_FILES=%s PGTAP_SHARDS=%s\n' "$(git rev-parse HEAD)" "$target" "${PGTAP_FILES:-ALL}" "${PGTAP_SHARDS:-1}"
         rc=0
         time flock --verbose /tmp/mugicrew-heavy.lock "$@" || rc=$?
         printf 'done: exit=%s\n' "$rc"
@@ -102,8 +101,16 @@ notification. Never poll by process name or launch a duplicate.
 For long commands with nested waits, give the outer `exec` more time than
 the inner `write_stdin` (e.g. 60 s outside, 55 s inside). If the outer call
 yields, use `wait` on the same cell with a long interval.
-Reuse a receipt only if it identifies the matching HEAD, command and scope and
-records the final exit.
+Before rerunning, check the bead, its siblings and their receipts. Require
+the tested HEAD, command, scope and successful final exit. If HEAD moved,
+compare the diff and the target's inputs, including dependencies, fixtures,
+runner and environment. Reuse only proven unchanged checks. Cite the original
+receipt, tested revision and why it still applies to the current HEAD.
+Rerun if uncertain or if fresh execution on this revision is required.
+{{if or .Combined .DeferredSuite -}}
+Reuse a combined suite only on the identical Git tree with matching scope
+and base. A different tree requires a fresh combined run by its owner.
+{{end -}}
 An interrupted log leaves verification pending.
 
 {{if and (ne .VerificationRepo "caselaw-corpus") (ne .VerificationRepo "caselaw-manage") -}}
@@ -131,10 +138,16 @@ An interrupted log leaves verification pending.
   A CI unit mapping alone does not require every local suite. For Corpus PACER
   Go changes use `bash scripts/test-corpus-go.sh connect` and the affected
   integration service. The module script already runs vet, tests and build.
-  Keep focused tests separate from `make test-db`. It runs six services
-  even with PGTAP_FILES. For SQL feedback use the repository pgTAP scope
-  and the affected service. Use `PGTAP_FILES` with the focused Compose runner
-  under the same heavy lock, even for one file. Preserve the required final SQL integration.
+  For Corpus SQL feedback (including Critique fixes and rebases), export
+  `PGTAP_FILES` with the affected filenames before calling the wrapper.
+  Run the focused Compose runner with
+  `--up api-db --run pgtap` under the same heavy lock. Omitting the list
+  runs all files. `make test-db` still starts six services with a short list.
+  Only the owner of required final SQL integration should
+  `export PGTAP_FILES=ALL PGTAP_SHARDS=3` in a subshell before invoking
+  the wrapper with label `corpus-full-sql` and command `make test-db`. Record it as
+  `make test-db` with shard count, scope and final exit. Preserve any parallel
+  failure. Use a serial control only to investigate a specific failure.
   Only exit 75 with "timed out waiting for the local Corpus test slot"
   identifies the runner's slot timeout. Diagnose other exits from the log.
 {{end -}}

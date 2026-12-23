@@ -102,15 +102,15 @@ Franky closes a Conflict resolved only on a verified result. Run the required
 checks and a self-review on your clean committed tree before `mugicrew integrate`.
 If a required check fails, commit your work and return `retry` or `hold` below.
 After a successful integrate, the HEAD it left is the published one.
-If integrate replayed siblings onto your branch and moved HEAD, check that new
-HEAD again. End your final message with one JSON object, as plain text with no code
+If integrate replayed siblings onto your branch and moved HEAD, recheck the
+evidence and rerun invalidated checks. End your final message with one JSON object, as plain text with no code
 fence and nothing after it, naming that final HEAD. Its fields are exactly the ones
 below; `evidence` is where an explanation goes (there is no `reason` field):
 
-- When every required check has passed on that HEAD, return
+- When passing evidence covers every required check on that HEAD, return
   `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<required local scope and result>"},"self_review":{"status":"passed","evidence":"<completed self-review>"}}`.
   Use `not-applicable` with the concrete reason only when no such check applies.
-  A check that did not run, failed, or ran on a different tree is not `passed`.
+  Never report a reused check as a fresh execution.
 - For an authorized recoverable local failure, return
   `{"build_result":"retry","cause":"test-environment","detail":"<failed or missing check, observed cause, authorized next action>"}`
   (`test-environment`, `migration-conflict` or `local-check`). Franky resumes the

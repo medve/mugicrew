@@ -50,11 +50,11 @@ Then, in order:
    seams it says to take from the Spec and this bead.
 2. **Check as you go.** Run the focused checks under Verification scope below
    while editing.
-3. **Verify the committed tree.** Reuse matching results and check only remaining gaps.
-4. **Self-review.** Read crew doc code-review.md and run it over your change
+3. **Self-review.** Read crew doc code-review.md and run it over your change
    (fixed point: the branch HEAD before your work; {{if .SpecID}}Spec source: {{.SpecID}}{{else if .Surgeries}}intent source: the Surgeries above{{else}}no Spec source{{end}}), then
    fix what it finds in this slice. This self-pass is your churn-reducer, not
    optional.
+4. **Verify the committed tree.** Reuse matching results and check only remaining gaps.
 
 If the slice adds a numbered file (an ADR, or a file a configured sequence
 matches, e.g. a migration), Read crew doc sequence-number.md and number it as it
@@ -128,7 +128,8 @@ Checkpoint's changes.
 
 If a sibling already delivered the whole scope and your effort adds only evidence,
 commit nothing. Run the missing checks on your clean HEAD with the current
-Checkpoint tip's exact tree. Include all required checks and the self-review in
+Checkpoint tip's exact tree. For this no-change claim, all required checks
+and the self-review must be on that HEAD. Include them in
 the `verified` result below and add, for example,
 `"no_change":{"evidence":"ws-build delivered this scope (Build: ws-build at <commit> on the Checkpoint)"}`.
 Check that the named sibling is closed, delivered the scope, and has its own
@@ -157,14 +158,12 @@ the field named. The required fields, by result:
 {{if not .Combined}}Before returning any result, commit scoped work worth retaining. Leave a rebase you
 cannot resolve in place and report the hold so the controller preserves it.{{end}}
 
-- When every required check and review has passed on your committed HEAD, return
+- When passing evidence covers every required check and review on your committed HEAD, return
   `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<acceptance check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<required local scope and result>"},"self_review":{"status":"passed","evidence":"<completed self-review and any other required review>"}}`.
   Include each required acceptance check. Use `not-applicable` with the concrete
   reason only when no such check applies to the slice or repository. An expected
-  negative assertion counts as passed
-  only when the test ran and observed the expected result. A required check that
-  did not run, failed unexpectedly, or ran against a different tree cannot count
-  as passed.
+  negative assertion counts as passed only when the test observed the expected
+  result. Never report a reused check as a fresh execution.
 - For a specific follow-up beyond normal review, a successful result may include
   `"handoff":{"next":"<unfinished action>","owner":"<existing bead ID>","artifact":"<receipt>"}`.
   Keep `artifact`, `decisions` and `research` inside `handoff`. Omit unknown
