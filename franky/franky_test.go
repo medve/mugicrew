@@ -279,11 +279,12 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 			for _, want := range []string{
 				"Check existing runner evidence first", "Group compatible HTTP and browser scenarios on the same HEAD",
 				"Keep incompatible fixtures in separate stacks", "Never share a mutable stack across worktrees", "outer `exec` more time", "same cell",
-				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks", "same HEAD and equivalent checks",
+				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
 				"Run Nx `ci-tags` directly with its `bddgen` dependency", "Playwright `--list` without starting a browser or server",
 				"a safe label identifying the command or target and scope", "Keep credentials and sensitive arguments out of the label",
-				"(( $# >= 2 ))", "target=$1 shift", "Reuse a receipt only if it identifies the matching HEAD, command and scope and records the final exit",
+				"(( $# >= 2 ))", "target=$1 shift", "tested HEAD, command, scope and successful final exit",
+				"Reuse only proven unchanged checks", "Rerun if uncertain or if fresh execution on this revision is required",
 				`time flock --verbose /tmp/mugicrew-heavy.lock "$@"`, "lock wait and total elapsed time",
 				`|| rc=$? printf 'done: exit=%s\n' "$rc" } >"$log" 2>&1 tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
 				"Rejoin a running check", "For commands using `flock`, request background execution up front", "7200000 ms", "Only exit 75", "under the same heavy lock",
@@ -1306,6 +1307,30 @@ func TestCombinedVerificationResumesCorpusChecks(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "Rejoin a running check") || !strings.Contains(prompt, "`full_suite.status` must be `passed`") || strings.Contains(prompt, "no_change") {
 		t.Fatal("combined verification must reuse the running check and require a passing suite without a code delivery claim")
+	}
+}
+
+func TestCorpusParallelScope(t *testing.T) {
+	const full = "export PGTAP_FILES=ALL PGTAP_SHARDS=3"
+	for _, args := range []promptArgs{
+		{VerificationRepo: "caselaw-corpus"},
+		{VerificationRepo: "caselaw-corpus", Base: "deadbeef", DeferredSuite: true},
+		{VerificationRepo: "caselaw-corpus", Combined: true},
+	} {
+		p := implementPrompt(args)
+		if strings.Contains(p, "Reuse a combined suite only on the identical Git tree") != (args.Combined || args.DeferredSuite) {
+			t.Errorf("wrong combined evidence rule for %+v", args)
+		}
+		if strings.Count(p, full) != 1 || !strings.Contains(p, "Only the owner of required final SQL integration") ||
+			!strings.Contains(p, "${PGTAP_SHARDS:-1}") || !strings.Contains(p, "label `corpus-full-sql` and command `make test-db`") ||
+			!strings.Contains(p, "--up api-db --run pgtap") || strings.Contains(p, "full pgTAP suite to CI") {
+			t.Errorf("missing distinction between focused and final Corpus checks for %+v", args)
+		}
+	}
+	for _, repo := range []string{"caselaw-manage", "caselaw-project"} {
+		if strings.Contains(implementPrompt(promptArgs{VerificationRepo: repo}), full) {
+			t.Errorf("Corpus sharding leaked into %s", repo)
+		}
 	}
 }
 
