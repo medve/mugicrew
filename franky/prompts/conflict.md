@@ -103,7 +103,11 @@ checks and a self-review on your clean committed tree before `mugicrew integrate
 If a required check fails, commit your work and return `retry` or `hold` below.
 After a successful integrate, the HEAD it left is the published one.
 If integrate replayed siblings onto your branch and moved HEAD, recheck the
-evidence and rerun invalidated checks. End your final message with one JSON object, as plain text with no code
+evidence and rerun invalidated checks. Franky saves your checks as
+`verification_checks` for the next owner and Review. Keep each `evidence` within
+1024 bytes. For runs, cite the command, tested HEAD, scope, inputs, environment
+and exit, plus tree and base for combined coverage. Link logs for details.
+End your final message with one JSON object, as plain text with no code
 fence and nothing after it, naming that final HEAD. Its fields are exactly the ones
 below; `evidence` is where an explanation goes (there is no `reason` field):
 

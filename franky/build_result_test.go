@@ -1,8 +1,10 @@
 package franky
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,6 +107,110 @@ func TestBuildHandoffRequiresAcceptedVerificationAndPublication(t *testing.T) {
 				t.Fatalf("receipt lost the follow-up: %+v", h)
 			}
 		})
+	}
+}
+
+// A Conflict keeps its attested checks for the next owner and Review, without
+// granting the Checkpoint combined proof. A refused HEAD or failed write clears nothing.
+func TestConflictSavesVerificationReceipt(t *testing.T) {
+	refused, down := errors.New("HEAD is not on the Checkpoint"), errors.New("metadata unavailable")
+	for _, tc := range []struct {
+		name                string
+		verifyErr, writeErr error
+	}{
+		{name: "verified"},
+		{name: "rejected HEAD", verifyErr: refused},
+		{name: "failed write", writeErr: down},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			held := []string{"paused:" + bd.PausedNotBuilt, bd.ConflictUnpublishedLabel, bd.ConflictDeferredLabel, bd.VerificationIncompleteLabel}
+			b := openBuild()
+			b.ID, b.Kind, b.Labels = "ws-conf", contract.KindConflict, slices.Clone(held)
+			f := cpGraph(t, false, b)
+			f.Mutate("ws-cp", func(cp *bd.Bead) { cp.Labels = []string{bd.DeferredSuite, bd.DeferredCorpus} })
+			if tc.writeErr != nil {
+				f.FailOn("SetField", b.ID, tc.writeErr)
+			}
+			prevVerify, prevUnpublished := verifyConflictResolution, conflictUnpublished
+			t.Cleanup(func() { verifyConflictResolution, conflictUnpublished = prevVerify, prevUnpublished })
+			conflictUnpublished = func(bd.Bead, string) (bool, error) { return false, nil }
+			verifyConflictResolution = func(_ bd.Bead, _ string, head string) error {
+				if head != verifiedHead {
+					t.Errorf("verified head = %q, want %q", head, verifiedHead)
+				}
+				return tc.verifyErr
+			}
+
+			line := strings.Replace(verifiedLine(""), `"name":"c"`, `"name":"make test-db"`, 1)
+			err := (buildAttempt{started: b}).completeBuild(nil, f.Bead(b.ID), line)
+			got := f.Bead(b.ID)
+			want := cmp.Or(tc.verifyErr, tc.writeErr)
+			if !errors.Is(err, want) {
+				t.Fatalf("completeBuild = %v, want %v", err, want)
+			}
+			if want != nil {
+				if !got.Open() || got.Metadata["verification_checks"] != nil || !slices.Equal(got.Labels, held) {
+					t.Fatalf("a refused receipt must change nothing: %+v", got)
+				}
+				return
+			}
+			if got.Open() {
+				t.Fatal("a verified Conflict must close")
+			}
+			var receipt struct {
+				Head                  string
+				Checks                []buildCheck
+				BuildCheck, FullSuite *buildCheck
+			}
+			if err := json.Unmarshal(got.Metadata["verification_checks"], &receipt); err != nil {
+				t.Fatal(err)
+			}
+			if receipt.Head != verifiedHead || len(receipt.Checks) != 1 || receipt.Checks[0].Name != "make test-db" ||
+				receipt.BuildCheck == nil || receipt.FullSuite == nil || receipt.FullSuite.Status != "passed" {
+				t.Fatalf("receipt = %+v", receipt)
+			}
+			// No suite-tree label, and the Checkpoint still owes its combined run.
+			if len(got.Labels) != 0 || !f.Bead("ws-cp").HasLabel(bd.DeferredSuite) || !f.Bead("ws-cp").HasLabel(bd.DeferredCorpus) {
+				t.Fatalf("a Conflict granted combined proof: %v", got.Labels)
+			}
+		})
+	}
+}
+
+func TestVerificationReuseGuidance(t *testing.T) {
+	flat := func(p string) string { return strings.Join(strings.Fields(p), " ") }
+	build := flat(implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp"}))
+	combined := flat(implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", Base: "b4se", Combined: true, VerificationRepo: "caselaw-corpus"}))
+	critique := flat(implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", Base: "b4se", Replace: true}))
+	conflict := flat(conflictPrompt(promptArgs{BeadID: "mc-c", Base: "b4se"}))
+	for name, tc := range map[string]struct {
+		prompt string
+		pinned bool
+	}{
+		"build": {build, false}, "combined": {combined, false}, "pinned critique": {critique, true}, "conflict": {conflict, true},
+	} {
+		for _, want := range []string{
+			"only the siblings relevant to those checks, including closed Conflicts", "Match the inputs and environment",
+			"cheap checks already required", "actual effect", "never substitute a stale base",
+			"check-repeatable-not-deleted", "Group compatible files", "required fresh gates still apply",
+		} {
+			if !strings.Contains(tc.prompt, want) {
+				t.Errorf("%s prompt lacks %q", name, want)
+			}
+		}
+		// A pinned rewrite keeps its Base. Only unpinned work may ask for a Checkpoint rebase.
+		if strings.Contains(tc.prompt, "Keep the pinned Base") != tc.pinned || strings.Contains(tc.prompt, "behind-mainline") == tc.pinned {
+			t.Errorf("%s prompt has the wrong missing-upstream-fix advice, pinned = %v", name, tc.pinned)
+		}
+	}
+	if !strings.Contains(conflict, "`verification_checks` for the next owner and Review") {
+		t.Error("the Conflict prompt must explain its receipt")
+	}
+	if !strings.Contains(combined, "not combined proof") {
+		t.Error("the combined owner must not treat a Conflict receipt as proof")
+	}
+	if manage := implementPrompt(promptArgs{VerificationRepo: "caselaw-manage"}); strings.Contains(manage, "check-repeatable-not-deleted") {
+		t.Error("the Corpus check leaked into Manage")
 	}
 }
 

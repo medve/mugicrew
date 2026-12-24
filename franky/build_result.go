@@ -174,11 +174,7 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 	if report.FullSuite.Status == "deferred" && !parent.HasLabel(bd.DeferredSuite) {
 		return retryBuild(fresh, "verification-gap", "report the required local coverage of this slice")
 	}
-	if err := bd.SetMetadataUnder(fresh.ID, "verification_checks", struct {
-		Head                  string
-		Checks                []buildCheck
-		BuildCheck, FullSuite *buildCheck
-	}{report.Head, report.Checks, report.BuildCheck, report.FullSuite}, bd.UnderClaim(fresh.ID)); err != nil {
+	if err := saveVerificationChecks(fresh.ID, report); err != nil {
 		return err
 	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
@@ -220,6 +216,16 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 	return bd.CloseWithHandoffOnPublish(ctx, fresh.ID, finishReason(fresh), verifiedBuildHandoff(report))
 }
 
+// saveVerificationChecks keeps the attested checks on the bead for the next owner
+// and Review. It is evidence only: recordSuite alone grants combined proof.
+func saveVerificationChecks(id string, report buildResult) error {
+	return bd.SetMetadataUnder(id, "verification_checks", struct {
+		Head                  string
+		Checks                []buildCheck
+		BuildCheck, FullSuite *buildCheck
+	}{report.Head, report.Checks, report.BuildCheck, report.FullSuite}, bd.UnderClaim(id))
+}
+
 func verifiedBuildHandoff(report buildResult) bd.Handoff {
 	var handoff bd.Handoff
 	if report.Handoff != nil {
@@ -253,6 +259,10 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 			return err
 		}
 		return retryBuild(fresh, "unbound-verification", err.Error())
+	}
+	// Save before clearing any pause or label, so a failed write leaves them in place.
+	if err := saveVerificationChecks(fresh.ID, report); err != nil {
+		return err
 	}
 	if bd.PausedBy(fresh, bd.PausedNotBuilt) {
 		if err := bd.Unpause(fresh.ID, bd.PausedNotBuilt); err != nil {

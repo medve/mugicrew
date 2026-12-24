@@ -30,8 +30,9 @@ The bead body describes the failure; the slice below fixes it on that tree.
 {{- else}}
 
 Franky squashes this slice onto the Checkpoint. Keep mainline merges and
-rebases on the Checkpoint itself. If this slice needs an upstream fix missing
-from the Checkpoint, report `behind-mainline` with the commit before testing.
+rebases on the Checkpoint itself. If this slice needs an upstream fix whose
+effect is missing from the Checkpoint, report `behind-mainline` with the commit
+before testing.
 {{- end}}
 
 ## Implement the slice
@@ -150,7 +151,7 @@ the field named. The required fields, by result:
   `passed` (or `not-applicable`, except for `self_review`), and `evidence` is the
   command run and what it observed. {{if .Combined}}`full_suite.status` must be `passed`.{{else if .DeferredSuite}}Follow the legacy `full_suite` exception in Verification scope.{{end}} There is
   no `reason` field: the explanation goes in `evidence`.
-- `retry`, `hold` and `behind-mainline`: `build_result` and `detail`, plus `cause` for a
+- {{if and .Base (not .Combined)}}`retry` and `hold`{{else}}`retry`, `hold` and `behind-mainline`{{end}}: `build_result` and `detail`, plus `cause` for a
   retry or a hold on a separate technical repair.
   Keep detail under 1024 bytes. Name the blocker and next action. Cite saved
   evidence by receipt ID instead of repeating logs or the full plan.
@@ -174,9 +175,9 @@ cannot resolve in place and report the hold so the controller preserves it.{{end
   Use `test-environment`, `migration-conflict`, or `local-check` as appropriate.
   Franky can resume this effort once with the saved work. Use this only when the
   action is already within the task's permissions.
-- When code required by this slice is on mainline and missing from the Checkpoint,
+{{if or .Combined (not .Base)}}- When code required by this slice is on mainline and missing from the Checkpoint,
   return `{"build_result":"behind-mainline","detail":"<what is missing>"}`.
-- When progress requires access, approval, a product decision, or other human
+{{end}}- When progress requires access, approval, a product decision, or other human
   action, return `{"build_result":"hold","detail":"<specific blocker and required action>"}`.
 
 {{template "verification-repair" .}}

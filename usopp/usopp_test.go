@@ -159,7 +159,8 @@ func TestReviewPromptShowsVerificationPlan(t *testing.T) {
 			t.Fatal("the planned checks heading must require rows")
 		}
 		for _, want := range []string{
-			"`verification_checks`", "required jobs or services on the pinned tree",
+			"`verification_checks` on the contributing Builds, Critiques and Conflicts", "required jobs or services on the pinned tree",
+			"required tree, base, scope, inputs and environment", "A Conflict receipt alone is not combined proof",
 			"A successful substep leaves omitted jobs and services unproven", "one evidence-only Critique",
 			"focused regression check", "Do not assign the same final run to every Critique",
 			"closed sibling that delivered the scope", "owner and next step",

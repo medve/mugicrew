@@ -41,6 +41,12 @@ and rerun only failed, missing or invalidated checks. Never count a passing subs
 for a failed command. Unexpected failures, skipped or empty runs leave
 required checks pending. Leave CI-only checks pending.
 
+Before expensive work, run the cheap checks already required that depend on
+upstream. For a known required upstream fix, check its actual effect, not its
+commit ID. Use the base each check requires, keep any pinned Base or Tip and never
+substitute a stale base to hide a failure. Lag alone justifies no extra rebase.
+Report a missing fix under "Hand off failed verification" below.
+
 {{if .Combined -}}
 `full_suite` describes combined coverage on this Checkpoint's final tree.
 {{else if .DeferredSuite -}}
@@ -101,8 +107,10 @@ notification. Never poll by process name or launch a duplicate.
 For long commands with nested waits, give the outer `exec` more time than
 the inner `write_stdin` (e.g. 60 s outside, 55 s inside). If the outer call
 yields, use `wait` on the same cell with a long interval.
-Before rerunning, check the bead, its siblings and their receipts. Require
-the tested HEAD, command, scope and successful final exit. If HEAD moved,
+When planning checks, read `verification_checks` (`bd show <id> --json`) on this
+bead and only the siblings relevant to those checks, including closed Conflicts.
+Do not reread every sibling for each command. Require the tested HEAD, command, scope and successful final exit. Match the inputs and
+environment, plus the tree and base for a combined run. If HEAD moved,
 compare the diff and the target's inputs, including dependencies, fixtures,
 runner and environment. Reuse only proven unchanged checks. Cite the original
 receipt, tested revision and why it still applies to the current HEAD.
@@ -110,6 +118,7 @@ Rerun if uncertain or if fresh execution on this revision is required.
 {{if or .Combined .DeferredSuite -}}
 Reuse a combined suite only on the identical Git tree with matching scope
 and base. A different tree requires a fresh combined run by its owner.
+A Conflict receipt is evidence for that owner to check, not combined proof.
 {{end -}}
 An interrupted log leaves verification pending.
 
@@ -138,8 +147,12 @@ An interrupted log leaves verification pending.
   A CI unit mapping alone does not require every local suite. For Corpus PACER
   Go changes use `bash scripts/test-corpus-go.sh connect` and the affected
   integration service. The module script already runs vet, tests and build.
+  Where it applies, run Corpus `make check-repeatable-not-deleted` before SQL runs.
   For Corpus SQL feedback (including Critique fixes and rebases), export
   `PGTAP_FILES` with the affected filenames before calling the wrapper.
+  Group compatible files for one revision in one run. Keep the red run, but skip
+  a separate green run when this effort's required final run covers those files
+  on identical inputs. Self-review and required fresh gates still apply.
   Run the focused Compose runner with
   `--up api-db --run pgtap` under the same heavy lock. Omitting the list
   runs all files. `make test-db` still starts six services with a short list.
@@ -177,10 +190,10 @@ observed result or log, and the next action and its owner. Read the existing
 verification comments and retained work before repeating a check or filing work.
 
 - Before a broad baseline rerun or a new repair Signal, compare the failing
-  assertion and its history with mainline. {{if .Checkpoint}}If the Checkpoint lacks a required
-  upstream fix, report `behind-mainline` with the commit and evidence.{{else}}A Conflict
-  already owns the rewrite. Keep its pinned base. If a separate repair is
-  required, follow the repair instructions below.{{end}} A pass
+  assertion and its history with mainline. {{if and .Base (not .Combined)}}Keep the pinned Base. If
+  it lacks a required upstream fix, cite the commit and evidence and follow the
+  separate technical repair instructions below.{{else}}If the Checkpoint lacks a required
+  upstream fix, report `behind-mainline` with the commit and evidence.{{end}} A pass
   on a different assertion cannot replace the required final branch check.
 - Repair local failures here first. Use native `retry` only if resuming later is necessary.
   Retry cleanup discards every Draft. Leave the evidence and the action on this

@@ -83,9 +83,10 @@ the command below.
 ## Verify coverage on the pin
 
 Use the effective requirements and repository checks even when no Verify rows
-are listed. Read `verification_checks` on the contributing Builds and Critiques.
+are listed. Read `verification_checks` on the contributing Builds, Critiques and Conflicts.
 Verify each criterion's distinct outcomes and required jobs or services on the pinned tree.
-Check that a combined run covered the required scope, inputs and environment.
+Check that a combined run covered the required tree, base, scope, inputs and environment.
+A Conflict receipt alone is not combined proof.
 For reused results verify the original receipt and unchanged inputs against
 the pin. Enforce any explicit requirement for fresh execution.
 A successful substep leaves omitted jobs and services unproven. Treat outcomes
