@@ -869,6 +869,55 @@ func TestRoutineUnfinishedTurn(t *testing.T) {
 	}
 }
 
+// A manual hold or an Errand's own blockers explain a claim with no session. Nothing
+// else does, and neither hides what a session shows.
+func TestMissingSessionNamesItsHold(t *testing.T) {
+	open := idleMap([]bd.Bead{
+		{ID: "i1", Kind: contract.KindInitiative, Status: "open", ExternalRef: "jira-EX-1"},
+		{ID: "i2", Kind: contract.KindInitiative, Status: "open", ExternalRef: "jira-EX-2"},
+		{ID: "r1", Kind: contract.KindResearch, Status: "open", Parent: "i1"},
+		{ID: "r2", Kind: contract.KindResearch, Status: "open", Parent: "i1"},
+		{ID: "far", Kind: contract.KindResearch, Status: "open", Parent: "i2"},
+		{ID: "unlinked", Kind: contract.KindResearch, Status: "open"},
+		{ID: "lt", Kind: contract.KindLatch, Status: "open", Parent: "i1"},
+	})
+	const launched, manual, failing = ProgressionLaunchedLabel, "paused:manual", "paused:failing"
+	exited := session.Info{State: session.Exited, RC: 1}
+	prompt := session.Info{State: session.Alive, Waiting: session.WaitAsk}
+	for _, c := range []struct {
+		name    string
+		kind    contract.Kind
+		labels  []string
+		blocked []string
+		session session.Info
+		status  StageStatus
+		cause   string
+		holders []string
+	}{
+		{name: "held survey", kind: contract.KindSurvey, labels: []string{launched, manual}, status: StatusManualHold, cause: "paused:manual"},
+		{name: "lost survey", kind: contract.KindSurvey, labels: []string{launched}, status: StatusOperationalFailure, cause: "claim-without-session"},
+		{name: "technical pause", kind: contract.KindSurvey, labels: []string{failing}, status: StatusOperationalFailure, cause: "claim-without-session"},
+		{name: "lost survey with a blocker", kind: contract.KindSurvey, blocked: []string{"r1"}, status: StatusOperationalFailure, cause: "claim-without-session"},
+		{name: "exited", kind: contract.KindSurvey, labels: []string{manual}, session: exited, status: StatusOperationalFailure, cause: "session-exited-rc-1"},
+		{name: "prompt", kind: contract.KindSurvey, labels: []string{manual}, session: prompt, status: StatusAwaitingHumanDecision, cause: "prompt-up"},
+		{name: "blocked errand", kind: contract.KindErrand, blocked: []string{"r1", "r2"}, status: StatusAwaitingPrerequisite, cause: "blocked-by-prerequisite", holders: []string{"r1", "r2"}},
+		{name: "launched with local blocker", kind: contract.KindErrand, labels: []string{launched}, blocked: []string{"r1"}, status: StatusAwaitingHumanDecision, cause: "claim-at-rest"},
+		{name: "held blocked errand", kind: contract.KindErrand, labels: []string{manual}, blocked: []string{"r1"}, status: StatusManualHold, cause: "paused:manual"},
+		{name: "paused blocked errand", kind: contract.KindErrand, labels: []string{failing}, blocked: []string{"r1"}, status: StatusOperationalFailure, cause: "claim-at-rest"},
+		{name: "unknown holder", kind: contract.KindErrand, blocked: []string{"gone"}, status: StatusOperationalFailure, cause: "claim-at-rest"},
+		{name: "launched with distant blocker", kind: contract.KindErrand, labels: []string{launched}, blocked: []string{"far"}, status: StatusAwaitingHumanDecision, cause: "claim-at-rest"},
+		{name: "other ticket", kind: contract.KindErrand, blocked: []string{"r1", "far"}, status: StatusOperationalFailure, cause: "claim-at-rest", holders: []string{"r1", "far"}},
+		{name: "no ticket", kind: contract.KindErrand, blocked: []string{"unlinked"}, status: StatusOperationalFailure, cause: "claim-at-rest", holders: []string{"unlinked"}},
+		{name: "latch", kind: contract.KindErrand, blocked: []string{"lt"}, status: StatusOperationalFailure, cause: "claim-at-rest", holders: []string{"lt"}},
+	} {
+		x := bd.Bead{ID: "x", Kind: c.kind, Status: "in_progress", Parent: "i1", Labels: c.labels, BlockedBy: c.blocked}
+		env := ProgressionEnv{Open: open, Sessions: map[string]session.Info{"x": c.session}}
+		if st := env.runningHITL(x); st.Status != c.status || st.Cause != c.cause || !slices.Equal(st.Holders, c.holders) {
+			t.Errorf("%s = %+v, want %s %s %v", c.name, st, c.status, c.cause, c.holders)
+		}
+	}
+}
+
 func TestReviewSourceAloneDoesNotAuthorize(t *testing.T) {
 	g := child(progBase[1], "g", contract.KindGrilling, "open")
 	g.Description = "Source: !123 thread 45"

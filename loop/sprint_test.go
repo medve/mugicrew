@@ -228,6 +228,25 @@ func TestSprintIdleEvidence(t *testing.T) {
 	}
 }
 
+// Naming an Errand's blockers must not make its ticket look active.
+func TestSprintBlockedClaimStaysIdle(t *testing.T) {
+	for _, holder := range []string{"near", "far", "lt"} {
+		x := bd.Bead{ID: "x", Kind: contract.KindErrand, Status: "in_progress", Parent: "i1", BlockedBy: []string{holder}}
+		open := idleMap([]bd.Bead{x,
+			{ID: "i1", Kind: contract.KindInitiative, Status: "open", ExternalRef: "jira-EX-1"},
+			{ID: "i2", Kind: contract.KindInitiative, Status: "open", ExternalRef: "jira-EX-2"},
+			{ID: "near", Kind: contract.KindResearch, Status: "open", Parent: "i1"},
+			{ID: "far", Kind: contract.KindResearch, Status: "open", Parent: "i2"},
+			{ID: "lt", Kind: contract.KindLatch, Status: "open", Parent: "i1"},
+		})
+		b := SprintBoard{Tickets: []jira.SprintTicket{{Key: "EX-1", Status: "In Progress"}}, Stages: map[string]Observation{"x": {Ticket: "EX-1"}}}
+		b.findIdle([]StageRow{{ID: "x", Stage: ProgressionEnv{Open: open}.runningHITL(x)}}, open, SprintBoard{})
+		if b.Tickets[0].Idle != "no-active-stage" {
+			t.Error("blocker hid a lost claim", holder)
+		}
+	}
+}
+
 func TestSprintHolderKindIsNotActivity(t *testing.T) {
 	for _, kind := range []contract.Kind{contract.KindSignal, contract.KindErrand} {
 		for _, ref := range []string{"jira-EX-1", ""} {
