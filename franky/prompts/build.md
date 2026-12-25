@@ -140,6 +140,12 @@ cannot prove delivery. Report any unresolved check or missing delivery using the
 applicable existing retry or hold with evidence. Preserve active holds. Franky
 records a verified claim as a `No change:` comment, and independent Review follows.
 
+If this bead's body already has the line `Deliverable: evidence only` and no code
+is on the Checkpoint, there is no sibling to cite. Commit nothing and use the same
+field to summarize what you observed. Every entry in `checks` must be `passed` on
+that HEAD. Never add that line yourself. If it is missing, no sibling delivered the
+scope and the slice needs no change, report a hold that says so.
+
 {{end}}If the bead remains open, end your final message with one JSON object and
 nothing after it. Write it as plain text, not inside a code fence. A result that
 cannot be read, or has an unknown or missing field, is sent back to you once with

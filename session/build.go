@@ -572,6 +572,31 @@ func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) error {
 	return ErrNoChangeEvidence
 }
 
+// EvidenceOnlyTip is the Checkpoint tip an evidence-only slice may complete on: nothing is
+// ahead of mainline and no sibling claims code (ADR 0475). "" means the Checkpoint carries
+// work, so the slice needs the sibling evidence VerifyNoChangeEvidence reads.
+func EvidenceOnlyTip(b bd.Bead, wt string) (string, error) {
+	repo, _, err := buildRepo(b, wt)
+	if err != nil {
+		return "", err
+	}
+	tip, err := containerTip(repo, git.BranchName("checkpoint", b.Parent))
+	if err != nil {
+		return "", err
+	}
+	kids, err := bd.ListChildren(b.Parent)
+	if err != nil {
+		return "", err
+	}
+	if _, delivered := bd.EvidenceOnlyMembers(kids, b.ID); delivered {
+		return "", nil
+	}
+	if on, err := contexts.OnMainline(repo, tip); err != nil || !on {
+		return "", err
+	}
+	return tip, nil
+}
+
 // carriesMemberTrailer reports whether commit c has the trailer of one of members.
 func carriesMemberTrailer(c git.CommitTrailers, members map[string]bd.Bead) bool {
 	for _, line := range c.Trailers {

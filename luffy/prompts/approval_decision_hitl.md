@@ -15,5 +15,6 @@ the packet:
     %[3]s
 
 After writing it, run `bd label remove %[1]s progression:decision` before
-the normal approve step. On GitLab this allows a Draft only. The human still
-approves by un-drafting it.
+the normal approve step. Where that step leaves the Approval open for a GitLab
+Merge Request, this allows a Draft only, and the human still approves by
+un-drafting it.

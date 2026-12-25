@@ -74,6 +74,9 @@ Break the work into **tracer-bullet** Builds.
   such owner, let Review check existing coverage and identify any specific gap.
   Keep CI-only work in CI.
   Do not add a dependency or stage just to assign verification.
+- When the Spec asks a Build for evidence only, with no repository change, put
+  `Deliverable: evidence only` on its own line in that Build's body and name each
+  check to observe. Never use it for a Build that may need a change.
 
 </vertical-slice-rules>
 

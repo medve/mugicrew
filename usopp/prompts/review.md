@@ -101,6 +101,12 @@ the closed sibling that delivered the scope and its trailer ahead of mainline if
 verified. Keep unobserved manual, CI-only and deployed checks pending with their
 owner and next step. Never run a full suite during Review.
 
+An empty diff is a valid result only when a closed Build or Critique carries
+`evidence_only` metadata. Judge its recorded evidence against every criterion, and
+file a blocking Critique for each group that is missing or unproven. When no code
+is on the Checkpoint, put `Deliverable: evidence only` on its own line in the body
+of an evidence-only Critique.
+
 Compare requirements, docs and applicable Figma states to the implementation and
 actual browser captures, including error and empty states. Verify provider and consumer.
 {{if .Checks}}
