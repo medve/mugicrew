@@ -406,3 +406,55 @@ func LandedTip(b bd.Bead, sha string, ws func(string) (string, bool)) (string, b
 	}
 	return ws(sha)
 }
+
+// OnMainline is whether commit sha is already on r's mainline: the local one, or under a
+// Forge strategy its tracked upstream, which a Checkpoint can be cut from first.
+func OnMainline(r git.Repo, sha string) (bool, error) {
+	main := r.Mainline()
+	in, err := r.Contains(main, sha)
+	if err != nil || in {
+		return in, err
+	}
+	if strategy, err := git.LandStrategyName(); err != nil || strategy == git.LandStrategyLocal {
+		return false, err
+	}
+	upstream, err := r.Head("refs/remotes/" + r.ForgeRemote() + "/" + main)
+	if errors.Is(err, git.ErrMissingRef) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return r.Contains(upstream, sha)
+}
+
+// EvidenceOnly is whether Checkpoint cp, reviewed at pin, delivered evidence and no code
+// (ADR 0475): a member was accepted as evidence-only, no member claims code, and pin is
+// already on mainline, so a land would publish nothing. An empty Checkpoint with no
+// accepted evidence is never one.
+func EvidenceOnly(cp bd.Bead, pin string) (bool, error) {
+	if cp.Kind != contract.KindCheckpoint || pin == "" {
+		return false, nil
+	}
+	kids, err := bd.ListChildren(cp.ID)
+	if err != nil {
+		return false, err
+	}
+	if accepted, delivered := bd.EvidenceOnlyMembers(kids, ""); !accepted || delivered {
+		return false, nil
+	}
+	return OnMainline(RepoOf(cp), pin)
+}
+
+// DropMergedBranch deletes branch in r (a nested context's child repo, or the Workspace
+// for ""), shaped on bd's deleteDraftBranches: a missing branch is skipped (ok false), one
+// with work off mainline is kept, and git's refusal for a branch a worktree holds is kept too.
+func DropMergedBranch(r git.Repo, branch string) (bd.BranchOutcome, bool) {
+	if _, err := r.Head("refs/heads/" + branch); err != nil {
+		return bd.BranchOutcome{}, false
+	}
+	err := errors.New("has work")
+	if r.IsAncestor("refs/heads/"+branch, r.Mainline()) {
+		err = r.DeleteBranch(branch)
+	}
+	return bd.BranchOutcome{Branch: branch, Err: err}, true
+}

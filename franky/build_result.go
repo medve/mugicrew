@@ -128,6 +128,7 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return err
 	}
 	integrate := integrateVerifiedBuild
+	evidenceTip := "" // the unchanged tip an evidence-only slice is accepted on
 	if bd.CombinedOwner(fresh) {
 		var pin string
 		if json.Unmarshal(fresh.Metadata["combined_verification"], &pin) != nil || !verifiedCommit.MatchString(pin) {
@@ -142,9 +143,25 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		if fresh.Kind == contract.KindCritique && hasBase && hasTip {
 			return retryBuild(fresh, "verification-gap", "a pinned Critique rewrite cannot report no_change: the rewrite is the work")
 		}
-		// The claim must name where the scope lives, and that place must exist on the
-		// Checkpoint, before the tree comparison in Git is allowed to publish nothing.
-		if err := verifyNoChangeEvidence(fresh, wt, report.NoChange.Evidence); err != nil {
+		// A slice approved as evidence-only has no delivering sibling: its passed checks on
+		// a Checkpoint with nothing ahead of mainline are the deliverable (ADR 0475). The
+		// line must predate the run, so a worker cannot grant it to itself mid-run.
+		if bd.DeclaresEvidenceOnly(started) && bd.DeclaresEvidenceOnly(fresh) {
+			if evidenceTip, err = evidenceOnlyTip(fresh, wt); err != nil {
+				return err
+			}
+		}
+		// Otherwise the claim must name where the scope lives, and that place must exist on
+		// the Checkpoint, before the tree comparison in Git is allowed to publish nothing.
+		if evidenceTip != "" {
+			if i := slices.IndexFunc(report.Checks, func(c buildCheck) bool { return c.Status != "passed" }); i >= 0 {
+				detail := fmt.Sprintf("an evidence-only slice needs every check observed: %q is %s", report.Checks[i].Name, report.Checks[i].Status)
+				if !bd.Paused(fresh) {
+					return retryBuild(fresh, "verification-gap", detail)
+				}
+				return holdBuild(fresh, "integration", "verification-gap", detail)
+			}
+		} else if err := verifyNoChangeEvidence(fresh, wt, report.NoChange.Evidence); err != nil {
 			if !bd.Paused(fresh) {
 				return retryBuild(fresh, "invalid-no-change-evidence", err.Error())
 			}
@@ -199,6 +216,12 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			if err := bd.Unpause(fresh.ID, cause); err != nil {
 				return err
 			}
+		}
+	}
+	if evidenceTip != "" {
+		// Luffy and Jinbe read it to finish the approved Checkpoint with nothing to land.
+		if err := bd.SetMetadataUnder(fresh.ID, bd.EvidenceOnlyKey, evidenceTip, bd.UnderClaim(fresh.ID)); err != nil {
+			return err
 		}
 	}
 	if report.NoChange != nil && !bd.CombinedOwner(fresh) {
@@ -340,6 +363,7 @@ func holdBuild(b bd.Bead, reason, cause, detail string) error {
 var integrateVerifiedBuild = session.IntegrateVerifiedBuild
 var integrateVerifiedNoChange = session.IntegrateVerifiedNoChange
 var verifyNoChangeEvidence = session.VerifyNoChangeEvidence
+var evidenceOnlyTip = session.EvidenceOnlyTip
 var verifyConflictResolution = session.VerifyConflictResolution
 
 var conflictUnpublished = session.ConflictRewriteUnpublished
