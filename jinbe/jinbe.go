@@ -233,7 +233,8 @@ func checkpointTrailer(id string) string { return git.TrailerFor(string(contract
 //     open incoming blocker, e.g. a before-land Errand (the land hold, Spec FR 15).
 //  3. Spawn the Landing (SpawnChildIfAbsent: one open at a time), in succession to
 //     the at-head Approval and carrying its pin, and leave the Checkpoint open. The
-//     Landing lands it (reconcileLanding) and the next pass closes it (step 1).
+//     Landing lands it (reconcileLanding) and the next pass closes it (step 1). An
+//     evidence-only Checkpoint has nothing to land and closes here (closeEvidenceOnly).
 //
 // It runs under the Checkpoint's claim: every spawn it makes (the Landing, the Review,
 // the Conflict, the carried Approval, the Remnant) names bd.UnderClaim(<the Checkpoint>)
@@ -264,6 +265,11 @@ func reconcileCheckpoint(cp bd.Bead) error {
 		return err
 	}
 	pin, _ := git.ParseCommit(approval.Description)
+	if evidence, err := contexts.EvidenceOnly(cp, pin); err != nil {
+		return err
+	} else if evidence {
+		return closeEvidenceOnly(cp, pin)
+	}
 	_, _, err = bd.SpawnChildIfAbsent(cp.ID, bd.Successor{
 		Kind:        contract.KindLanding,
 		Title:       cp.Title,
@@ -272,6 +278,28 @@ func reconcileCheckpoint(cp bd.Bead) error {
 		Serializer:  bd.UnderClaim(cp.ID),
 	})
 	return err
+}
+
+// closeEvidenceOnly closes an approved, drained and unblocked Checkpoint whose members
+// delivered evidence and no code (ADR 0475): there is no commit or MR to make, so no
+// Landing is spawned. A Landing would still have waited on a pause, so one on the
+// Checkpoint or an ancestor is read fresh and leaves it open.
+func closeEvidenceOnly(cp bd.Bead, pin string) error {
+	fresh, err := bd.Show(cp.ID)
+	if err != nil || bd.Paused(fresh) {
+		return err
+	}
+	if held, err := bd.PausedAncestor(fresh, bd.Show); err != nil || held != "" {
+		return err
+	}
+	if err := bd.Close(cp.ID, bd.EvidenceOnlyReason+" "+pin); err != nil {
+		return err
+	}
+	// A branch outcome never fails the pass, as in Zoro's Errand-only close.
+	if out, ok := contexts.DropMergedBranch(contexts.RepoOf(cp), checkpointBranch(cp.ID)); ok {
+		eventlog.RecordBranches([]bd.BranchOutcome{out}, "checkpoint", cp.ID)
+	}
+	return nil
 }
 
 // closeLanded rolls a landed container forward: under gitlab it first runs the final

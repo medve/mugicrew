@@ -176,9 +176,9 @@ func ParseSweptReason(reason string) (SweptReason, bool) {
 }
 
 // NothingToLandReason prefixes the close reason of a Checkpoint whose Spec laid
-// Errands and no Builds: there is nothing to land. It deliberately does not start
-// with ObsoleteReason, which drives retireStragglers' cascade and the backstop's
-// swept-parent handling.
+// Errands and no Builds, or whose approved members delivered evidence only (ADR 0475):
+// there is nothing to land. It deliberately does not start with ObsoleteReason, which
+// drives retireStragglers' cascade and the backstop's swept-parent handling.
 const NothingToLandReason = "nothing to land:"
 
 // ContainerLandedReason prefixes the close reason of a child whose integrate was
