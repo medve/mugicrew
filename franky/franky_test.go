@@ -292,7 +292,9 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
 				"fleet `scripts/validate.sh` to CI", "`.caselaw/native-service.json`",
-				"On CLW worktrees, do not run Nx test targets by hand or pass `--skip-nx-cache`",
+				"On CLW and effort branches, never invoke Nx `test` or `test-current-schema` directly or pass `--skip-nx-cache`",
+				"`caselaw-web-app-e2e:e2e` target per `docs/development/ci-conventions.md`",
+				"filter those exact cases and verify the selection with `--list`", "A tag or previous failure alone never authorizes an exclusion",
 				"when authorized for this worktree", "Otherwise record the verification gap",
 				"`TEST_RUN_BASE_SERIAL=1`", "`--parallel=1` limits Nx tasks", "`--test-concurrency` only",
 			} {

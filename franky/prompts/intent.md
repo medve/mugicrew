@@ -35,8 +35,9 @@ the description holds what is needed and why.
 {{define "verification-scope" -}}
 ## Verification scope
 
-Run the repository's focused checks directly in this session. Start with this
-slice's changes. For a repair, reproduce the failing check first, fix it here
+Run focused checks in this session with the documented project runner.
+Correct outdated commands while preserving the required scope on this
+revision, including new tests. For a repair, reproduce the failing check first, fix it here
 and rerun only failed, missing or invalidated checks. Never count a passing substep as a pass
 for a failed command. Unexpected failures, skipped or empty runs leave
 required checks pending. Leave CI-only checks pending.
@@ -67,6 +68,7 @@ Python unit tests, focused specs, lightweight Bats, lint and typechecks. Run Nx
 Playwright `--list` without starting a browser or server. Inspect the target
 or dry run for actual work. On Linux share one lock only for heavy work such as
 migrations, full builds, broad suites and heavy integration or browser stacks.
+Lock only the heavy command and its required setup and cleanup. Bound readiness waits.
 Check existing runner evidence first. Group compatible HTTP and browser scenarios
 on the same HEAD in one focused run when the runner supports it. Preserve phase
 order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
@@ -127,11 +129,16 @@ An interrupted log leaves verification pending.
   guidance. Use `--files` for focused specs and pgTAP (including migration
   guards), `--base <ref>` for regression proof and `--full` separately for
   affected modules that require it. Leave the full pgTAP suite to CI. On CLW
-  worktrees, do not run Nx test targets by hand or pass `--skip-nx-cache`.
+  and effort branches, never invoke Nx `test` or `test-current-schema`
+  directly or pass `--skip-nx-cache`. Check the targets in `--dry-run` exist.
+  Local web Playwright specs use the separate `caselaw-web-app-e2e:e2e`
+  target per `docs/development/ci-conventions.md`. For explicit exclusions
+  in a shared spec, filter those exact cases and verify the selection with
+  `--list`. A tag or previous failure alone never authorizes an exclusion.
   If the helper cannot run a required check, use another documented runner only
   when authorized for this worktree under the existing guard rules. Otherwise
   record the verification gap. Lint only changed projects and follow repository
-  policy for CI build checks. Preview with `--dry-run`. Skip empty selections,
+  policy for CI build checks. Skip empty selections,
   identify any missing coverage and run only the relevant mapped checks.
   Exit 3 with `base=unproven` needs the base log and a working baseline.
   With `base=green`, check the regression test and reference revision.

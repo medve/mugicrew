@@ -67,12 +67,13 @@ Break the work into **tracer-bullet** Builds.
 - A completed Build is demoable or verifiable on its own.
 - Each Build is sized to fit in a single fresh context window.
 - Any prefactoring is sequenced first.
-- Assign focused checks to the slice that changes the behavior. For required
-  combined local coverage, name the responsible Build in its body, with the
-  Spec's command and expected outcome. Use the sole Build or the existing
-  Build where the relevant dependencies converge. If parallel Builds have no
-  such owner, let Review check existing coverage and identify any specific gap.
-  Keep CI-only work in CI.
+- Assign focused checks to the slice that changes the behavior. Correct stale
+  commands against the repository's runner. Preserve the required scope,
+  outcomes and per-state proof. For combined local coverage, name the
+  responsible Build once, with the runner and expected outcome. Use the sole
+  Build or the existing Build where the relevant dependencies converge.
+  If parallel Builds have no such owner, let Review check existing coverage
+  and identify any specific gap. Keep CI-only work in CI.
   Do not add a dependency or stage just to assign verification.
 - When the Spec asks a Build for evidence only, with no repository change, put
   `Deliverable: evidence only` on its own line in that Build's body and name each
