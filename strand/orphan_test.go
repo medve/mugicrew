@@ -53,6 +53,10 @@ func TestCarryOrphansFilesOneSignalPerMemberAndClosesIt(t *testing.T) {
 	if got := f.Bead("r1"); got.Status != "in_progress" {
 		t.Errorf("running member = %s, want untouched", got.Status)
 	}
+	c := f.Bead(strings.TrimPrefix(f.Bead("c1").CloseReason, bd.CarriedByReason("")))
+	if !strings.Contains(c.Description, "bd comments c1") || !strings.Contains(c.Description, "only missing work") {
+		t.Fatalf("carried Critique lost its original evidence: %s", c.Description)
+	}
 }
 
 // A second pass files nothing: closed members are not carried again, and a Signal made
@@ -139,6 +143,7 @@ func TestCarryOrphansSkipsDeferredDrafts(t *testing.T) {
 func TestCarryOrphansLeavesMembersTheRemnantHolds(t *testing.T) {
 	cp := bd.Bead{ID: "cp", Kind: contract.KindCheckpoint, Status: "closed", CloseReason: "landed: abc123", Parent: "init", Container: true}
 	m := bd.Bead{ID: "b1", Kind: contract.KindBuild, Status: "open", Parent: "cp", Labels: []string{"paused:not-built"}}
+	m.Metadata = bd.Meta{"mugicrew_build_hold": []byte(`{"Reason":"checkpoint-landed"}`)}
 	rem := bd.Bead{ID: "rem", Kind: contract.KindRemnant, Status: "open", Title: "Remnant of cp", Related: []string{"cp"},
 		BlockedBy: []string{"b1"}, Description: "Remnant of cp\nLanded: abc123\n"}
 	f := bdtest.New(t, cp, rem, m, bd.Bead{ID: "init", Kind: contract.KindInitiative, Status: "open", Container: true},

@@ -314,7 +314,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 func TestBuildPromptCritiqueMayCloseNotNeeded(t *testing.T) {
 	b := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", SpecID: "ws-spec"})
 	for _, want := range []string{
-		"not needed or is\nalready fixed",
+		"not needed or is already fixed",
 		`bd close mc-x --reason "rejected: <why`,
 		`bd close mc-x --reason "accepted: <what`,
 		`bd close mc-x --reason "deferred: <why`,
@@ -324,6 +324,23 @@ func TestBuildPromptCritiqueMayCloseNotNeeded(t *testing.T) {
 		if !strings.Contains(b, want) {
 			t.Errorf("build prompt lacks %q", want)
 		}
+	}
+}
+
+func TestBuildPromptAfterLanding(t *testing.T) {
+	for _, args := range []promptArgs{
+		{Checkpoint: "ws-cp"}, {Checkpoint: "ws-cp", Base: "abc123", Replace: true}, {Checkpoint: "ws-cp", Combined: true},
+	} {
+		body := strings.Join(strings.Fields(implementPrompt(args)), " ")
+		if !strings.Contains(body, "bd show ws-cp") || !strings.Contains(body, `"cause":"checkpoint-landed"`) {
+			t.Error("missing landed Checkpoint handoff")
+		}
+		if !args.Combined && !strings.Contains(body, "no commits since the effort was cut") {
+			t.Error("a committed Critique cannot use an unchanged verdict")
+		}
+	}
+	if strings.Contains(conflictPrompt(promptArgs{}), "checkpoint-landed") {
+		t.Error("a Conflict must use the integration backstop")
 	}
 }
 

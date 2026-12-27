@@ -87,7 +87,7 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return retryBuild(fresh, report.Cause, report.Detail)
 	case "hold":
 		h := session.BuildHold{Reason: "needs-human"}
-		if report.Cause == "technical-repair" {
+		if report.Cause != "" {
 			h = session.BuildHold{Reason: report.Cause, Repair: report.Repair}
 		}
 		metaErr := bd.SetMetadataUnder(fresh.ID, session.HoldKey, h, bd.UnderClaim(fresh.ID))

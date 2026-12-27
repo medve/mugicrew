@@ -2075,6 +2075,11 @@ func TestTickLeavesChildOfLandedCheckpoint(t *testing.T) {
 func TestTickCarriesOpenMembersOfLandedCheckpoint(t *testing.T) {
 	build := bd.Bead{ID: "ws-b", Kind: contract.KindBuild, Status: "open", Parent: "ws-cp", Title: "Slice", Labels: []string{"paused:not-built"}}
 	crit := bd.Bead{ID: "ws-crit", Kind: contract.KindCritique, Status: "open", Parent: "ws-cp", Title: "Fix"}
+	crit.Labels = []string{"paused:not-built"}
+	crit.Metadata = bd.Meta{"mugicrew_build_hold": []byte(`{"Reason":"checkpoint-landed"}`)}
+	if stage, held := (ProgressionEnv{}).holdStage(crit); !held || stage.Status == StatusAwaitingHumanDecision || retryableBuild(crit) {
+		t.Fatalf("a landed parent needs a handoff, not a decision or retry: %+v", stage)
+	}
 	g := stubStragglers(t, obsoleteCP("landed: abc123"), build, crit)
 	claimBead = func(b bd.Bead) (*liveness.Hold, error) {
 		t.Errorf("claimed carried member %s", b.ID)

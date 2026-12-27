@@ -17,6 +17,7 @@ import (
 	"jayulabs.org/mugicrew/franky"
 	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/internal/projecttest"
+	"jayulabs.org/mugicrew/session"
 )
 
 const (
@@ -428,6 +429,45 @@ func TestNativeCritiqueUnchangedVerdictKeepsExistingContract(t *testing.T) {
 			}
 			if !changed && (err != nil || b.CloseReason != verdict) {
 				t.Fatalf("unchanged Critique verdict was discarded: %+v, %v", b, err)
+			}
+		})
+	}
+}
+
+func TestNativeCritiqueLandedDuringVerification(t *testing.T) {
+	for _, result := range []string{"checkpoint-landed", "human", "verified", "worker-close"} {
+		t.Run(result, func(t *testing.T) {
+			cp := bd.Bead{ID: nativeCPID, Kind: contract.KindCheckpoint, Status: "open", Container: true}
+			workspace, graph := planNativeBuild(t, cp)
+			graph.Mutate(nativeBuildID, func(b *bd.Bead) { b.Kind = contract.KindCritique })
+			base := readHead(t, workspace, nativeCP)
+			var tip string
+			worker := nativeBuildWorker{run: func() (contract.Result, error) {
+				tip = editBuild(t, "retained change")
+				graph.Mutate(nativeCPID, func(b *bd.Bead) { b.Status, b.CloseReason = "closed", "landed: "+base })
+				switch result {
+				case "verified":
+					return buildAttestation(tip, "passed"), nil
+				case "worker-close":
+					return contract.Result{}, bd.Close(nativeBuildID, "accepted: already merged")
+				case "human":
+					return contract.Result{Output: `{"build_result":"hold","detail":"MR merged, a product decision remains"}`}, nil
+				}
+				return contract.Result{Output: fmt.Sprintf(`{"build_result":"hold","cause":"checkpoint-landed","detail":"Checkpoint landed at %s. Tested %s, receipt R123"}`, base, tip)}, nil
+			}}
+			_, err := runNativeBuild(t, graph, worker, nil)
+			b := graph.Bead(nativeBuildID)
+			if err == nil || !b.Open() || readHead(t, workspace, nativeCP) != base || readHead(t, workspace, nativeEffort) != tip {
+				t.Fatalf("lost or published a committed Critique after landing: %+v, %v", b, err)
+			}
+			if result == "human" && session.HoldOf(b).Reason != "needs-human" {
+				t.Fatal("a real decision was hidden")
+			}
+			if result == "checkpoint-landed" {
+				comments, err := bd.Comments(b.ID)
+				if err != nil || session.HoldOf(b).Reason != result || !bd.Paused(b) || len(comments) == 0 || !strings.Contains(comments[0].Text, tip+", receipt R123") {
+					t.Fatalf("carry cannot find the tested revision and receipt: %v, %v", comments, err)
+				}
 			}
 		})
 	}

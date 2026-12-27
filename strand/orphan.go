@@ -99,10 +99,10 @@ func carryOne(cp, m bd.Bead, head func(ref string) (string, error)) (done bool, 
 	}
 	title := carryTitle(m.Title, ": carried after "+cp.ID+" landed")
 	body := strings.TrimSpace(m.Description) + fmt.Sprintf(
-		"\n\n%s (%s) was still open when %s landed (%s), so it can no longer integrate onto it. Carried by the loop.\nBranch: %s\nHead: %s\nFix: land what this %s describes as new work; its commits, if any, are on the branch above.",
-		m.ID, m.Title, cp.ID, cp.CloseReason, branch, tip, m.Kind)
+		"\n\n%s (%s) was still open when %s landed (%s), so it can no longer integrate onto it. Carried by the loop.\nBranch: %s\nHead: %s\nNext: read bd comments %s and compare this scope with mainline. Reuse applicable evidence. Land only missing work. If none is missing, cite the landed commit and evidence for triage.",
+		m.ID, m.Title, cp.ID, cp.CloseReason, branch, tip, m.ID)
 	if bd.Paused(m) {
-		body += fmt.Sprintf("\nPaused: %s was held when it was carried; a retained checkout with uncommitted work may remain, named in its comments (bd comments %s).", m.ID, m.ID)
+		body += fmt.Sprintf("\nPaused: %s was held when it was carried. Check its comments for a retained checkout with uncommitted work.", m.ID)
 	}
 	signal, err := carrySignal(m.ID, title, body)
 	if err != nil {

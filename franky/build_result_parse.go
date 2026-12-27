@@ -228,8 +228,8 @@ func parseBuildResult(line string) (buildResult, error) {
 			default:
 				return report, invalidResult(fmt.Sprintf(`a retry result's "cause" must be test-environment, migration-conflict or local-check (got %q)`, report.Cause))
 			}
-		} else if report.Status == "hold" && report.Cause != "" && report.Cause != "technical-repair" {
-			return report, invalidResult(`a hold result's optional "cause" must be technical-repair`)
+		} else if report.Status == "hold" && report.Cause != "" && report.Cause != "technical-repair" && report.Cause != "checkpoint-landed" {
+			return report, invalidResult(`a hold result's optional "cause" must be technical-repair or checkpoint-landed`)
 		} else if report.Status == "behind-mainline" && report.Cause != "" {
 			return report, invalidResult(fmt.Sprintf(`a %s result has no "cause"`, report.Status))
 		}
