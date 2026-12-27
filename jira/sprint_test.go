@@ -158,6 +158,7 @@ esac`
 		last                             time.Time
 		confirmed, returns, want1, want3 string
 	}{
+		{"regular poll", now, all, "", "cached", "cached"},
 		{"gap", old, all, "", "cached", "cached"},
 		{"changed blocker", old, `[{"key":"EX-1"},{"key":"EX-3"}]`, "", "fresh", "cached"},
 		{"edited comment", old, `[{"key":"EX-1"},{"key":"EX-2"}]`, "", "cached", "fresh"},
