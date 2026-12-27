@@ -63,7 +63,8 @@ Run required combined coverage once on the final tree when this effort owns it.
 Name any outstanding combined check in the handoff.
 
 Run ordinary checks directly by default, including Corpus `make check-repository`,
-Python unit tests, focused specs, lightweight Bats, lint and typechecks. Run Nx
+Python unit tests, focused specs, lightweight Bats, lint and typechecks.
+Run worktree setup such as `pnpm install --frozen-lockfile` directly. Run Nx
 `ci-tags` directly with its `bddgen` dependency when it only lists tests via
 Playwright `--list` without starting a browser or server. Inspect the target
 or dry run for actual work. On Linux share one lock only for heavy work such as
@@ -74,9 +75,9 @@ on the same HEAD in one focused run when the runner supports it. Preserve phase
 order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
 mutable stack across worktrees.
 
-Capture output and exit status on the first run, before reading the log with
-`tail`. Reuse the runner's log or pass a safe label identifying the command or
-target and scope to this Bash wrapper, followed by the command and its arguments.
+Capture output and exit status on the first run. Reuse the runner's log.
+Use this Bash wrapper only for heavy work. Pass a safe label identifying the
+command or target and scope, followed by the command and its arguments.
 Keep credentials and sensitive arguments out of the label.
 
     (( $# >= 2 )) && [[ $1 =~ [[:alnum:]] ]] || { printf 'Pass a safe check label and the command.\n' >&2; exit 2; }
@@ -95,8 +96,7 @@ Keep credentials and sensitive arguments out of the label.
     exit "$rc"
 
 Include lock wait and total elapsed time in the existing check evidence when
-available. Prefer foreground runs for unlocked checks. Even a focused test can
-wait longer for the lock than it takes to run. For commands using `flock`,
+available. Prefer foreground runs for unlocked checks. For commands using `flock`,
 request background execution up front with a 120-minute timeout (7200000 ms)
 where supported. Keep the lock through completion and read the final status. Project
 `--background` and `--full` report `done: exit=N` in the job log. A successful
@@ -105,7 +105,8 @@ On resume, check the previous job and this checkout's Git directory for
 `test-db.*` logs before launching. For a read-only Git directory also check
 `/tmp/mugicrew-test-db.{{.BeadID}}.*`. Rejoin a running check by its job ID.
 If the tool moves a command to the background, wait for its completion
-notification. Never poll by process name or launch a duplicate.
+notification. Cancel only your own job by ID. Never poll by process name
+or kill by command pattern. Do not launch a duplicate.
 For long commands with nested waits, give the outer `exec` more time than
 the inner `write_stdin` (e.g. 60 s outside, 55 s inside). If the outer call
 yields, use `wait` on the same cell with a long interval.
