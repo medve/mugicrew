@@ -219,6 +219,10 @@ a crash fills gaps rather than laying a second copy:
 
 ## Hand off — do NOT touch the graph yourself
 
+Finish background checks before reporting. If a late result arrives,
+reassess the verdict. When a JSON proof is required and the review is
+still clean, give the complete JSON proof again as the last line.
+
 {{if .SpecID -}}
 After you have filed your critique beads and/or pivot (or nothing on a clean
 pass), STOP. Usopp (Go) re-reads the graph: a pivot discovered-from this Review ⇒

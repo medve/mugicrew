@@ -164,6 +164,7 @@ func TestReviewPromptShowsVerificationPlan(t *testing.T) {
 			"A successful substep leaves omitted jobs and services unproven", "one evidence-only Critique",
 			"focused regression check", "Do not assign the same final run to every Critique",
 			"closed sibling that delivered the scope", "owner and next step",
+			"Finish background checks before reporting", "reassess the verdict", "complete JSON proof again as the last line",
 		} {
 			if !strings.Contains(p, want) {
 				t.Errorf("review without planned rows missing %q", want)
