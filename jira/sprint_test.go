@@ -71,7 +71,7 @@ case "$*" in
   *comment*|*"workitem view EX-4 "*|*"assignee = currentUser()"*) exit 11;;
   *"workitem search"*"assignee IS EMPTY"*"issueLinkType"*"--paginate"*)
     echo '[{"key":"EX-2","fields":{"status":{"name":"In Progress"},"priority":{"name":"Medium"},"issuetype":{"name":"Story"}}},{"key":"EX-3","fields":{"status":{"name":"To Do"},"priority":{"name":"Critical"},"issuetype":{"name":"Story"}}},{"key":"EX-4","fields":{"status":{"name":"To Do"},"priority":{"name":"High"},"issuetype":{"name":"Story"}}}]';;
-  *"workitem search"*"updated >="*) echo '[]';;
+  *"workitem search"*"updated <"*) echo '[{"key":"EX-1"},{"key":"EX-2"},{"key":"EX-3"}]';;
   *"workitem view EX-2 "*)
     [ -z "$CACHED" ] || exit 12
     echo '{"key":"EX-2","fields":{"status":{"name":"In Progress"},"issuelinks":[{"type":{"name":"Blocks"},"inwardIssue":{"key":"EX-1","fields":{"status":{"statusCategory":{"key":"new"}}}}},{"type":{"name":"Blocks"},"inwardIssue":{"key":"EX-3","fields":{"status":{"statusCategory":{"key":"new"}}}}},{"type":{"name":"Blocks"},"outwardIssue":{"key":"EX-3"}}]}}';;
@@ -106,9 +106,9 @@ func TestBlockerStatusInvalidatesDependent(t *testing.T) {
 	script := `#!/bin/sh
 case "$*" in
   *"status CHANGED"*) echo '[]';;
-  *"updated >="*) echo '[{"key":"EX-2"}]';;
+  *"key in (EX-1,EX-2) AND updated <"*) echo '[{"key":"EX-1"}]';;
   *"workitem search"*) echo '[{"key":"EX-1","fields":{"priority":{"name":"High"},"status":{"name":"In Progress"},"issuetype":{"name":"Bug"}}}]';;
-  *"workitem view EX-1"*) echo '{"key":"EX-1","fields":{"status":{"name":"In Progress"},"issuelinks":[{"type":{"name":"Blocks"},"inwardIssue":{"key":"EX-2","fields":{"status":{"statusCategory":{"key":"'"$CATEGORY"'"}}}}}]}}';;
+  *"workitem view EX-1"*) echo '{"key":"EX-1","fields":{"status":{"name":"In Progress"},"updated":"stamp","description":"text","comment":{"total":0,"comments":[]},"issuelinks":[{"type":{"name":"Blocks"},"inwardIssue":{"key":"EX-2","fields":{"status":{"statusCategory":{"key":"'"$CATEGORY"'"}}}}}]}}';;
   *) exit 1;;
 esac`
 	if err := os.WriteFile(filepath.Join(dir, "acli"), []byte(script), 0700); err != nil {
@@ -123,6 +123,70 @@ esac`
 			t.Fatal(status, ts, err)
 		}
 		prior = ts
+	}
+}
+
+func TestSprintReuseRequiresPositiveConfirmation(t *testing.T) {
+	dir := t.TempDir()
+	script := `#!/bin/sh
+case "$*" in
+  *"status CHANGED"*) echo "${RETURNS:-[]}";;
+  *"key in (EX-1,EX-2,EX-3) AND updated < -${MINUTES}m"*)
+    [ "$CONFIRMED" != error ] || exit 5
+    echo "$CONFIRMED";;
+  *"workitem search"*"sprint in"*)
+    echo '[{"key":"EX-1","fields":{"priority":{"name":"High"},"status":{"name":"In Progress"},"issuetype":{"name":"Bug"}}},{"key":"EX-3","fields":{"priority":{"name":"High"},"status":{"name":"In Progress"},"issuetype":{"name":"Task"}}}]';;
+  *"workitem view "*)
+    echo '{"key":"'"$4"'","fields":{"status":{"name":"In Progress"},"updated":"fresh","issuelinks":[],"comment":{"total":1,"comments":[{"id":"8","updated":"edit","author":{"accountId":"u"}}]}}}';;
+  *) exit 6;;
+esac`
+	if err := os.WriteFile(filepath.Join(dir, "acli"), []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	prior := []SprintTicket{}
+	for _, key := range []string{"EX-1", "EX-3", "EX-9"} {
+		prior = append(prior, SprintTicket{Key: key, Status: "In Progress", Updated: "cached", Linked: []string{}, Revision: Revision{Description: "hash"}})
+	}
+	prior[0].Linked = []string{"EX-2"}
+	prior[0].BlocksOn = []string{"EX-2"}
+	now := time.Now()
+	old := now.Add(-2 * time.Hour)
+	const all = `[{"key":"EX-1"},{"key":"EX-2"},{"key":"EX-3"}]`
+	for _, tc := range []struct {
+		name                             string
+		last                             time.Time
+		confirmed, returns, want1, want3 string
+	}{
+		{"gap", old, all, "", "cached", "cached"},
+		{"changed blocker", old, `[{"key":"EX-1"},{"key":"EX-3"}]`, "", "fresh", "cached"},
+		{"edited comment", old, `[{"key":"EX-1"},{"key":"EX-2"}]`, "", "cached", "fresh"},
+		{"QA return", old, all, `[{"key":"EX-1"}]`, "fresh", "cached"},
+		{"old failed validation", old, "error", "", "fresh", "fresh"},
+		{"recent failed validation", now, "error", "", "", ""},
+		{"no timestamp", time.Time{}, all, "", "fresh", "fresh"},
+		{"future timestamp", now.Add(time.Hour), all, "", "fresh", "fresh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("CONFIRMED", tc.confirmed)
+			t.Setenv("RETURNS", tc.returns)
+			t.Setenv("MINUTES", "5")
+			if tc.last == old {
+				t.Setenv("MINUTES", "125")
+			}
+			ts, err := ReadSprint(context.Background(), "EX", prior, tc.last)
+			if tc.want1 == "" {
+				if err == nil || len(ts) != 0 {
+					t.Fatal("expected failed poll", ts, err)
+				}
+				return
+			}
+			if err != nil || len(ts) != 2 || ts[0].Updated != tc.want1 || ts[1].Updated != tc.want3 ||
+				(ts[0].Return != "") != (tc.returns != "") || (len(ts[0].BlocksOn) != 0) != (tc.want1 == "cached") ||
+				(ts[1].Revision.Comments["8"].Updated == "edit") != (tc.want3 == "fresh") {
+				t.Fatal(ts, err)
+			}
+		})
 	}
 }
 
