@@ -140,7 +140,7 @@ func TestMRWatchStatusReadKeepsLoopNonblocking(t *testing.T) {
 	})
 	check := func() {
 		t.Helper()
-		got, err := l.candidates([]bd.Bead{w1, w2, other}, known)
+		got, err := l.candidates([]bd.Bead{w1, w2, other}, known, nil)
 		got, checkWatches := l.filterCoveredWatches(got, known)
 		checkWatches()
 		if err != nil || !slices.Equal(bd.IDs(got), []string{other.ID}) {

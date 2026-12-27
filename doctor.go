@@ -973,6 +973,8 @@ func checkJira(root string) []result {
 		return []result{problem(stFail, "acli site", "not logged in", aclipre(site), aclilogin)}
 	case errors.Is(err, jira.ErrNotFound):
 		return nil // the tools row already reports a missing acli
+	case errors.Is(err, jira.ErrTimeout):
+		return []result{problem(stFail, "acli site", "acli timed out", aclipre(site), manual("", "retry `mugicrew doctor` when Jira responds"))}
 	case err != nil:
 		return []result{problem(stFail, "acli site", err.Error(), aclipre(site), aclilogin)}
 	case active != "" && active != site:

@@ -62,13 +62,14 @@ to go.
 4. **Capacity is the shared pool.** Free slots are `Pool(".")` (the shared and
    machine-local settings, and the `afk-pool-cap` a controller writes) minus the AFK
    efforts the tick holds, this tick's picks included, minus the policy sessions that
-   are **working**, minus a human's live sessions. A working policy session holds a
+   are **working**, minus a human's working sessions. A working policy session holds a
    slot of the same pool the AFK dispatch draws on: the dispatch counts it with its
-   efforts (`policyWorking`), so the AFK path cannot take the slot either. A policy
+   efforts (`policyWorking`), so the AFK path cannot take the slot either. Any
    session that ended its turn with no closing line, or has a prompt up, is idle on a
    human's decision. It does no work, holds **no slot** and blocks no other eligible
-   launch. A session whose turn armed Auto-exit is finishing and still counts as working.
-   Idle sessions are capped apart by `max_waiting` (default 3): at the cap no further
+   launch. Armed and closing sessions count as working. A manual resume may
+   temporarily exceed the pool. The next tick counts it before launching more.
+   Idle policy sessions alone count toward `max_waiting` (default 3): at the cap no further
    policy launch starts and each waiting bead records `progression.waiting` with the
    resource wait `waiting-sessions-full`, never a silent skip. A pool of zero or an
    unreadable session table launches nothing. A wait for capacity or the provider is
@@ -109,14 +110,14 @@ to go.
    whose clean exit publishes the Drafts and settles the claim, as for a human's
    session. The loop remembers each launch to keep the evidence stages apart as events:
    `progression.launched` (dispatch accepted), `progression.started` (a later tick sees
-   the session alive), `progression.stalled` (a turn ended with no closing line for
-   ten minutes, or the pane exited, so nothing is published), `progression.ended` (with
+   the session alive), `progression.stalled` (a stuck turn, a stuck close or a failed exit),
+   `progression.ended` (with
    the bead's status). A ready covered bead that does not launch logs
    `progression.waiting` with its one cause on each change. A successor that becomes
    ready is judged on the next tick like any other, so a queued item is never reported
    as resumed.
-   **A turn that waits on the human is surfaced once.** When a policy session's turn ends
-   with no closing line armed, the loop records exactly one `progression.awaiting_decision`
+   **A turn that waits on the human is surfaced once.** When a policy session waits
+   for a decision, the loop records exactly one `progression.awaiting_decision`
    per (bead, session, turn): the bead id, the session id, the tmux locator (an attach
    command for the session) and the first 300 characters of the last assistant message.
    The turn's identity is `@turnat`, which `hitl-hook` stamps on every Stop or StopFailure
@@ -124,7 +125,9 @@ to go.
    same turn is quiet, and a new turn ending is a new event even when no tick saw the
    session working between them. The dedupe memory is the loop's: a restart re-announces
    each turn still waiting once. `ps --stages` shows the same session as
-   awaiting-human-decision with that locator.
+   awaiting-human-decision with that locator. For an Errand just observed
+   disarming its automatic exit, wait one poll before announcing that same
+   unlabelled turn. A permission prompt or explicit decision is immediate.
 10. **A status report.** `mugicrew ps --stages [--json]` classifies every open leaf
     stage with one status and cause: ready-not-dispatched, running,
     awaiting-human-decision, awaiting-external-owner, awaiting-prerequisite,
@@ -149,12 +152,12 @@ to go.
     one order by effective priority, then age (each list keeps its own order; on a full
     tie the AFK pick goes first) and take slots of the one pool in that order, so a P0
     Signal is not starved by a P2 build, and a P0 build still beats a P2 Signal.
-15. **A stalled turn is watched, not forced.** Two causes record one `progression.stalled`
-    per (bead, session, clock start) with the locator: a turn ended with no closing line
-    for ten minutes after `@turnat`, and a turn not ended for `max_turn_minutes` (default
-    90) whose window has produced no output for ten minutes. The clocks are tmux's
-    (`@turnat`, `#{session_created}`, `#{window_activity}`), so a loop restart does not reset
-    them. The session is never touched.
+15. **The loop observes stalled sessions without forcing an exit.** It records
+    `progression.stalled` once per bead, session and clock start, with the locator.
+    A turn with no explicit decision or closing line gets ten minutes after
+    `@turnat`. An ongoing turn must exceed `max_turn_minutes` (default 90)
+    with no output for ten minutes. The tmux clocks survive a loop restart.
+    For a close or an unstamped stop, measure ten minutes from first observation.
 16. **A provider limit is read in a policy session too.** When a turn ends, the harness's
     optional `SessionLimiter` reads the session's own transcript: a last line that is a 429
     API error with a reset to come is a limit. It holds claude dispatch until the reset
@@ -246,12 +249,10 @@ to go.
 - A session that ends a turn with no closing line holds its Drafts until a human
   exits it. The loop names the blocker; it does not force the exit, since a forced
   clean exit publishes whatever Drafts exist.
-- A working policy session takes a slot of the shared pool, so policy launches and AFK
-  efforts together never exceed it. A human's own sessions still count against what a
-  policy launch may take but not against the AFK pick (spec §6.3), as before.
-- A session idle on a decision frees its slot, so up to `max_waiting` of them can sit
-  while other work runs. The cost is that total live sessions can exceed the pool by
-  that many, all of them waiting on the human, not working.
+- A working policy session takes a slot of the shared pool. A human's own
+  working sessions count only against policy launches (spec §6.3).
+- Idle sessions free their slots. The pool limits new admissions. Resuming an
+  interview does not evict an admitted worker.
 
 ## Considered Options
 

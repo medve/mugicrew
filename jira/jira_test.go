@@ -1,10 +1,13 @@
 package jira
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // acliReply is one canned acli call.
@@ -46,6 +49,49 @@ func TestItemDone(t *testing.T) {
 		if got := (Item{Category: cat}).Done(); got != want {
 			t.Errorf("Done(%q) = %v, want %v", cat, got, want)
 		}
+	}
+}
+
+func TestViewAndLoginDiagnosisShareOneDeadline(t *testing.T) {
+	for block, want := range map[string]string{"workitem": "workitem\n", "auth": "workitem\nauth\n"} {
+		t.Run(block, func(t *testing.T) {
+			dir := t.TempDir()
+			script := `#!/bin/sh
+echo "$2" >> "$0.log"
+if [ "$2" = "` + block + `" ]; then exec sleep 5; fi
+exit 1
+`
+			cmd := filepath.Join(dir, "acli")
+			if err := os.WriteFile(cmd, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+			ctx, cancel := context.WithTimeout(t.Context(), 500*time.Millisecond)
+			defer cancel()
+			got, err := view(ctx, "ABC-1", "acme.atlassian.net")
+			calls, _ := os.ReadFile(cmd + ".log")
+			if got != (Item{}) || !errors.Is(err, context.DeadlineExceeded) || string(calls) != want {
+				t.Fatalf("item=%+v err=%v calls=%q", got, err, calls)
+			}
+		})
+	}
+}
+
+func TestACLITruncatedPipeIsNotEvidence(t *testing.T) {
+	dir := t.TempDir()
+	script := `#!/bin/sh
+if [ "$2" = auth ]; then printf 'Site: acme'; else printf '{"key":"ABC-'; fi
+sleep 2 &
+`
+	if err := os.WriteFile(filepath.Join(dir, "acli"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	if it, err := View("ABC-1", "acme.atlassian.net"); !errors.Is(err, ErrTimeout) || it != (Item{}) {
+		t.Fatalf("view=%+v err=%v", it, err)
+	}
+	if site, err := ActiveSite(); !errors.Is(err, ErrTimeout) || site != "" {
+		t.Fatalf("site=%q err=%v", site, err)
 	}
 }
 

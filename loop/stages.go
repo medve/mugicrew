@@ -108,6 +108,8 @@ func (e ProgressionEnv) runningHITL(b bd.Bead) Stage {
 	switch s.State {
 	case session.Alive:
 		switch {
+		case s.Closing:
+			return Stage{Status: StatusRunning, Cause: "closing" + auto}
 		case s.Waiting == session.WaitAsk:
 			return Stage{Status: StatusAwaitingHumanDecision, Cause: "prompt-up" + auto, Locator: sessionLocator(b.ID)}
 		case s.Waiting == session.WaitTurn && s.Armed():

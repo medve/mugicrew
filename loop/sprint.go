@@ -337,14 +337,6 @@ func (l *Loop) sweep(open []bd.Bead) {
 			s.board.Project = c.Sprint.Project
 		}
 	}
-	if s.checking != nil {
-		select {
-		case result := <-s.checking:
-			s.checking = nil
-			l.finishRecovery(result, open)
-		default:
-		}
-	}
 	if s.pending == nil {
 		if time.Now().Before(s.due) {
 			return

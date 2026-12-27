@@ -35,8 +35,9 @@ the description holds what is needed and why.
 {{define "verification-scope" -}}
 ## Verification scope
 
-Run the repository's focused checks directly in this session. Start with this
-slice's changes. For a repair, reproduce the failing check first, fix it here
+Run focused checks in this session with the documented project runner.
+Correct outdated commands while preserving the required scope on this
+revision, including new tests. For a repair, reproduce the failing check first, fix it here
 and rerun only failed, missing or invalidated checks. Never count a passing substep as a pass
 for a failed command. Unexpected failures, skipped or empty runs leave
 required checks pending. Leave CI-only checks pending.
@@ -62,19 +63,21 @@ Run required combined coverage once on the final tree when this effort owns it.
 Name any outstanding combined check in the handoff.
 
 Run ordinary checks directly by default, including Corpus `make check-repository`,
-Python unit tests, focused specs, lightweight Bats, lint and typechecks. Run Nx
+Python unit tests, focused specs, lightweight Bats, lint and typechecks.
+Run worktree setup such as `pnpm install --frozen-lockfile` directly. Run Nx
 `ci-tags` directly with its `bddgen` dependency when it only lists tests via
 Playwright `--list` without starting a browser or server. Inspect the target
 or dry run for actual work. On Linux share one lock only for heavy work such as
 migrations, full builds, broad suites and heavy integration or browser stacks.
+Lock only the heavy command and its required setup and cleanup. Bound readiness waits.
 Check existing runner evidence first. Group compatible HTTP and browser scenarios
 on the same HEAD in one focused run when the runner supports it. Preserve phase
 order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
 mutable stack across worktrees.
 
-Capture output and exit status on the first run, before reading the log with
-`tail`. Reuse the runner's log or pass a safe label identifying the command or
-target and scope to this Bash wrapper, followed by the command and its arguments.
+Capture output and exit status on the first run. Reuse the runner's log.
+Use this Bash wrapper only for heavy work. Pass a safe label identifying the
+command or target and scope, followed by the command and its arguments.
 Keep credentials and sensitive arguments out of the label.
 
     (( $# >= 2 )) && [[ $1 =~ [[:alnum:]] ]] || { printf 'Pass a safe check label and the command.\n' >&2; exit 2; }
@@ -93,8 +96,7 @@ Keep credentials and sensitive arguments out of the label.
     exit "$rc"
 
 Include lock wait and total elapsed time in the existing check evidence when
-available. Prefer foreground runs for unlocked checks. Even a focused test can
-wait longer for the lock than it takes to run. For commands using `flock`,
+available. Prefer foreground runs for unlocked checks. For commands using `flock`,
 request background execution up front with a 120-minute timeout (7200000 ms)
 where supported. Keep the lock through completion and read the final status. Project
 `--background` and `--full` report `done: exit=N` in the job log. A successful
@@ -103,7 +105,8 @@ On resume, check the previous job and this checkout's Git directory for
 `test-db.*` logs before launching. For a read-only Git directory also check
 `/tmp/mugicrew-test-db.{{.BeadID}}.*`. Rejoin a running check by its job ID.
 If the tool moves a command to the background, wait for its completion
-notification. Never poll by process name or launch a duplicate.
+notification. Cancel only your own job by ID. Never poll by process name
+or kill by command pattern. Do not launch a duplicate.
 For long commands with nested waits, give the outer `exec` more time than
 the inner `write_stdin` (e.g. 60 s outside, 55 s inside). If the outer call
 yields, use `wait` on the same cell with a long interval.
@@ -127,11 +130,16 @@ An interrupted log leaves verification pending.
   guidance. Use `--files` for focused specs and pgTAP (including migration
   guards), `--base <ref>` for regression proof and `--full` separately for
   affected modules that require it. Leave the full pgTAP suite to CI. On CLW
-  worktrees, do not run Nx test targets by hand or pass `--skip-nx-cache`.
+  and effort branches, never invoke Nx `test` or `test-current-schema`
+  directly or pass `--skip-nx-cache`. Check the targets in `--dry-run` exist.
+  Local web Playwright specs use the separate `caselaw-web-app-e2e:e2e`
+  target per `docs/development/ci-conventions.md`. For explicit exclusions
+  in a shared spec, filter those exact cases and verify the selection with
+  `--list`. A tag or previous failure alone never authorizes an exclusion.
   If the helper cannot run a required check, use another documented runner only
   when authorized for this worktree under the existing guard rules. Otherwise
   record the verification gap. Lint only changed projects and follow repository
-  policy for CI build checks. Preview with `--dry-run`. Skip empty selections,
+  policy for CI build checks. Skip empty selections,
   identify any missing coverage and run only the relevant mapped checks.
   Exit 3 with `base=unproven` needs the base log and a working baseline.
   With `base=green`, check the regression test and reference revision.

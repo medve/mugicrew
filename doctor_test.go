@@ -721,6 +721,7 @@ func TestDoctorJiraSite(t *testing.T) {
 		want              []string
 	}{
 		{"match", "acme.atlassian.net", "acme.atlassian.net", nil, []string{"ok  acli site: acme.atlassian.net"}},
+		{"timeout", "acme.atlassian.net", "", jira.ErrTimeout, []string{"FAIL  acli site: acli timed out", "retry `mugicrew doctor` when Jira responds"}},
 		{"mismatch", "acme.atlassian.net", "other.atlassian.net", nil, []string{"FAIL  acli site: acli is on other.atlassian.net, [jira] site is acme.atlassian.net", "Expected: acli's active site is [jira] site (acme.atlassian.net).", "Safe — doctor fix runs:", "acli jira auth switch --site acme.atlassian.net", "More: docs/install.md#acli"}},
 		{"not logged in", "acme.atlassian.net", "", jira.ErrNotLoggedIn, []string{"FAIL  acli site: not logged in", "• run `acli jira auth login`", "More: docs/install.md#jira"}},
 		{"malformed", "https://acme.atlassian.net", "", nil, []string{"FAIL  jira site: https://acme.atlassian.net", "Expected: [jira] site is a bare host", "• set `[jira] site` in"}},
@@ -732,6 +733,9 @@ func TestDoctorJiraSite(t *testing.T) {
 			doctorACLISite = func() (string, error) { return c.active, c.err }
 			writeCfg(t, filepath.Join(dir, ".mugicrew", "config.toml"), "[jira]\nsite = \""+c.cfg+"\"\n")
 			out, _ := doctorRun(t)
+			if c.err == jira.ErrTimeout && strings.Contains(out, "acli jira auth login") {
+				t.Fatal("a timeout is not evidence of a missing login")
+			}
 			for _, w := range c.want {
 				if !strings.Contains(out, w) {
 					t.Errorf("missing %q in %q", w, out)

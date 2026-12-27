@@ -853,6 +853,99 @@ func TestApprovalFailureAndDecisionHaveDifferentOwners(t *testing.T) {
 	}
 }
 
+func TestProgressionIdleManualSessions(t *testing.T) {
+	h := newProg(t, "concurrency = 1\n[progression]\nenabled = true\nmax_waiting = 1\n", with(progBase, sig("new", 0, 0))...)
+	h.sessions["prompt"] = session.Info{State: session.Alive, Waiting: session.WaitAsk}
+	h.sessions["turn"] = session.Info{State: session.Alive, Waiting: session.WaitTurn}
+	h.progress()
+	if got := h.startedIDs(); !slices.Equal(got, []string{"new"}) {
+		t.Fatalf("idle manual sessions took capacity or filled max_waiting: %v", got)
+	}
+	// A human can resume independently. Count that work on the next tick.
+	h.sessions["turn"] = session.Info{State: session.Alive}
+	if env := h.env(); env.Free != -1 || env.Waiting != 0 || env.Working != 1 {
+		t.Fatalf("after resume: free=%d waiting=%d working=%d", env.Free, env.Waiting, env.Working)
+	}
+}
+
+func TestRoutineStallOnlyAfterWatchThreshold(t *testing.T) {
+	pinClock(t, t0.Add(time.Hour))
+	h := newProg(t, policyOn+"routine = true\n", with(progBase, live("a"))...)
+	end := session.Info{State: session.Alive, Waiting: session.WaitTurn, TurnAt: t0.Add(59 * time.Minute)}
+	h.sessions["a"] = end // Auto-exit disarmed a minute after Stop, process about to exit.
+	h.progress()
+	end.TurnAt, end.Closing = t0, true
+	h.sessions["a"] = end
+	h.progress()
+	if st := h.env().runningHITL(h.g.Bead("a")); st.Status != StatusRunning || h.env().Working != 1 {
+		t.Errorf("closing session not working: %+v", st)
+	}
+	if len(stalledEvents(*h.evs)) != 0 || countEvents(*h.evs, "progression.awaiting_decision") != 0 {
+		t.Fatal("reported a normal exit as a stall or decision")
+	}
+	pinClock(t, t0.Add(time.Hour+11*time.Minute))
+	h.progress()
+	h.progress()
+	if evs := stalledEvents(*h.evs); len(evs) != 1 || evs[0].Attrs["cause"] != "session-closing" {
+		t.Fatal("hung close should still be reported once", evs)
+	}
+	end.Closing = false // an actual long unmarked stop
+	h.sessions["a"] = end
+	h.progress()
+	h.progress()
+	if evs := stalledEvents(*h.evs); len(evs) != 2 || evs[1].Attrs["cause"] != "turn-ended-without-closing-line" {
+		t.Fatal("expected one additional stall for the unmarked turn", evs)
+	}
+	// A decision published just after Stop still needs an immediate notice.
+	x := h.g.Bead("a")
+	x.Labels = append(x.Labels, DecisionLabel)
+	h.g.Seed(x)
+	h.progress()
+	h.progress()
+	if n := countEvents(*h.evs, "progression.awaiting_decision"); n != 1 {
+		t.Fatalf("got %d decision notices, want one", n)
+	}
+}
+
+func TestErrandDisarmOnlyDefersTheSameTurn(t *testing.T) {
+	b := live("errand")
+	b.Kind = contract.KindErrand
+	h := newProg(t, policyOn+"routine = true\n", b)
+	s := session.Info{State: session.Alive, Session: "one", Waiting: session.WaitTurn, TurnAt: t0, AutoExit: t0.Add(time.Minute)}
+	check := func(want int) {
+		t.Helper()
+		h.sessions[b.ID] = s
+		h.l.noticeTurns(h.env())
+		if got := countEvents(*h.evs, "progression.awaiting_decision"); got != want {
+			t.Fatalf("notices: got %d, want %d", got, want)
+		}
+	}
+	check(0)
+	s.AutoExit = time.Time{}
+	check(0) // exit in progress
+	check(1) // still here, human attention needed
+	check(1)
+	s.TurnAt, s.AutoExit = t0.Add(time.Hour), t0.Add(2*time.Hour)
+	check(1)
+	s.TurnAt, s.AutoExit = t0.Add(3*time.Hour), time.Time{}
+	check(2) // new question, immediate
+}
+
+func TestCloseDoesNotInheritAnUnstampedWait(t *testing.T) {
+	pinClock(t, t0)
+	h := newProg(t, policyOn, with(progBase, live("a"))...)
+	s := session.Info{State: session.Alive, Waiting: session.WaitTurn}
+	h.sessions["a"] = s
+	h.progress()
+	pinClock(t, t0.Add(time.Hour))
+	s.Closing = true
+	h.sessions["a"] = s
+	h.progress()
+	if evs := stalledEvents(*h.evs); len(evs) != 0 {
+		t.Fatal("fresh close inherited previous wait", evs)
+	}
+}
+
 func TestRoutineUnfinishedTurn(t *testing.T) {
 	env := ProgressionEnv{Policy: Progression{Routine: true}, Sessions: map[string]session.Info{"x": {State: session.Alive, Waiting: session.WaitTurn}}}
 	x := bd.Bead{ID: "x", Kind: contract.KindSignal}

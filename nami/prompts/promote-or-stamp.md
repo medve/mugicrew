@@ -40,8 +40,8 @@ Judge from the graph, not from memory:
   attempts), and kind:chart-conflict children (resolved rebases). None of them
   records a defog decision, so each settles no answer.
 
-  Count a closed defog child as answering fog only if it closed with %[6]s.
-  A child closed %[7]s is skipped: it answered nothing. A child with
+  Count a closed defog child as answering fog only if it closed with %[5]s.
+  A child closed %[6]s is skipped: it answered nothing. A child with
   any other reason is legacy and read as before (no migration).
   Read the research document for a material source access gap. A closed research
   bead can document that gap without answering the underlying question.
@@ -99,16 +99,7 @@ Spec it waits for. Carry copies that edge onto the Checkpoint when it is cut:
 
 %[3]s
 
-## Integrate before handing off
-
-You run inside a worktree on the Chart's own effort branch effort/%[1]s, cut from
-chart/%[1]s. This session makes no commits: it only mutates the graph. As your
-last step before you emit your decision, run `mugicrew integrate` in this tree;
-with nothing ahead it exits 0 and writes nothing. Its exits:
-
-%[5]s
-
-Note any output you stop on on your bead with `bd comments add`, as the last exit line says (not in REASONING); mugicrew's backstop retries or pauses it.
+This session only updates the graph. Make no commits.
 
 ## Emit your decision
 

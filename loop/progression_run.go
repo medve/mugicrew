@@ -292,10 +292,7 @@ func slicesAnyLabelled(open []bd.Bead) bool {
 }
 
 // newProgressionEnv assembles the env from a tick's reads. afkBusy is the AFK efforts
-// holding slots (without the policy's own sessions). Free is the shared pool minus
-// those, minus the policy sessions that are working, minus a human's live sessions;
-// a policy session idle on a decision holds no slot. A Pool of 0 (the machine-local
-// cap) therefore holds the policy too.
+// holding slots. Free subtracts those and all working sessions, whoever started them.
 func newProgressionEnv(pol Progression, open []bd.Bead, sessions map[string]session.Info, limited bool, afkBusy int) ProgressionEnv {
 	env := ProgressionEnv{Policy: pol, Open: map[string]bd.Bead{}, Sessions: sessions, Limited: limited,
 		AutoExitOn: AutoExitSetting(".").D > 0, closed: map[string]bd.Bead{}}
@@ -530,8 +527,8 @@ func askName(s session.Info) string {
 }
 
 // noticeTurns is the awaiting-decision step. A policy session at a permission prompt is
-// one progression.awaiting_permission while the prompt stays up. Every policy session whose turn ended with no
-// closing line armed is a decision waiting on the human, recorded as exactly one
+// one progression.awaiting_permission while the prompt stays up. A decision waiting
+// on the human at the end of a turn is recorded as exactly one
 // progression.awaiting_decision per (bead, session, turn), the turn being the session's
 // @turnat stamp, so a later tick on the same turn is quiet and a new turn ending is a new
 // event. A turn that ended on a Plan usage limit is no decision: it is a provider wait
@@ -548,26 +545,34 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 	l.mu.Lock()
 	for id, s := range env.Sessions {
 		b, ok := env.Open[id]
-		if !ok || !b.HasLabel(ProgressionLaunchedLabel) {
+		armed := s.Waiting == session.WaitTurn && s.Armed() && !s.Closing
+		if !ok || !b.HasLabel(ProgressionLaunchedLabel) || (!idleWaiting(s) && !armed) {
 			delete(l.noticed, id)
 			continue
 		}
-		ask := s.State == session.Alive && s.Waiting == session.WaitAsk
-		if !ask && (s.State != session.Alive || s.Waiting != session.WaitTurn || s.Armed()) {
-			delete(l.noticed, id) // not on an ended turn or a prompt: the next one is new
-			continue
-		}
+		ask := s.Waiting == session.WaitAsk
 		// A prompt has no stamp of its own: it is told once while it stays up, and again
 		// when the session has left it and a prompt comes up anew.
-		key := fmt.Sprintf("%s@%d", s.Session, s.TurnAt.UnixNano())
+		// The decision label may arrive one tick after the end of the turn.
+		key := fmt.Sprintf("%s@%d/%s", s.Session, s.TurnAt.UnixNano(), env.unfinishedTurn(b))
 		if ask {
 			key = s.Session + "|" + askName(s)
 		}
-		if l.noticed[id] == key {
-			continue
-		}
 		if l.noticed == nil {
 			l.noticed = map[string]string{}
+		}
+		if armed {
+			l.noticed[id] = key + "/armed"
+			continue
+		}
+		// Auto-exit disarms just before exit. Give that same turn one
+		// poll to disappear. Prompts and explicit decisions never wait.
+		if !ask && !b.HasLabel(DecisionLabel) && l.noticed[id] == key+"/armed" {
+			delete(l.noticed, id)
+			continue
+		}
+		if l.noticed[id] == key {
+			continue
 		}
 		l.noticed[id] = key
 		fresh = append(fresh, endedTurn{b, s, ask})
@@ -588,15 +593,15 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 			l.limited(t.b, lim, attrs)
 			continue
 		}
+		// The watchdog reports persistent unmarked routine stops.
+		if env.unfinishedTurn(t.b) != StatusAwaitingHumanDecision {
+			continue
+		}
 		turn := ""
 		if !t.s.TurnAt.IsZero() {
 			turn = t.s.TurnAt.UTC().Format(time.RFC3339Nano)
 		}
-		event := "progression.awaiting_decision"
-		if env.unfinishedTurn(t.b) == StatusOperationalFailure {
-			event = "progression.stalled"
-		}
-		slog.Warn(event, append(attrs, "turn", turn, "message", t.s.TurnMsg)...)
+		slog.Warn("progression.awaiting_decision", append(attrs, "turn", turn, "message", t.s.TurnMsg)...)
 	}
 }
 
@@ -629,13 +634,14 @@ func (l *Loop) limited(b bd.Bead, lim contract.Limit, attrs []any) {
 	slog.Warn("progression.limited", append(attrs, "resets_at", lim.ResetsAt.UTC().Format(time.RFC3339), "source", lim.Source)...)
 }
 
-// watch is the stall watchdog over every live policy session; it records one
-// progression.stalled per (bead, session, clock start), with the locator, and never
-// touches the session (a forced exit would publish whatever Drafts exist). Two causes:
-// a turn that ended with no closing line for stallAfter (its Drafts publish only at a
-// clean exit), and a turn that has not ended for MaxTurnMin minutes while its pane has
-// produced no output for stallAfter. Both clocks are tmux's (@turnat, the session's
-// creation, the window's last output), so a loop restart does not reset them.
+type firstWait struct {
+	session, cause string
+	at             time.Time
+}
+
+// watch reports a stuck turn or close once per session and clock start.
+// Prefer tmux timestamps. For unstamped stops and closes the first observed
+// wait starts the clock. Never force an exit: it could publish incomplete Drafts.
 func (l *Loop) watch(env ProgressionEnv) {
 	type stall struct {
 		b     bd.Bead
@@ -657,21 +663,28 @@ func (l *Loop) watch(env ProgressionEnv) {
 		var since time.Time
 		var extra []any
 		switch {
-		case s.Waiting == session.WaitTurn && !s.Armed():
+		case s.Closing || s.Waiting == session.WaitTurn && !s.Armed() && !b.HasLabel(DecisionLabel):
 			cause, since = "turn-ended-without-closing-line", s.TurnAt
-			if since.IsZero() { // a session that never stamped a turn: first seen on it
+			if s.Closing { // A decision may have waited hours before the human closed it.
+				cause, since = "session-closing", time.Time{}
+			}
+			if since.IsZero() {
 				if l.turnFirst == nil {
-					l.turnFirst = map[string]time.Time{}
+					l.turnFirst = map[string]firstWait{}
 				}
-				if _, ok := l.turnFirst[id]; !ok {
-					l.turnFirst[id] = now()
+				first := l.turnFirst[id]
+				if first.session != s.Session || first.cause != cause {
+					first = firstWait{s.Session, cause, now()}
+					l.turnFirst[id] = first
 				}
-				since = l.turnFirst[id]
+				since = first.at
+			} else {
+				delete(l.turnFirst, id)
 			}
 			if now().Sub(since) < stallAfter {
 				continue
 			}
-		case s.Waiting == session.NotWaiting && !s.Closing && !s.Armed():
+		case s.Waiting == session.NotWaiting && !s.Armed():
 			delete(l.turnFirst, id)
 			// The turn began when its prompt was submitted (@turnstart, the hook), or when its
 			// last turn ended if that is later (a Stop with background work pending). With neither

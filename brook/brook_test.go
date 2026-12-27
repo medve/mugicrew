@@ -281,6 +281,13 @@ func TestLatchReadErrorIsReturned(t *testing.T) {
 	}
 }
 
+func TestLatchTimeoutLeavesDependencyInPlace(t *testing.T) {
+	err, pub, g, reads := latchRun(t, watches, true, jira.Item{}, jira.ErrTimeout)
+	if !errors.Is(err, jira.ErrTimeout) || strings.Contains(err.Error(), "withdraw") || reads != 1 || len(pub)+len(closedDirect(g)) != 0 {
+		t.Fatalf("err=%v reads=%d published=%q", err, reads, pub)
+	}
+}
+
 func TestLatchBadWatchesLineIsError(t *testing.T) {
 	for _, body := range []string{"", "no watches here", "Watches: github ABC-1", "Watches: jira"} {
 		if err, _, _, reads := latchRun(t, body, true, jira.Item{}, nil); err == nil || reads != 0 {

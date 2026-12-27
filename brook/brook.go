@@ -100,6 +100,9 @@ func checkLatch(ctx contract.Ctx, id string) error {
 		return checkMR(ctx, b, item)
 	}
 	it, err := readJira(item, jiraSite())
+	if errors.Is(err, jira.ErrTimeout) {
+		return fmt.Errorf("jira %s: %w", item, err)
+	}
 	if err != nil {
 		// acli prints one line for a deleted, forbidden or unreachable ticket, so this
 		// stays an error (the loop's failing count) and only names the way out.

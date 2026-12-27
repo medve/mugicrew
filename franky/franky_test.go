@@ -281,6 +281,8 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"Keep incompatible fixtures in separate stacks", "Never share a mutable stack across worktrees", "outer `exec` more time", "same cell",
 				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
+				"Run worktree setup such as `pnpm install --frozen-lockfile` directly", "Use this Bash wrapper only for heavy work",
+				"Cancel only your own job by ID", "Never poll by process name or kill by command pattern",
 				"Run Nx `ci-tags` directly with its `bddgen` dependency", "Playwright `--list` without starting a browser or server",
 				"a safe label identifying the command or target and scope", "Keep credentials and sensitive arguments out of the label",
 				"(( $# >= 2 ))", "target=$1 shift", "tested HEAD, command, scope and successful final exit",
@@ -292,7 +294,9 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
 				"fleet `scripts/validate.sh` to CI", "`.caselaw/native-service.json`",
-				"On CLW worktrees, do not run Nx test targets by hand or pass `--skip-nx-cache`",
+				"On CLW and effort branches, never invoke Nx `test` or `test-current-schema` directly or pass `--skip-nx-cache`",
+				"`caselaw-web-app-e2e:e2e` target per `docs/development/ci-conventions.md`",
+				"filter those exact cases and verify the selection with `--list`", "A tag or previous failure alone never authorizes an exclusion",
 				"when authorized for this worktree", "Otherwise record the verification gap",
 				"`TEST_RUN_BASE_SERIAL=1`", "`--parallel=1` limits Nx tasks", "`--test-concurrency` only",
 			} {
@@ -314,7 +318,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 func TestBuildPromptCritiqueMayCloseNotNeeded(t *testing.T) {
 	b := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", SpecID: "ws-spec"})
 	for _, want := range []string{
-		"not needed or is\nalready fixed",
+		"not needed or is already fixed",
 		`bd close mc-x --reason "rejected: <why`,
 		`bd close mc-x --reason "accepted: <what`,
 		`bd close mc-x --reason "deferred: <why`,
@@ -324,6 +328,23 @@ func TestBuildPromptCritiqueMayCloseNotNeeded(t *testing.T) {
 		if !strings.Contains(b, want) {
 			t.Errorf("build prompt lacks %q", want)
 		}
+	}
+}
+
+func TestBuildPromptAfterLanding(t *testing.T) {
+	for _, args := range []promptArgs{
+		{Checkpoint: "ws-cp"}, {Checkpoint: "ws-cp", Base: "abc123", Replace: true}, {Checkpoint: "ws-cp", Combined: true},
+	} {
+		body := strings.Join(strings.Fields(implementPrompt(args)), " ")
+		if !strings.Contains(body, "bd show ws-cp") || !strings.Contains(body, `"cause":"checkpoint-landed"`) {
+			t.Error("missing landed Checkpoint handoff")
+		}
+		if !args.Combined && !strings.Contains(body, "no commits since the effort was cut") {
+			t.Error("a committed Critique cannot use an unchanged verdict")
+		}
+	}
+	if strings.Contains(conflictPrompt(promptArgs{}), "checkpoint-landed") {
+		t.Error("a Conflict must use the integration backstop")
 	}
 }
 
@@ -605,6 +626,14 @@ func TestRunPivotRaiseWithoutSpecFails(t *testing.T) {
 	}
 }
 
+type landingPublisher struct {
+	stubCtx
+	close string
+}
+
+func (p *landingPublisher) CloseOnPublish(reason string) { p.close = reason }
+func (*landingPublisher) EdgeOnPublish(contract.Edge)    { panic("unexpected conflict edge") }
+
 func TestConflictLandingCheckBeforeModel(t *testing.T) {
 	ws, kid := contextstest.Workspace(t)
 	remote := t.TempDir()
@@ -614,24 +643,66 @@ func TestConflictLandingCheckBeforeModel(t *testing.T) {
 	t.Cleanup(func() { git.LandStrategyName = strategy })
 	git.LandStrategyName = func() (string, error) { return git.LandStrategyGitlab, nil }
 	defer git.SetGraphID("ours")()
-	b := bdtest.Claimed(bd.Bead{ID: "ws-conf", Kind: contract.KindConflict, Parent: "ws-cp", Description: "Base: cafef00d\nTip: 1234abcd\n"})
+	tip := contextstest.Git(t, kid, "rev-parse", "HEAD")
+	b := bdtest.Claimed(bd.Bead{ID: "ws-conf", Kind: contract.KindConflict, Parent: "ws-cp", Description: git.BasePin(tip) + "\n" + git.TipPin(tip)})
 	cp := bd.Bead{ID: b.Parent, Kind: contract.KindCheckpoint, Status: "open", Labels: []string{contextstest.Label}}
 	g := bdtest.New(t, b, cp)
-	if _, err := conflictLanded(b); err == nil {
+	if _, err := skipLandedConflict(nil, b); err == nil {
 		t.Fatal("missing child must not use host")
 	}
 	contextstest.Git(t, kid, "switch", "-qc", git.EffortBranch(b.ID))
-	if landed, err := conflictLanded(b); err != nil || landed {
+	contextstest.Git(t, kid, "branch", "checkpoint/ws-cp")
+	if landed, err := skipLandedConflict(nil, b); err != nil || landed {
 		t.Fatalf("before merge: %t %v", landed, err)
 	}
 	h := verifiedHarness(t)
 	run := func() error { return (Franky{}).Run(stubCtx{h}, contract.Bead{ID: b.ID, Kind: b.Kind}) }
 	for _, id := range []string{"foreign", "ours"} {
 		contextstest.Git(t, remote, "commit", "--allow-empty", "-qm", "merge\n\nCheckpoint: ws-cp\nGraph: "+id)
-		err := run()
+		p := &landingPublisher{stubCtx: stubCtx{h}}
+		err := (Franky{}).Run(p, contract.Bead{ID: b.ID, Kind: b.Kind})
 		if (id == "foreign") != (err != nil) || len(h.invs) != 0 {
 			t.Fatalf("%s: %v, sessions %d", id, err, len(h.invs))
 		}
+		if !g.Bead(b.ID).Open() || id == "ours" && p.close != bd.ContainerLandedReason || id == "foreign" && p.close != "" {
+			t.Fatalf("%s: expected only our landing to hand dispatch a close, got %q", id, p.close)
+		}
+	}
+	for _, desc := range []string{b.Description + "\nvariant: replay", git.BasePin(tip)} {
+		g.Seed(b)
+		g.Mutate(b.ID, func(v *bd.Bead) { v.Description = desc })
+		if err := run(); err != nil || !g.Bead(b.ID).Open() {
+			t.Fatalf("retired a replay or unpinned Conflict: %v", err)
+		}
+	}
+	g.Seed(b)
+	contextstest.Git(t, kid, "commit", "--allow-empty", "-qm", "effort-only rewrite")
+	if err := run(); err != nil || !g.Bead(b.ID).Open() {
+		t.Fatalf("preflight must leave a unique rewrite for the backstop: %v", err)
+	}
+	contextstest.Git(t, kid, "branch", "-f", "checkpoint/ws-cp", "HEAD")
+	contextstest.Git(t, remote, "commit", "--allow-empty", "-qm", "unrelated change")
+	if err := run(); err != nil || g.Bead(b.ID).CloseReason != bd.ContainerLandedReason || len(h.invs) != 0 {
+		t.Fatalf("already published rewrite must not restart: %v", err)
+	}
+	g.Seed(b)
+	if err := os.WriteFile(kid+"/dirty", []byte("uncommitted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err == nil || !g.Bead(b.ID).Open() {
+		t.Fatal("dirty effort was retired")
+	}
+	if err := os.Remove(kid + "/dirty"); err != nil {
+		t.Fatal(err)
+	}
+	g.Mutate(cp.ID, func(v *bd.Bead) { v.Labels = append(v.Labels, "paused:manual") })
+	if _, err := skipLandedConflict(nil, b); err == nil || !g.Bead(b.ID).Open() {
+		t.Fatal("late inherited hold ignored")
+	}
+	g.Seed(cp)
+	g.Mutate(b.ID, func(v *bd.Bead) { v.Labels = []string{"paused:manual"} })
+	if _, err := skipLandedConflict(nil, b); err == nil || !g.Bead(b.ID).Open() {
+		t.Fatal("late manual hold ignored")
 	}
 	b.Labels = []string{"paused:manual"}
 	b.Metadata = bd.Meta{"mugicrew_build_hold": []byte("{}")}

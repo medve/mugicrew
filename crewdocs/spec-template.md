@@ -61,8 +61,11 @@ instructions and verify the target exists. Name the test, job or evidence
 source, scope and expected result. Keep shell commands out of Verify lines.
 
 Assign focused checks to the changing slice. For each required broad check,
-record the command, expected outcome and execution stage in Testing Decisions.
-Name the owner of pending checks. Keep them pending until observed.
+record the scope, expected outcome, owner and documented runner invocation.
+Preview the selection where supported. Leave the runner's internal commands
+out of the plan. Assign broad coverage once on the combined tree, preserving
+any required earlier checks and proof for each distinct state. Keep pending
+checks with their owner until observed.
 
 ## Out of Scope
 

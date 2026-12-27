@@ -128,7 +128,7 @@ type Loop struct {
 	noticed   map[string]string    // bead id → "session@turn" of the last progression.awaiting_decision, one per turn; memory only
 	busy      map[string]string    // bead id → the path of the worktree holding its branch, as last logged progression.waiting branch-busy; memory only
 	stalledAt map[string]string    // bead id → the last progression.stalled key (cause, session, clock start), one per; memory only
-	turnFirst map[string]time.Time // bead id → first seen on an ended turn that carries no @turnat stamp; memory only
+	turnFirst map[string]firstWait // bead id → first observation when tmux has no clock
 
 	limitedUntil time.Time      // a Plan usage limit hit holds claude dispatch until then (reset + 1m); zero: no hold. Memory only
 	limit        contract.Limit // the hold's latest reset and where it came from
@@ -747,13 +747,20 @@ func (l *Loop) tick() error {
 	pauseContexts(ready, open, paused, inProgress)
 	l.clearHolds(open)
 	known := slices.Concat(open, paused, inProgress)
-	cands, err := l.candidates(Readmit(ready, open), known)
+	l.sweep(open)
+	var repair *repairRebase
+	select {
+	case res := <-l.sprint.checking:
+		l.sprint.checking = nil
+		repair = l.finishRecovery(res, open)
+	default:
+	}
+	cands, err := l.candidates(Readmit(ready, open), known, repair)
 	if err != nil {
 		return err
 	}
 	orphaned := Orphans(inProgress)
 	inflight := CountInflight(inProgress, orphaned)
-	l.sweep(open)
 	cands, checkWatches := l.filterCoveredWatches(cands, known)
 	cands = l.sprint.byEffectivePriority(cands, open)
 	held := map[string]bool{}
@@ -951,7 +958,7 @@ func mechanical(b bd.Bead) bool {
 // parent reads and the inherited-pause walk (ADR 0081) can reuse the snapshot. A
 // foreign-landing verdict files its hold Errand here and skips that bead; a failed read
 // or filing fails the tick, never a silent "not paused" or "not landed".
-func (l *Loop) candidates(ready, known []bd.Bead) ([]bd.Bead, error) {
+func (l *Loop) candidates(ready, known []bd.Bead, repair *repairRebase) ([]bd.Bead, error) {
 	view := newLiveView(tickEfforts, known, ready)
 	// known holds every paused bead, so without a manual or context pause there, no
 	// bead inherits one and the ancestor walk is skipped.
@@ -985,8 +992,9 @@ func (l *Loop) candidates(ready, known []bd.Bead) ([]bd.Bead, error) {
 			out = append(out, b)
 		}
 	}
-	if !limited {
-		l.rebaseBehind(behind, known, out, view)
+	// A limited poll omits runnable siblings, even if quota resets mid-poll.
+	if !limited && !l.limitHeld() {
+		l.rebaseBehind(behind, known, out, view, repair)
 	}
 	return out, nil
 }

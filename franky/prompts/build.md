@@ -66,6 +66,13 @@ other beads Franky runs separately.
 
 {{end}}{{template "verification-scope" .}}
 
+{{with .Checkpoint}}Before queuing a heavy check, read `bd show {{.}}`. If it closed
+`landed:` or you confirmed its MR merged, stop testing and leave the bead open.
+For a merge alone return `{"build_result":"hold","cause":"checkpoint-landed","detail":"<landed SHA, tested HEAD, results, receipts and missing scope>"}`.
+For any outstanding human decision use the ordinary human hold instead,
+including that evidence. Never claim a result for an untested tree.
+{{end -}}
+
 {{if .Combined}}
 ## Combined verification
 
@@ -79,9 +86,11 @@ is needed. Report a failed check with its reproduction.
 {{if not .Replace}}Keep a Critique for missing verification open and follow Evidence-only completion below.
 
 {{end}}
-If this is a filed Critique and, on reading the code, it is not needed or is
-already fixed, commit nothing and close it yourself with a verdict-prefixed
-reason. The reason is relayed whole (up to 2000 characters) to whoever filed it:
+Only a filed Critique with no commits since the effort was cut may use this
+path. Earlier runs and cherry-picks count. Never drop commits to qualify.
+If the code shows the Critique is not needed or is already fixed,
+close it with a verdict-prefixed reason. The reason is
+relayed whole (up to 2000 characters) to whoever filed it:
 
     bd close {{.BeadID}} --reason "rejected: <why it is not needed>"
     bd close {{.BeadID}} --reason "accepted: <what already fixed it>"
@@ -158,7 +167,7 @@ the field named. The required fields, by result:
   command run and what it observed. {{if .Combined}}`full_suite.status` must be `passed`.{{else if .DeferredSuite}}Follow the legacy `full_suite` exception in Verification scope.{{end}} There is
   no `reason` field: the explanation goes in `evidence`.
 - {{if and .Base (not .Combined)}}`retry` and `hold`{{else}}`retry`, `hold` and `behind-mainline`{{end}}: `build_result` and `detail`, plus `cause` for a
-  retry or a hold on a separate technical repair.
+  retry or a technical hold.
   Keep detail under 1024 bytes. Name the blocker and next action. Cite saved
   evidence by receipt ID instead of repeating logs or the full plan.
 
@@ -192,7 +201,7 @@ cannot resolve in place and report the hold so the controller preserves it.{{end
 
 {{.Draft}}
 {{if .SpecID}}
-Your own bead is never closed by you. When you raise a pivot, Franky (Go) hands
+When you raise a pivot, leave your bead open. Franky (Go) hands
 its Checkpoint gate and this bead's `pivoted:` close to the dispatch tail, which
 publishes them with your Drafts in one batch, so the Checkpoint is never briefly
 unfrozen.
