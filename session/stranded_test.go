@@ -2,18 +2,101 @@ package session
 
 import (
 	"errors"
+	"io"
 	"slices"
 	"strings"
 	"testing"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/bd/bdtest"
+	"jayulabs.org/mugicrew/contexts/contextstest"
 	"jayulabs.org/mugicrew/contract"
+	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
 	"jayulabs.org/mugicrew/internal/projecttest"
 	"jayulabs.org/mugicrew/nami"
 	"jayulabs.org/mugicrew/route"
 )
+
+func TestNestedChartConflictAfterMerge(t *testing.T) {
+	for _, mode := range []string{"merged before", "merged during", "different", "foreign"} {
+		t.Run(mode, func(t *testing.T) {
+			ws, dir := contextstest.Workspace(t)
+			remote := t.TempDir()
+			run := func(dir string, args ...string) string { return contextstest.Git(t, dir, args...) }
+			run(ws, "clone", "-q", dir, remote)
+			run(dir, "remote", "add", "origin", remote)
+			strategy, verb := git.LandStrategyName, integrateIn
+			t.Cleanup(func() { git.LandStrategyName, integrateIn = strategy, verb })
+			git.LandStrategyName = func() (string, error) { return git.LandStrategyGitlab, nil }
+			defer git.SetGraphID("ours")()
+			chart := bd.Bead{ID: "ws-chart", Kind: contract.KindChart, Status: "open", Labels: []string{contextstest.Label}}
+			base := run(dir, "rev-parse", "HEAD")
+			run(dir, "switch", "-qc", "chart/ws-chart")
+			run(dir, "commit", "--allow-empty", "-qm", "original")
+			tip := run(dir, "rev-parse", "HEAD")
+			b := bd.Bead{ID: "mc-b", Parent: chart.ID, Kind: contract.KindChartConflict, Status: "open",
+				Description: nami.ChartConflictBody(chart.ID, base, tip, nami.ConflictRebase, nil)}
+			graph := bdtest.New(t, chart, b)
+			run(dir, "switch", "-qc", git.EffortBranch(b.ID), base)
+			id := "ours"
+			if mode == "foreign" {
+				id = "elsewhere"
+			}
+			land := func() {
+				run(remote, "commit", "--allow-empty", "-qm", "merge\n\nTip: "+tip+"\nChart: ws-chart\nGraph: "+id)
+			}
+			if mode == "merged before" {
+				land()
+			}
+			if mode == "different" {
+				projecttest.WriteFile(t, dir+"/unique", "keep")
+				projecttest.Commit(t, dir)
+			} else {
+				run(dir, "commit", "--allow-empty", "-qm", "resolved")
+			}
+			if mode != "merged before" {
+				land()
+			}
+			children := ProbeChildren(ws)
+			if len(children) != 1 {
+				t.Fatalf("expected one nested checkout, got %d", len(children))
+			}
+			kid := children[0]
+			integrateIn = func(_ string, w io.Writer) int { return IntegrateIn(kid, b, eventlog.ByBackstop, w) }
+			var out strings.Builder
+			rc := IntegrateIn(kid, b, eventlog.ByAgent, &out)
+			if mode == "foreign" {
+				if rc != ExitTransient || !graph.Bead(b.ID).Open() {
+					t.Fatal(rc, out.String())
+				}
+				return
+			}
+			if rc != ExitLanded {
+				t.Fatal(rc, out.String())
+			}
+			stranded, kept := Backstop(b, ws, false, func() {}, &out, liveHold())
+			signals, err := bd.SignalsFrom(b.ID)
+			if err != nil || stranded || !kept || !kid.Main.HasBranch(git.EffortBranch(b.ID)) || graph.Bead(b.ID).Open() {
+				t.Fatal(stranded, kept, err, out.String())
+			}
+			if mode == "different" {
+				if len(signals) != 1 || graph.Bead(b.ID).CloseReason != bd.CarriedByReason(signals[0].ID) {
+					t.Fatal("unique work lost", signals)
+				}
+			} else if len(signals) != 0 || graph.Bead(b.ID).CloseReason != bd.ContainerLandedReason {
+				t.Fatal("redundant repair for identical tree")
+			}
+			refs, err := kid.Main.EffortRefs()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := bd.OpenChildren(chart.ID, refs); err != nil || n != 0 {
+				t.Fatalf("landed Chart still blocked: %d, %v", n, err)
+			}
+		})
+	}
+}
 
 func TestNestedConflictAfterMerge(t *testing.T) {
 	dir, linked := projecttest.Worktrees(t, func(d string) { projecttest.WriteFile(t, d+"/wallet", "original") })
@@ -44,6 +127,20 @@ func TestNestedConflictAfterMerge(t *testing.T) {
 		}
 	}
 	check(bd.ContainerLandedReason)
+	// Only a pinned rebase with the same tree may retire a Chart Conflict.
+	chart := b
+	chart.Kind = contract.KindChartConflict
+	checkChartOpen := func(body string) {
+		t.Helper()
+		chart.Description = body
+		if got, err := conflictOwner(chart, repo, landed); err != nil || got != "" {
+			t.Fatalf("unexpected Chart owner for %q: %q, %v", body, got, err)
+		}
+	}
+	for _, variant := range []string{"", nami.ConflictReplay, nami.ConflictSweep, nami.ConflictRequested, nami.ConflictNumberClash, nami.ConflictGateFailed} {
+		checkChartOpen(git.TipPin(base) + "\nvariant: " + variant)
+	}
+	checkChartOpen("variant: rebase-conflict")
 	projecttest.WriteFile(t, dir+"/wallet", "test")
 	projecttest.Commit(t, dir)
 	projecttest.WriteFile(t, linked+"/wallet", "test")
@@ -60,6 +157,7 @@ func TestNestedConflictAfterMerge(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(bd.CarriedByReason(sig.ID))
+	checkChartOpen(git.TipPin(sha("HEAD")) + "\nvariant: rebase-conflict")
 	sig = graph.Bead(sig.ID)
 	sig.Description = "Landed Tip: " + landed + "\nHead: " + sha("checkpoint/ws-cp")
 	l.Status = "open"

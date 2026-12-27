@@ -141,18 +141,21 @@ var errRemnantPending = errors.New("remnant pending")
 const remnantPendingNote = "Held, not conflicted: the container landed before its Remnant was filed. " +
 	"Resume this child once the Remnant exists and its integrate joins it; nothing else is needed."
 
-// A nested Checkpoint has no Remnant. A stale-pin Signal may already
-// carry the same change on the pre-rebase tree.
+// Nested containers have no Remnant. A Chart rebase needs no new work
+// only when the rewrite and the landed commit have identical trees.
+// A Checkpoint may also have an existing carrier for the same change.
 func conflictOwner(b bd.Bead, repo git.Repo, landed string) (string, error) {
 	tip, ok := git.ParseTip(b.Description)
-	if !ok || nami.BodyVariant(b.Description) == nami.ConflictReplay {
+	chart := b.Kind == contract.KindChartConflict
+	variant := nami.BodyVariant(b.Description)
+	if !ok || variant == nami.ConflictReplay || chart && variant != nami.ConflictRebase {
 		return "", nil
 	}
 	head, err := repo.Head("refs/heads/" + git.EffortBranch(b.ID))
 	if err != nil {
 		return "", err
 	}
-	if head == tip {
+	if !chart && head == tip {
 		return bd.ContainerLandedReason, nil
 	}
 	delta, err := repo.RawDelta(landed, head)
@@ -161,6 +164,9 @@ func conflictOwner(b bd.Bead, repo git.Repo, landed string) (string, error) {
 	}
 	if len(delta) == 0 {
 		return bd.ContainerLandedReason, nil
+	}
+	if chart {
+		return "", nil
 	}
 	cp, err := bd.Show(b.Parent)
 	if err != nil {
@@ -232,7 +238,7 @@ func carryStranded(b bd.Bead, kid *Child, s bd.Serializer) (signal, remnantID st
 	if info, err = landedFacts(b, kid); err != nil {
 		return "", "", info, err
 	}
-	if b.Kind == contract.KindConflict && kid != nil {
+	if kid != nil && (b.Kind == contract.KindConflict || b.Kind == contract.KindChartConflict) {
 		reason, err := conflictOwner(b, kid.Main, info.Landed)
 		if err != nil {
 			return "", "", info, err

@@ -78,9 +78,8 @@ var ParentKind = func(id string) (contract.Kind, error) {
 func Route(b bd.Bead) (Destination, error) {
 	switch b.Kind {
 	case contract.KindChart:
-		// The AFK judge's (promote-or-stamp) committing session works on effort/<chart-id> and integrates
-		// onto its OWN Chart branch, which no tree checks out (Spec D1, FR 4). A
-		// defogged Chart's effort is its land (then the bd-only speccing session): a land step.
+		// The AFK judge reads the Chart in an effort worktree and publishes
+		// graph changes only. A defogged Chart lands from its own tip.
 		c := git.BranchName(string(contract.KindChart), b.ID)
 		if b.HasLabel(contract.LabelDefogged) {
 			return Destination{Placement: Detached, Branch: c}, nil
