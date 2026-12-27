@@ -241,7 +241,7 @@ func TestRecoveryOnlyRetriesChangedEligibleBuild(t *testing.T) {
 		t.Fatalf("resumed build did not reach dispatch, ran %q", ran)
 	}
 	f.Mutate(build.ID, func(x *bd.Bead) { x.Status = "open"; x.Assignee = ""; x.Labels = append(x.Labels, "paused:failing") })
-	if result := resumeChangedBuild(tk, r, open); strings.HasPrefix(result, "resumed") {
+	if result, _ := resumeChangedBuild(tk, r, open); strings.HasPrefix(result, "resumed") {
 		t.Fatal("repeat")
 	}
 }
@@ -303,6 +303,11 @@ func TestRecoveryAmbiguousMRAndPriorQAStayWithOwner(t *testing.T) {
 	}
 }
 
+func repairDelivered(b bd.Bead, tip string, v View) bool {
+	_, delivered := repairAt(b, tip, v)
+	return delivered
+}
+
 func TestTechnicalRepairRequiresDeliveryToConsumer(t *testing.T) {
 	cp := mk("cp", contract.KindCheckpoint, "open")
 	x := child(cp, "x", contract.KindCritique, "open")
@@ -328,8 +333,33 @@ func TestTechnicalRepairRequiresDeliveryToConsumer(t *testing.T) {
 	if !retryableBuild(x) || repairDelivered(x, "old", view) || !repairDelivered(x, "new", view) {
 		t.Fatal("wrong repair or tip")
 	}
+	view.err = "Contains"
+	if sha, ok := repairAt(x, "old", view); sha != "" || ok {
+		t.Fatal("unknown ancestry treated as stale or delivered")
+	}
+	view.err = ""
+	view.tips = map[string]string{"cp": "old"}
+	env := ProgressionEnv{Open: view.beads, Policy: Progression{MaxPriority: 2}}
+	if tip, _ := rebaseTarget(x, env, view, "sha"); tip != "old" {
+		t.Fatal("technical repair did not qualify")
+	}
+	env.Policy.Labels = []string{"outside"}
+	if tip, _ := rebaseTarget(x, env, view, "sha"); tip != "" {
+		t.Fatal("rebase outside policy scope")
+	}
+	env.Policy.Labels = nil
+	x.Priority, cp.Priority = 4, 4
+	view.beads[cp.ID] = cp
+	if tip, _ := rebaseTarget(x, env, view, "sha"); tip != "" {
+		t.Fatal("rebase outside priority range")
+	}
+	x.Priority = 0
+	view.blockers = map[string][]Blocker{x.ID: {blk(fix)}}
+	if tip, _ := rebaseTarget(x, env, view, "different"); tip != "" {
+		t.Fatal("unrelated missing dependency")
+	}
 	view.apart = map[string]bool{"fix": true}
-	if repairDelivered(x, "new", view) {
+	if sha, ok := repairAt(x, "new", view); sha != "" || ok {
 		t.Fatal("unrelated repository")
 	}
 	x.Labels = append(x.Labels, "paused:manual")
@@ -519,7 +549,7 @@ func TestRepairSignalDelivery(t *testing.T) {
 		t.Fatal("expected two observations", r)
 	}
 	v.beads[spec.ID] = mk(spec.ID, contract.KindSpec, "open")
-	if resumeChangedBuild(tk, r, open) != "check-checkpoint" || !bd.Paused(g.Bead(x.ID)) {
+	if result, _ := resumeChangedBuild(tk, r, open); result != "check-checkpoint" || !bd.Paused(g.Bead(x.ID)) {
 		t.Fatal("delivery changed before retry")
 	}
 	v.beads[spec.ID] = spec

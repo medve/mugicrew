@@ -47,12 +47,17 @@ func (b *SprintBoard) observeRecovery(old SprintBoard, byID map[string]bd.Bead) 
 	b.Recovery = map[string]Recovery{}
 	view := newLiveView(tickEfforts)
 	open := slices.Collect(maps.Values(byID))
+	var candidates []string
 	for id, o := range b.Stages {
 		if prev := old.Stages[id]; prev.Cause == o.Cause && prev.Ticket == o.Ticket {
 			o.Tip = prev.Tip
 			b.Stages[id] = o
 		}
+		if retryableBuild(byID[id]) {
+			candidates = append(candidates, id)
+		}
 	}
+	slices.Sort(candidates)
 	for _, t := range b.Tickets {
 		r := old.Recovery[t.Key]
 		if !b.healthy() {
@@ -60,13 +65,13 @@ func (b *SprintBoard) observeRecovery(old SprintBoard, byID map[string]bd.Bead) 
 			b.Recovery[t.Key] = r
 			continue
 		}
-		if t.Idle == "check-owner" || t.Owner != "" || t.Updated == "" || t.Status != "In Progress" || t.MRWait || len(t.BlocksOn) > 0 {
+		if !recoveryCandidate(t) {
 			continue
 		}
-		var build, tip string
-		for id, o := range b.Stages {
-			x := byID[id]
-			if o.Ticket != t.Key || !retryableBuild(x) {
+		var build, tip, missing string
+		for _, id := range candidates {
+			o, x := b.Stages[id], byID[id]
+			if o.Ticket != t.Key {
 				continue
 			}
 			prev := old.Stages[id]
@@ -78,15 +83,16 @@ func (b *SprintBoard) observeRecovery(old SprintBoard, byID map[string]bd.Bead) 
 			if current == "" || prev.Tip == "" || prev.Cause != o.Cause || len(t.MRs) > 0 {
 				continue
 			}
-			if bd.PausedBy(x, bd.PausedNotBuilt) {
-				if !repairDelivered(x, current, view) {
-					continue
-				}
-			} else if current == o.Tip {
+			if current == o.Tip && !bd.PausedBy(x, bd.PausedNotBuilt) {
 				continue
 			}
-			if (build == "" || id < build) && eligibleRetry(x, open, view) {
-				build, tip = id, current
+			// Prefer a runnable consumer to a rebase. Within each group
+			// the first eligible ID wins across consecutive observations.
+			if build != "" && missing == "" {
+				continue
+			}
+			if sha, hold := retryInput(x, current, open, view); hold == "" && (build == "" || sha == "") {
+				build, tip, missing = id, current, sha
 			}
 		}
 		if build == "" && t.Idle == "" {
@@ -94,7 +100,7 @@ func (b *SprintBoard) observeRecovery(old SprintBoard, byID map[string]bd.Bead) 
 		}
 		id := episode(t, byID)
 		if build != "" {
-			id = retryEpisode(byID[build], tip, t.Updated)
+			id = retryEpisode(byID[build], tip, t.Updated, missing)
 		}
 		if r.Episode != id {
 			r = Recovery{Episode: id, Build: build, Tip: tip}
@@ -104,8 +110,16 @@ func (b *SprintBoard) observeRecovery(old SprintBoard, byID map[string]bd.Bead) 
 	}
 }
 
-func retryEpisode(x bd.Bead, tip, revision string) string {
-	return fmt.Sprint(x.ID, "/", tip, "/", revision, "/", x.Updated.UnixNano())
+func recoveryCandidate(t jira.SprintTicket) bool {
+	return t.Idle != "check-owner" && t.Owner == "" && t.Updated != "" && t.Status == "In Progress" && !t.MRWait && len(t.BlocksOn) == 0
+}
+
+func retryEpisode(x bd.Bead, tip, revision, missing string) string {
+	id := fmt.Sprint(x.ID, "/", tip, "/", revision, "/", x.Updated.UnixNano())
+	if missing != "" {
+		id += "/" + missing
+	}
+	return id
 }
 
 func retryableBuild(x bd.Bead) bool {
@@ -132,12 +146,12 @@ func closedSuccessor(id string, view View) bd.Bead {
 	return b
 }
 
-// A closed Signal only hands work on. Follow the actual successor chain
-// and require the landed commit in the consuming repo's checkpoint.
-func repairDelivered(x bd.Bead, tip string, view View) bool {
+// A closed Signal only hands work on. Return the proven same-repo repair
+// and whether this tip contains it. An unknown ancestry proves neither.
+func repairAt(x bd.Bead, tip string, view View) (string, bool) {
 	repair, err := view.Bead(session.HoldOf(x).Repair)
 	if err != nil || repair.Status != "closed" {
-		return false
+		return "", false
 	}
 	if repair.Kind == contract.KindSignal {
 		repair = closedSuccessor(repair.ID, view)
@@ -145,23 +159,26 @@ func repairDelivered(x bd.Bead, tip string, view View) bool {
 			repair = closedSuccessor(repair.ID, view)
 		}
 		if repair.Kind != contract.KindSpec {
-			return false
+			return "", false
 		}
 		repair = closedSuccessor(repair.ID, view)
 	}
 	if repair.Kind != contract.KindCheckpoint || !strings.HasPrefix(repair.CloseReason, bd.LandedReason+" ") {
-		return false
+		return "", false
 	}
 	landed, err := view.Landed(repair)
 	if err != nil || !landed.Landed || landed.Sha == "" || repair.CloseReason != bd.LandedReason+" "+landed.Sha {
-		return false
+		return "", false
 	}
 	cp, err := view.Bead(x.Parent)
 	if err != nil || cp.Kind != contract.KindCheckpoint || !cp.Open() || !view.SameRepo(cp, repair) {
-		return false
+		return "", false
 	}
 	ok, err := view.Contains(cp, tip, landed.Sha)
-	return err == nil && ok
+	if err != nil {
+		return "", false
+	}
+	return landed.Sha, ok
 }
 
 // Re-read the carriers, including hidden or deferred work. No title matching.
@@ -268,7 +285,7 @@ func (l *Loop) recordRecovery(key string, r Recovery) bool {
 	return true
 }
 
-func (l *Loop) finishRecovery(res recoveryResult, open []bd.Bead) {
+func (l *Loop) finishRecovery(res recoveryResult, open []bd.Bead) (repair *repairRebase) {
 	s := &l.sprint
 	r := s.board.Recovery[res.key]
 	if l.leaving() || !s.board.healthy() || !r.Confirmed || r.Episode != res.episode {
@@ -279,6 +296,9 @@ func (l *Loop) finishRecovery(res recoveryResult, open []bd.Bead) {
 		return
 	}
 	t := s.board.Tickets[n]
+	if !recoveryCandidate(t) {
+		return
+	}
 	byID := idleMap(open)
 	if r.Build == "" && episode(t, byID) != r.Episode {
 		return
@@ -302,48 +322,81 @@ func (l *Loop) finishRecovery(res recoveryResult, open []bd.Bead) {
 	policy := ProgressionSetting(".")
 	r.Result = "check-owner"
 	if r.Build != "" && len(t.MRs) == 0 {
-		r.Result = resumeChangedBuild(t, r, open)
+		r.Result, repair = resumeChangedBuild(t, r, open)
+		if repair != nil {
+			// A busy checkpoint must pass delivery checks again on a later poll.
+			return repair
+		}
 	} else if t.Idle == "no-stage" && len(t.MRs) == 0 && policy.Routine && policy.Covers(contract.KindSignal) && len(policy.Labels) == 0 && len(policy.Initiatives) == 0 {
 		r.Result = fileRecovery(t, r.Episode, owner)
 	}
 	l.recordRecovery(t.Key, r)
+	return nil
 }
 
-func eligibleRetry(build bd.Bead, open []bd.Bead, view View) bool {
+// A missing repair is eligible only to request a rebase, never for retry.
+func retryInput(build bd.Bead, tip string, open []bd.Bead, view View) (missing, hold string) {
+	if bd.PausedBy(build, bd.PausedNotBuilt) {
+		sha, delivered := repairAt(build, tip, view)
+		if !delivered {
+			if sha == "" {
+				return "", "check-checkpoint"
+			}
+			p := ProgressionSetting(".")
+			if !p.Enabled || !p.AutoRebase {
+				return "", "check-eligibility"
+			}
+			env := ProgressionEnv{Policy: p, Open: idleMap(open)}
+			if target, _ := rebaseTarget(build, env, view, sha); target != tip {
+				return "", "check-eligibility"
+			}
+			missing = sha
+		}
+	}
 	if !stillIdle(build) {
-		return false
+		return "", "check-eligibility"
 	}
 	ready, err := bd.Ready()
 	if err != nil {
-		return false
+		return "", "check-eligibility"
 	}
 	v, err := Judge(build, ModeRunNow, Readmit(ready, open), Inputs{}, view)
-	return err == nil && v.Runnable && v.Action == ActionRetry
+	if err == nil && (v.Runnable && v.Action == ActionRetry || missing != "" && v.Cause == CauseBehindMainline) {
+		return missing, ""
+	}
+	return "", "check-eligibility"
 }
 
-func resumeChangedBuild(t jira.SprintTicket, r Recovery, open []bd.Bead) string {
+func resumeChangedBuild(t jira.SprintTicket, r Recovery, open []bd.Bead) (string, *repairRebase) {
 	byID := idleMap(open)
 	build := byID[r.Build]
-	if TicketOf(build, byID) != t.Key || !retryableBuild(build) || r.Episode != retryEpisode(build, r.Tip, t.Updated) {
-		return "check-owner"
+	if TicketOf(build, byID) != t.Key || !retryableBuild(build) {
+		return "check-owner", nil
 	}
 	view := newLiveView(tickEfforts, open)
 	tip, err := view.CheckpointTip(build.Parent)
-	if err != nil || tip == "" || tip != r.Tip || bd.PausedBy(build, bd.PausedNotBuilt) && !repairDelivered(build, tip, view) {
-		return "check-checkpoint"
+	if err != nil || tip == "" || tip != r.Tip {
+		return "check-checkpoint", nil
 	}
-	if !eligibleRetry(build, open, view) {
-		return "check-eligibility"
+	missing, hold := retryInput(build, tip, open, view)
+	if hold != "" {
+		return hold, nil
+	}
+	if r.Episode != retryEpisode(build, tip, t.Updated, missing) {
+		return "check-checkpoint", nil
 	}
 	fresh, err := bd.Show(build.ID)
 	if err != nil || !fresh.Updated.Equal(build.Updated) || !retryableBuild(fresh) || !stillIdle(fresh) {
-		return "check-owner"
+		return "check-owner", nil
+	}
+	if missing != "" {
+		return "", &repairRebase{build, tip, missing, t.Key}
 	}
 	if bd.AddLabel(build.ID, "sprint:retried") != nil || bd.Unpause(build.ID, bd.PausedCauses(build)[0]) != nil {
-		return "check-retry"
+		return "check-retry", nil
 	}
 	slog.Info("effort.resumed", "bead", build.ID, "cause", "verified-input")
-	return "resumed " + build.ID
+	return "resumed " + build.ID, nil
 }
 
 func fileRecovery(t jira.SprintTicket, id, owner string) string {

@@ -26,7 +26,7 @@ func TestPacingSurvivesTransientFrontierAbsence(t *testing.T) {
 			if !l.paceNotDue(b) {
 				t.Fatal("a transient absence erased the poll delay")
 			}
-			candidates, err := l.candidates([]bd.Bead{b, research}, nil)
+			candidates, err := l.candidates([]bd.Bead{b, research}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -184,7 +184,7 @@ func TestCandidatesSkipPausedBeads(t *testing.T) {
 		ready, want = append(ready, live), append(want, live)
 	}
 	stubLoopReads(t, ready...)
-	got, err := (&Loop{}).candidates(ready, nil)
+	got, err := (&Loop{}).candidates(ready, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestCandidatesSkipOpenSurgeryCheckpoint(t *testing.T) {
 		surgery,
 	}
 	stubLoopReads(t, ready...)
-	if got, err := (&Loop{}).candidates(ready, nil); err != nil || len(got) != 0 {
+	if got, err := (&Loop{}).candidates(ready, nil, nil); err != nil || len(got) != 0 {
 		t.Errorf("candidates = %v, %v; want none, no error", bd.IDs(got), err)
 	}
 }
@@ -217,12 +217,12 @@ func TestCandidatesHoldCritiqueWhileSurgeryOpen(t *testing.T) {
 	g := stubLoopReads(t, bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open"}, critique)
 	for _, status := range []string{"open", "in_progress"} {
 		g.Seed(bd.Bead{ID: "ws-surg", Kind: contract.KindSurgery, Status: status, Parent: "ws-cp"})
-		if got, err := (&Loop{}).candidates([]bd.Bead{critique}, nil); err != nil || len(got) != 0 {
+		if got, err := (&Loop{}).candidates([]bd.Bead{critique}, nil, nil); err != nil || len(got) != 0 {
 			t.Errorf("%s Surgery: candidates = %v, %v; want none", status, bd.IDs(got), err)
 		}
 	}
 	g.Seed(bd.Bead{ID: "ws-surg", Kind: contract.KindSurgery, Status: "closed", Parent: "ws-cp"})
-	if got, err := (&Loop{}).candidates([]bd.Bead{critique}, nil); err != nil || len(got) != 1 {
+	if got, err := (&Loop{}).candidates([]bd.Bead{critique}, nil, nil); err != nil || len(got) != 1 {
 		t.Errorf("Surgery closed: candidates = %v, %v; want the Critique", bd.IDs(got), err)
 	}
 }
@@ -237,7 +237,7 @@ func TestCandidatesHoldCritiqueOnlyAfterOwningCheckpointLands(t *testing.T) {
 	frontier := []bd.Bead{critique, cp}
 	wantCandidates := func(want ...string) {
 		t.Helper()
-		got, err := (&Loop{}).candidates(frontier, nil)
+		got, err := (&Loop{}).candidates(frontier, nil, nil)
 		if err != nil || !slices.Equal(bd.IDs(got), want) {
 			t.Fatalf("candidates = %v, %v; want %v", bd.IDs(got), err, want)
 		}
@@ -261,7 +261,7 @@ func TestCandidatesHoldCritiqueOnlyAfterOwningCheckpointLands(t *testing.T) {
 // candidate, and an in_progress one takes no pool slot.
 func TestInitiativeIsInertToTheLoop(t *testing.T) {
 	initiative := bd.Bead{ID: "ws-init", Kind: contract.KindInitiative, Status: "open"}
-	if got, err := (&Loop{}).candidates([]bd.Bead{initiative}, nil); err != nil || len(got) != 0 {
+	if got, err := (&Loop{}).candidates([]bd.Bead{initiative}, nil, nil); err != nil || len(got) != 0 {
 		t.Errorf("candidates = %v, %v; want none, no error", bd.IDs(got), err)
 	}
 	initiative.Status = "in_progress"
@@ -343,7 +343,7 @@ func TestCandidatesSkipInheritedPause(t *testing.T) {
 		bd.Bead{ID: "ws-mid", Parent: "mc-paused"},
 		bd.Bead{ID: "ws-ichart", Parent: "mc-init"},
 		bd.Bead{ID: "ws-icp", Parent: "mc-init"})...)
-	got, err := (&Loop{}).candidates(ready, known)
+	got, err := (&Loop{}).candidates(ready, known, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +359,7 @@ func TestCandidatesOwnPauseSkipsWalk(t *testing.T) {
 	ready := []bd.Bead{{ID: "ws-own", Kind: contract.KindResearch, Parent: "mc-unknown", Labels: []string{"paused:manual"}}}
 	g := stubLoopReads(t, ready...)
 	g.FailOn("Show", "*", errors.New("unexpected show"))
-	if got, err := (&Loop{}).candidates(ready, known); err != nil || len(got) != 0 {
+	if got, err := (&Loop{}).candidates(ready, known, nil); err != nil || len(got) != 0 {
 		t.Errorf("candidates = %v, %v; want none, no error", bd.IDs(got), err)
 	}
 	if shows := slices.DeleteFunc(g.Calls(), func(c string) bool { return !strings.HasPrefix(c, "Show") }); len(shows) != 0 {
@@ -481,7 +481,7 @@ func TestReadmittedCheckpointMembersAreCandidates(t *testing.T) {
 		{ID: "ws-cp.1", Kind: contract.KindBuild, Status: "open", Parent: "ws-cp"},
 	}
 	stubLoopReads(t, open...)
-	got, err := (&Loop{}).candidates(Readmit(nil, open), nil)
+	got, err := (&Loop{}).candidates(Readmit(nil, open), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2315,7 +2315,7 @@ func TestPauseContexts(t *testing.T) {
 func TestCandidatesSkipContextPausedChildren(t *testing.T) {
 	known := []bd.Bead{{ID: "cp", Kind: contract.KindCheckpoint, Labels: []string{"paused:context"}}}
 	ready := []bd.Bead{{ID: "kid", Kind: contract.KindResearch, Description: "Destination: x", Parent: "cp"}}
-	got, err := (&Loop{}).candidates(ready, known)
+	got, err := (&Loop{}).candidates(ready, known, nil)
 	if err != nil || len(got) != 0 {
 		t.Errorf("candidates = %v, %v; want none under a context-paused container", bd.IDs(got), err)
 	}
@@ -2439,12 +2439,12 @@ func TestLimitedPollSkipsModelGraphReads(t *testing.T) {
 		t.Fatal(d)
 	}
 	before := len(graph.Calls())
-	got, err := l.candidates([]bd.Bead{critique}, []bd.Bead{cp})
+	got, err := l.candidates([]bd.Bead{critique}, []bd.Bead{cp}, nil)
 	if err != nil || len(got) != 0 || len(graph.Calls()) != before {
 		t.Fatal(got, err, graph.Calls()[before:])
 	}
 	l.limitedUntil = time.Time{}
-	got, err = l.candidates([]bd.Bead{critique}, []bd.Bead{cp})
+	got, err = l.candidates([]bd.Bead{critique}, []bd.Bead{cp}, nil)
 	if err != nil || len(got) != 1 || len(graph.Calls()) == before || l.dispatchInterval() != DefaultInterval {
 		t.Fatal(got, err, graph.Calls()[before:])
 	}
@@ -2730,7 +2730,7 @@ func TestCandidatesSkipForeignLandedContainer(t *testing.T) {
 		held = append(held, container+" "+strings.TrimSpace(key))
 		return "t", true, nil
 	}
-	got, err := (&Loop{}).candidates([]bd.Bead{cp, chart, other}, nil)
+	got, err := (&Loop{}).candidates([]bd.Bead{cp, chart, other}, nil, nil)
 	if err != nil {
 		t.Fatalf("candidates err = %v, want the foreign land skipped", err)
 	}
@@ -2753,7 +2753,7 @@ func TestCandidatesForeignHoldErrandErrorFailsTick(t *testing.T) {
 	boom := errors.New("bd down")
 	bd.SpawnBlockingErrand = func(_, _, _, _, _ string, _ bd.Serializer) (string, bool, error) { return "", false, boom }
 	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", Description: "Destination: ship it"}
-	if _, err := (&Loop{}).candidates([]bd.Bead{cp}, nil); !errors.Is(err, boom) {
+	if _, err := (&Loop{}).candidates([]bd.Bead{cp}, nil, nil); !errors.Is(err, boom) {
 		t.Errorf("candidates err = %v, want the Errand-filing error", err)
 	}
 }
@@ -2805,7 +2805,7 @@ func TestCandidatesLatchDueOnlyAfterInterval(t *testing.T) {
 		{ID: "stale", Kind: contract.KindLatch, Status: "open"},
 		{ID: "build", Kind: contract.KindLanding, Status: "open", Parent: "mc-c"},
 	}
-	got, err := l.candidates(ready, nil)
+	got, err := l.candidates(ready, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -2836,7 +2836,7 @@ func TestLatchFailuresAcrossIntervalsPause(t *testing.T) {
 	l.JiraPoll = 15 * time.Minute
 	for _, step := range []time.Duration{0, 5, 11, 5, 11} { // minutes: due, not due, due, not due, due
 		clock = clock.Add(step * time.Minute)
-		cands, err := l.candidates([]bd.Bead{b}, nil)
+		cands, err := l.candidates([]bd.Bead{b}, nil, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -3425,7 +3425,7 @@ func landingLoop(t *testing.T, clock *time.Time, steps ...step) (*Loop, bd.Bead,
 // dispatched is the ids a tick would dispatch from ready.
 func dispatched(t *testing.T, l *Loop, ready ...bd.Bead) []string {
 	t.Helper()
-	cands, err := l.candidates(ready, nil)
+	cands, err := l.candidates(ready, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3796,7 +3796,7 @@ func TestReadmittedRollbackSkippedWhilePaced(t *testing.T) {
 	}
 	l := &Loop{LandingPoll: time.Minute, failing: map[string]int{"ws-rb": 2}}
 	l.checked = map[string]time.Time{"ws-rb": t0.Add(-10 * time.Second)}
-	cands, err := l.candidates(got, nil)
+	cands, err := l.candidates(got, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
