@@ -227,7 +227,7 @@ type ProgressionEnv struct {
 	Sessions   map[string]session.Info // the detached-session table
 	Limited    bool                    // a Plan usage limit holds claude dispatch (limitHeld)
 	AutoExitOn bool                    // auto_exit is above zero: a closing line ends the session
-	Free       int                     // free slots: pool minus AFK efforts, working policy sessions and a human's live sessions
+	Free       int                     // free slots: pool minus AFK efforts and all working sessions
 	Working    int                     // alive policy sessions that are working: each holds a pool slot
 	Waiting    int                     // alive policy sessions idle on a human's decision: they hold no slot, and are capped by MaxWaiting
 	closed     map[string]bd.Bead      // beads read through bd because they are not open (closed ancestors), once each
@@ -237,19 +237,21 @@ type ProgressionEnv struct {
 // ended with no closing line armed. It does no work until the human answers, so it holds
 // no pool slot. A turn that armed Auto-exit is about to exit and still counts as working.
 func idleWaiting(s session.Info) bool {
-	return s.State == session.Alive && (s.Waiting == session.WaitAsk || (s.Waiting == session.WaitTurn && !s.Armed()))
+	return s.State == session.Alive && !s.Closing && (s.Waiting == session.WaitAsk || (s.Waiting == session.WaitTurn && !s.Armed()))
 }
 
 // policySplit is the alive policy sessions of a session table, working and idle-waiting,
-// and the alive sessions that are not the policy's (a human's), by the label on their bead.
+// and the working sessions launched by a human. Only policy waits count toward max_waiting.
 func policySplit(open map[string]bd.Bead, sessions map[string]session.Info) (working, waiting, other int) {
 	for id, s := range sessions {
 		switch {
 		case s.State != session.Alive:
+		case idleWaiting(s):
+			if open[id].HasLabel(ProgressionLaunchedLabel) {
+				waiting++
+			}
 		case !open[id].HasLabel(ProgressionLaunchedLabel):
 			other++
-		case idleWaiting(s):
-			waiting++
 		default:
 			working++
 		}

@@ -128,7 +128,7 @@ type Loop struct {
 	noticed   map[string]string    // bead id → "session@turn" of the last progression.awaiting_decision, one per turn; memory only
 	busy      map[string]string    // bead id → the path of the worktree holding its branch, as last logged progression.waiting branch-busy; memory only
 	stalledAt map[string]string    // bead id → the last progression.stalled key (cause, session, clock start), one per; memory only
-	turnFirst map[string]time.Time // bead id → first seen on an ended turn that carries no @turnat stamp; memory only
+	turnFirst map[string]firstWait // bead id → first observation when tmux has no clock
 
 	limitedUntil time.Time      // a Plan usage limit hit holds claude dispatch until then (reset + 1m); zero: no hold. Memory only
 	limit        contract.Limit // the hold's latest reset and where it came from
