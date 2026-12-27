@@ -605,6 +605,14 @@ func TestRunPivotRaiseWithoutSpecFails(t *testing.T) {
 	}
 }
 
+type landingPublisher struct {
+	stubCtx
+	close string
+}
+
+func (p *landingPublisher) CloseOnPublish(reason string) { p.close = reason }
+func (*landingPublisher) EdgeOnPublish(contract.Edge)    { panic("unexpected conflict edge") }
+
 func TestConflictLandingCheckBeforeModel(t *testing.T) {
 	ws, kid := contextstest.Workspace(t)
 	remote := t.TempDir()
@@ -614,24 +622,66 @@ func TestConflictLandingCheckBeforeModel(t *testing.T) {
 	t.Cleanup(func() { git.LandStrategyName = strategy })
 	git.LandStrategyName = func() (string, error) { return git.LandStrategyGitlab, nil }
 	defer git.SetGraphID("ours")()
-	b := bdtest.Claimed(bd.Bead{ID: "ws-conf", Kind: contract.KindConflict, Parent: "ws-cp", Description: "Base: cafef00d\nTip: 1234abcd\n"})
+	tip := contextstest.Git(t, kid, "rev-parse", "HEAD")
+	b := bdtest.Claimed(bd.Bead{ID: "ws-conf", Kind: contract.KindConflict, Parent: "ws-cp", Description: git.BasePin(tip) + "\n" + git.TipPin(tip)})
 	cp := bd.Bead{ID: b.Parent, Kind: contract.KindCheckpoint, Status: "open", Labels: []string{contextstest.Label}}
 	g := bdtest.New(t, b, cp)
-	if _, err := conflictLanded(b); err == nil {
+	if _, err := skipLandedConflict(nil, b); err == nil {
 		t.Fatal("missing child must not use host")
 	}
 	contextstest.Git(t, kid, "switch", "-qc", git.EffortBranch(b.ID))
-	if landed, err := conflictLanded(b); err != nil || landed {
+	contextstest.Git(t, kid, "branch", "checkpoint/ws-cp")
+	if landed, err := skipLandedConflict(nil, b); err != nil || landed {
 		t.Fatalf("before merge: %t %v", landed, err)
 	}
 	h := verifiedHarness(t)
 	run := func() error { return (Franky{}).Run(stubCtx{h}, contract.Bead{ID: b.ID, Kind: b.Kind}) }
 	for _, id := range []string{"foreign", "ours"} {
 		contextstest.Git(t, remote, "commit", "--allow-empty", "-qm", "merge\n\nCheckpoint: ws-cp\nGraph: "+id)
-		err := run()
+		p := &landingPublisher{stubCtx: stubCtx{h}}
+		err := (Franky{}).Run(p, contract.Bead{ID: b.ID, Kind: b.Kind})
 		if (id == "foreign") != (err != nil) || len(h.invs) != 0 {
 			t.Fatalf("%s: %v, sessions %d", id, err, len(h.invs))
 		}
+		if !g.Bead(b.ID).Open() || id == "ours" && p.close != bd.ContainerLandedReason || id == "foreign" && p.close != "" {
+			t.Fatalf("%s: expected only our landing to hand dispatch a close, got %q", id, p.close)
+		}
+	}
+	for _, desc := range []string{b.Description + "\nvariant: replay", git.BasePin(tip)} {
+		g.Seed(b)
+		g.Mutate(b.ID, func(v *bd.Bead) { v.Description = desc })
+		if err := run(); err != nil || !g.Bead(b.ID).Open() {
+			t.Fatalf("retired a replay or unpinned Conflict: %v", err)
+		}
+	}
+	g.Seed(b)
+	contextstest.Git(t, kid, "commit", "--allow-empty", "-qm", "effort-only rewrite")
+	if err := run(); err != nil || !g.Bead(b.ID).Open() {
+		t.Fatalf("preflight must leave a unique rewrite for the backstop: %v", err)
+	}
+	contextstest.Git(t, kid, "branch", "-f", "checkpoint/ws-cp", "HEAD")
+	contextstest.Git(t, remote, "commit", "--allow-empty", "-qm", "unrelated change")
+	if err := run(); err != nil || g.Bead(b.ID).CloseReason != bd.ContainerLandedReason || len(h.invs) != 0 {
+		t.Fatalf("already published rewrite must not restart: %v", err)
+	}
+	g.Seed(b)
+	if err := os.WriteFile(kid+"/dirty", []byte("uncommitted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err == nil || !g.Bead(b.ID).Open() {
+		t.Fatal("dirty effort was retired")
+	}
+	if err := os.Remove(kid + "/dirty"); err != nil {
+		t.Fatal(err)
+	}
+	g.Mutate(cp.ID, func(v *bd.Bead) { v.Labels = append(v.Labels, "paused:manual") })
+	if _, err := skipLandedConflict(nil, b); err == nil || !g.Bead(b.ID).Open() {
+		t.Fatal("late inherited hold ignored")
+	}
+	g.Seed(cp)
+	g.Mutate(b.ID, func(v *bd.Bead) { v.Labels = []string{"paused:manual"} })
+	if _, err := skipLandedConflict(nil, b); err == nil || !g.Bead(b.ID).Open() {
+		t.Fatal("late manual hold ignored")
 	}
 	b.Labels = []string{"paused:manual"}
 	b.Metadata = bd.Meta{"mugicrew_build_hold": []byte("{}")}

@@ -24,6 +24,7 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/nami"
 	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/session"
 	"jayulabs.org/mugicrew/zoro"
@@ -46,13 +47,8 @@ func (Franky) Run(ctx contract.Ctx, bead contract.Bead) error {
 		return err
 	}
 	if b.Kind == contract.KindConflict {
-		if bd.PausedBy(b, bd.PausedManual) || bd.PausedBy(b, bd.PausedAbandoned) || bd.PausedBy(b, bd.PausedContext) {
-			return fmt.Errorf("Conflict %s is paused", b.ID)
-		}
-		if held, err := bd.PausedAncestor(b, bd.Show); err != nil {
+		if err := checkConflictHold(b); err != nil {
 			return err
-		} else if held != "" {
-			return fmt.Errorf("Conflict %s is held by %s", b.ID, held)
 		}
 	}
 	if b.Metadata[session.HoldKey] != nil {
@@ -470,12 +466,11 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 	if !ok {
 		return fmt.Errorf("franky: conflict bead %s carries no Base: pin", bead.ID)
 	}
-	// A merge can win the race with an already queued rebase. The normal
-	// backstop rechecks the landing under the land lock and owns any delta.
+	// A merge can win the race with an already queued rebase.
 	if name, err := git.LandStrategyName(); err != nil {
 		return err
 	} else if name == git.LandStrategyGitlab {
-		if landed, err := conflictLanded(bead); err != nil || landed {
+		if landed, err := skipLandedConflict(ctx, bead); err != nil || landed {
 			return err
 		}
 	}
@@ -492,7 +487,19 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 	return (buildAttempt{started: bead, specID: specID}).runAndFinish(ctx, inv)
 }
 
-func conflictLanded(b bd.Bead) (bool, error) {
+func checkConflictHold(b bd.Bead) error {
+	if bd.PausedBy(b, bd.PausedManual) || bd.PausedBy(b, bd.PausedAbandoned) || bd.PausedBy(b, bd.PausedContext) {
+		return fmt.Errorf("Conflict %s is paused", b.ID)
+	}
+	if held, err := bd.PausedAncestor(b, bd.Show); err != nil {
+		return err
+	} else if held != "" {
+		return fmt.Errorf("Conflict %s is held by %s", b.ID, held)
+	}
+	return nil
+}
+
+func skipLandedConflict(ctx contract.Ctx, b bd.Bead) (bool, error) {
 	cp, err := bd.Show(b.Parent)
 	if err != nil {
 		return false, err
@@ -511,7 +518,36 @@ func conflictLanded(b bd.Bead) (bool, error) {
 	if errors.Is(err, git.ErrNotLanded) {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	// A clean effort already on the nested Checkpoint integrates as a no-op
+	// before the landed check. Hand its close to dispatch, or it stays ready
+	// forever. The backstop still owns unpublished work and Replay pins.
+	if _, pinned := git.ParseTip(b.Description); !pinned || repo == "." || nami.BodyVariant(b.Description) == nami.ConflictReplay || repo.RebaseInProgress() {
+		return true, nil
+	}
+	head, err := repo.Head("HEAD")
+	if err != nil {
+		return true, err
+	}
+	if onBranch, err := repo.Contains("refs/heads/"+git.BranchName("checkpoint", b.Parent), head); err != nil || !onBranch {
+		return true, err
+	}
+	if _, err := repo.VerifyEffortHead(b.ID, head); err != nil {
+		return true, err
+	}
+	fresh, err := bd.Show(b.ID)
+	if err != nil || !fresh.Open() {
+		return true, err
+	}
+	if fresh.Parent != b.Parent || fresh.Kind != b.Kind || fresh.Description != b.Description {
+		return true, fmt.Errorf("Conflict %s changed during the landing check", b.ID)
+	}
+	if err := checkConflictHold(fresh); err != nil {
+		return true, err
+	}
+	return true, bd.CloseOnPublish(ctx, b.ID, bd.ContainerLandedReason, nil)
 }
 
 // runAndFinish is the tail both handlers share: run the session (a bead closed
