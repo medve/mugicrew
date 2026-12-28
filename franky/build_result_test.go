@@ -190,7 +190,7 @@ func TestVerificationReuseGuidance(t *testing.T) {
 		"build": {build, false}, "combined": {combined, false}, "pinned critique": {critique, true}, "conflict": {conflict, true},
 	} {
 		for _, want := range []string{
-			"only the siblings relevant to those checks, including closed Conflicts", "Match the inputs and environment",
+			"relevant siblings, including closed Conflicts", "git log -5 --all -- <record-path>", "Match the inputs and environment",
 			"cheap checks already required", "actual effect", "never substitute a stale base",
 			"check-repeatable-not-deleted", "Group compatible files", "required fresh gates still apply",
 		} {
@@ -201,6 +201,11 @@ func TestVerificationReuseGuidance(t *testing.T) {
 		// A pinned rewrite keeps its Base. Only unpinned work may ask for a Checkpoint rebase.
 		if strings.Contains(tc.prompt, "Keep the pinned Base") != tc.pinned || strings.Contains(tc.prompt, "behind-mainline") == tc.pinned {
 			t.Errorf("%s prompt has the wrong missing-upstream-fix advice, pinned = %v", name, tc.pinned)
+		}
+	}
+	for _, prompt := range []string{build, critique} {
+		if !strings.Contains(prompt, "commit self-review fixes before starting checks reserved for the final tree, even in the background") {
+			t.Error("final checks may start before self-review is complete")
 		}
 	}
 	if !strings.Contains(conflict, "`verification_checks` for the next owner and Review") {

@@ -35,9 +35,9 @@ the description holds what is needed and why.
 {{define "verification-scope" -}}
 ## Verification scope
 
-Run focused checks in this session with the documented project runner.
-Correct outdated commands while preserving the required scope on this
-revision, including new tests. For a repair, reproduce the failing check first, fix it here
+The repository's runner and CI rules take precedence over assigned commands.
+Use focused checks and preserve the required scope on this revision, including
+new tests. For a repair, reproduce the failing check first, fix it here
 and rerun only failed, missing or invalidated checks. Never count a passing substep as a pass
 for a failed command. Unexpected failures, skipped or empty runs leave
 required checks pending. Leave CI-only checks pending.
@@ -67,8 +67,9 @@ Python unit tests, focused specs, lightweight Bats, lint and typechecks.
 Run worktree setup such as `pnpm install --frozen-lockfile` directly. Run Nx
 `ci-tags` directly with its `bddgen` dependency when it only lists tests via
 Playwright `--list` without starting a browser or server. Inspect the target
-or dry run for actual work. On Linux share one lock only for heavy work such as
-migrations, full builds, broad suites and heavy integration or browser stacks.
+or dry run for actual work. On Linux share one lock only for heavy work including
+migrations, full builds, broad suites such as Corpus `make check` and `make -j check`,
+and heavy integration or browser stacks.
 Lock only the heavy command and its required setup and cleanup. Bound readiness waits.
 Check existing runner evidence first. Group compatible HTTP and browser scenarios
 on the same HEAD in one focused run when the runner supports it. Preserve phase
@@ -111,8 +112,10 @@ For long commands with nested waits, give the outer `exec` more time than
 the inner `write_stdin` (e.g. 60 s outside, 55 s inside). If the outer call
 yields, use `wait` on the same cell with a long interval.
 When planning checks, read `verification_checks` (`bd show <id> --json`) on this
-bead and only the siblings relevant to those checks, including closed Conflicts.
-Do not reread every sibling for each command. Require the tested HEAD, command, scope and successful final exit. Match the inputs and
+bead and its relevant siblings, including closed Conflicts. If a cited report lacks a
+result, check its owner and look for updates in its repository before a
+costly rerun (`git log -5 --all -- <record-path>`). Verify the original result.
+Require the tested HEAD, command, scope and successful final exit. Match the inputs and
 environment, plus the tree and base for a combined run. If HEAD moved,
 compare the diff and the target's inputs, including dependencies, fixtures,
 runner and environment. Reuse only proven unchanged checks. Cite the original

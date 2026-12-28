@@ -55,7 +55,9 @@ Then, in order:
    (fixed point: the branch HEAD before your work; {{if .SpecID}}Spec source: {{.SpecID}}{{else if .Surgeries}}intent source: the Surgeries above{{else}}no Spec source{{end}}), then
    fix what it finds in this slice. This self-pass is your churn-reducer, not
    optional.
-4. **Verify the committed tree.** Reuse matching results and check only remaining gaps.
+4. **Verify the committed tree.** Collect required inputs and commit self-review
+   fixes before starting checks reserved for the final tree, even in the
+   background. Reuse matching results and check only remaining gaps.
 
 If the slice adds a numbered file (an ADR, or a file a configured sequence
 matches, e.g. a migration), Read crew doc sequence-number.md and number it as it

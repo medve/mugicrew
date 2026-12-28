@@ -38,9 +38,11 @@ before relying on a newer statement. Never turn a failed lookup into a
 product question or ask again about a settled choice.
 
 Check that the proposed behavior solves the problem, the simplest existing
-project mechanism suffices, and every AC has an observable result. Resolve
-routine technical gaps in the Build descriptions with sources and focused
-checks. Preserve CI, deployment and manual obligations. Do not silently change
+project mechanism suffices, and every AC has an observable result. If a cited
+report lacks a result, check its owner and look for updates in its repository
+(`git log -5 --all -- <record-path>`). Pass the source and tested revision
+or the specific gap to the Build. Resolve routine technical gaps in Build
+descriptions. Preserve CI, deployment and manual obligations. Do not silently change
 a requirement or waive evidence. A proposed Spec cannot authorize its own
 expansion. Drop optional extras and use the simplest adequate approach within
 the agreed requirements. If meeting them needs an unapproved change such as wider scope, a new service
@@ -68,7 +70,8 @@ Break the work into **tracer-bullet** Builds.
 - Each Build is sized to fit in a single fresh context window.
 - Any prefactoring is sequenced first.
 - Assign focused checks to the slice that changes the behavior. Correct stale
-  commands against the repository's runner. Preserve the required scope,
+  commands against the repository's runner. In caselaw-project use `test-run.sh`
+  for supported files and leave full platform pgTAP to CI. Preserve the required scope,
   outcomes and per-state proof. For combined local coverage, name the
   responsible Build once, with the runner and expected outcome. Use the sole
   Build or the existing Build where the relevant dependencies converge.

@@ -161,8 +161,11 @@ func TestReviewPromptShowsVerificationPlan(t *testing.T) {
 		for _, want := range []string{
 			"`verification_checks` on the contributing Builds, Critiques and Conflicts", "required jobs or services on the pinned tree",
 			"required tree, base, scope, inputs and environment", "A Conflict receipt alone is not combined proof",
+			"test-run.sh", "Never run a full suite during Review",
 			"A successful substep leaves omitted jobs and services unproven", "one evidence-only Critique",
 			"focused regression check", "Do not assign the same final run to every Critique",
+			"Corpus `make check` and `make -j check` are broad", "If several fixes share a required final run",
+			"the next Review on the integrated pin", "only if proof is still missing",
 			"closed sibling that delivered the scope", "owner and next step",
 			"Finish background checks before reporting", "reassess the verdict", "complete JSON proof again as the last line",
 		} {

@@ -1012,6 +1012,7 @@ func TestSlicingPromptRenders(t *testing.T) {
 func TestSlicingPromptAssignsCombinedVerification(t *testing.T) {
 	p := strings.Join(strings.Fields(slicingPrompt("mc-x")), " ")
 	for _, want := range []string{
+		"git log -5 --all -- <record-path>", "test-run.sh",
 		"Preserve the required scope, outcomes and per-state proof",
 		"name the responsible Build once, with the runner and expected outcome",
 		"sole Build or the existing Build where the relevant dependencies converge",
