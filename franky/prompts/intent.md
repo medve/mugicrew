@@ -110,8 +110,8 @@ or kill by command pattern. Do not launch a duplicate.
 For long commands with nested waits, give the outer `exec` more time than
 the inner `write_stdin` (e.g. 60 s outside, 55 s inside). If the outer call
 yields, use `wait` on the same cell with a long interval.
-Read `verification_checks` (`bd show <id> --json`) once on this bead and its
-relevant siblings, including closed Conflicts. If a cited report lacks a
+When planning checks, read `verification_checks` (`bd show <id> --json`) on this
+bead and its relevant siblings, including closed Conflicts. If a cited report lacks a
 result, check its owner and look for updates in its repository before a
 costly rerun (`git log -5 --all -- <record-path>`). Verify the original result.
 Require the tested HEAD, command, scope and successful final exit. Match the inputs and
