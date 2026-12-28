@@ -71,6 +71,68 @@ func plain(id string, notes ...forge.Note) forge.Discussion {
 	return forge.Discussion{ID: id, IndividualNote: true, Notes: notes}
 }
 
+func TestFirstThreadReviewDefersOnlyOnePipelineRetryPoll(t *testing.T) {
+	for _, next := range []string{"still open", "new thread"} {
+		t.Run(next, func(t *testing.T) {
+			r := &jinbeSeamRec{discussions: []forge.Discussion{thread(disc1, note(11, 5, "fix"))}}
+			g := forgeTickGraph(t, r, 1)
+			r.mr.SHA = r.head
+			r.mr.HeadPipeline = &forge.Pipeline{ID: 42, SHA: r.head, Status: forge.StatusFailed}
+			tick := func() {
+				t.Helper()
+				if err := reconcileLanding(g.Bead("ws-land")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tick()
+			reviews := spawnedReviews(t)
+			if len(reviews) != 1 || len(r.retries) != 0 || retriedPipeline(g.Bead("ws-land").Description, 42) || r.discussionGETs != 1 {
+				t.Fatalf("first poll: reviews %d, retries %v, discussion reads %d", len(reviews), r.retries, r.discussionGETs)
+			}
+			if next == "new thread" {
+				g.Mutate(reviews[0].ID, func(b *bd.Bead) { b.Status = "closed" })
+				r.discussions = append(r.discussions, thread(disc2, note(12, 5, "another")))
+				r.mr.UserNotesCount++
+			}
+			tick()
+			if !slices.Equal(r.retries, []int{42}) || !retriedPipeline(g.Bead("ws-land").Description, 42) {
+				t.Fatalf("second poll should use the one retry, got %v", r.retries)
+			}
+			if next == "new thread" && len(spawnedReviews(t)) != 2 {
+				t.Fatal("the next thread still needs its own review")
+			}
+		})
+	}
+}
+
+func TestPlainReviewWithOlderThreadsKeepsPipelineRetry(t *testing.T) {
+	resolved := thread(disc2, note(12, 5, "done"))
+	resolved.Resolved = true
+	r := &jinbeSeamRec{discussions: []forge.Discussion{
+		thread(disc1, note(10, 5, "old")), resolved, plain("p", note(13, 5, "thanks")),
+	}}
+	g := forgeTickGraph(t, r, 3, closedReview("ws-old", 10, 1, 5))
+	r.mr.SHA = r.head
+	r.mr.HeadPipeline = &forge.Pipeline{ID: 42, SHA: r.head, Status: forge.StatusFailed}
+	if err := reconcileLanding(g.Bead("ws-land")); err != nil {
+		t.Fatal(err)
+	}
+	if len(spawnedReviews(t)) != 1 || !slices.Equal(r.retries, []int{42}) || r.discussionGETs != 1 {
+		t.Fatalf("plain new comment: retries %v, discussion reads %d", r.retries, r.discussionGETs)
+	}
+}
+
+func TestNewThreadDoesNotHideFailureAfterRetry(t *testing.T) {
+	r := &jinbeSeamRec{discussions: []forge.Discussion{thread(disc1, note(11, 5, "fix"))}, jobsErr: errors.New("jobs unavailable")}
+	g := forgeTickGraph(t, r, 1)
+	r.mr.HeadPipeline = &forge.Pipeline{ID: 42, SHA: r.head, Status: forge.StatusFailed}
+	r.mr.SHA = r.head
+	g.Mutate("ws-land", func(b *bd.Bead) { b.Description += "Retried: pipeline 42\n" })
+	if err := reconcileLanding(g.Bead("ws-land")); !errors.Is(err, r.jobsErr) || len(r.retries) != 0 || len(spawnedReviews(t)) != 1 {
+		t.Fatalf("expected the failed job lookup and a review, got %v, retries %v", err, r.retries)
+	}
+}
+
 func TestFirstForgeReviewReadsTheWholeHistory(t *testing.T) {
 	diff := thread(disc1, note(11, 5, "rename this"), note(12, 6, "agreed"))
 	diff.Notes[0].Position = &forge.Position{NewPath: "a.go", NewLine: 9}
@@ -284,7 +346,7 @@ func TestLandingAndMRWatchBothReachingTheForgeReviewGuardSpawnOne(t *testing.T) 
 	}
 	cp := g.Bead("ws-cp")
 	mr := &forge.MR{IID: 7, State: "opened", UserNotesCount: 1}
-	if err := forgeReviewArm(cp, nil, legs{}, mr); err != nil {
+	if _, err := forgeReviewArm(cp, nil, legs{}, mr); err != nil {
 		t.Fatal(err)
 	}
 	if got := spawnedReviews(t); len(got) != 1 {

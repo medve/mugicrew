@@ -41,47 +41,48 @@ var skippedAt sync.Map
 // Otherwise it reads the discussions, applies the mechanical pre-filter and spawns a
 // Forge Review over what remains, DiscoveredFrom landing when one is pending (nil for
 // none). Every note skipped advances the newest closed Forge Review's mark instead. A
-// spawn is the only graph write besides that advance; an error is the caller's to hold.
-func forgeReviewArm(cp bd.Bead, landing *bd.Bead, lg legs, mr *forge.MR) error {
+// spawn is the only graph write besides that advance. The result is true only when
+// this poll spawned the Landing's first review and gave it an unresolved thread.
+func forgeReviewArm(cp bd.Bead, landing *bd.Bead, lg legs, mr *forge.MR) (bool, error) {
 	reviews, err := bd.ChildrenOfKind(cp.ID, contract.KindForgeReview)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := awardDue(reviews, lg, mr.IID); err != nil {
-		return err // a 429: the caller holds it
+		return false, err // a 429: the caller holds it
 	}
 	if slices.ContainsFunc(reviews, bd.Bead.Unclosed) {
-		return nil // at most one open per container; it holds the land and reads this round
+		return false, nil // at most one open per container; it holds the land and reads this round
 	}
 	last, hasLast := newestClosedReview(reviews)
 	mark := 0
 	if !hasLast {
 		if n, ok := skippedAt.Load(cp.ID); ok && n.(int) == mr.UserNotesCount {
-			return nil // an all-skipped read with no Forge Review to carry its mark: nothing new since
+			return false, nil // nothing new since the all-skipped read
 		}
 	} else {
 		count, err := strconv.Atoi(forgeReviewLine(last, "Notes count:"))
 		if err == nil && count == mr.UserNotesCount {
-			return nil // a quiet tick: no new note
+			return false, nil // a quiet tick: no new note
 		}
 		mark, _ = strconv.Atoi(forgeReviewLine(last, "Read through note:"))
 	}
 	discussions, err := lg.discussions(mr.IID)
 	if err != nil {
-		return err
+		return false, err
 	}
 	snap := readSnapshot(discussions, mark)
 	if snap.through == 0 && mark == 0 {
-		return nil // an MR with no notes at all
+		return false, nil // an MR with no notes at all
 	}
 	if len(snap.judge) == 0 {
 		if !hasLast {
 			skippedAt.Store(cp.ID, mr.UserNotesCount)
 		}
-		return advanceMark(last, hasLast, max(snap.through, mark), mr.UserNotesCount)
+		return false, advanceMark(last, hasLast, max(snap.through, mark), mr.UserNotesCount)
 	}
 	if clock().Sub(snap.newest) < settleWait {
-		return nil
+		return false, nil
 	}
 	body := snap.body(mr, lg.mrPath, mark, hasLast)
 	s := bd.Successor{Kind: contract.KindForgeReview,
@@ -102,11 +103,19 @@ func forgeReviewArm(cp bd.Bead, landing *bd.Bead, lg legs, mr *forge.MR) error {
 		return serr
 	})
 	if err != nil || !created {
-		return err
+		return false, err
 	}
 	eventlog.RecordForgeReview(bd.Bead{ID: id, Kind: contract.KindForgeReview, Parent: cp.ID}, eventlog.ForgeReviewSpawned,
 		append([]any{"mr", git.MRRef(lg.mrPath, mr.IID), "from", fromLabel(mark, hasLast), "notes", len(snap.judge)}, lg.attrs...)...)
-	return nil
+	// Closed reviews keep their origin. Further notes cannot keep delaying CI.
+	if landing == nil || slices.ContainsFunc(reviews, func(r bd.Bead) bool {
+		return slices.Contains(r.DiscoveredFrom, landing.ID)
+	}) {
+		return false, nil
+	}
+	return slices.ContainsFunc(snap.discussions, func(sd snapDiscussion) bool {
+		return sd.d.Resolvable && !sd.d.Resolved
+	}), nil
 }
 
 // awardDue awards 👀 on every note named in a file or fold ledger line of each closed

@@ -836,7 +836,8 @@ func mirrorMR(l, cp bd.Bead, branch, trailer string, lg legs, base string) (done
 		return true, holdTrailerless(cp, bd.UnderClaim(l.ID), l.ID, lg.repo, mrNaming{lg.mrPath, mr.WebURL, "merge request", "MR"}, git.TrailerFor(string(cp.Kind), cp.ID), iid, cmp.Or(mr.MergeCommitSHA, mr.SquashCommitSHA))
 	}
 	if mr.State == forge.StateOpened {
-		if err := forgeReviewArm(cp, &l, lg, mr); err != nil { // first: an open Forge Review holds the land, and a 429 is held by reconcileLanding
+		firstThreadReview, err := forgeReviewArm(cp, &l, lg, mr)
+		if err != nil {
 			return true, err
 		}
 		if err := closeOutArm(cp, lg, mr, branch, closeOutTarget{head: mr.SHA}); err != nil { // a 429 is held by reconcileLanding
@@ -856,6 +857,11 @@ func mirrorMR(l, cp bd.Bead, branch, trailer string, lg legs, base string) (done
 			if ran, err := ranOnHead(lg.proj, mr); err != nil {
 				return true, err
 			} else if ran {
+				// A filed review can obsolete this Landing. Keep its retry available
+				// for the next poll if the review leaves this head in play.
+				if firstThreadReview && !retriedPipeline(l.Description, mr.HeadPipeline.ID) {
+					return true, nil
+				}
 				return pipelineFailed(l, cp, lg, *mr.HeadPipeline)
 			}
 			landOutcome(lg, l, eventlog.LandStalled, iid, "pipeline", mr.HeadPipeline.ID)
