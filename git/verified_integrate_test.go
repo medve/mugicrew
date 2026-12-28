@@ -142,7 +142,11 @@ func TestAlignRetryKeepsBothHistories(t *testing.T) {
 			mustGit(t, "restore", "mine")
 			err := r.AlignRetry("b1", integCP)
 			if conflict {
-				if err == nil || mustGit(t, "rev-parse", "HEAD") != head || mustGit(t, "status", "--porcelain") != "" {
+				var c *AlignmentConflict
+				if !errors.As(err, &c) || c.Head != head || c.Tip != mustGit(t, "rev-parse", integCP) {
+					t.Fatal("missing exact conflict pair", err)
+				}
+				if mustGit(t, "rev-parse", "HEAD") != head || mustGit(t, "status", "--porcelain") != "" {
 					t.Fatal("conflict changed retained checkout")
 				}
 				return

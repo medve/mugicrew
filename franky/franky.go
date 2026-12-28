@@ -309,6 +309,7 @@ func intentOf(checkpointID string) (specID string, surgeries []bd.Bead, err erro
 type buildAttempt struct {
 	started                       bd.Bead
 	specID, scope, base, startTip string
+	alignment                     *git.AlignmentConflict
 }
 
 func verificationScope(b, cp, spec bd.Bead) string {
@@ -356,6 +357,9 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		return err
 	}
 	var scope strings.Builder
+	if c := work.alignment; c != nil {
+		fmt.Fprintf(&scope, "\nBefore verification, merge checkpoint %s into this retained effort at %s. Preserve both histories and both sides' work. Resolve only mechanical conflicts. Hold for any new decision or permission.\n", c.Tip, c.Head)
+	}
 	if specID != "" {
 		cp, err := bd.Show(bead.Parent)
 		if err != nil {
@@ -427,13 +431,23 @@ func (a *buildAttempt) prepareBranch() error {
 				e = repo.AlignRetry(bead.ID, d.Container)
 			}
 			if e != nil {
-				return session.HoldBuild(bead, "retry-base", "retry-base", e.Error())
+				if bead.Kind != contract.KindBuild || bd.DeclaresEvidenceOnly(bead) || !errors.As(e, &a.alignment) {
+					return session.HoldBuild(bead, "retry-base", "retry-base", e.Error())
+				}
+				// Verify against the base of the checkpoint the worker must merge.
+				if _, err := repo.VerifyEffortHead(bead.ID, a.alignment.Head); err != nil {
+					return err
+				}
+				ref = a.alignment.Tip
 			}
 		}
 	}
 	a.startTip, err = repo.Head("refs/heads/" + d.Container)
 	if err != nil {
 		return err
+	}
+	if a.alignment != nil && a.alignment.Tip != a.startTip {
+		return git.ErrVerificationStale
 	}
 	base, err := zoro.VerificationBase(repo, bead, ref)
 	if errors.Is(err, git.ErrOffPin) {
@@ -556,6 +570,15 @@ func skipLandedConflict(ctx contract.Ctx, b bd.Bead) (bool, error) {
 // else finish.
 func (a buildAttempt) runAndFinish(ctx contract.Ctx, inv contract.Invocation) error {
 	fresh, line, res, open, err := bd.RunSession(ctx, inv, bd.Show)
+	// A retry could otherwise start from a reset branch and forget the retained work.
+	var limit *contract.LimitError
+	if c := a.alignment; c != nil && open && fresh.ID == a.started.ID && !bd.Paused(fresh) &&
+		!errors.Is(err, bd.ErrSuperseded) && !errors.As(err, &limit) {
+		if ok, readErr := c.Repo.Contains("refs/heads/"+git.EffortBranch(fresh.ID), c.Head); !ok {
+			hold := session.HoldBuild(fresh, "retry-base", "retry-base", c.Error()+". Restore the retained history before retrying.")
+			return errors.Join(err, readErr, hold)
+		}
+	}
 	if err != nil {
 		return err
 	}

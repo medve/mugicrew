@@ -128,6 +128,20 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return err
 	}
 	integrate := integrateVerifiedBuild
+	var proofTip string
+	if c := a.alignment; c != nil {
+		_, hasTip := git.ParseTip(fresh.Description)
+		_, hasBase := git.ParseBase(fresh.Description)
+		if bd.DeclaresEvidenceOnly(fresh) || hasTip || hasBase {
+			return holdBuild(fresh, "retry-base", "retry-base", c.Error()+". The Build assignment changed.")
+		}
+		if report.NoChange != nil {
+			// Sibling evidence belongs to the tip that supplied its trailer.
+			if proofTip, err = c.Repo.Head(c.Checkpoint); err != nil {
+				return err
+			}
+		}
+	}
 	evidenceTip := "" // the unchanged tip an evidence-only slice is accepted on
 	if bd.CombinedOwner(fresh) {
 		var pin string
@@ -205,6 +219,15 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			return retryBuild(fresh, "checkpoint-moved", err.Error())
 		}
 		return holdBuild(fresh, "integration", "verified-integration", fmt.Sprintf("verified integration failed: %v", err))
+	}
+	if proofTip != "" {
+		tip, err := a.alignment.Repo.Head(a.alignment.Checkpoint)
+		if err != nil {
+			return err
+		}
+		if tip != proofTip {
+			return retryBuild(fresh, "checkpoint-moved", "recheck sibling evidence on the new tip")
+		}
 	}
 	if parent.HasLabel(bd.DeferredSuite) && report.FullSuite.Status == "passed" {
 		if err := recordSuite(fresh, parent, wt, report.Head, dbPassed, spec); err != nil {
@@ -430,6 +453,14 @@ func (a buildAttempt) checkSubmittedBase(b bd.Bead, wt, head string) error {
 	}
 	if d.Mode == route.Replace && tip != d.Tip && !repo.PublishedRewrite(b.ID, tip) {
 		return session.OffPinBuild(b, repo)
+	}
+	if c := a.alignment; c != nil {
+		if _, e := repo.Head("MERGE_HEAD"); !errors.Is(e, git.ErrMissingRef) || !repo.IsAncestor(c.Head, head) || !repo.IsAncestor(c.Tip, head) {
+			return holdBuild(b, "retry-base", "retry-base", c.Error()+". Verify a completed merge with the current checkpoint.")
+		}
+		if !repo.IsAncestor(tip, head) {
+			return retryBuild(b, "checkpoint-moved", "merge the new checkpoint tip before verification")
+		}
 	}
 	base, err := repo.MergeBase(repo.Mainline(), head)
 	if err == nil && base == a.base {

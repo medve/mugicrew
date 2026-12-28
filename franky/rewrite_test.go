@@ -2,6 +2,7 @@ package franky
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"strings"
@@ -11,25 +12,33 @@ import (
 	"jayulabs.org/mugicrew/bd/bdtest"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/session"
 	"jayulabs.org/mugicrew/zoro"
 )
+
+func rewriteRepo(t *testing.T) func(...string) string {
+	t.Helper()
+	ctxRepo(t, "")
+	g := func(args ...string) string {
+		t.Helper()
+		out, e := exec.Command("git", args...).CombinedOutput()
+		if e != nil {
+			t.Fatalf("%v %v %s", args, e, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	g("config", "user.name", "test")
+	g("config", "user.email", "test@example.org")
+	g("add", ".mugicrew/config.toml")
+	g("symbolic-ref", "HEAD", "refs/heads/main")
+	g("commit", "--allow-empty", "-qm", "old")
+	return g
+}
 
 func TestPrepareBranchBeforeRewrite(t *testing.T) {
 	for _, kind := range []string{"ordinary", "repin", "stale", "unchanged", "conflict", "pinned", "tip-only", "moved", "unexpected", "retained"} {
 		t.Run(kind, func(t *testing.T) {
-			ctxRepo(t, "")
-			g := func(args ...string) string {
-				out, e := exec.Command("git", args...).CombinedOutput()
-				if e != nil {
-					t.Fatalf("%v %v %s", args, e, out)
-				}
-				return strings.TrimSpace(string(out))
-			}
-			g("config", "user.name", "test")
-			g("config", "user.email", "test@example.org")
-			g("add", ".mugicrew/config.toml")
-			g("symbolic-ref", "HEAD", "refs/heads/main")
-			g("commit", "--allow-empty", "-qm", "old")
+			g := rewriteRepo(t)
 			old := g("rev-parse", "HEAD")
 			if err := os.WriteFile("base.txt", []byte("upstream"), 0644); err != nil {
 				t.Fatal(err)
@@ -158,6 +167,173 @@ func TestPrepareBranchBeforeRewrite(t *testing.T) {
 			}
 			if kind == "pinned" || kind == "ordinary" {
 				g("show", "checkpoint/ws-cp:base.txt")
+			}
+		})
+	}
+}
+
+type mergeHarness struct {
+	recordingHarness
+	work func() (string, error)
+}
+
+func (h *mergeHarness) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
+	h.invs = append(h.invs, inv)
+	text, err := h.work()
+	return contract.Result{Output: text}, err
+}
+
+func TestRetainedBuildConflict(t *testing.T) {
+	for _, action := range []string{
+		"resolve", "retry", "discard", "failed", "unmerged", "manual", "evidence", "now-evidence",
+		"superseded", "quota", "pending", "already-merging", "replaced", "decision",
+	} {
+		t.Run(action, func(t *testing.T) {
+			g := rewriteRepo(t)
+			commit := func(text string) string {
+				if err := os.WriteFile("both", []byte(text), 0644); err != nil {
+					t.Fatal(err)
+				}
+				g("add", "both")
+				g("commit", "-qm", text)
+				return g("rev-parse", "HEAD")
+			}
+			tip := commit("upstream")
+			expected := tip
+			g("branch", "checkpoint/cp", tip)
+			g("switch", "-qc", "effort/build", "main^")
+			head := commit("mine")
+			b := bd.Bead{ID: "build", Kind: contract.KindBuild, Parent: "cp", Status: "open"}
+			cp := bd.Bead{ID: "cp", Kind: contract.KindCheckpoint, Status: "open", Container: true}
+			if action == "evidence" {
+				b.Description = bd.EvidenceOnlyLine
+			}
+			if action == "already-merging" {
+				g("merge", "--no-commit", "-s", "ours", tip)
+			}
+			f := bdtest.New(t, cp, bdtest.Claimed(b))
+			h := &mergeHarness{work: func() (string, error) {
+				if g("rev-parse", "HEAD") != head || g("status", "--porcelain") != "" {
+					t.Fatal("handoff touched the retained tree")
+				}
+				switch action {
+				case "quota":
+					return "", &contract.LimitError{Err: errors.New("quota")}
+				case "decision":
+					return `{"build_result":"hold","detail":"Which requirement supersedes the other?"}`, nil
+				case "discard", "failed", "superseded":
+					g("reset", "--hard", tip)
+					if action == "failed" {
+						return "", errors.New("worker failed")
+					}
+					if action == "superseded" {
+						return "", bd.ErrSuperseded
+					}
+					fallthrough
+				case "retry":
+					return `{"build_result":"retry","cause":"verification-gap","detail":"not ready"}`, nil
+				case "manual":
+					f.Mutate(b.ID, func(v *bd.Bead) { v.Labels = append(v.Labels, "paused:manual") })
+				case "now-evidence":
+					f.Mutate(b.ID, func(v *bd.Bead) { v.Description = bd.EvidenceOnlyLine })
+				}
+				reported := head
+				if action != "unmerged" {
+					if err := exec.Command("git", "merge", "--no-edit", tip).Run(); err == nil {
+						t.Fatal("expected a real conflict")
+					}
+					reported = commit("upstream and mine")
+					switch action {
+					case "pending", "replaced":
+						next := g("commit-tree", "HEAD^{tree}", "-p", tip, "-m", "same contents")
+						if action == "pending" {
+							g("merge", "--no-commit", "-s", "ours", next)
+							if g("status", "--porcelain") != "" {
+								t.Fatal("fixture should have clean porcelain and pending merge")
+							}
+						} else {
+							g("branch", "-f", "checkpoint/cp", next)
+							expected = next
+						}
+					}
+				}
+				return strings.ReplaceAll(verifiedLine(""), verifiedHead, reported), nil
+			}}
+			err := runImplement(stubCtx{h}, b)
+			cur := f.Bead(b.ID)
+			if action == "evidence" || action == "already-merging" {
+				if len(h.invs) != 0 || !bd.PausedBy(cur, bd.PausedNotBuilt) {
+					t.Fatal("ineligible owner got a merge", err)
+				}
+				return
+			}
+			if len(h.invs) != 1 || !strings.Contains(h.invs[0].Prompt, head) || !strings.Contains(h.invs[0].Prompt, tip) {
+				t.Fatal("missing handoff to original Build", err)
+			}
+			if action == "resolve" {
+				if err != nil || g("show", "checkpoint/cp:both") != "upstream and mine" {
+					t.Fatal("failed to integrate the resolution", err)
+				}
+				return
+			}
+			if err == nil || g("rev-parse", "checkpoint/cp") != expected || !cur.Open() {
+				t.Fatal("published unverified work", err)
+			}
+			if cur.HasLabel(bd.VerificationRetryUsedLabel) != (action == "retry" || action == "replaced") {
+				t.Fatal("wrong retry disposition", err, cur.Labels)
+			}
+			switch action {
+			case "manual", "superseded", "quota":
+				if bd.PausedBy(cur, bd.PausedNotBuilt) || bd.PausedBy(cur, bd.PausedManual) != (action == "manual") {
+					t.Fatal("overrode operator or new owner", cur.Labels)
+				}
+			case "retry", "replaced":
+			default:
+				if !bd.PausedBy(cur, bd.PausedNotBuilt) {
+					t.Fatal("missing technical hold", err)
+				}
+				if action == "decision" && session.HoldOf(cur).Reason != "needs-human" {
+					t.Fatal("lost decision", cur.Metadata)
+				}
+			}
+		})
+	}
+}
+
+func TestRetainedBuildNoChangeUsesSameSiblingProof(t *testing.T) {
+	for _, moved := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stable", true: "trailer lost"}[moved], func(t *testing.T) {
+			g := rewriteRepo(t)
+			g("commit", "--allow-empty", "-qm", "new upstream")
+			g("switch", "-qc", "checkpoint/cp")
+			g("commit", "--allow-empty", "-qm", "sibling", "-m", git.TrailerFor("build", "sibling"))
+			tip := g("rev-parse", "HEAD")
+			g("switch", "-qc", "effort/build", "main^")
+			g("commit", "--allow-empty", "-qm", "retained")
+			head := g("rev-parse", "HEAD")
+			g("merge", "--no-edit", tip)
+			b := bd.Bead{ID: "build", Kind: contract.KindBuild, Parent: "cp", Status: "open"}
+			cp := bd.Bead{ID: "cp", Kind: contract.KindCheckpoint, Status: "open", Container: true}
+			sibling := bd.Bead{ID: "sibling", Parent: "cp", Kind: contract.KindBuild, Status: "closed", CloseReason: bd.BuiltReason}
+			f := bdtest.New(t, cp, sibling, bdtest.Claimed(b))
+			a := buildAttempt{started: b, startTip: tip, base: g("rev-parse", "main"),
+				alignment: &git.AlignmentConflict{Head: head, Tip: tip, Checkpoint: "refs/heads/checkpoint/cp"}}
+			prev := integrateVerifiedNoChange
+			t.Cleanup(func() { integrateVerifiedNoChange = prev })
+			accepted := false
+			integrateVerifiedNoChange = func(b bd.Bead, wt, head string) error {
+				if moved {
+					g("branch", "-f", "checkpoint/cp", "main")
+				}
+				err := prev(b, wt, head)
+				accepted = err == nil
+				return err
+			}
+			line := verifiedLine(`"no_change":{"evidence":"sibling delivered"},`)
+			err := a.completeBuild(stubCtx{&recordingHarness{}}, f.Bead(b.ID), strings.ReplaceAll(line, verifiedHead, g("rev-parse", "HEAD")))
+			cur := f.Bead(b.ID)
+			if !accepted || (err != nil) != moved || cur.HasLabel(bd.VerificationRetryUsedLabel) != moved || moved && !cur.Open() {
+				t.Fatalf("accepted=%v moved=%v labels=%v err=%v", accepted, moved, cur.Labels, err)
 			}
 		})
 	}

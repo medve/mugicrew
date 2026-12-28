@@ -3,6 +3,7 @@ package git
 import (
 	"errors"
 	"fmt"
+	"os/exec"
 )
 
 var ErrCheckpointBehind = errors.New("checkpoint must pick up mainline before squash")
@@ -18,6 +19,16 @@ func (r Repo) CheckSquashBase(tip, head, base string) error {
 		return err
 	}
 	return fmt.Errorf("%w: effort %s includes %s missing from checkpoint %s", ErrCheckpointBehind, head, base, tip)
+}
+
+// AlignmentConflict leaves both commits untouched for the owning Build.
+type AlignmentConflict struct {
+	Repo                  Repo
+	Head, Tip, Checkpoint string
+}
+
+func (c *AlignmentConflict) Error() string {
+	return fmt.Sprintf("cannot align retained effort %s with checkpoint %s", c.Head, c.Tip)
 }
 
 // AlignRetry advances a retained effort only when its checkpoint has already
@@ -52,10 +63,17 @@ func (r Repo) AlignRetry(id, checkpoint string) error {
 	if _, err = r.VerifyEffortHead(id, head); err != nil {
 		return err
 	}
+	if _, err := r.Head("MERGE_HEAD"); !errors.Is(err, ErrMissingRef) {
+		return errors.Join(errors.New("unfinished merge on retained effort"), err)
+	}
 	target := tip
 	if !r.IsAncestor(head, tip) {
-		tree, err := r.run("merge-tree", "--write-tree", head, tip)
+		tree, err := r.runOut("merge-tree", "--write-tree", "--name-only", head, tip)
 		if err != nil {
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() == 1 && len(conflictPaths(tree)) > 0 {
+				return &AlignmentConflict{Repo: r, Head: head, Tip: tip, Checkpoint: "refs/heads/" + checkpoint}
+			}
 			return fmt.Errorf("cannot align retained effort with checkpoint %s: %w", tip, err)
 		}
 		target, err = r.run("commit-tree", tree, "-p", head, "-p", tip, "-m", "Merge current checkpoint before verification")
