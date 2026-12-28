@@ -56,16 +56,20 @@ The same ID and mode may have several rows. Each is required.
 `Verify AC1 | local | Account component spec shows the default after clearing the rate`
 
 Choose `local` for runnable checks, `manual` for inspection, `ci` for pipeline jobs
-or `deployed` for checks on an environment. Read the owning repository's
-instructions and verify the target exists. Name the test, job or evidence
+or `deployed` for checks on an environment. Name the test, job or evidence
 source, scope and expected result. Keep shell commands out of Verify lines.
 
+Read the repository's test instructions. Preview known paths where supported.
+Verify selected targets exist and plan separate proof for any gaps.
+In caselaw-project follow `docs/agents/where-to-look.md`. Preview supported
+files with `tools/dev-helpers/test-run.sh <worktree> --files <paths> --dry-run`.
+Include required migration guards. Leave the full platform pgTAP suite to CI.
+
 Assign focused checks to the changing slice. For each required broad check,
-record the scope, expected outcome, owner and documented runner invocation.
-Preview the selection where supported. Leave the runner's internal commands
-out of the plan. Assign broad coverage once on the combined tree, preserving
-any required earlier checks and proof for each distinct state. Keep pending
-checks with their owner until observed.
+record scope, expected outcome, owner and documented runner invocation.
+Omit runner internals. Assign it once on the combined tree. Preserve required
+earlier checks and proof for each distinct state. Keep pending checks with
+their owner until observed.
 
 ## Out of Scope
 

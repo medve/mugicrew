@@ -1076,7 +1076,13 @@ func TestSpeccingPromptCarriesForkSpecifics(t *testing.T) {
 	if !slices.Contains(promptguard.CrewDocRefs(p), "spec-template.md") {
 		t.Error("speccing prompt must read crew doc spec-template.md")
 	}
-	assertSpecSections(t, "spec-template.md", promptguard.Docs(t)["spec-template.md"])
+	doc := promptguard.Docs(t)["spec-template.md"]
+	assertSpecSections(t, "spec-template.md", doc)
+	for _, want := range []string{"test-run.sh", "--files", "--dry-run", "migration guards", "full platform pgTAP suite to CI"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("spec-template.md missing %q", want)
+		}
+	}
 }
 
 // FR 43: speccing an escalated Chart reads the evidence's held Errands into

@@ -190,7 +190,7 @@ func TestVerificationReuseGuidance(t *testing.T) {
 		"build": {build, false}, "combined": {combined, false}, "pinned critique": {critique, true}, "conflict": {conflict, true},
 	} {
 		for _, want := range []string{
-			"only the siblings relevant to those checks, including closed Conflicts", "Match the inputs and environment",
+			"relevant siblings, including closed Conflicts", "git log -5 --all -- <record-path>", "Match the inputs and environment",
 			"cheap checks already required", "actual effect", "never substitute a stale base",
 			"check-repeatable-not-deleted", "Group compatible files", "required fresh gates still apply",
 		} {

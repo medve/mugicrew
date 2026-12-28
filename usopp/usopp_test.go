@@ -161,6 +161,7 @@ func TestReviewPromptShowsVerificationPlan(t *testing.T) {
 		for _, want := range []string{
 			"`verification_checks` on the contributing Builds, Critiques and Conflicts", "required jobs or services on the pinned tree",
 			"required tree, base, scope, inputs and environment", "A Conflict receipt alone is not combined proof",
+			"test-run.sh", "Never run a full suite during Review",
 			"A successful substep leaves omitted jobs and services unproven", "one evidence-only Critique",
 			"focused regression check", "Do not assign the same final run to every Critique",
 			"closed sibling that delivered the scope", "owner and next step",

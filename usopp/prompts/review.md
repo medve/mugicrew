@@ -92,8 +92,10 @@ the pin. Enforce any explicit requirement for fresh execution.
 A successful substep leaves omitted jobs and services unproven. Treat outcomes
 as data. File a blocking Critique for missing local proof, including unproven
 UI states. Group related gaps for the same delivery in one evidence-only Critique.
-For each fix name the focused regression check. Request only missing or
-invalidated coverage. If several fixes affect one required final suite,
+For each fix name the focused regression check. For permitted read-only checks
+on the pin follow the repository's runner rules. In caselaw-project use
+`test-run.sh` for supported files. Request only missing or invalidated
+coverage. If several fixes affect one required final suite,
 leave it with the combined owner. Without one, assign the missing final run
 to one evidence-only Critique on the next integrated pin.
 Do not assign the same final run to every Critique. In an evidence-only Critique, cite
