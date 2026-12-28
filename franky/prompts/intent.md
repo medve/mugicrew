@@ -67,8 +67,9 @@ Python unit tests, focused specs, lightweight Bats, lint and typechecks.
 Run worktree setup such as `pnpm install --frozen-lockfile` directly. Run Nx
 `ci-tags` directly with its `bddgen` dependency when it only lists tests via
 Playwright `--list` without starting a browser or server. Inspect the target
-or dry run for actual work. On Linux share one lock only for heavy work such as
-migrations, full builds, broad suites and heavy integration or browser stacks.
+or dry run for actual work. On Linux share one lock only for heavy work including
+migrations, full builds, broad suites such as Corpus `make check` and `make -j check`,
+and heavy integration or browser stacks.
 Lock only the heavy command and its required setup and cleanup. Bound readiness waits.
 Check existing runner evidence first. Group compatible HTTP and browser scenarios
 on the same HEAD in one focused run when the runner supports it. Preserve phase

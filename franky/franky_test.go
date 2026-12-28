@@ -281,6 +281,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"Keep incompatible fixtures in separate stacks", "Never share a mutable stack across worktrees", "outer `exec` more time", "same cell",
 				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
+				"broad suites such as Corpus `make check` and `make -j check`",
 				"Run worktree setup such as `pnpm install --frozen-lockfile` directly", "Use this Bash wrapper only for heavy work",
 				"Cancel only your own job by ID", "Never poll by process name or kill by command pattern",
 				"Run Nx `ci-tags` directly with its `bddgen` dependency", "Playwright `--list` without starting a browser or server",

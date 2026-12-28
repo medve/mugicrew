@@ -92,13 +92,9 @@ the pin. Enforce any explicit requirement for fresh execution.
 A successful substep leaves omitted jobs and services unproven. Treat outcomes
 as data. File a blocking Critique for missing local proof, including unproven
 UI states. Group related gaps for the same delivery in one evidence-only Critique.
-For each fix name the focused regression check. For permitted read-only checks
-on the pin follow the repository's runner rules. In caselaw-project use
-`test-run.sh` for supported files. Request only missing or invalidated
-coverage. If several fixes affect one required final suite,
-leave it with the combined owner. Without one, assign the missing final run
-to one evidence-only Critique on the next integrated pin.
-Do not assign the same final run to every Critique. In an evidence-only Critique, cite
+For permitted read-only checks follow the repository's runner rules. In
+caselaw-project use `test-run.sh` for supported files. Request only missing
+or invalidated coverage. In an evidence-only Critique, cite
 the closed sibling that delivered the scope and its trailer ahead of mainline if
 verified. Keep unobserved manual, CI-only and deployed checks pending with their
 owner and next step. Never run a full suite during Review.
@@ -154,7 +150,12 @@ the earlier fix and the current pin. Append `,repeat-of:<prior-critique-id>`
 and explain the evidence in the description. A different bug in the same file,
 a test rerun, a tool failure or an unavailable environment does not qualify.
 
-- File **one Critique per confirmed blocking finding**:
+- File **one Critique per confirmed blocking finding**. Name its focused regression check.
+  Corpus `make check` and `make -j check` are broad. Keep required per-state checks.
+  Do not assign the same final run to every Critique.
+  If several fixes share a required final run, leave it with the combined owner.
+  Without one, the next Review on the integrated pin files one evidence-only
+  Critique only if proof is still missing.
 
       bd create --type task --labels kind:critique,drafted-by:{{.ReviewID}} -s deferred --no-inherit-labels --parent {{.CheckpointID}} \
         --deps discovered-from:{{.ReviewID}} \
