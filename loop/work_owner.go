@@ -1,7 +1,7 @@
 package loop
 
 import (
-	"slices"
+	"cmp"
 	"strings"
 	"sync"
 
@@ -26,11 +26,11 @@ func (o WorkOwner) destination() string {
 
 // Only follow published membership. An unconnected Signal is not a grant
 // to annotate the Initiative mentioned in its title.
-func ownerPath(id string, open map[string]bd.Bead) (WorkOwner, error) {
+func ownerPath(id string, open map[string]bd.Bead, graph bd.Feedback) (WorkOwner, error) {
 	var o WorkOwner
 	for range len(open) + 1 {
 		x, ok := open[id]
-		if !ok || !x.Open() || x.Draft() {
+		if !ok || !x.Open() || x.Draft() || !graph.Confirms(x) {
 			return WorkOwner{}, errOwner
 		}
 		o.Held = o.Held || bd.Paused(x)
@@ -69,38 +69,36 @@ func (b *SprintBoard) resolveOwners(rows []StageRow, open map[string]bd.Bead, ol
 func resolveOwner(key string, open map[string]bd.Bead, graph bd.Feedback) (WorkOwner, error) {
 	var owner WorkOwner
 	add := func(id string) error {
-		next, err := ownerPath(id, open)
+		next, err := ownerPath(id, open, graph)
 		if err != nil || owner.Initiative != "" && owner.Initiative != next.Initiative || owner.Checkpoint != "" && next.Checkpoint != "" && owner.Checkpoint != next.Checkpoint {
 			return errOwner
 		}
-		if next.Checkpoint != "" || owner.Initiative == "" {
-			owner = next
-		}
+		owner.Initiative = next.Initiative
+		owner.Checkpoint = cmp.Or(owner.Checkpoint, next.Checkpoint)
+		owner.Held = owner.Held || next.Held
 		return nil
 	}
 	ref := "jira-" + key
+	for _, x := range open {
+		if x.ExternalRef != ref {
+			continue
+		}
+		if x.Kind == contract.KindInitiative || x.Kind == contract.KindCheckpoint {
+			if err := add(x.ID); err != nil {
+				return WorkOwner{}, err
+			}
+		}
+	}
 	history, err := graph.History(ref)
 	if err != nil {
 		return WorkOwner{}, err
-	}
-	// OpenList and history are separate reads. A changed binding must wait
-	// for the next sweep, not route both tickets to the same owner.
-	for _, x := range open {
-		if x.ExternalRef != ref || x.Kind != contract.KindInitiative && x.Kind != contract.KindCheckpoint {
-			continue
-		}
-		if !slices.ContainsFunc(history, func(h bd.Bead) bool {
-			return h.ID == x.ID && h.Kind == x.Kind && h.Open() && !h.Draft()
-		}) {
-			return WorkOwner{}, errOwner
-		}
 	}
 	for _, x := range history {
 		if x.ExternalRef != ref {
 			return WorkOwner{}, errOwner
 		}
 		if x.Unclosed() {
-			if open[x.ID].ExternalRef != ref || x.Kind != contract.KindInitiative && x.Kind != contract.KindCheckpoint {
+			if x.Kind != contract.KindInitiative && x.Kind != contract.KindCheckpoint {
 				return WorkOwner{}, errOwner
 			}
 			if err := add(x.ID); err != nil {

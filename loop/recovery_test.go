@@ -453,6 +453,62 @@ func TestSweepFeedbackReadFailureDoesNotRouteToDirectOwner(t *testing.T) {
 	}
 }
 
+func TestSweepConfirmsTheWholeFeedbackPath(t *testing.T) {
+	a := mk("a", contract.KindInitiative, "open")
+	b := mk("b", contract.KindInitiative, "open")
+	b.Labels = []string{"paused:manual"}
+	ref := mk("ref", contract.KindSignal, "closed")
+	ref.ExternalRef = "jira-EX-1"
+	cp := child(a, "cp", contract.KindCheckpoint, "open")
+	cp.CausedBy = ref.ID
+	open := []bd.Bead{a, b, cp}
+	for name, change := range map[string]func(*bdtest.Fake){
+		"moved":  func(f *bdtest.Fake) { f.Mutate(cp.ID, func(x *bd.Bead) { x.Parent = b.ID }) },
+		"draft":  func(f *bdtest.Fake) { f.Mutate(cp.ID, func(x *bd.Bead) { x.Status = "deferred" }) },
+		"closed": func(f *bdtest.Fake) { f.Mutate(a.ID, func(x *bd.Bead) { x.Status = "closed" }) },
+		"paused": func(f *bdtest.Fake) { f.Mutate(a.ID, func(x *bd.Bead) { x.Labels = b.Labels }) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := bdtest.New(t, a, b, ref, cp)
+			change(f)
+			board := SprintBoard{Tickets: []jira.SprintTicket{recoveryTicket()}, Pending: []Change{{Ticket: "EX-1"}}}
+			board.resolveOwners(nil, idleMap(open), SprintBoard{})
+			board.route(t.TempDir(), open)
+			if o := board.WorkOwners["EX-1"]; !o.Unresolved || board.Pending[0].Delivered {
+				t.Fatal(o, board.Pending)
+			}
+		})
+	}
+}
+
+func TestFeedbackConvergingPathsKeepAnyHold(t *testing.T) {
+	a := mk("a", contract.KindInitiative, "open")
+	cp := child(a, "cp", contract.KindCheckpoint, "open")
+	ref := mk("ref", contract.KindSignal, "closed")
+	ref.ExternalRef = "jira-EX-1"
+	x := child(cp, "x", contract.KindBuild, "open")
+	z := child(cp, "z", contract.KindBuild, "open")
+	z.CausedBy = ref.ID
+	for _, held := range []*bd.Bead{&x, &z} {
+		x.Labels, z.Labels = nil, nil
+		held.Labels = []string{"paused:manual"}
+		f := bdtest.New(t, a, cp, ref, x, z)
+		if err := f.Supersede(ref.ID, x.ID); err != nil {
+			t.Fatal(err)
+		}
+		graph, err := bd.ReadFeedback()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range []bd.Feedback{{}, graph} {
+			o, err := resolveOwner("EX-1", idleMap([]bd.Bead{a, cp, x, z}), g)
+			if err != nil || o.Checkpoint != cp.ID || !o.Held {
+				t.Errorf("hold on %s lost: %+v, %v", held.ID, o, err)
+			}
+		}
+	}
+}
+
 func TestRouteFoldedJiraMirror(t *testing.T) {
 	ini := mk("ini", contract.KindInitiative, "open")
 	ini.ExternalRef = "jira-EX-2"
@@ -487,7 +543,7 @@ func TestFeedbackNoBindingFromTitleOrCycle(t *testing.T) {
 		t.Fatal("inferred a binding")
 	}
 	sig.Parent = sig.ID
-	if _, err := ownerPath(sig.ID, idleMap([]bd.Bead{sig})); err == nil {
+	if _, err := ownerPath(sig.ID, idleMap([]bd.Bead{sig}), bd.Feedback{}); err == nil {
 		t.Fatal("accepted cycle")
 	}
 }
@@ -503,7 +559,7 @@ func TestFeedbackPartialHeldAndConflicting(t *testing.T) {
 	if _, err := resolveOwner("EX-1", open, bd.Feedback{}); err == nil {
 		t.Fatal("two destinations")
 	}
-	if o, err := ownerPath("a", open); err != nil || !o.Held {
+	if o, err := ownerPath("a", open, bd.Feedback{}); err != nil || !o.Held {
 		t.Fatal(o, err)
 	}
 	board := SprintBoard{GraphError: true, Pending: []Change{{Ticket: "EX-1"}}}

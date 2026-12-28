@@ -11,8 +11,8 @@ import (
 )
 
 // Skeleton is the whole graph's shape with no prose: every edge, and every bead's id, kind,
-// status, type, created time, closed time, close reason and external ref (ADR 0442 (mugicrew-tui-s-five-sql-
-// reads…) §1). It carries no title and no body. DefaultIDs, ListSubtree, LoadLineage, Kinds and
+// status, type, created time, closed time, close reason, external ref and pause bit
+// (ADR 0442 §1). It carries no title and no body. DefaultIDs, ListSubtree, LoadLineage, Kinds and
 // Spine are pure Go walks over it, so the bdtest fake runs the walk real bd does.
 type Skeleton struct {
 	Beads []SkeletonBead
@@ -29,6 +29,7 @@ type SkeletonBead struct {
 	Closed      time.Time // zero while open
 	CloseReason string
 	ExternalRef string
+	Paused      bool
 }
 
 // SkeletonEdge is one dependency: From depends on To, via Type.
@@ -36,11 +37,12 @@ type SkeletonEdge struct{ From, To, Type string }
 
 // skeletonSQL is the one flat read behind Core.Skeleton: every edge (tagged 'e': issue_id,
 // depends_on_issue_id, type), then every bead (tagged 'b': id, its first kind: label, status,
-// issue_type, created_at, closed_at, close_reason, external_ref). Nine columns each, no recursive CTE (Dolt
+// issue_type, created_at, closed_at, close_reason, external_ref, paused). No recursive CTE (Dolt
 // fails them). It reads bd's internal tables, so column names are the table names.
-const skeletonSQL = "SELECT 'e' AS t, issue_id AS a, depends_on_issue_id AS b, type AS c, '' AS d, '' AS e, '' AS f, '' AS g, '' AS h FROM dependencies WHERE depends_on_issue_id IS NOT NULL " +
+const skeletonSQL = "SELECT 'e' AS t, issue_id AS a, depends_on_issue_id AS b, type AS c, '' AS d, '' AS e, '' AS f, '' AS g, '' AS h, '' AS i FROM dependencies WHERE depends_on_issue_id IS NOT NULL " +
 	"UNION ALL SELECT 'b', i.id, COALESCE((SELECT MIN(l.label) FROM labels l WHERE l.issue_id = i.id AND l.label LIKE 'kind:%'), ''), i.status, i.issue_type, " +
-	"CAST(i.created_at AS CHAR), COALESCE(CAST(i.closed_at AS CHAR), ''), COALESCE(i.close_reason, ''), COALESCE(i.external_ref, '') FROM issues i"
+	"CAST(i.created_at AS CHAR), COALESCE(CAST(i.closed_at AS CHAR), ''), COALESCE(i.close_reason, ''), COALESCE(i.external_ref, ''), " +
+	"IF(EXISTS(SELECT 1 FROM labels l WHERE l.issue_id = i.id AND l.label LIKE 'paused:%'), 'p', '') FROM issues i"
 
 func (cli) Skeleton() (Skeleton, error) {
 	out, err := run("sql", "--csv", skeletonSQL)
@@ -48,7 +50,7 @@ func (cli) Skeleton() (Skeleton, error) {
 		return Skeleton{}, fmt.Errorf("bd: read skeleton: %w", err)
 	}
 	reader := csv.NewReader(strings.NewReader(out))
-	reader.FieldsPerRecord = 9
+	reader.FieldsPerRecord = 10
 	rows, err := reader.ReadAll()
 	if err != nil {
 		return Skeleton{}, fmt.Errorf("bd: read skeleton: %w", err)
@@ -71,7 +73,7 @@ func parseSkeleton(rows [][]string) (Skeleton, error) {
 			sk.Edges = append(sk.Edges, SkeletonEdge{From: r[1], To: r[2], Type: r[3]})
 		case "b":
 			sk.Beads = append(sk.Beads, SkeletonBead{ID: r[1], Kind: contract.Kind(strings.TrimPrefix(r[2], "kind:")), Status: r[3], Type: r[4],
-				Created: parseSQLTime(r[5]), Closed: parseSQLTime(r[6]), CloseReason: r[7], ExternalRef: r[8]})
+				Created: parseSQLTime(r[5]), Closed: parseSQLTime(r[6]), CloseReason: r[7], ExternalRef: r[8], Paused: r[9] != ""})
 		default:
 			return Skeleton{}, fmt.Errorf("bd: unknown skeleton row")
 		}

@@ -27,9 +27,8 @@ type Core interface {
 	Ready() ([]Bead, error)
 	Edges(id string, dir Dir, typ string) ([]EdgeRow, error)
 	Comments(id string) ([]Comment, error)
-	// Skeleton is every edge and every bead's id, kind, status, type, created time, closed time
-	// close reason and external ref, with no title and no body (ADR 0442 §1): one source for DefaultIDs,
-	// ListSubtree, LoadLineage, Kinds and Spine.
+	// Skeleton reads the graph shape without titles or bodies (ADR 0442 §1).
+	// DefaultIDs, ListSubtree, LoadLineage, Kinds, Spine and ReadFeedback share it.
 	Skeleton() (Skeleton, error)
 	// SearchClosed is bd search <word> -s closed: the closed beads whose title or id contains
 	// word, in any case, in bd's search row shape (no parent, no dependencies). A read.

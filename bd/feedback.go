@@ -36,6 +36,10 @@ func ReadFeedback() (Feedback, error) {
 	for _, e := range sk.Edges {
 		switch e.Type {
 		case "parent-child":
+			if p, ok := f.parent[e.From]; ok && p != e.To {
+				// Keep ref and successor links so Lookup fails on this child.
+				delete(f.beads, e.From)
+			}
 			f.parent[e.From] = e.To
 		case "caused-by":
 			f.next[e.To] = append(f.next[e.To], e.From)
@@ -44,6 +48,17 @@ func ReadFeedback() (Feedback, error) {
 		}
 	}
 	return f, nil
+}
+
+// Confirms checks just the path in use. OpenList predates the snapshot.
+// Live reads have no second snapshot to compare.
+func (f Feedback) Confirms(x Bead) bool {
+	if f.beads == nil {
+		return true
+	}
+	b, ok := f.beads[x.ID]
+	return ok && b.Kind == x.Kind && b.ExternalRef == x.ExternalRef && f.parent[x.ID] == x.Parent &&
+		(b.Status == "open" || b.Status == "in_progress") && b.Paused == Paused(x)
 }
 
 func (f Feedback) Lookup(id string) (Bead, error) {
