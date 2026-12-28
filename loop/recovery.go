@@ -408,7 +408,7 @@ func fileRecovery(t jira.SprintTicket, id, owner string) string {
 		}
 		byID := idleMap(open)
 		current, ok := recoveryOwner(t, byID)
-		resolved, resolveErr := resolveOwner(t.Key, byID)
+		resolved, resolveErr := resolveOwner(t.Key, byID, bd.Feedback{})
 		if resolveErr != nil || resolved.Held || resolved.Checkpoint != "" || resolved.Initiative != owner {
 			return nil
 		}

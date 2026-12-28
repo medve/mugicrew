@@ -127,7 +127,7 @@ func TestImpactAtLandedRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Mutate(cp.ID, func(x *bd.Bead) { x.Status = "closed"; x.CloseReason = cp.CloseReason })
-	board.resolveFeedback(nil)
+	board.resolveOwners(nil, nil, SprintBoard{})
 	board.checkImpacts()
 	if len(board.Impacts) != 1 || board.Impacts[0].State != "awaiting-deployed" {
 		t.Fatal(board.Impacts)

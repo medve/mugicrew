@@ -1,10 +1,13 @@
 package loop
 
 import (
+	"cmp"
+	"strings"
+	"sync"
+
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/jira"
-	"strings"
 )
 
 // WorkOwner separates where feedback goes from the Initiative used for rank.
@@ -23,11 +26,11 @@ func (o WorkOwner) destination() string {
 
 // Only follow published membership. An unconnected Signal is not a grant
 // to annotate the Initiative mentioned in its title.
-func ownerPath(id string, open map[string]bd.Bead) (WorkOwner, error) {
+func ownerPath(id string, open map[string]bd.Bead, graph bd.Feedback) (WorkOwner, error) {
 	var o WorkOwner
 	for range len(open) + 1 {
 		x, ok := open[id]
-		if !ok || !x.Open() || x.Draft() {
+		if !ok || !x.Open() || x.Draft() || !graph.Confirms(x) {
 			return WorkOwner{}, errOwner
 		}
 		o.Held = o.Held || bd.Paused(x)
@@ -46,16 +49,33 @@ func ownerPath(id string, open map[string]bd.Bead) (WorkOwner, error) {
 	return WorkOwner{}, errOwner
 }
 
-func resolveOwner(key string, open map[string]bd.Bead) (WorkOwner, error) {
+type ownerLookup func(string) (WorkOwner, error)
+
+// Idle detection and feedback routing use the same graph for this sweep.
+// Skip the read entirely when neither needs an owner.
+func (b *SprintBoard) resolveOwners(rows []StageRow, open map[string]bd.Bead, old SprintBoard) {
+	read := sync.OnceValues(bd.ReadFeedback)
+	lookup := func(key string) (WorkOwner, error) {
+		graph, err := read()
+		if err != nil {
+			return WorkOwner{}, err
+		}
+		return resolveOwner(key, open, graph)
+	}
+	b.findIdle(rows, open, old, lookup)
+	b.resolveFeedback(lookup)
+}
+
+func resolveOwner(key string, open map[string]bd.Bead, graph bd.Feedback) (WorkOwner, error) {
 	var owner WorkOwner
 	add := func(id string) error {
-		next, err := ownerPath(id, open)
+		next, err := ownerPath(id, open, graph)
 		if err != nil || owner.Initiative != "" && owner.Initiative != next.Initiative || owner.Checkpoint != "" && next.Checkpoint != "" && owner.Checkpoint != next.Checkpoint {
 			return errOwner
 		}
-		if next.Checkpoint != "" || owner.Initiative == "" {
-			owner = next
-		}
+		owner.Initiative = next.Initiative
+		owner.Checkpoint = cmp.Or(owner.Checkpoint, next.Checkpoint)
+		owner.Held = owner.Held || next.Held
 		return nil
 	}
 	ref := "jira-" + key
@@ -69,7 +89,7 @@ func resolveOwner(key string, open map[string]bd.Bead) (WorkOwner, error) {
 			}
 		}
 	}
-	history, err := bd.HistoryByRef(ref)
+	history, err := graph.History(ref)
 	if err != nil {
 		return WorkOwner{}, err
 	}
@@ -96,12 +116,12 @@ func resolveOwner(key string, open map[string]bd.Bead) (WorkOwner, error) {
 			if len(fields) == 0 || strings.HasPrefix(fields[0], "-") {
 				return WorkOwner{}, errOwner
 			}
-			origin, err = bd.Show(fields[0])
+			origin, err = graph.Lookup(fields[0])
 			if err != nil {
 				return WorkOwner{}, err
 			}
 		}
-		heads, err := bd.FeedbackHeads(origin)
+		heads, err := graph.Heads(origin)
 		if err != nil {
 			return WorkOwner{}, err
 		}
@@ -125,15 +145,7 @@ func resolveOwner(key string, open map[string]bd.Bead) (WorkOwner, error) {
 	return owner, nil
 }
 
-func duplicateOwner(key string, open map[string]bd.Bead) (string, error) {
-	o, err := resolveOwner(key, open)
-	if err == nil && o.Checkpoint == "" && open[o.Initiative].ExternalRef == "jira-"+key {
-		return "", nil
-	}
-	return o.Initiative, err
-}
-
-func (b *SprintBoard) resolveFeedback(open map[string]bd.Bead) {
+func (b *SprintBoard) resolveFeedback(lookup ownerLookup) {
 	b.WorkOwners = map[string]WorkOwner{}
 	changes := append([]Change(nil), b.Pending...)
 	for _, i := range b.Impacts[:min(len(b.Impacts), 4)] {
@@ -147,7 +159,7 @@ func (b *SprintBoard) resolveFeedback(open map[string]bd.Bead) {
 			b.WorkOwners[c.Ticket] = WorkOwner{Unresolved: true}
 			continue
 		}
-		o, err := resolveOwner(c.Ticket, open)
+		o, err := lookup(c.Ticket)
 		if err != nil {
 			b.Gaps = append(b.Gaps, "cannot confirm feedback owner for "+c.Ticket)
 			b.WorkOwners[c.Ticket] = WorkOwner{Unresolved: true}
@@ -156,7 +168,7 @@ func (b *SprintBoard) resolveFeedback(open map[string]bd.Bead) {
 		if o.Initiative == "" {
 			for _, t := range append(append([]jira.SprintTicket(nil), b.Tickets...), b.Tracked...) {
 				if t.Key == c.Ticket && t.Parent != "" {
-					parent, e := resolveOwner(t.Parent, open)
+					parent, e := lookup(t.Parent)
 					if e != nil {
 						o.Unresolved = true
 					} else {

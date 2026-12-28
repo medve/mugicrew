@@ -415,7 +415,7 @@ func (f *Fake) Skeleton() (bd.Skeleton, error) {
 		if b.Status == "closed" && closed.IsZero() {
 			closed = time.Now()
 		}
-		sk.Beads = append(sk.Beads, bd.SkeletonBead{ID: id, Kind: kind, Status: b.Status, Type: typ, Created: b.Created, Closed: closed, CloseReason: b.CloseReason})
+		sk.Beads = append(sk.Beads, bd.SkeletonBead{ID: id, Kind: kind, Status: b.Status, Type: typ, Created: b.Created, Closed: closed, CloseReason: b.CloseReason, ExternalRef: b.ExternalRef, Paused: bd.Paused(*b)})
 		for _, e := range edgesFrom(b) {
 			sk.Edges = append(sk.Edges, bd.SkeletonEdge{From: id, To: e[0], Type: e[1]})
 		}
