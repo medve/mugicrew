@@ -28,7 +28,7 @@ type Core interface {
 	Edges(id string, dir Dir, typ string) ([]EdgeRow, error)
 	Comments(id string) ([]Comment, error)
 	// Skeleton is every edge and every bead's id, kind, status, type, created time, closed time
-	// and close reason, with no title and no body (ADR 0442 §1): one source for DefaultIDs,
+	// close reason and external ref, with no title and no body (ADR 0442 §1): one source for DefaultIDs,
 	// ListSubtree, LoadLineage, Kinds and Spine.
 	Skeleton() (Skeleton, error)
 	// SearchClosed is bd search <word> -s closed: the closed beads whose title or id contains

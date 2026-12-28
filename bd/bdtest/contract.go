@@ -1013,7 +1013,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 	t.Run("skeleton reads every edge and every bead's shape, no prose", func(t *testing.T) {
 		parent := create(t, bd.CreateSpec{Type: "epic", Title: "p", Labels: []string{"kind:chart"}})
 		child := create(t, bd.CreateSpec{Title: "c", Labels: []string{"kind:build"}, Parent: parent})
-		other := create(t, bd.CreateSpec{Title: "o"})
+		other := create(t, bd.CreateSpec{Title: "o", ExternalRef: "ct-skeleton-ref"})
 		if err := c.AddEdge(other, child, "related"); err != nil {
 			t.Fatal(err)
 		}
@@ -1037,7 +1037,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 		if ch := beads[child]; ch.Kind != "build" || ch.Status != "closed" || ch.Type != "task" || ch.CloseReason != "done: it" || ch.Closed.IsZero() {
 			t.Errorf("child = %+v", ch)
 		}
-		if o := beads[other]; o.Kind != "" || o.Status != "open" {
+		if o := beads[other]; o.Kind != "" || o.Status != "open" || o.ExternalRef != "ct-skeleton-ref" {
 			t.Errorf("other = %+v", o)
 		}
 		for _, e := range []bd.SkeletonEdge{{From: child, To: parent, Type: "parent-child"}, {From: other, To: child, Type: "related"}} {

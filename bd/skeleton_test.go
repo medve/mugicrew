@@ -1,6 +1,7 @@
 package bd
 
 import (
+	"os/exec"
 	"slices"
 	"testing"
 	"time"
@@ -15,10 +16,10 @@ func TestCLISkeletonIsOneFlatSQL(t *testing.T) {
 	var calls [][]string
 	run = func(args ...string) (string, error) {
 		calls = append(calls, args)
-		return "t,a,b,c,d,e,f,g\n" +
-			"e,mc-1.1,mc-1,parent-child,,,,\n" +
-			"b,mc-1,kind:chart,closed,epic,2026-11-01 10:00:00,2026-11-02 11:30:00,\"landed: x, y\"\n" +
-			"b,mc-2,,open,task,2026-11-01 10:00:00,,\n", nil
+		return "t,a,b,c,d,e,f,g,h\n" +
+			"e,mc-1.1,mc-1,parent-child,,,,,\n" +
+			"b,mc-1,kind:chart,closed,epic,2026-11-01 10:00:00,2026-11-02 11:30:00,\"landed: x, y\",jira-EX-1\n" +
+			"b,mc-2,,open,task,2026-11-01 10:00:00,,,\n", nil
 	}
 	sk, err := (cli{}).Skeleton()
 	if err != nil || len(calls) != 1 || calls[0][0] != "sql" {
@@ -28,12 +29,51 @@ func TestCLISkeletonIsOneFlatSQL(t *testing.T) {
 		t.Fatalf("skeleton = %+v", sk)
 	}
 	b := sk.Beads[0]
-	if b.Kind != contract.KindChart || b.Status != "closed" || b.Type != "epic" || b.CloseReason != "landed: x, y" ||
+	if b.Kind != contract.KindChart || b.Status != "closed" || b.Type != "epic" || b.CloseReason != "landed: x, y" || b.ExternalRef != "jira-EX-1" ||
 		!b.Created.Equal(time.Date(2026, 11, 1, 10, 0, 0, 0, time.UTC)) || !b.Closed.Equal(time.Date(2026, 11, 2, 11, 30, 0, 0, time.UTC)) {
 		t.Errorf("bead = %+v", b)
 	}
 	if o := sk.Beads[1]; o.Kind != "" || !o.Closed.IsZero() {
 		t.Errorf("open bead = %+v", o)
+	}
+}
+
+func TestFeedbackEmbeddedAndFailedReads(t *testing.T) {
+	defer Use(cli{})()
+	old := run
+	t.Cleanup(func() { run = old })
+	const header = "t,a,b,c,d,e,f,g,h\n"
+	const unsupported = "Error: 'bd sql' is not yet supported in embedded mode"
+	for _, tc := range []struct{ csv, stderr string }{
+		{"", unsupported}, {"", "timeout"}, {"", ""},
+		{header + "b,x,,open,task,,,,jira-X\nb,y,,closed\n", ""},
+		{header + "b,x,,open,task,,,,jira-X\n?,y,,closed,task,,,,jira-X\n", ""},
+	} {
+		run = func(args ...string) (string, error) {
+			if args[0] == "list" {
+				return `[{"id":"x","external_ref":"jira-X"}]`, nil
+			}
+			if args[0] != "sql" {
+				t.Fatal(args)
+			}
+			if tc.stderr != "" {
+				return "", &exec.ExitError{Stderr: []byte(tc.stderr)}
+			}
+			return tc.csv, nil
+		}
+		f, err := ReadFeedback()
+		if tc.stderr != unsupported {
+			if err == nil {
+				t.Fatalf("accepted failed read %+v", tc)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rows, err := f.History("jira-X"); err != nil || len(rows) != 1 || rows[0].ID != "x" {
+			t.Fatal(rows, err)
+		}
 	}
 }
 

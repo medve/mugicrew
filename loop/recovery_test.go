@@ -1,12 +1,14 @@
 package loop
 
 import (
+	"errors"
 	"io"
 	"jayulabs.org/mugicrew/dispatch"
 	"jayulabs.org/mugicrew/liveness"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -378,9 +380,76 @@ func TestDuplicateSprintOwner(t *testing.T) {
 	first := child(owner, "first", contract.KindSignal, "closed")
 	bdtest.New(t, dup, owner, first)
 	b := SprintBoard{Tickets: []jira.SprintTicket{tk}}
-	b.findIdle(nil, idleMap([]bd.Bead{owner}), SprintBoard{})
+	b.resolveOwners(nil, idleMap([]bd.Bead{owner}), SprintBoard{})
 	if b.Tickets[0].Idle != "" || b.Tickets[0].Owner != "ini" {
 		t.Fatal(b.Tickets)
+	}
+}
+
+func TestSweepFeedbackReadsOnceAndRefreshes(t *testing.T) {
+	ini := mk("ini", contract.KindInitiative, "open")
+	old := child(ini, "old", contract.KindCheckpoint, "closed")
+	old.ExternalRef = "jira-EX-1"
+	alias := mk("alias", contract.KindSignal, "closed")
+	alias.ExternalRef, alias.CloseReason = "jira-EX-2", "duplicate: old"
+	cp := child(ini, "cp", contract.KindCheckpoint, "open")
+	store := bdtest.New(t, ini, old, alias, cp)
+	if err := store.Supersede(old.ID, cp.ID); err != nil {
+		t.Fatal(err)
+	}
+	sweep := func() SprintBoard {
+		tk := recoveryTicket()
+		tk.Key = "EX-2"
+		b := SprintBoard{Tickets: []jira.SprintTicket{tk, {Key: "EX-3", Parent: tk.Key}},
+			Pending: []Change{{Ticket: "EX-3"}, {Ticket: tk.Key, Delivered: true, Owner: old.ID}}}
+		before := len(store.Calls())
+		b.resolveOwners(nil, idleMap([]bd.Bead{ini, cp}), SprintBoard{})
+		if calls := store.Calls()[before:]; !slices.Equal(calls, []string{"Skeleton"}) {
+			t.Fatal(calls)
+		}
+		return b
+	}
+	b := sweep()
+	if b.Tickets[0].Owner != ini.ID || b.WorkOwners["EX-2"].Checkpoint != cp.ID || b.WorkOwners["EX-3"].Checkpoint != cp.ID {
+		t.Fatal(b.Tickets, b.WorkOwners)
+	}
+	store.Mutate(alias.ID, func(x *bd.Bead) { x.CloseReason = "duplicate: missing" })
+	b = sweep()
+	if b.Tickets[0].Idle != "check-owner" || !b.WorkOwners["EX-2"].Unresolved || !b.WorkOwners["EX-3"].Unresolved {
+		t.Fatal("stale owner", b.Tickets, b.WorkOwners)
+	}
+}
+
+func TestSweepDoesNotRouteAChangedReference(t *testing.T) {
+	ini := mk("ini", contract.KindInitiative, "open")
+	ini.ExternalRef = "jira-EX-1"
+	store := bdtest.New(t, ini)
+	open := idleMap([]bd.Bead{ini})
+	// The assignment changed between OpenList and the history read.
+	store.Mutate(ini.ID, func(x *bd.Bead) { x.ExternalRef = "jira-EX-2" })
+	b := SprintBoard{Pending: []Change{{Ticket: "EX-1"}, {Ticket: "EX-2"}}}
+	b.resolveOwners(nil, open, SprintBoard{})
+	for _, key := range []string{"EX-1", "EX-2"} {
+		if got := b.WorkOwners[key]; !got.Unresolved || got.destination() != "" {
+			t.Errorf("routed %s using inconsistent data: %+v", key, got)
+		}
+	}
+}
+
+func TestSweepFeedbackReadFailureDoesNotRouteToDirectOwner(t *testing.T) {
+	ini := mk("ini", contract.KindInitiative, "open")
+	ini.ExternalRef = "jira-EX-1"
+	open := []bd.Bead{ini}
+	store := bdtest.New(t, ini)
+	store.FailOn("Skeleton", "*", errors.New("timeout"))
+	b := SprintBoard{Tickets: []jira.SprintTicket{recoveryTicket()}, Pending: []Change{{Ticket: "EX-1", ID: "change"}}}
+	b.resolveOwners(nil, idleMap(open), SprintBoard{})
+	b.route(t.TempDir(), open)
+	if o := b.WorkOwners["EX-1"]; !o.Unresolved || b.Tickets[0].Idle != "check-owner" || b.Pending[0].Owner != "" || b.Pending[0].Delivered {
+		t.Fatal(b.Tickets, b.WorkOwners, b.Pending)
+	}
+	if calls := store.Calls(); !slices.Equal(calls, []string{"Skeleton"}) {
+		t.Fatal(calls)
 	}
 }
 
@@ -395,14 +464,14 @@ func TestRouteFoldedJiraMirror(t *testing.T) {
 	open := []bd.Bead{ini, cp}
 	b := SprintBoard{Tickets: []jira.SprintTicket{recoveryTicket()}, Pending: []Change{{Ticket: "EX-1", ID: "change"}}}
 	for range 2 {
-		b.resolveFeedback(idleMap(open))
+		b.resolveOwners(nil, idleMap(open), SprintBoard{})
 		b.route(t.TempDir(), open)
 	}
 	notes, err := bd.Comments("cp")
 	if err != nil || len(notes) != 1 || b.Pending[0].Owner != "cp" || !b.Pending[0].Delivered || TicketOf(cp, idleMap(open)) != "EX-2" {
 		t.Fatal(b, notes, err)
 	}
-	b.resolveFeedback(idleMap([]bd.Bead{ini}))
+	b.resolveOwners(nil, idleMap([]bd.Bead{ini}), SprintBoard{})
 	b.route(t.TempDir(), []bd.Bead{ini})
 	if b.Pending[0].Delivered || b.Pending[0].Owner != "" {
 		t.Fatal("routed to absent checkpoint")
@@ -414,7 +483,7 @@ func TestFeedbackNoBindingFromTitleOrCycle(t *testing.T) {
 	sig.ExternalRef = "jira-EX-1"
 	sig.Title = "EX-2 duplicate of cp"
 	bdtest.New(t, sig)
-	if _, err := resolveOwner("EX-1", idleMap([]bd.Bead{sig})); err == nil {
+	if _, err := resolveOwner("EX-1", idleMap([]bd.Bead{sig}), bd.Feedback{}); err == nil {
 		t.Fatal("inferred a binding")
 	}
 	sig.Parent = sig.ID
@@ -431,14 +500,14 @@ func TestFeedbackPartialHeldAndConflicting(t *testing.T) {
 	b.ExternalRef = a.ExternalRef
 	open := idleMap([]bd.Bead{a, b})
 	bdtest.New(t, a, b)
-	if _, err := resolveOwner("EX-1", open); err == nil {
+	if _, err := resolveOwner("EX-1", open, bd.Feedback{}); err == nil {
 		t.Fatal("two destinations")
 	}
 	if o, err := ownerPath("a", open); err != nil || !o.Held {
 		t.Fatal(o, err)
 	}
 	board := SprintBoard{GraphError: true, Pending: []Change{{Ticket: "EX-1"}}}
-	board.resolveFeedback(open)
+	board.resolveOwners(nil, open, SprintBoard{})
 	if o, ok := board.WorkOwners["EX-1"]; !ok || o.destination() != "" {
 		t.Fatal("partial graph")
 	}
@@ -449,7 +518,7 @@ func TestDirectInitiativeStillNeedsRecovery(t *testing.T) {
 	a.ExternalRef = "jira-EX-1"
 	bdtest.New(t, a)
 	b := SprintBoard{Tickets: []jira.SprintTicket{recoveryTicket()}}
-	b.findIdle(nil, idleMap([]bd.Bead{a}), SprintBoard{})
+	b.resolveOwners(nil, idleMap([]bd.Bead{a}), SprintBoard{})
 	if b.Tickets[0].Idle != "no-stage" {
 		t.Fatal(b.Tickets)
 	}
@@ -463,7 +532,7 @@ func TestFeedbackForkedLineage(t *testing.T) {
 	x.CausedBy = s.ID
 	y.CausedBy = s.ID
 	bdtest.New(t, a, s, x, y)
-	if _, err := resolveOwner("EX-1", idleMap([]bd.Bead{a, x, y})); err == nil {
+	if _, err := resolveOwner("EX-1", idleMap([]bd.Bead{a, x, y}), bd.Feedback{}); err == nil {
 		t.Fatal("chose one of two checkpoints")
 	}
 }
