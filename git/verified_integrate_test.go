@@ -48,7 +48,7 @@ func TestVerifyCheckpointSuite(t *testing.T) {
 func TestUnchangedBuildNeedsDeliveryEvidence(t *testing.T) {
 	integrateRepo(t)
 	head := mustGit(t, "rev-parse", "HEAD")
-	_, _, err := Repo("").IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", head, "", "", false)
+	_, _, err := Repo("").IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", head, "", "", "")
 	if !errors.Is(err, ErrMissingIntegration) || errors.Is(err, ErrVerificationStale) {
 		t.Fatalf("expected missing delivery, got %v", err)
 	}
@@ -142,7 +142,11 @@ func TestAlignRetryKeepsBothHistories(t *testing.T) {
 			mustGit(t, "restore", "mine")
 			err := r.AlignRetry("b1", integCP)
 			if conflict {
-				if err == nil || mustGit(t, "rev-parse", "HEAD") != head || mustGit(t, "status", "--porcelain") != "" {
+				var c *AlignmentConflict
+				if !errors.As(err, &c) || c.Head != head || c.Tip != mustGit(t, "rev-parse", integCP) {
+					t.Fatal("missing exact conflict pair", err)
+				}
+				if mustGit(t, "rev-parse", "HEAD") != head || mustGit(t, "status", "--porcelain") != "" {
 					t.Fatal("conflict changed retained checkout")
 				}
 				return
@@ -154,9 +158,13 @@ func TestAlignRetryKeepsBothHistories(t *testing.T) {
 			if err := r.AlignRetry("b1", integCP); err != nil || mustGit(t, "rev-parse", "HEAD") != aligned {
 				t.Fatal("not idempotent", err)
 			}
-			sha, _, err := r.IntegrateVerifiedBuild(integCP, "b1", "Build", "Build: b1", aligned, "", "", false)
+			sha, _, err := r.IntegrateVerifiedBuild(integCP, "b1", "Build", "Build: b1", aligned, "", "", "")
 			if err != nil || sha == "" || mustGit(t, "rev-parse", sha+"^{tree}") != mustGit(t, "rev-parse", aligned+"^{tree}") {
 				t.Fatal("aligned publication", err)
+			}
+			again, _, err := r.IntegrateVerifiedBuild(integCP, "b1", "Build", "Build: b1", aligned, "", "", "")
+			if err != nil || again != "" || mustGit(t, "rev-parse", integCP) != sha {
+				t.Fatal("repeated close lost the original publication", again, err)
 			}
 		})
 	}
@@ -176,7 +184,7 @@ func TestVerifiedSquashDoesNotImportMainline(t *testing.T) {
 	mustGit(t, "-C", root, "commit", "-qm", "upstream")
 	mustGit(t, "merge", "--no-edit", r.Mainline())
 	head := mustGit(t, "rev-parse", "HEAD")
-	_, _, err := r.IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", head, "", "", false)
+	_, _, err := r.IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", head, "", "", "")
 	if !errors.Is(err, ErrCheckpointBehind) || mustGit(t, "rev-parse", integCP) != tip || mustGit(t, "rev-parse", "HEAD") != head {
 		t.Fatal("upstream changes squashed into the checkpoint", err)
 	}
@@ -187,7 +195,7 @@ func TestVerifiedSquashDoesNotImportMainline(t *testing.T) {
 	}
 	mustGit(t, "add", "local")
 	mustGit(t, "commit", "-qm", "slice")
-	if _, _, err = r.IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", mustGit(t, "rev-parse", "HEAD"), "", "", false); err != nil {
+	if _, _, err = r.IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", mustGit(t, "rev-parse", "HEAD"), "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 }
