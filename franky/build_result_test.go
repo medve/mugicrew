@@ -203,6 +203,11 @@ func TestVerificationReuseGuidance(t *testing.T) {
 			t.Errorf("%s prompt has the wrong missing-upstream-fix advice, pinned = %v", name, tc.pinned)
 		}
 	}
+	for _, prompt := range []string{build, critique} {
+		if !strings.Contains(prompt, "commit self-review fixes before starting checks reserved for the final tree, even in the background") {
+			t.Error("final checks may start before self-review is complete")
+		}
+	}
 	if !strings.Contains(conflict, "`verification_checks` for the next owner and Review") {
 		t.Error("the Conflict prompt must explain its receipt")
 	}
