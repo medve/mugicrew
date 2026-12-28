@@ -187,6 +187,7 @@ func TestRetainedBuildConflict(t *testing.T) {
 	for _, action := range []string{
 		"resolve", "retry", "discard", "failed", "unmerged", "manual", "evidence", "now-evidence",
 		"superseded", "quota", "pending", "already-merging", "replaced", "decision",
+		"lost-decision", "lost-repair", "lost-quota", "lost-invalid",
 	} {
 		t.Run(action, func(t *testing.T) {
 			g := rewriteRepo(t)
@@ -216,22 +217,24 @@ func TestRetainedBuildConflict(t *testing.T) {
 				if g("rev-parse", "HEAD") != head || g("status", "--porcelain") != "" {
 					t.Fatal("handoff touched the retained tree")
 				}
-				switch action {
-				case "quota":
-					return "", &contract.LimitError{Err: errors.New("quota")}
-				case "decision":
-					return `{"build_result":"hold","detail":"Which requirement supersedes the other?"}`, nil
-				case "discard", "failed", "superseded":
+				if strings.HasPrefix(action, "lost-") || action == "discard" || action == "failed" || action == "superseded" {
 					g("reset", "--hard", tip)
-					if action == "failed" {
-						return "", errors.New("worker failed")
-					}
-					if action == "superseded" {
-						return "", bd.ErrSuperseded
-					}
-					fallthrough
-				case "retry":
-					return `{"build_result":"retry","cause":"verification-gap","detail":"not ready"}`, nil
+				}
+				switch action {
+				case "quota", "lost-quota":
+					return "", &contract.LimitError{Err: errors.New("quota")}
+				case "decision", "lost-decision":
+					return `{"build_result":"hold","detail":"Which requirement supersedes the other?"}`, nil
+				case "lost-repair":
+					return `{"build_result":"hold","cause":"technical-repair","repair":"fix-1","detail":"repair needed"}`, nil
+				case "lost-invalid":
+					return "not JSON", nil
+				case "failed":
+					return "", errors.New("worker failed")
+				case "superseded":
+					return "", bd.ErrSuperseded
+				case "retry", "discard":
+					return `{"build_result":"retry","cause":"local-check","detail":"not ready"}`, nil
 				case "manual":
 					f.Mutate(b.ID, func(v *bd.Bead) { v.Labels = append(v.Labels, "paused:manual") })
 				case "now-evidence":
@@ -282,6 +285,10 @@ func TestRetainedBuildConflict(t *testing.T) {
 			if cur.HasLabel(bd.VerificationRetryUsedLabel) != (action == "retry" || action == "replaced") {
 				t.Fatal("wrong retry disposition", err, cur.Labels)
 			}
+			var limit *contract.LimitError
+			if errors.As(err, &limit) != strings.HasSuffix(action, "quota") {
+				t.Fatal("wrong quota signal", err)
+			}
 			switch action {
 			case "manual", "superseded", "quota":
 				if bd.PausedBy(cur, bd.PausedNotBuilt) || bd.PausedBy(cur, bd.PausedManual) != (action == "manual") {
@@ -292,8 +299,20 @@ func TestRetainedBuildConflict(t *testing.T) {
 				if !bd.PausedBy(cur, bd.PausedNotBuilt) {
 					t.Fatal("missing technical hold", err)
 				}
-				if action == "decision" && session.HoldOf(cur).Reason != "needs-human" {
+				if strings.HasSuffix(action, "decision") && session.HoldOf(cur).Reason != "needs-human" {
 					t.Fatal("lost decision", cur.Metadata)
+				}
+				if strings.HasPrefix(action, "lost-") {
+					notes, _ := f.Comments(b.ID)
+					if len(notes) == 0 || !strings.Contains(notes[0].Text, head) || !strings.Contains(notes[0].Text, tip) {
+						t.Fatal("lost recovery evidence", notes)
+					}
+					if action == "lost-decision" && !strings.Contains(notes[0].Text, "Which requirement") {
+						t.Fatal("lost question", notes)
+					}
+					if action == "lost-repair" && (session.HoldOf(cur).Repair != "" || !strings.Contains(notes[0].Text, "fix-1")) {
+						t.Fatal("repair alone cannot restore the original history", notes)
+					}
 				}
 			}
 		})
@@ -312,27 +331,47 @@ func TestRetainedBuildNoChangeUsesSameSiblingProof(t *testing.T) {
 			g("commit", "--allow-empty", "-qm", "retained")
 			head := g("rev-parse", "HEAD")
 			g("merge", "--no-edit", tip)
+			cut := g("rev-parse", "main^")
+			g("update-ref", git.CutRef("build"), cut)
 			b := bd.Bead{ID: "build", Kind: contract.KindBuild, Parent: "cp", Status: "open"}
 			cp := bd.Bead{ID: "cp", Kind: contract.KindCheckpoint, Status: "open", Container: true}
 			sibling := bd.Bead{ID: "sibling", Parent: "cp", Kind: contract.KindBuild, Status: "closed", CloseReason: bd.BuiltReason}
 			f := bdtest.New(t, cp, sibling, bdtest.Claimed(b))
 			a := buildAttempt{started: b, startTip: tip, base: g("rev-parse", "main"),
-				alignment: &git.AlignmentConflict{Head: head, Tip: tip, Checkpoint: "refs/heads/checkpoint/cp"}}
+				alignment: &git.AlignmentConflict{Head: head, Tip: tip}}
 			prev := integrateVerifiedNoChange
 			t.Cleanup(func() { integrateVerifiedNoChange = prev })
 			accepted := false
-			integrateVerifiedNoChange = func(b bd.Bead, wt, head string) error {
+			integrateVerifiedNoChange = func(b bd.Bead, wt, head, proofTip string) error {
+				if proofTip != tip {
+					t.Fatalf("wrong evidence tip: %s", proofTip)
+				}
 				if moved {
 					g("branch", "-f", "checkpoint/cp", "main")
 				}
-				err := prev(b, wt, head)
+				err := prev(b, wt, head, proofTip)
 				accepted = err == nil
 				return err
 			}
 			line := verifiedLine(`"no_change":{"evidence":"sibling delivered"},`)
 			err := a.completeBuild(stubCtx{&recordingHarness{}}, f.Bead(b.ID), strings.ReplaceAll(line, verifiedHead, g("rev-parse", "HEAD")))
 			cur := f.Bead(b.ID)
-			if !accepted || (err != nil) != moved || cur.HasLabel(bd.VerificationRetryUsedLabel) != moved || moved && !cur.Open() {
+			if moved && g("rev-parse", git.CutRef("build")) != cut {
+				t.Fatal("a refused claim advanced the cut and would discard the effort on reuse")
+			}
+			if moved {
+				merged := g("rev-parse", "HEAD")
+				g("switch", "-q", "main")
+				wt, done, err := git.NewEffortWorktree("build", "checkpoint/cp", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer done()
+				if g("-C", wt, "rev-parse", "HEAD") != merged {
+					t.Fatal("native retry replaced the retained effort")
+				}
+			}
+			if accepted == moved || (err != nil) != moved || cur.HasLabel(bd.VerificationRetryUsedLabel) != moved || moved && !cur.Open() {
 				t.Fatalf("accepted=%v moved=%v labels=%v err=%v", accepted, moved, cur.Labels, err)
 			}
 		})

@@ -23,8 +23,8 @@ func (r Repo) CheckSquashBase(tip, head, base string) error {
 
 // AlignmentConflict leaves both commits untouched for the owning Build.
 type AlignmentConflict struct {
-	Repo                  Repo
-	Head, Tip, Checkpoint string
+	Repo      Repo
+	Head, Tip string
 }
 
 func (c *AlignmentConflict) Error() string {
@@ -72,7 +72,7 @@ func (r Repo) AlignRetry(id, checkpoint string) error {
 		if err != nil {
 			var exit *exec.ExitError
 			if errors.As(err, &exit) && exit.ExitCode() == 1 && len(conflictPaths(tree)) > 0 {
-				return &AlignmentConflict{Repo: r, Head: head, Tip: tip, Checkpoint: "refs/heads/" + checkpoint}
+				return &AlignmentConflict{Repo: r, Head: head, Tip: tip}
 			}
 			return fmt.Errorf("cannot align retained effort with checkpoint %s: %w", tip, err)
 		}

@@ -570,13 +570,10 @@ func skipLandedConflict(ctx contract.Ctx, b bd.Bead) (bool, error) {
 // else finish.
 func (a buildAttempt) runAndFinish(ctx contract.Ctx, inv contract.Invocation) error {
 	fresh, line, res, open, err := bd.RunSession(ctx, inv, bd.Show)
-	// A retry could otherwise start from a reset branch and forget the retained work.
-	var limit *contract.LimitError
-	if c := a.alignment; c != nil && open && fresh.ID == a.started.ID && !bd.Paused(fresh) &&
-		!errors.Is(err, bd.ErrSuperseded) && !errors.As(err, &limit) {
-		if ok, readErr := c.Repo.Contains("refs/heads/"+git.EffortBranch(fresh.ID), c.Head); !ok {
-			hold := session.HoldBuild(fresh, "retry-base", "retry-base", c.Error()+". Restore the retained history before retrying.")
-			return errors.Join(err, readErr, hold)
+	failed := res.Exit != 0 || res.Signal != "" || res.Summary.IsError
+	if (err != nil || failed) && open && fresh.ID == a.started.ID && !bd.Paused(fresh) && !errors.Is(err, bd.ErrSuperseded) {
+		if loss := a.retainedLoss(); loss != "" {
+			return errors.Join(err, recordBuildHold(fresh, session.BuildHold{Reason: "retry-base"}, loss))
 		}
 	}
 	if err != nil {
@@ -591,7 +588,7 @@ func (a buildAttempt) runAndFinish(ctx contract.Ctx, inv contract.Invocation) er
 	if !open {
 		return nil
 	}
-	if res.Exit != 0 || res.Signal != "" || res.Summary.IsError {
+	if failed {
 		return errors.New("Build provider did not finish successfully")
 	}
 	return a.finishSession(ctx, fresh, buildResultLine(res.Output, line))

@@ -51,6 +51,25 @@ var verifiedCommit = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 func shortEvidence(s string) bool { return strings.TrimSpace(s) != "" && len(s) <= 1024 }
 
+// A retry after a reset would start from the new branch and forget the old work.
+func (a buildAttempt) retainedLoss() string {
+	if c := a.alignment; c != nil {
+		ok, err := c.Repo.Contains("refs/heads/"+git.EffortBranch(a.started.ID), c.Head)
+		if err != nil {
+			return c.Error() + ". Could not confirm retained history: " + err.Error()
+		}
+		if !ok {
+			return c.Error() + ". Restore the retained history before retrying."
+		}
+	}
+	return ""
+}
+
+func recordBuildHold(b bd.Bead, h session.BuildHold, detail string) error {
+	metaErr := bd.SetMetadataUnder(b.ID, session.HoldKey, h, bd.UnderClaim(b.ID))
+	return errors.Join(holdBuild(b, h.Reason, "hold", detail), metaErr)
+}
+
 // completeBuild leaves holds with the original effort and hands off a successful
 // close only after publishing the verified Git tree. Run-now can repair existing
 // retryable pauses, but a pause added while the worker ran always takes priority.
@@ -65,6 +84,17 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return errors.Join(err, fmt.Errorf("Build has an inherited hold %q", cause))
 	}
 	report, err := parseBuildResult(line)
+	if loss := a.retainedLoss(); loss != "" {
+		if err == nil && report.Status == "hold" && report.Cause == "" {
+			report.Detail += "\n" + loss
+		} else {
+			// Completing a linked repair cannot restore the original branch.
+			if err == nil && report.Status == "hold" {
+				loss += fmt.Sprintf("\n%s %s: %s", report.Cause, report.Repair, report.Detail)
+			}
+			return recordBuildHold(fresh, session.BuildHold{Reason: "retry-base"}, loss)
+		}
+	}
 	if started.Kind == contract.KindConflict {
 		if deferred, err := deferUnpublishedConflict(fresh, line); deferred {
 			return err
@@ -90,8 +120,7 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		if report.Cause != "" {
 			h = session.BuildHold{Reason: report.Cause, Repair: report.Repair}
 		}
-		metaErr := bd.SetMetadataUnder(fresh.ID, session.HoldKey, h, bd.UnderClaim(fresh.ID))
-		return errors.Join(holdBuild(fresh, h.Reason, report.Status, report.Detail), metaErr)
+		return recordBuildHold(fresh, h, report.Detail)
 	case "behind-mainline":
 		if started.Kind == contract.KindConflict {
 			return holdBuild(fresh, "needs-human", "behind-mainline", report.Detail)
@@ -128,18 +157,11 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return err
 	}
 	integrate := integrateVerifiedBuild
-	var proofTip string
 	if c := a.alignment; c != nil {
 		_, hasTip := git.ParseTip(fresh.Description)
 		_, hasBase := git.ParseBase(fresh.Description)
 		if bd.DeclaresEvidenceOnly(fresh) || hasTip || hasBase {
 			return holdBuild(fresh, "retry-base", "retry-base", c.Error()+". The Build assignment changed.")
-		}
-		if report.NoChange != nil {
-			// Sibling evidence belongs to the tip that supplied its trailer.
-			if proofTip, err = c.Repo.Head(c.Checkpoint); err != nil {
-				return err
-			}
 		}
 	}
 	evidenceTip := "" // the unchanged tip an evidence-only slice is accepted on
@@ -149,7 +171,6 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			return errors.New("combined verification requires a valid Checkpoint assignment")
 		}
 	} else if report.NoChange != nil {
-		integrate = integrateVerifiedNoChange
 		// A pinned Critique rewrite is the work itself, like a Conflict's: the same
 		// invalid-result retry, never a hold.
 		_, hasBase := git.ParseBase(fresh.Description)
@@ -167,6 +188,7 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		}
 		// Otherwise the claim must name where the scope lives, and that place must exist on
 		// the Checkpoint, before the tree comparison in Git is allowed to publish nothing.
+		proofTip := evidenceTip
 		if evidenceTip != "" {
 			if i := slices.IndexFunc(report.Checks, func(c buildCheck) bool { return c.Status != "passed" }); i >= 0 {
 				detail := fmt.Sprintf("an evidence-only slice needs every check observed: %q is %s", report.Checks[i].Name, report.Checks[i].Status)
@@ -175,11 +197,14 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 				}
 				return holdBuild(fresh, "integration", "verification-gap", detail)
 			}
-		} else if err := verifyNoChangeEvidence(fresh, wt, report.NoChange.Evidence); err != nil {
+		} else if proofTip, err = verifyNoChangeEvidence(fresh, wt, report.NoChange.Evidence); err != nil {
 			if !bd.Paused(fresh) {
 				return retryBuild(fresh, "invalid-no-change-evidence", err.Error())
 			}
 			return holdBuild(fresh, "integration", "invalid-no-change-evidence", err.Error())
+		}
+		integrate = func(b bd.Bead, wt, head string) error {
+			return integrateVerifiedNoChange(b, wt, head, proofTip)
 		}
 	}
 	if a.base != "" {
@@ -219,15 +244,6 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			return retryBuild(fresh, "checkpoint-moved", err.Error())
 		}
 		return holdBuild(fresh, "integration", "verified-integration", fmt.Sprintf("verified integration failed: %v", err))
-	}
-	if proofTip != "" {
-		tip, err := a.alignment.Repo.Head(a.alignment.Checkpoint)
-		if err != nil {
-			return err
-		}
-		if tip != proofTip {
-			return retryBuild(fresh, "checkpoint-moved", "recheck sibling evidence on the new tip")
-		}
 	}
 	if parent.HasLabel(bd.DeferredSuite) && report.FullSuite.Status == "passed" {
 		if err := recordSuite(fresh, parent, wt, report.Head, dbPassed, spec); err != nil {

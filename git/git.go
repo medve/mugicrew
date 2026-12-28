@@ -2918,18 +2918,24 @@ func (r Repo) VerifyCheckpointSuite(container, id, verified string) error {
 
 // IntegrateVerifiedBuild squashes the exact reviewed tree without rebasing it
 // after verification. The container CAS owns the held and landed checks, and a
-// no_change acceptance (nothing committed) passes the same refusal under the land
-// lock. A verification that does not match the effort HEAD or a clean tree, or
-// one the Checkpoint outran, is ErrVerificationStale: retryable.
-func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, pin, base string, noChange bool) (string, int, error) {
+// nonempty noChangeTip binds a no-change claim to the commit that proved it.
+// The same refusal applies under the land lock. A verification that does not
+// match the effort HEAD or a clean tree, or one the Checkpoint outran,
+// is ErrVerificationStale: retryable.
+func (r Repo) IntegrateVerifiedBuild(container, id, subject, trailer, verified, pin, base, noChangeTip string) (string, int, error) {
 	head, err := r.VerifyEffortHead(id, verified)
 	if err != nil {
 		return "", 0, err
 	}
+	noChange := noChangeTip != ""
 	if noChange && pin != "" {
 		return "", 0, errors.New("a Critique rewrite of a pinned Checkpoint tip cannot be a no-change slice")
 	}
 	return r.integrateLoop(container, func(tip string) (string, error) {
+		// An equal tree can have different member trailers after a rewrite.
+		if noChange && tip != noChangeTip {
+			return "", ErrVerificationStale
+		}
 		if pin != "" {
 			if !r.IsAncestor(base, head) || head == pin {
 				return "", errors.New("expected a verified Critique rewrite on its pinned base")
