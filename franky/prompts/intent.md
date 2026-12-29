@@ -88,7 +88,7 @@ Confirm any needed locked build passed before serving. Storybook builds are
 heavy too.
 For required Angular `nx serve` or equivalent heavy watch compilation, keep
 one job across edits and filters under the heavy lock through shutdown. Read its
-log for readiness and rebuilds while it runs. Run focused filters against its
+log for rebuilds while it runs. Run focused filters against its
 URL without reacquiring the lock. After changing app build inputs, confirm a
 successful rebuild and verify the changed behavior. Use fresh browser state and
 assertions per run.
@@ -101,8 +101,7 @@ Run required typechecks on final inputs after any watch has stopped.
 Capture each check's output and exit status on the first run, before cleanup or
 log display. Record expected control failures and propagate unexpected failures
 through the wrapper's exit status. Keep failure details before a shared runner
-log is overwritten. For direct Nx comparisons,
-`--output-style=static` can capture those details in each run's own log.
+log is overwritten. Use a separate log for each direct Nx comparison.
 Prefer foreground runs for unlocked checks. For heavy Claude Bash jobs set
 `run_in_background=true` and `timeout=7200000` (ms) before launch. Elsewhere
 request background execution and the same timeout where supported. Keep the
@@ -183,7 +182,7 @@ An interrupted log leaves verification pending.
   target per `docs/development/ci-conventions.md`.
 {{- if eq .VerificationRepo "caselaw-project"}}
   If Nx is needed and the install is missing or stale, run `scripts/worktree-refresh.sh`
-  directly on the clean linked worktree before tracked edits. Reuse valid installs
+  without `flock` on the clean linked worktree before tracked edits. Reuse valid installs
   and preserve existing edits.
   For mocked cases with relative navigation, first verify your worktree's server
   is ready. Then prefix only the focused Nx command with `E2E_TARGET=local` and
@@ -200,9 +199,10 @@ An interrupted log leaves verification pending.
   `node:http` listener bound to `127.0.0.1` on a free port. If repeated checks on
   stable inputs justify building a missing bundle, use the cacheable CI command
   `pnpm nx run caselaw-web-app:build-ng:development --source-map=false`.
-  For a required Angular watch with ephemeral-port support, use the existing
-  lock with `env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1`.
-  Verify ownership at the URL printed after binding.
+  For a required Angular watch with ephemeral-port support, use the existing heavy wrapper with
+  `env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1 --output-style=stream`.
+  Confirm HTTP readiness at the listener owned by your worktree's serve process,
+  even if the log is quiet or colored.
   Use the designated runner and inputs for live, fixed-endpoint, incompatible
   fixture, full and pinned checks.
 {{- end}}
