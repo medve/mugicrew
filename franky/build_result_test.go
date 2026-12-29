@@ -484,3 +484,29 @@ func TestHoldKeepsLongReproductionWithoutRetry(t *testing.T) {
 		}
 	}
 }
+
+// A sibling landing mid-run makes the engine reject the result, so an ordinary
+// slice checks the tip itself. A pinned rewrite and a combined run must not merge.
+func TestBuildPromptChecksForMovedCheckpoint(t *testing.T) {
+	const check = "git merge-base --is-ancestor checkpoint/ws-cp HEAD"
+	inv, err := contract.NewInvocation("mc-x", implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := strings.Join(strings.Fields(inv.Prompt), " ")
+	for _, want := range []string{check, "before each heavy final check and again right before your result",
+		" HEAD` with `git merge-base ", "then merge the tip into your effort branch in this session", "rerun the checks whose inputs changed, under the reuse rules above, and report the new HEAD",
+		"start no heavy check and return `retry` with cause `local-check`"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("build prompt lacks %q", want)
+		}
+	}
+	if strings.Contains(plain, "MAINLINE") {
+		t.Error("build prompt keeps an unfilled mainline token")
+	}
+	for _, a := range []promptArgs{{BeadID: "mc-x", Checkpoint: "ws-cp", Base: "b4se", Replace: true}, {BeadID: "mc-x", Checkpoint: "ws-cp", Combined: true}} {
+		if strings.Contains(implementPrompt(a), check) {
+			t.Errorf("prompt for %+v must not tell the worker to merge the tip", a)
+		}
+	}
+}

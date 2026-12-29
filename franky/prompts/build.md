@@ -143,9 +143,19 @@ This Critique replaces its pinned Checkpoint tip. Keep the intended rebase onto
 the bead's Base. Report a hold if the Checkpoint has moved off its Tip pin and
 your verified tree has yet to be published.
 {{- else}}
-If the Checkpoint moved during this effort, bring its current tip into your
-effort branch before running those checks. Preserve the slice's work and the
-Checkpoint's changes.
+Siblings land on this Checkpoint while you work. Franky rejects a result whose HEAD
+lacks the current tip and starts a new session. Check right before each heavy final
+check and again right before your result:
+
+    git merge-base --is-ancestor checkpoint/{{.Checkpoint}} HEAD && echo current || echo moved
+
+If it moved, compare `git merge-base {{"{{"}}MAINLINE{{"}}"}} HEAD` with
+`git merge-base {{"{{"}}MAINLINE{{"}}"}} checkpoint/{{.Checkpoint}}`, then merge the tip into your effort
+branch in this session. Preserve the slice's work and the Checkpoint's changes.
+If the two bases matched, rerun the checks whose inputs changed, under the reuse rules
+above, and report the new HEAD. If they differed, the Checkpoint has a new mainline
+base and needs a new session: start no heavy check and return `retry` with cause
+`local-check`, naming the merged HEAD, the tested HEAD and its receipts.
 {{- end}}
 {{end}}Do not run `mugicrew integrate` yourself.
 
