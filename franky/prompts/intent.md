@@ -76,7 +76,9 @@ on the same HEAD in one focused run when the runner supports it. Preserve phase
 order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
 mutable stack across worktrees.
 
-Capture output and exit status on the first run. Reuse the runner's log.
+Capture output and exit status on the first run. Keep each run's failure details
+before a shared runner log is overwritten. For direct Nx comparisons,
+`--output-style=static` can capture those details in each run's own log.
 Use this Bash wrapper only for heavy work. Pass a safe label identifying the
 command or target and scope, followed by the command and its arguments.
 Keep credentials and sensitive arguments out of the label.
