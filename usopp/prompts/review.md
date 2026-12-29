@@ -113,8 +113,9 @@ caselaw-project use `test-run.sh` for supported files. Never run a full suite du
 Other workers wait on `/tmp/mugicrew-heavy.lock`. If a browser check is still needed
 after reading the evidence, first reuse a bundle whose build inputs match the pin.
 Otherwise build in your own disposable tree at the pin, never in the Checkpoint or a
-shared checkout. Never install through a linked `node_modules`: other workers use it.
-If pnpm refuses to start there, treat the check as not run under the rules above.
+shared checkout. Give that tree its own `pnpm install --frozen-lockfile`, without the lock.
+Never install through a linked `node_modules`: other workers use it. If the install
+fails, treat the check as not run under the rules above.
 Build once with `flock /tmp/mugicrew-heavy.lock <build command>` and the Nx cache on.
 After the lock is released, serve the finished bundle and run the filters without it.
 If the check needs the dev server itself, start it under the lock with
