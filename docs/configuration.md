@@ -386,7 +386,8 @@ against its URL without reacquiring the lock. After changing app build inputs,
 confirm a successful rebuild and verify the changed behavior. Use fresh browser
 state and assertions per run. Use a dedicated free loopback port and verify the
 listener serves that worktree and tests use its URL.
-Confirm exclusive ownership for fixed ports. Bound readiness and rebuild waits.
+Confirm exclusive ownership for fixed ports. Bound readiness and rebuild waits, and
+end them at once when the server process has exited.
 Stop only your server and confirm its listener is gone when the cycle ends,
 before another heavy job, unrelated work or idle waits. Run required typechecks
 on final inputs after any watch has stopped.

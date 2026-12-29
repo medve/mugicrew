@@ -115,7 +115,7 @@ func TestPrototypePromptSeparatesHeavySetupFromFocusedChecks(t *testing.T) {
 		"only when the check needs the dev server itself", "`timeout --foreground -k 30s 10m pnpm exec <command>`", "without reacquiring the lock",
 		"`run_in_background=true` and `timeout=7200000` (ms): the limit also counts the queue",
 		"After changing app build inputs", "verify the changed behavior", "fresh browser state and assertions",
-		"its listener is gone", "before another heavy job", "typechecks on final inputs after any watch has stopped",
+		"its listener is gone", "at once when the server process has exited", "before another heavy job", "typechecks on final inputs after any watch has stopped",
 		"Follow background jobs by ID through completion",
 	} {
 		if !strings.Contains(flat, want) {

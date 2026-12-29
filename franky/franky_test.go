@@ -287,7 +287,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"if available and its build inputs match", "hold the heavy lock only to compile, not to serve the bundle or run filters", "Broad suites and inseparable stacks stay under the lock",
 				"only when the check needs the dev server itself", "`timeout --foreground -k 30s 10m pnpm exec <command>`", "without reacquiring the lock",
 				"After changing app build inputs", "verify the changed behavior", "fresh browser state and assertions",
-				"its listener is gone", "before another heavy job", "typechecks on final inputs after any watch has stopped",
+				"its listener is gone", "at once when the server process has exited", "before another heavy job", "typechecks on final inputs after any watch has stopped",
 				"broad suites such as Corpus `make check` and `make -j check`",
 				"`pnpm install --frozen-lockfile` without `flock`", "Use this Bash wrapper only for heavy work",
 				"Capture each check's output and exit status on the first run", "Use a separate log for each direct Nx comparison",
