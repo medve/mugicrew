@@ -1129,9 +1129,14 @@ func pipelineFailed(l, cp bd.Bead, lg legs, base string, mr *forge.MR) (bool, er
 	}
 	if cp.Kind == contract.KindChart {
 		if len(held) == 0 && len(jobs) > 0 {
-			if filed, err := rebaseFailedChart(l, cp, lg, base, mr, errandFacts); err != nil {
+			outcome, err := rebaseFailedChart(l, cp, lg, base, mr, errandFacts)
+			if err != nil {
 				return true, err
-			} else if filed {
+			}
+			switch outcome {
+			case chartRebaseInactiveLanding:
+				return true, nil
+			case chartRebaseHandled:
 				landOutcome(lg, l, eventlog.LandPipelineFailed, iid, "pipeline", pl.ID, "rebase", true)
 				return true, closeIfOpen(l, "obsolete: pipeline failed")
 			}

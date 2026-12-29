@@ -4,14 +4,17 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/bd/bdtest"
+	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/forge"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/rebase"
 )
 
 func TestChartPipelineRecovery(t *testing.T) {
@@ -21,23 +24,52 @@ func TestChartPipelineRecovery(t *testing.T) {
 		"review", "infra", "repeat", "concurrent request", "matching request", "human request",
 		"late landing hold", "late chart hold", "late ancestor hold", "late blocker", "late policy withdrawal",
 		"late review", "late used allowance",
+		"late review closes landing", "late landing hold with red target",
+		"workspace policy disabled", "workspace policy withdrawn", "local policy withdrawn",
 	} {
 		t.Run(tc, func(t *testing.T) {
-			t.Chdir(t.TempDir())
-			if err := exec.Command("git", "init", "-q").Run(); err != nil {
-				t.Fatal(err)
+			root := t.TempDir()
+			t.Chdir(root)
+			run := func(args ...string) {
+				t.Helper()
+				if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %v: %s", args, err, out)
+				}
 			}
+			run("init", "-q")
+			writePolicy := func(path, config string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(config), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			shared := cfglayer.SharedPath(root)
+			const disabled = "[progression]\nenabled=false\n"
 			config := "[progression]\nenabled=true\nroutine=true\nauto_rebase=true\n"
 			if tc == "outside scope" {
 				config += "initiatives=['other']\n"
 			}
 			if tc != "off" {
-				if err := os.Mkdir(".mugicrew", 0755); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(".mugicrew/config.toml", []byte(config), 0600); err != nil {
-					t.Fatal(err)
-				}
+				writePolicy(shared, config)
+			}
+			switch tc {
+			case "workspace policy disabled", "workspace policy withdrawn", "local policy withdrawn":
+				run("add", shared)
+				run("-c", "user.email=t@e.com", "-c", "user.name=t", "commit", "-qm", "Chart policy")
+				wt := filepath.Join(t.TempDir(), "chart")
+				run("worktree", "add", "-q", "--detach", wt, "HEAD")
+				t.Chdir(wt)
+			}
+			local := cfglayer.LocalPath(root)
+			switch tc {
+			case "workspace policy disabled":
+				writePolicy(shared, disabled)
+			case "local policy withdrawn":
+				writePolicy(shared, disabled)
+				writePolicy(local, config)
 			}
 			old, orig := chartMainPipeline, chartMergeBase
 			t.Cleanup(func() { chartMainPipeline, chartMergeBase = old, orig })
@@ -58,7 +90,7 @@ func TestChartPipelineRecovery(t *testing.T) {
 				switch tc {
 				case "stale main":
 					m.SHA = "old"
-				case "red":
+				case "red", "late landing hold with red target":
 					m.Status = "failed"
 				case "missing":
 					return nil, nil
@@ -88,19 +120,30 @@ func TestChartPipelineRecovery(t *testing.T) {
 			}
 			r := &jinbeSeamRec{head: "cafef00d", jobs: []forge.Job{job}}
 			g := seedLandingRig(t, r, l, cp, parent)
-			withdrawPolicy := func() {
-				t.Helper()
-				if err := os.WriteFile(".mugicrew/config.toml", []byte("[progression]\nenabled=false\n"), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
+			manualID := "ws-prev"
 			concurrent = func() {
 				switch tc {
 				case "concurrent request":
-					g.Seed(bd.Bead{ID: "ws-prev", Parent: cp.ID, Kind: contract.KindChartConflict, Status: "open", Description: "Base: base\nTip: cafef00d\nvariant: requested"})
-					withdrawPolicy()
-				case "late landing hold":
+					s := rebase.Real
+					s.Repo = func(bd.Bead) (git.Repo, string) { return "", "" }
+					s.HasBranch = func(git.Repo, string) bool { return true }
+					s.Strategy = func() (string, error) { return git.LandStrategyLocal, nil }
+					s.Landed = func(git.Repo, string) (bool, error) { return false, nil }
+					s.Base = func(git.Repo) (string, error) { return "base", nil }
+					s.Head = func(git.Repo, string) (string, error) { return "cafef00d", nil }
+					s.IsAncestor = func(git.Repo, string, string) bool { return false }
+					out, err := rebase.Request(s, cp.ID)
+					if err != nil || out.Result != rebase.Filed {
+						t.Fatalf("manual request: %+v, %v", out, err)
+					}
+					manualID = out.ID
+					writePolicy(shared, disabled)
+				case "late landing hold", "late landing hold with red target":
 					g.Mutate(l.ID, func(b *bd.Bead) { b.Labels = append(b.Labels, "paused:manual") })
+				case "late review closes landing":
+					if err := bd.Close(l.ID, "obsolete: review comment"); err != nil {
+						t.Fatal(err)
+					}
 				case "late chart hold":
 					g.Mutate(cp.ID, func(b *bd.Bead) { b.Labels = append(b.Labels, "paused:manual") })
 				case "late ancestor hold":
@@ -110,8 +153,10 @@ func TestChartPipelineRecovery(t *testing.T) {
 					if err := g.AddEdge(cp.ID, "ws-blocker", "blocks"); err != nil {
 						t.Fatal(err)
 					}
-				case "late policy withdrawal":
-					withdrawPolicy()
+				case "late policy withdrawal", "workspace policy withdrawn":
+					writePolicy(shared, disabled)
+				case "local policy withdrawn":
+					writePolicy(local, disabled)
 				case "late review":
 					g.Seed(bd.Bead{ID: "ws-review", Parent: cp.ID, Kind: contract.KindForgeReview, Status: "open"})
 				case "late used allowance":
@@ -181,8 +226,11 @@ func TestChartPipelineRecovery(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc == "matching request" || tc == "concurrent request" {
-				if len(holds) != 0 || len(kids) != 1 || kids[0].ID != "ws-prev" || g.Bead(l.ID).Open() {
+				if len(holds) != 0 || len(kids) != 1 || kids[0].ID != manualID || g.Bead(l.ID).Open() {
 					t.Fatalf("existing request blocked or replaced: %v %v", holds, kids)
+				}
+				if len(kids[0].DiscoveredFrom) != 0 || strings.Contains(kids[0].Description, "Automatic CI rebase:") {
+					t.Fatalf("manual request acquired automatic provenance: %+v", kids[0])
 				}
 				return
 			}
@@ -191,8 +239,8 @@ func TestChartPipelineRecovery(t *testing.T) {
 					t.Fatalf("holds %v conflicts %v", holds, kids)
 				}
 				wantInOrder(t, kids[0].Description, "Base: base", "Tip: cafef00d", "variant: requested", "Automatic CI rebase: !7", "Pipeline: 42")
-				if ok, err := rebaseFailedChart(l, cp, legs{}, "base", mr, nil); err != nil || !ok || reads != 1 {
-					t.Fatalf("replay: %v %v reads=%d", ok, err, reads)
+				if outcome, err := rebaseFailedChart(l, cp, legs{}, "base", mr, nil); err != nil || outcome != chartRebaseHandled || reads != 1 {
+					t.Fatalf("replay: %v %v reads=%d", outcome, err, reads)
 				}
 				if tc == "merged results" {
 					g.Mutate(kids[0].ID, func(b *bd.Bead) { b.Status = "closed" })
@@ -210,6 +258,29 @@ func TestChartPipelineRecovery(t *testing.T) {
 					}
 				}
 				return
+			}
+			switch tc {
+			case "late landing hold", "late landing hold with red target", "late review closes landing":
+				fresh := g.Bead(l.ID)
+				if tc == "late review closes landing" {
+					if fresh.Open() || fresh.CloseReason != "obsolete: review comment" {
+						t.Fatalf("review close was changed: %+v", fresh)
+					}
+				} else if !fresh.Open() || !bd.PausedBy(fresh, bd.PausedManual) {
+					t.Fatalf("paused Landing did not stay open: %+v", fresh)
+				}
+				if reads != 1 || len(holds) > 0 || len(kids) > 0 {
+					t.Fatalf("inactive Landing: reads %d, holds %v, conflicts %v", reads, holds, kids)
+				}
+				return
+			case "workspace policy disabled":
+				if reads != 0 {
+					t.Fatalf("checked the target with no workspace grant: %d reads", reads)
+				}
+			case "workspace policy withdrawn", "local policy withdrawn":
+				if reads != 1 {
+					t.Fatalf("expected withdrawal during target check: %d reads", reads)
+				}
 			}
 			wantHolds := 1
 			if tc == "late blocker" {
