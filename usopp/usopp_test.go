@@ -174,9 +174,27 @@ func TestReviewPromptShowsVerificationPlan(t *testing.T) {
 			}
 		}
 	}
-	args.Checks = []bd.PlannedCheck{{ID: "AC3", Method: "ci", Evidence: "the integration job passes"}, {ID: "AC3", Method: "ci", Evidence: "type check passes"}}
-	p := reviewPrompt(args)
-	for _, want := range []string{"Planned checks:", `AC3 | ci | "the integration job passes"`, `AC3 | ci | "type check passes"`, "each criterion's distinct outcomes"} {
+	ctxRepo(t, "")
+	stubGit(t, "beefcafe")
+	f := reviewGraph(t)
+	f.Mutate("ws-spec", func(b *bd.Bead) {
+		b.Description = `Acceptance IDs: AC8
+Verify AC8 | local | pagination browser check passes
+Verify AC8 | local | details browser check passes
+Verify AC8 | local | all browser checks pass together on the final tree
+Verify AC8 | ci | the integration job passes
+Verify AC8 | ci | type check passes`
+	})
+	stop := errors.New("worker reached")
+	h := &recordingHarness{err: stop}
+	if err := runReviewBead(t, h); !errors.Is(err, stop) || len(h.invs) != 1 || len(approvals(t)) != 0 {
+		t.Fatalf("review invocation = %d, err = %v", len(h.invs), err)
+	}
+	p := h.invs[0].Prompt
+	for _, want := range []string{"Planned checks:", `AC8 | local | "pagination browser check passes"`,
+		`AC8 | local | "details browser check passes"`, `AC8 | local | "all browser checks pass together on the final tree"`,
+		`AC8 | ci | "the integration job passes"`, `AC8 | ci | "type check passes"`, "each criterion's distinct outcomes",
+		"File a blocking Critique for missing local proof", "Include exactly these IDs: AC8"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("review prompt missing %q", want)
 		}

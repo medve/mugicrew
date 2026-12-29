@@ -68,6 +68,10 @@ other beads Franky runs separately.
 
 {{end}}{{template "verification-scope" .}}
 
+For focused checks, use filters the runner supports. Verify unfamiliar filter
+syntax against the installed runner before queuing heavy work. Confirm the
+results cover the intended cases. Keep required full runs unfiltered.
+
 {{with .Checkpoint}}Before queuing a heavy check, read `bd show {{.}}`. If it closed
 `landed:` or you confirmed its MR merged, stop testing and leave the bead open.
 For a merge alone return `{"build_result":"hold","cause":"checkpoint-landed","detail":"<landed SHA, tested HEAD, results, receipts and missing scope>"}`.
@@ -178,8 +182,9 @@ cannot resolve in place and report the hold so the controller preserves it.{{end
 
 - When passing evidence covers every required check and review on your committed HEAD, return
   `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<acceptance check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<required local scope and result>"},"self_review":{"status":"passed","evidence":"<completed self-review and any other required review>"}}`.
-  Include each required acceptance check. Use `not-applicable` with the concrete
-  reason only when no such check applies to the slice or repository. An expected
+  Include each required acceptance check. Record each assigned outcome separately
+  in the check evidence. Use `not-applicable` with the concrete reason only when
+  no such check applies to the slice or repository. An expected
   negative assertion counts as passed only when the test observed the expected
   result. Never report a reused check as a fresh execution.
 - For a specific follow-up beyond normal review, a successful result may include
@@ -257,4 +262,13 @@ or closes it `pivoted:` if you raised a pivot{{end}}. Jinbe spawns the Review on
 the Checkpoint drains. The unchanged Critique verdicts above are the only
 closes you make yourself.{{end}}
 
-Map acceptance IDs to the existing checks and leave the compact ID-to-evidence mapping on the Build for Review. For visible changes actually exercise the UI, compare the affected states with Figma and link screenshots. A single walkthrough may cover many IDs. Never infer a working consumer from provider tests. Keep mandatory per-change checks. Use the Spec and assigned checks. The final Build covers remaining cumulative gaps, including deferred work from predecessor handoffs.
+Follow the bead's assignment and keep mandatory per-change checks.
+{{if .SpecID -}}
+Use the effective Spec to map acceptance IDs to evidence for Review. A shared
+ID can cover different checks on different slices.
+{{end -}}
+Combined checks belong to the assigned Build or Critique. In the handoff,
+name the owner of any outstanding combined check or flag the gap for Review.
+For visible changes, exercise the UI, compare affected states with Figma and
+link screenshots. A single walkthrough may cover many IDs. Never infer a
+working consumer from provider tests.

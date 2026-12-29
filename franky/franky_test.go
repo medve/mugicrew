@@ -1,6 +1,7 @@
 package franky
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -1417,20 +1418,93 @@ func TestSiblingBuildsReachWorkerWithoutPlanApproval(t *testing.T) {
 	if err := exec.Command("git", "branch", "checkpoint/ws-cp").Run(); err != nil {
 		t.Fatal(err)
 	}
-	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: A\nVerify A | corpus-db | pgTAP 32 and 34"}
+	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-project"}, Description: `Acceptance IDs: AC8
+Verify AC8 | local | pagination browser check passes
+Verify AC8 | local | details browser check passes
+Verify AC8 | local | all browser checks pass together on the final tree`}
 	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: spec.ID}
-	first := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID, Status: "open"}
+	first := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID, Status: "open", Description: "AC8: pagination browser check passes"}
 	sibling := first
 	sibling.ID = "ws-sibling"
-	f := bdtest.New(t, spec, cp, bdtest.Claimed(first), bdtest.Claimed(sibling))
+	sibling.Description = "AC8: details browser check passes. Combined owner after pagination: all browser checks pass together on the final tree."
+	critique := bd.Bead{ID: "ws-critique", Kind: contract.KindCritique, Parent: cp.ID, Status: "open", Description: "AC8: reproduce the details browser defect"}
+	f := bdtest.New(t, spec, cp, bdtest.Claimed(first), bdtest.Claimed(sibling), bdtest.Claimed(critique))
 	stop := errors.New("worker reached")
 	h := &recordingHarness{err: stop}
-	for _, b := range []bd.Bead{first, sibling} {
-		if err := runImplement(stubCtx{h}, f.Bead(b.ID)); !errors.Is(err, stop) || bd.Paused(f.Bead(b.ID)) {
+	for i, b := range []bd.Bead{first, sibling, critique} {
+		if err := runImplement(stubCtx{h}, f.Bead(b.ID)); !errors.Is(err, stop) || len(h.invs) != i+1 || bd.Paused(f.Bead(b.ID)) {
 			t.Fatal("implementation blocked", err)
 		}
+		inv := h.invs[i]
+		if inv.ReadOnly || inv.BeadID != b.ID {
+			t.Fatalf("wrong worker invocation for %s", b.ID)
+		}
+		for _, want := range []string{"bd show " + b.ID, "bd show " + spec.ID, "`test-run.sh`", "keep mandatory per-change checks", "assigned Build or Critique", "Record each assigned outcome"} {
+			if !strings.Contains(inv.Prompt, want) {
+				t.Errorf("%s prompt misses %q", b.ID, want)
+			}
+		}
+		for _, row := range []string{"pagination browser check passes", "details browser check passes", "all browser checks pass together on the final tree"} {
+			if strings.Contains(inv.Prompt, row) {
+				t.Errorf("%s received flattened Spec row %q", b.ID, row)
+			}
+		}
 	}
-	if len(h.invs) != 2 || h.invs[0].ReadOnly || h.invs[1].ReadOnly {
-		t.Fatal("unexpected planner session", len(h.invs))
+}
+
+func TestLegacyVerificationScopeReachesWorker(t *testing.T) {
+	const legacy = "AC1 local — legacy SQL assertion"
+	const amended = "AC2 local — amended SQL assertion"
+	for _, tc := range []struct {
+		name                     string
+		amend, invalid, combined bool
+		want, absent             []string
+	}{
+		{name: "intermediate", want: []string{legacy, "`deferred` and name the outstanding checks"}, absent: []string{amended}},
+		{name: "amended combined", amend: true, combined: true, want: []string{legacy, amended, "## Combined verification", "unfiltered Corpus database result", "`full_suite.status` must be `passed`"}, absent: []string{"`deferred` and name the outstanding checks"}},
+		{name: "invalid mapping", invalid: true, want: []string{"Legacy check mapping needs review", "unreadable legacy checks", "`deferred` and name the outstanding checks"}, absent: []string{legacy, amended}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := openBuild()
+			if tc.combined {
+				b.Kind = contract.KindCritique
+				b.Metadata = bd.Meta{"combined_verification": []byte(`"` + verifiedHead + `"`)}
+			}
+			f := cpGraph(t, true, b)
+			f.Mutate("ws-spec", func(s *bd.Bead) { s.Labels = []string{"context:caselaw-corpus"} })
+			a := bd.AdoptedPlan{Base: "old", Rows: "Acceptance IDs: AC1\nVerify AC1 | local | legacy SQL assertion"}
+			a.Digest = a.DigestFor("ws-cp", f.Bead("ws-spec"))
+			raw, err := json.Marshal(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.invalid {
+				raw = []byte(`{}`)
+			}
+			f.Mutate("ws-cp", func(cp *bd.Bead) {
+				cp.Labels = []string{bd.DeferredSuite, bd.DeferredCorpus}
+				cp.Metadata = bd.Meta{bd.Adoption: raw}
+			})
+			if tc.amend {
+				if err := f.AddComment("ws-spec", "AMENDMENT (decision)\nAcceptance IDs: AC2\nVerify AC2 | local | amended SQL assertion"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stop := errors.New("worker reached")
+			h := &recordingHarness{err: stop}
+			if err := runImplement(stubCtx{h}, f.Bead(b.ID)); !errors.Is(err, stop) || len(h.invs) != 1 {
+				t.Fatalf("worker invocation = %d, err = %v", len(h.invs), err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(h.invs[0].Prompt, want) {
+					t.Errorf("prompt misses %q", want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(h.invs[0].Prompt, absent) {
+					t.Errorf("prompt unexpectedly includes %q", absent)
+				}
+			}
+		})
 	}
 }

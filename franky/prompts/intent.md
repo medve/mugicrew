@@ -42,8 +42,9 @@ and rerun only failed, missing or invalidated checks. Never count a passing subs
 for a failed command. Unexpected failures, skipped or empty runs leave
 required checks pending. Leave CI-only checks pending.
 
-Before expensive work, run the cheap checks already required that depend on
-upstream. For a known required upstream fix, check its actual effect, not its
+When inputs are ready, run the cheap checks already required for the changed
+code, tests and base before related heavy work.
+For a known required upstream fix, check its actual effect, not its
 commit ID. Use the base each check requires, keep any pinned Base or Tip and never
 substitute a stale base to hide a failure. Lag alone justifies no extra rebase.
 Report a missing fix under "Hand off failed verification" below.
