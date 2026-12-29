@@ -596,6 +596,76 @@ func TestRunBuildForksThenCloses(t *testing.T) {
 	}
 }
 
+func TestFrankyVerificationAdviceForSpec(t *testing.T) {
+	ctxRepo(t, "")
+	const (
+		project  = "CaseLaw Project:"
+		platform = "CaseLaw Platform:"
+		corpus   = "CaseLaw Ingest and Corpus:"
+		manage   = "Manage:"
+		story    = "CaseLaw Angular libraries:"
+	)
+	library := []string{"context:caselaw-libs-angular", "repo:caselaw-libs-angular"}
+	fallback := []string{project, platform, corpus, manage}
+	for _, tc := range []struct {
+		name   string
+		kind   contract.Kind
+		labels []string
+		want   []string
+	}{
+		{"library-build", contract.KindBuild, library, []string{story}},
+		{"library-critique", contract.KindCritique, library, []string{story}},
+		{"library-stamp", contract.KindBuild, []string{"context:other", "repo:caselaw-libs-angular"}, []string{story}},
+		{"native-project", contract.KindBuild, []string{"context:caselaw-project", "repo:caselaw-libs-angular"}, []string{project}},
+		{"native-corpus", contract.KindBuild, []string{"context:caselaw-corpus", "repo:caselaw-libs-angular"}, []string{corpus}},
+		{"manage", contract.KindBuild, []string{"context:other", "repo:caselaw-manage"}, []string{manage}},
+		{"unknown", contract.KindBuild, []string{"context:caselaw-libs-angular", "repo:other"}, fallback},
+		{"unlabelled", contract.KindBuild, []string{}, fallback},
+		{"no-spec", contract.KindBuild, nil, fallback},
+		{"conflict", contract.KindConflict, library, fallback},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := openBuild()
+			b.Kind = tc.kind
+			if b.Kind == contract.KindConflict {
+				b.Description = "Base: cafef00d\n"
+			}
+			f := cpGraph(t, tc.labels != nil, b)
+			if tc.labels != nil {
+				f.Mutate("ws-spec", func(s *bd.Bead) { s.Labels = tc.labels })
+			}
+			h := verifiedHarness(t)
+			if err := (Franky{}).Run(stubCtx{h}, contract.Bead{ID: b.ID, Kind: b.Kind}); err != nil {
+				t.Fatal(err)
+			}
+			if len(h.invs) != 1 {
+				t.Fatalf("expected one worker prompt, got %d", len(h.invs))
+			}
+			prompt := h.invs[0].Prompt
+			t.Logf("worker prompt: %d bytes", len(prompt))
+			for _, section := range []string{project, platform, corpus, manage, story} {
+				if strings.Contains(prompt, section) != slices.Contains(tc.want, section) {
+					t.Errorf("unexpected presence or absence of %q", section)
+				}
+			}
+			if slices.Contains(tc.want, story) {
+				for _, want := range []string{
+					`TARGET_URL="${storybook_url:?set the verified local Storybook URL}" pnpm exec test-storybook`,
+					`--config-dir libs/storybook-host/.storybook --maxWorkers 1 "${story_file_pattern:?set the story file path}"`,
+					"--listTests", "nonempty selection", "pnpm typecheck", "full Storybook CI job",
+				} {
+					if !strings.Contains(prompt, want) {
+						t.Errorf("library prompt is missing %q", want)
+					}
+				}
+				if strings.Contains(prompt, "--browsers") {
+					t.Error("variadic --browsers can consume the positional story filter")
+				}
+			}
+		})
+	}
+}
+
 // A fork failure propagates so the bead stays open (not closed) — the loop
 // re-dispatches next tick.
 func TestRunForkFailureLeavesBeadOpen(t *testing.T) {
