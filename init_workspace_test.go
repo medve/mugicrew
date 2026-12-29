@@ -465,14 +465,21 @@ func TestInitWorkspaceContextFormatRulesRefuseNamingFlag(t *testing.T) {
 func TestInitWorkspaceLocalLayerShadowWarnsAndStillWrites(t *testing.T) {
 	e, wt := ctxEnv(t)
 	local := cfglayer.LocalPath(wt)
-	os.MkdirAll(filepath.Dir(local), 0o755)
-	os.WriteFile(local, []byte("[context.x]\npath = \"pkg\"\n"), 0o644)
+	writeCfg(t, local, "[context.a]\nmax_afk = 2\n")
 	out, code := e.ws(t, ctxFlags("a=pkg")...)
-	if code != 0 || !strings.Contains(out, "config.local.toml") {
+	if code != 0 || strings.Contains(out, "hides the shared Contexts") {
 		t.Fatalf("code %d: %s", code, out)
 	}
 	if !strings.Contains(readCfg(t, wt), "[context.a]") {
 		t.Fatal("shared file not written")
+	}
+	writeCfg(t, local, "[context.a]\nmax_afk = 2\n[context.x]\npath = \"pkg\"\n")
+	out, code = e.ws(t, ctxFlags("b=other")...)
+	if code != 0 || !strings.Contains(out, "hides the shared Contexts") {
+		t.Fatalf("code %d: %s", code, out)
+	}
+	if !strings.Contains(readCfg(t, wt), "[context.b]") {
+		t.Fatal("shared file not written under a local declaration")
 	}
 }
 

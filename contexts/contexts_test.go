@@ -300,10 +300,13 @@ func TestOwnerResolvesThroughTheContainer(t *testing.T) {
 // A repo = dir that holds no .git of its own would make git -C walk up into the
 // Workspace repo, so it is unusable: no repo, no live entry, not a declared context.
 func TestPlainDirRepoIsUnusable(t *testing.T) {
-	root := repo(t, "[context.x]\nrepo = \"vendor/x\"\n", "")
-	os.MkdirAll(filepath.Join(root, "vendor/x"), 0o755)
+	root := repo(t, "[context.x]\nrepo = \"vendor/x\"\n", "[context.x]\nmax_afk = 2\n")
+	child := filepath.Join(root, "vendor/x")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Chdir(root)
-	b := bd.Bead{Labels: []string{"context:x"}}
+	b := bd.Bead{Labels: []string{"context:x", "repo:vendor/x"}}
 	if r, dir := RepoDirOf(b); r != "" || dir != "" {
 		t.Errorf("RepoDirOf = %q, %q; want none", r, dir)
 	}
@@ -313,9 +316,19 @@ func TestPlainDirRepoIsUnusable(t *testing.T) {
 	if got := Contexts(root); len(got) != 0 {
 		t.Errorf("Contexts = %v; want none (held like undeclared)", got)
 	}
-	os.Mkdir(filepath.Join(root, "vendor/x/.git"), 0o755)
-	if r, _ := RepoDirOf(b); r == "" {
-		t.Error("a dir with its own .git is not usable")
+	if _, _, drifted := Drift(b, Repos()); !drifted {
+		t.Error("the missing child repo should drift from the stamp")
+	}
+	contextstest.Git(t, child, "init", "-q")
+	childRoot, err := filepath.EvalSymlinks(child)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r, dir := RepoDirOf(b); r != git.Repo(childRoot) || dir != "vendor/x" {
+		t.Errorf("RepoDirOf = %q, %q; want restored nested repo", r, dir)
+	}
+	if _, _, drifted := Drift(b, Repos()); drifted {
+		t.Error("the restored child repo should match the stamp")
 	}
 }
 

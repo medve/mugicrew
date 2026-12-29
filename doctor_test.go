@@ -271,6 +271,7 @@ path = "sub"
 [context.goodrepo]
 repo = "child"
 `)
+	writeCfg(t, filepath.Join(dir, ".git", "mugicrew", "config.toml"), "[context.goodrepo]\nmax_afk = 2\n[context.absent]\nmax_afk = 1\n")
 	out, code := doctorRun(t)
 	if code != 1 {
 		t.Errorf("code %d", code)
@@ -282,6 +283,9 @@ repo = "child"
 	}
 	if n := strings.Count(out, "FAIL  context"); n != 3 {
 		t.Errorf("%d context FAILs in %q", n, out)
+	}
+	if strings.Contains(out, "context absent:") {
+		t.Errorf("doctor reported a cap-only name as a context: %q", out)
 	}
 }
 
@@ -299,6 +303,7 @@ func TestDoctorGateNeedsNix(t *testing.T) {
 	}
 	os.Mkdir(filepath.Join(dir, "sub"), 0o755)
 	writeCfg(t, cfg, "[context.c]\npath = \"sub\"\ngate = \"g\"\n")
+	writeCfg(t, filepath.Join(dir, ".git", "mugicrew", "config.toml"), "[context.c]\nmax_afk = 2\n")
 	out, code = doctorRun(t)
 	if code != 1 || !strings.Contains(out, "FAIL  nix:") || !strings.Contains(out, "context c") || strings.Contains(out, "top-level") {
 		t.Errorf("context gate: code %d out %q", code, out)

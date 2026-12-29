@@ -533,23 +533,11 @@ func checkWorkspaceSetUp(root string) []result {
 		manual("first-human-in-a-workspace", "run mugicrew init workspace", "until then the Workspace runs on defaults"))}
 }
 
-// declaredContexts is the raw [context.*] table, as cfglayer.Contexts picks it
-// (local layer wins as a whole) but without dropping entries that set both keys.
-func declaredContexts(root string) map[string]cfglayer.Context {
-	for _, path := range []string{cfglayer.LocalPath(root), cfglayer.SharedPath(root)} {
-		var l struct{ Context map[string]cfglayer.Context }
-		if cfglayer.Decode(path, &l) == cfglayer.Set && len(l.Context) > 0 {
-			return l.Context
-		}
-	}
-	return nil
-}
-
 func checkContexts(root string) []result {
 	if root == "" {
 		return []result{quiet(stSkip, "contexts", "no git repo")}
 	}
-	table := declaredContexts(root)
+	table, _ := cfglayer.DeclaredContexts(root)
 	if len(table) == 0 {
 		return []result{quiet(stOK, "contexts", "none declared")}
 	}
@@ -645,7 +633,7 @@ func checkGate(root string) []result {
 		}
 	}
 	check(scope{"top level", root}, cfglayer.ResolveGate(root))
-	table := declaredContexts(root)
+	table, _ := cfglayer.DeclaredContexts(root)
 	names := make([]string, 0, len(table))
 	for n := range table {
 		names = append(names, n)
