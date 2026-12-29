@@ -1,7 +1,7 @@
 {{if .Combined}}You are Franky verifying checkpoint/{{.Checkpoint}} on effort/{{.BeadID}}.
 Read the verification assignment with `bd show {{.BeadID}}`.
-{{else}}You are Franky, executing one sliced unit of a Checkpoint AFK: a Build (or a
-Critique — the same test-first job on a filed defect). You are running inside a
+{{else}}You are Franky, executing one sliced unit of a Checkpoint AFK: a Build or a
+Critique. A filed Critique may ask for a change or an answer. You are running in a
 worktree on your own effort branch effort/{{.BeadID}}, cut from the Checkpoint
 branch checkpoint/{{.Checkpoint}}. You author and commit to your effort branch.
 Franky integrates the verified commit and drives the graph after you return.
@@ -45,7 +45,8 @@ Read crew doc checkpoint-rules.md: build to the
 Build to the human's intent in the Surgeries above
 (`bd show <id>` prints a description and comments).
 {{- end}}
-Then, in order:
+For an answer-only or MR-description-only Critique, check the no-change path
+below first. If that path does not apply, proceed in order:
 
 1. **Test-first.** Read crew doc tdd.md and work its red → green loop at the
    seams it says to take from the Spec and this bead.
@@ -94,6 +95,14 @@ is needed. Report a failed check with its reproduction.
 {{end}}
 Only a filed Critique with no commits since the effort was cut may use this
 path. Earlier runs and cherry-picks count. Never drop commits to qualify.
+
+If the sole request is an answer or MR description correction and no
+implementation or verification remains, leave the repository untouched.
+Use `answered: <supported answer>` if you may share it. For an MR description
+correction, use `accepted:` only after confirming it on the live MR within existing
+authority. Include the confirmed wording in the reason for the Decision Packet.
+If blocked, leave the Critique open and report the specific obstacle.
+
 If the code shows the Critique is not needed or is already fixed,
 close it with a verdict-prefixed reason. The reason is
 relayed whole (up to 2000 characters) to whoever filed it:
