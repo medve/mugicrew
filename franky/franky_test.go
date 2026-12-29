@@ -282,6 +282,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"Keep incompatible fixtures in separate stacks", "Never share a mutable stack across worktrees", "outer `exec` more time", "same cell",
 				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
+				"Release the lock before separable focused checks", "Before a required full run, record in the check evidence",
 				"broad suites such as Corpus `make check` and `make -j check`",
 				"Run worktree setup such as `pnpm install --frozen-lockfile` directly", "Use this Bash wrapper only for heavy work",
 				"Cancel only your own job by ID", "Never poll by process name or kill by command pattern",
@@ -312,6 +313,30 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
+	const recipe = "E2E_TARGET=local"
+	for _, args := range []promptArgs{
+		{VerificationRepo: "caselaw-project"},
+		{VerificationRepo: "caselaw-project", Base: "deadbeef"},
+		{VerificationRepo: "caselaw-project", Combined: true},
+		{VerificationRepo: "caselaw-manage"},
+		{VerificationRepo: "caselaw-corpus"},
+		{VerificationRepo: "other"},
+		{},
+	} {
+		prompt := implementPrompt(args)
+		if strings.Contains(prompt, recipe) != (args.VerificationRepo == "caselaw-project") {
+			t.Errorf("wrong scope for the separate local browser server recipe in %+v", args)
+		}
+		if args.Combined && !strings.Contains(prompt, "Reuse a combined suite only on the identical Git tree") {
+			t.Error("combined prompt must require evidence on the final tree")
+		}
+	}
+	if strings.Contains(conflictPrompt(promptArgs{Base: "deadbeef"}), recipe) {
+		t.Error("local browser recipe leaked into Conflict")
 	}
 }
 
