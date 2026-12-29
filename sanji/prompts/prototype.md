@@ -74,19 +74,18 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
    outcome. Follow repository setup instructions. Run ordinary dependency setup
    directly by default. On Linux, use `flock /tmp/mugicrew-heavy.lock` for cold
    builds, migrations, broad suites and heavy integration or browser stacks.
-   Release the lock before separable focused checks. Keep inseparable heavy
-   setup, run and cleanup under the lock. Before a required full run, record
-   which workflow rule or acceptance criterion requires it and why focused
-   checks and retained evidence fall short.
+   Hold it through shutdown for required Angular `nx serve` or equivalent heavy
+   watch compilation. Release the lock before separable focused checks. Keep
+   inseparable heavy setup, run and cleanup under the lock. Before a required
+   full run, name the workflow rule or acceptance criterion that requires it
+   and explain why focused checks and retained evidence fall short.
 
-   Run a few focused browser cases and lightweight serving directly with a
-   verified build from your worktree that matches the tested revision and local
-   edits. Reuse that build while its inputs match. Use a free loopback port
-   dedicated to your worker and verify the listener serves that worktree and
-   the tests use its URL. Verify exclusive ownership for fixed-port checks.
-   Start lightweight serving outside the lock after any heavy setup finishes.
-   Bound readiness waits and individual browser actions separately so a missing
-   control cannot consume the whole case timeout.
+   After any heavy setup, run lightweight serving and a few focused browser
+   cases directly with a verified prebuilt bundle from your worktree. Reuse it
+   while its inputs match, including revision and local edits. Use a free
+   loopback port dedicated to your worker and verify the listener serves that
+   worktree and tests use its URL. Verify exclusive ownership for fixed-port checks.
+   Bound readiness waits and individual browser actions separately.
 
    Follow background jobs by ID through completion. If the tool backgrounds the
    job, keep the locked command or wrapper in its foreground without a trailing `&`.

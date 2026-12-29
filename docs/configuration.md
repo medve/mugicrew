@@ -371,16 +371,16 @@ Inspect the target or native dry run for migrations, cold builds, broad suites
 and heavy integration or browser stacks. On Linux, workers cooperate using
 `time flock --verbose /tmp/mugicrew-heavy.lock <command>` for heavy work only.
 This serializes participating commands across worktrees sharing /tmp.
-Release the lock before separable focused checks. Keep inseparable heavy setup,
-run and cleanup under the lock.
+Hold it through shutdown for required Angular `nx serve` or equivalent heavy
+watch compilation. Release the lock before separable focused checks. Keep
+inseparable heavy setup, run and cleanup under the lock.
 
-Run a few focused browser cases and lightweight serving directly with a verified
-build from your worktree that matches the tested revision and local edits. Reuse
-that build while its inputs match. Choose a free loopback port dedicated to the
-worker, verify the listener serves that worktree and confirm the URL the tests
-use. Verify exclusive ownership for fixed-port checks. Start lightweight serving
-outside the lock after any heavy setup finishes, and stop only the server you
-started when the checks finish.
+After any heavy setup, run lightweight serving and a few focused browser cases
+directly with a verified prebuilt bundle from your worktree. Reuse it while its
+inputs match, including revision and local edits. Choose a free loopback port
+dedicated to the worker, verify the listener serves that worktree and confirm
+the URL the tests use. Verify exclusive ownership for fixed-port checks and
+stop only the server you started when checks finish.
 
 Save the exit status before displaying a log excerpt. Include observed lock
 wait and total elapsed time in the check evidence. Prefer foreground commands.

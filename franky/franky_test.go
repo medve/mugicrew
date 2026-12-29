@@ -283,6 +283,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
 				"Release the lock before separable focused checks", "Before a required full run, record in the check evidence",
+				"Hold it through shutdown for required Angular `nx serve` or equivalent heavy watch compilation",
 				"broad suites such as Corpus `make check` and `make -j check`",
 				"Run worktree setup such as `pnpm install --frozen-lockfile` directly", "Use this Bash wrapper only for heavy work",
 				"Cancel only your own job by ID", "Never poll by process name or kill by command pattern",
