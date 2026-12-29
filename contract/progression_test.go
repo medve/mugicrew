@@ -180,6 +180,14 @@ func TestProgressionLaunchCarriesTheBriefsCommandsAsAllowRules(t *testing.T) {
 	if got := launch(KindSurvey, "amw-v1"); len(got) != 0 {
 		t.Errorf("Survey allow = %v, want none", got)
 	}
+	h := &recordingHarness{}
+	if _, err := WithProgressionBrief(harnessCtx{h}, KindPrototype, true).Harness().LaunchCommand(Invocation{BeadID: "amw-p1", Prompt: "P"}); err != nil {
+		t.Fatal(err)
+	}
+	want = []string{"Bash(bd update amw-p1 --add-label progression:decision --append-notes:*)"}
+	if !slices.Equal(h.inv.Allow, want) {
+		t.Errorf("Prototype allow = %v, want %v", h.inv.Allow, want)
+	}
 	if got := launch(KindSignal, ""); len(got) != 0 {
 		t.Errorf("no bead id: allow = %v, want none", got)
 	}

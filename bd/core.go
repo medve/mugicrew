@@ -44,7 +44,7 @@ type Core interface {
 	Create(spec CreateSpec) (string, error)
 	AddLabels(id string, labels ...string) error
 	RemoveLabel(ids []string, label string) error
-	Claim(id string, g IfStatus) error
+	Claim(id string, g IfStatus) (string, error)
 	Unclaim(id string, g IfAssignee) error
 	Close(ids []string, reason string, force bool) error
 	Reopen(id string, s Serializer) error
@@ -426,9 +426,13 @@ func (cli) RemoveLabel(ids []string, label string) error {
 	return err
 }
 
-func (cli) Claim(id string, g IfStatus) error {
-	_, err := run("update", id, "--if-status", string(g), "--status", "in_progress", "--assignee", actor(), "--set-metadata", ClaimKey+"="+newClaimToken())
-	return classifyClaim(err)
+func (cli) Claim(id string, g IfStatus) (string, error) {
+	token := newClaimToken()
+	_, err := run("update", id, "--if-status", string(g), "--status", "in_progress", "--assignee", actor(), "--set-metadata", ClaimKey+"="+token)
+	if err != nil {
+		return "", classifyClaim(err)
+	}
+	return token, nil
 }
 
 func (cli) Unclaim(id string, g IfAssignee) error {

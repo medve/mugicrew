@@ -89,7 +89,7 @@ func classifyStages(env ProgressionEnv, ready, open []bd.Bead, orphaned map[stri
 // Interactive interviews and legacy launchers can leave questions in the pane.
 // Routine launches explicitly mark decisions. An unmarked stop needs diagnosis.
 func (e ProgressionEnv) unfinishedTurn(b bd.Bead) StageStatus {
-	if e.Policy.Routine && b.HasLabel(ProgressionLaunchedLabel) && !b.HasLabel(DecisionLabel) && b.Kind != contract.KindErrand {
+	if (e.Policy.Routine || b.Kind == contract.KindPrototype) && b.HasLabel(ProgressionLaunchedLabel) && !b.HasLabel(DecisionLabel) && b.Kind != contract.KindErrand {
 		return StatusOperationalFailure
 	}
 	return StatusAwaitingHumanDecision

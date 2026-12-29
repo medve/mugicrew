@@ -429,7 +429,11 @@ func fileRecovery(t jira.SprintTicket, id, owner string) string {
 				return nil
 			}
 		}
-		body := fmt.Sprintf(`Read the current issue with acli jira workitem view %s. Confirm it is still assigned to you, in the open sprint and In Progress. Verify Jira comments, existing ownership, prior decisions, changes and delivery against each AC before accepting. Respect holds. Reuse verified work and the existing delivery owner. If delivered, obtain the required independent post-merge review and register the complete reviewed scope through the established delivery workflow. Do not start a second implementation. If incomplete, route only the missing work. No direct Jira writes, messages or approvals.`, t.Key)
+		body := fmt.Sprintf(`Read the current issue with acli jira workitem view %s. Confirm it is still assigned to you, in the open sprint and In Progress. Verify Jira comments, existing ownership, prior decisions, changes and delivery against each AC before accepting. Respect holds. Reuse verified work and the existing delivery owner.
+
+If delivered work still needs a bounded read-only observation, complete it in this turn when the existing authorization, project tools and approved inputs support it. This includes a browser observation. Before routing a gap, drafting a Spec or closing an exact duplicate through the native workflow, record the criterion, environment, revision, actual result and any gap on this Signal. Do not ask a human to repeat a check you can perform. Leave work open when it needs missing access, sensitive inputs, unverified delivery or a new decision. Record the evidence and exact dependency for the existing owner.
+
+If delivered, obtain the required independent post-merge review and register the complete reviewed scope through the established delivery workflow. Do not start a second implementation. If incomplete, route only the missing work. No new authority, access to secrets, deployed mutations, direct Jira writes, messages or approvals.`, t.Key)
 		var signal string
 		if owner != "" {
 			children, err := bd.ListChildren(owner)

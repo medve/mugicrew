@@ -128,9 +128,9 @@ func trailerBeads(log string, kinds []string) []StrandedBead {
 	return out
 }
 
-// PrototypeRef is the side ref a Chart's prototype commits to (ADR 0009):
-// refs/mugicrew/prototypes/<chart-id>, reachable for lineage and never merged.
-func PrototypeRef(chartID string) string { return "refs/mugicrew/prototypes/" + chartID }
+// PrototypeRef is a local capture ref keyed by Prototype ID, or by Chart ID
+// for legacy lineage (ADR 0009). The throwaway is never merged.
+func PrototypeRef(id string) string { return "refs/mugicrew/prototypes/" + id }
 
 // CopyRefIfAbsent points dst at src's commit, create-only: a missing src copies nothing,
 // and an existing dst is never overwritten, so a re-run adds nothing twice.

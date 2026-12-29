@@ -574,15 +574,18 @@ func serverSocket() (string, error) {
 // session's end — events and the clean-exit teardown — so Start's only teardown
 // is undoing a placement tmux never took. Attach with SwitchTo.
 func Start(b bd.Bead, ac contract.AgentCommand) error {
-	return start(b, ac, false)
+	return start(b, ac, "")
 }
 
 // StartPolicy starts a detached session authorized by the progression policy.
-func StartPolicy(b bd.Bead, ac contract.AgentCommand) error {
-	return start(b, ac, true)
+func StartPolicy(b bd.Bead, ac contract.AgentCommand, token string) error {
+	if token == "" {
+		return fmt.Errorf("policy start: no claim token for %s", b.ID)
+	}
+	return start(b, ac, token)
 }
 
-func start(b bd.Bead, ac contract.AgentCommand, policy bool) error {
+func start(b bd.Bead, ac contract.AgentCommand, token string) error {
 	sock, err := serverSocket()
 	if err != nil {
 		return err
@@ -591,7 +594,17 @@ func start(b bd.Bead, ac contract.AgentCommand, policy bool) error {
 	if err != nil {
 		return err
 	}
-	env, err := writeEnvFile(claimEnv(b, ac.Env))
+	extra := ac.Env
+	if token == "" {
+		extra = claimEnv(b, extra)
+	} else {
+		extra = maps.Clone(extra)
+		if extra == nil {
+			extra = map[string]string{}
+		}
+		extra[bd.ClaimTokenEnv] = token
+	}
+	env, err := writeEnvFile(extra)
 	if err != nil {
 		return err
 	}
@@ -612,6 +625,20 @@ func start(b bd.Bead, ac contract.AgentCommand, policy bool) error {
 		teardown()
 		return err
 	}
+	if token != "" {
+		cur, err := checkStartClaim(b.ID, token)
+		if err == nil && (cur.Kind != b.Kind || cur.Parent != b.Parent || cur.Assignee == "" || bd.ClaimedElsewhere(cur.Assignee)) {
+			err = fmt.Errorf("policy start: kind, parent or owner of %s changed", b.ID)
+		}
+		if err == nil && cur.HasLabel(registry.DecisionLabel) {
+			err = fmt.Errorf("%w: %s has an unresolved decision", contract.ErrHeld, b.ID)
+		}
+		if err != nil {
+			removeFiles(env, argv)
+			teardown()
+			return err
+		}
+	}
 	// A fresh launch means no session: gone reads as never launched (ADR 0038 §1),
 	// so any Drafts are a dead session's, and the new one's idempotency guards must
 	// not adopt them (ADR 0059 §6) — a repo-root leaf is never an orphan to drop.
@@ -626,7 +653,7 @@ func start(b bd.Bead, ac contract.AgentCommand, policy bool) error {
 	// session it just made and don't fail. If they ever can, check for an untagged
 	// =sess before teardown — not kill-session, which would hit a duplicate's live pane.
 	launch := launchArgs(sess, cwd, paneArgs(exe, t, argv, env), t)
-	if policy && len(args) > 0 && filepath.Base(args[0]) == "codex" {
+	if token != "" && len(args) > 0 && filepath.Base(args[0]) == "codex" {
 		launch = append(launch, ";", "set-option", "-p", "-t", exact(sess)+":", codexAutoExitOption, "1")
 	}
 	if err := runTmux(sock, launch); err != nil {

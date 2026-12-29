@@ -739,15 +739,22 @@ var sessions = session.Sessions
 // hold that can't be acquired means another dispatcher has the bead: claim.failed,
 // no claim. A failed claim releases the hold.
 func Claim(b bd.Bead) (*liveness.Hold, error) {
+	hold, _, err := ClaimWithToken(b)
+	return hold, err
+}
+
+// ClaimWithToken takes the same hold and claim and returns its execution token.
+func ClaimWithToken(b bd.Bead) (*liveness.Hold, string, error) {
 	h, err := liveness.Acquire(b.ID)
 	if err != nil {
-		return nil, eventlog.RecordClaim(b, "claim.taken", err)
+		return nil, "", eventlog.RecordClaim(b, "claim.taken", err)
 	}
-	if err := eventlog.RecordClaim(b, "claim.taken", bd.Claim(b.ID)); err != nil {
+	token, err := bd.ClaimWithToken(b.ID)
+	if err := eventlog.RecordClaim(b, "claim.taken", err); err != nil {
 		h.Release()
-		return nil, err
+		return nil, "", err
 	}
-	return h, nil
+	return h, token, nil
 }
 
 // Reconcile is the reconcile verb: crew's Run over b with session logging, recorded

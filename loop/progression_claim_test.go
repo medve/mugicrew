@@ -17,16 +17,19 @@ func TestPolicyLaunchStartsUnderTheClaimToken(t *testing.T) {
 	var token string
 	var status string
 	oStart := startSession
-	startSession = func(b bd.Bead, ac contract.AgentCommand) error {
+	startSession = func(b bd.Bead, ac contract.AgentCommand, claimedToken string) error {
 		cur, err := bd.Show(b.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		token, status = bd.ClaimTokenOf(cur), cur.Status
+		if claimedToken != token {
+			t.Errorf("session got %q, want the claim's %q", claimedToken, token)
+		}
 		if got := bd.CurrentClaimToken(b.ID); got != token {
 			t.Errorf("CurrentClaimToken = %q, want the claim's %q", got, token)
 		}
-		return oStart(b, ac)
+		return oStart(b, ac, claimedToken)
 	}
 	h.progress()
 	if got := h.startedIDs(); len(got) != 1 || got[0] != "sg" {

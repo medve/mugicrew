@@ -38,9 +38,16 @@ graph, and you read them there first:
   migration).
 
 - **Prototype side-refs.** A prototype defog bead's artifact lives outside the
-  bead body, at refs/mugicrew/prototypes/%[1]s. Read it for the exact validated
-  mechanism (state machine, schema, type shape) — that mechanism is the decision,
-  not the prose gist on the bead.
+  bead body. Find `Prototype capture: <ref> <commit>` in that bead's notes.
+  Verify the recorded commit and its relationship to that bead's ref with Git
+  before reading the exact validated mechanism (state machine, schema, type
+  shape). If the ref advanced, verify the recorded commit is still its ancestor
+  and read the recorded commit, not the newer tip. Resolve multiple receipts by
+  evidence and scope. For a legacy or adopted bead, use its verified source
+  bead's capture if recorded. Use refs/mugicrew/prototypes/%[1]s as a legacy
+  fallback only if the record or Git history unambiguously identifies the tip
+  as that bead's evidence. A sibling's capture or an unverifiable ref cannot
+  establish the mechanism.
 
 Explore the code the Spec touches so the plan is grounded — the Spec must read
 as grounded in this domain, not generic.

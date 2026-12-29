@@ -10,6 +10,9 @@ Chart, its body sections and its defog beads are.
 
 ## 1. Claim
 
+If your stage prompt says the launcher already claimed your bead, keep the
+existing claim and skip this command.
+
 Claim your bead first, before any work, so concurrent sessions skip it:
 
     bd update <your bead> --claim
@@ -81,7 +84,8 @@ Out-of-scope; drop takes the line exactly as the body has it.
 
 Your bead resolves when its question is answered, not merely when work exists.
 
-1. Record the answer on your bead: bd update <your bead> --notes "..."
+1. Append the answer to your bead with `bd update <your bead> --append-notes "..."`
+   so earlier evidence is preserved.
 2. Append a one-line gist and link to the Chart's **Decisions-so-far** (the
    Chart is the index; the detail lives on your bead):
    mugicrew chart append <chartID> Decisions-so-far "- <your bead>: <gist>"

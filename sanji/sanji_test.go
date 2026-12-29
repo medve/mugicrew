@@ -36,11 +36,21 @@ type stubCtx struct{ h contract.Harness }
 
 func (c stubCtx) Harness() contract.Harness { return c.h }
 
+type thinShow struct{ bd.Core }
+
+func (s thinShow) Show(id string) (bd.Bead, error) {
+	b, err := s.Core.Show(id)
+	b.CausedBy, b.DiscoveredFrom = "", nil
+	return b, err
+}
+
 // Launch(prototype) → one agent-variety command anchored to the bead, whose
 // prompt reads the prototype Crew doc, the side-ref landing contract, and the
 // bead-close contract
 // (ADR 0017 §1/§2). Pinned so an edit can't silently drop a leg of the contract.
 func TestLaunchPrototypeComposesSession(t *testing.T) {
+	g := bdtest.New(t, bd.Bead{ID: "ws-proto", Kind: contract.KindPrototype, Parent: "ws-chart", CausedBy: "ws-source", DiscoveredFrom: []string{"ws-survey"}})
+	t.Cleanup(bd.Use(thinShow{g}))
 	h := &stubHarness{}
 	lc, err := Sanji{}.Launch(stubCtx{h}, contract.Bead{ID: "ws-proto", Kind: contract.KindPrototype})
 	if err != nil {
@@ -63,6 +73,9 @@ func TestLaunchPrototypeComposesSession(t *testing.T) {
 		"crew doc defog-session.md", // claim, orient, tend, record (gist to the Chart)
 		"never",                     // guardrail against merging the throwaway
 		"git worktree add --detach", // throwaway tree holds no branch (ADR 0071)
+		"bd comments ws-chart --json",
+		"bd comments ws-source --json",
+		"bd comments ws-survey --json",
 	} {
 		if !strings.Contains(p, want) {
 			t.Errorf("prototype prompt missing %q", want)
@@ -118,6 +131,16 @@ func TestPrototypePromptTendsChartThroughVerb(t *testing.T) {
 func TestLaunchNonPrototypeIsLoudError(t *testing.T) {
 	if _, err := (Sanji{}).Launch(stubCtx{&stubHarness{}}, contract.Bead{ID: "x", Kind: contract.KindSpec}); err == nil {
 		t.Fatal("Launch of a non-prototype kind must return a loud error, got nil")
+	}
+}
+
+func TestLaunchPrototypeRefusesMissingOrChangedRecord(t *testing.T) {
+	bdtest.New(t, bd.Bead{ID: "now-research", Kind: contract.KindResearch})
+	for _, id := range []string{"missing", "now-research"} {
+		h := &stubHarness{}
+		if _, err := (Sanji{}).Launch(stubCtx{h}, contract.Bead{ID: id, Kind: contract.KindPrototype}); err == nil || h.inv.BeadID != "" {
+			t.Fatalf("%s: launch invocation %q, error %v", id, h.inv.BeadID, err)
+		}
 	}
 }
 
@@ -189,10 +212,10 @@ func TestPrototypePromptIntegratesEffortBranch(t *testing.T) {
 	}
 }
 
-// ADR 0157: a labelled container appends exactly the focus line; no table or an
-// unlabelled container leaves the prompt as today's, with no bd read when no table.
+// ADR 0157: a labelled container appends exactly the focus line. A workspace
+// without a context table reads only the launched bead for its decision sources.
 func TestLaunchPrototypeFocus(t *testing.T) {
-	f := bdtest.New(t)
+	f := bdtest.New(t, bd.Bead{ID: "ws-proto", Kind: contract.KindPrototype, Parent: "ws-chart"}, bd.Bead{ID: "ws-chart"})
 	launch := func() string {
 		h := &stubHarness{}
 		if _, err := (Sanji{}).Launch(stubCtx{h}, contract.Bead{ID: "ws-proto", Kind: contract.KindPrototype}); err != nil {
@@ -211,11 +234,10 @@ func TestLaunchPrototypeFocus(t *testing.T) {
 	}
 	repoDir("")
 	base := launch()
-	if len(f.Calls()) != 0 {
-		t.Errorf("bd read on a no-context Workspace: %v", f.Calls())
+	if got := f.Calls(); !slices.Equal(got, []string{"List"}) {
+		t.Errorf("bd reads in a no-context Workspace: %v", got)
 	}
 	label := ""
-	f.Seed(bd.Bead{ID: "ws-proto", Parent: "ws-chart"}, bd.Bead{ID: "ws-chart"})
 	repoDir("[context.mugicrew]\npath = \"apps/mugicrew\"\n")
 	label = "kind:chart"
 	f.Mutate("ws-chart", func(b *bd.Bead) { b.Labels = []string{label} })
@@ -230,15 +252,17 @@ func TestLaunchPrototypeFocus(t *testing.T) {
 	}
 }
 
-// Spec mc-u1g7y: every prototype is served in a stacked right column: a server
-// pane split off the agent pane, and a browser-trigger pane split off the
-// server pane, both tagged @protopane. The hand-over happens before the tree
-// is removed.
-func TestPrototypePromptServesInStackedColumn(t *testing.T) {
-	p := strings.Join(strings.Fields(prototypePrompt("ws-proto", "/tmp/scratch")), " ")
+// A requested demo can use the existing stacked panes. Direct launches of a
+// technical proof carry no pane commands.
+func TestPrototypeRequestedDemoServesInStackedColumn(t *testing.T) {
+	prompt := prototypePrompt("ws-proto", "/tmp/scratch")
+	if !strings.Contains(prompt, "human explicitly asks for an interactive demo") || strings.Contains(prompt, "split-window") {
+		t.Fatal("the main procedure should defer panes to the requested demo")
+	}
+	p := strings.Join(strings.Fields(promptguard.Docs(t)["prototype.md"]), " ")
 	for _, w := range []string{
-		`split-window -t "${MUGICREW_HITL_PANE#*,}" -h -l 40% -c /tmp/scratch -P -F '#{pane_id}' '<server command>'`,
-		`split-window -t <server pane id> -v -c /tmp/scratch -P -F '#{pane_id}'`,
+		`split-window -t "${MUGICREW_HITL_PANE#*,}" -h -l 40% -c <scratch tree> -P -F '#{pane_id}' '<server command>'`,
+		`split-window -t <server pane id> -v -c <scratch tree> -P -F '#{pane_id}'`,
 		`set-option -p -t <server pane id> @protopane 1`,
 		`set-option -p -t <trigger pane id> @protopane 1`,
 		"python3 -m http.server -b 127.0.0.1 <port> -d <dir of the demo>",
@@ -264,7 +288,7 @@ func TestPrototypePromptServesInStackedColumn(t *testing.T) {
 			t.Errorf("prototype prompt still says %q", bad)
 		}
 	}
-	if !strings.Contains(p, "Open both panes below before the side-ref push and the tree removal") {
+	if !strings.Contains(p, "Open the panes below before capture and tree removal") {
 		t.Error("prompt must order the panes before the tree is removed")
 	}
 }

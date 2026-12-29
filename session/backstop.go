@@ -2,10 +2,12 @@ package session
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -24,7 +26,9 @@ const BackstopEnv = "MUGICREW_BACKSTOP"
 
 // Backstop is the Go integrate run after an effort on effort/<id> exits, with no
 // agent (Spec D6, ADR 0102 §6): it catches a session that exited without
-// integrating. It owns wt's teardown and maps the verb's exit:
+// integrating. A clean, settled squash effort under a Chart that already closed
+// to its Spec uses the same cleanup without integrating again. Backstop owns
+// wt's teardown and maps the verb's exit:
 //   - ExitIntegrated: the work is on the container; teardown, then delete
 //     effort/<id>. A Critique closed completed, or accepted: with its newest Rationale:
 //     note, is checked the same way for its Critique: <id> trailer (its verdict closes
@@ -117,7 +121,14 @@ func backstop(b bd.Bead, wt string, failed, keepIntegrated, spent bool, teardown
 		kid = &kids[0]
 		treeDir, del = string(kid.Repo), kid.Main.DeleteBranch
 	}
-	code := integrateIn(wt, out)
+	settled, err := settledChartEffort(b, wt, treeDir)
+	if err != nil {
+		return pauseConflict(b, wt, s, attrs, err)
+	}
+	code := ExitIntegrated
+	if !settled {
+		code = integrateIn(wt, out)
+	}
 	// A held or landed refusal left no rebase to abort. One stopped in the tree
 	// under a transient exit (an agent's, on a detached HEAD the verb can't read)
 	// is a conflict too: tearing it down would drop that work mid-rebase.
@@ -202,6 +213,72 @@ func backstop(b bd.Bead, wt string, failed, keepIntegrated, spent bool, teardown
 		}
 		return false, true
 	}
+}
+
+// settledChartEffort recognizes a late clean exit after a Chart drained. The
+// close reason identifies the completed Chart, and the exact clean cut proves
+// there is no unpublished effort. A rebase uses the normal conflict path.
+func settledChartEffort(b bd.Bead, wt, treeDir string) (bool, error) {
+	if b.Status != "closed" || b.Parent == "" || bd.Paused(b) {
+		return false, nil
+	}
+	d, err := routeBead(b)
+	if err != nil || d.Placement != route.Worktree || d.Mode != route.Squash || d.Container != git.BranchName("chart", b.Parent) {
+		return false, nil
+	}
+	chart, err := bd.Show(b.Parent)
+	if err != nil || chart.Status != "closed" || chart.Kind != contract.KindChart {
+		return false, nil
+	}
+	spec, ok := strings.CutPrefix(chart.CloseReason, bd.SpeccedReason+" ")
+	if !ok || len(strings.Fields(spec)) != 1 {
+		return false, nil
+	}
+	if dir := declaredRepos(wt)[bd.ContextOf(chart)]; dir != "" && filepath.Join(wt, dir) != treeDir {
+		return false, fmt.Errorf("cannot verify the Chart's nested effort at %s", filepath.Join(wt, dir))
+	}
+	r := git.Repo(treeDir)
+	if r.RebaseInProgress() {
+		return false, nil
+	}
+	if wt != treeDir {
+		host := git.Repo(wt)
+		if host.RebaseInProgress() {
+			return false, fmt.Errorf("the host worktree has a rebase in progress at %s", wt)
+		}
+		if err := checkLateChartTree(wt); err != nil {
+			return false, err
+		}
+		onMainline, err := host.Contains(host.Mainline(), "HEAD")
+		if err != nil {
+			return false, err
+		}
+		if !onMainline {
+			return false, fmt.Errorf("host worktree %s has commits outside its mainline", wt)
+		}
+	}
+	if cut, err := r.Head(git.CutRef(b.ID)); err == nil {
+		if _, err := r.VerifyEffortHead(b.ID, cut); err == nil {
+			return true, nil
+		}
+	}
+	if effort, err := r.CurrentEffort(); err != nil || effort != b.ID {
+		return false, fmt.Errorf("worktree %s is no longer on effort/%s", treeDir, b.ID)
+	}
+	// The normal transient path forces worktree removal. Protect uncommitted
+	// work even when the cut is missing or the checkout cannot be verified.
+	return false, checkLateChartTree(treeDir)
+}
+
+func checkLateChartTree(wt string) error {
+	dirty, err := git.Dirty(wt)
+	if err != nil {
+		return err
+	}
+	if dirty {
+		return fmt.Errorf("worktree %s has uncommitted changes", wt)
+	}
+	return nil
 }
 
 // offPin settles a replace bead whose integrate was refused off its pinned Tip

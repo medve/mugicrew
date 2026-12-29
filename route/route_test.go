@@ -49,7 +49,7 @@ func TestRouteCoversEveryKindInTable(t *testing.T) {
 		{
 			name: "prototype → worktree of its own effort branch, integrating onto its PARENT chart, carrying the side ref",
 			bead: bd.Bead{ID: "ws-proto", Kind: contract.KindPrototype, Parent: "ws-chart"},
-			want: Destination{Placement: Worktree, Branch: "effort/ws-proto", Ref: "refs/mugicrew/prototypes/ws-chart", Container: "chart/ws-chart"},
+			want: Destination{Placement: Worktree, Branch: "effort/ws-proto", Ref: "refs/mugicrew/prototypes/ws-proto", Container: "chart/ws-chart"},
 		},
 		{
 			name: "build → worktree of its own effort branch, integrating onto its PARENT checkpoint",

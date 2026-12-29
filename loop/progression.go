@@ -45,7 +45,7 @@ const (
 type Progression struct {
 	Enabled     bool
 	AutoRebase  bool
-	Routine     bool            // Route settled work through its existing owner and review, including Chart MR feedback.
+	Routine     bool            // Route settled work through its existing owner and review, including Chart defog work.
 	Kinds       []contract.Kind // the covered kinds, a subset of ProgressionKinds
 	MaxPriority int             // launch a bead whose effective priority is at most this (P0 is 0)
 	MaxWaiting  int             // policy sessions idle on a human's decision at once (they hold no pool slot)
@@ -58,10 +58,15 @@ type Progression struct {
 
 // Covers reports whether the policy covers kind.
 func (p Progression) Covers(k contract.Kind) bool {
-	if k == contract.KindGrilling {
+	if k == contract.KindGrilling || k == contract.KindPrototype {
 		return p.Routine && p.Covers(contract.KindSurvey)
 	}
 	return p.Enabled && slices.Contains(p.Kinds, k)
+}
+
+func (e ProgressionEnv) openChart(id string) bool {
+	chart, ok := e.Open[id]
+	return id != "" && ok && chart.Kind == contract.KindChart && chart.Status == "open"
 }
 
 // A Source line alone could be quoted text. Require its actual review on this
@@ -70,8 +75,7 @@ func (e ProgressionEnv) routineGrilling(b bd.Bead) bool {
 	if !e.Policy.Covers(b.Kind) || b.Kind != contract.KindGrilling {
 		return false
 	}
-	chart, ok := e.Open[b.Parent]
-	if !ok || chart.Kind != contract.KindChart || chart.Status != "open" {
+	if !e.openChart(b.Parent) {
 		return false
 	}
 	for _, x := range e.Open {
@@ -86,7 +90,7 @@ func (e ProgressionEnv) routineGrilling(b bd.Bead) bool {
 		return false
 	}
 	review, err := e.lookup(b.DiscoveredFrom[0])
-	return err == nil && review.Kind == contract.KindForgeReview && review.Parent == chart.ID && review.Status == "closed"
+	return err == nil && review.Kind == contract.KindForgeReview && review.Parent == b.Parent && review.Status == "closed"
 }
 
 // ProgressionSetting reads [progression] from the local layer, then the checked-in one,
@@ -383,6 +387,16 @@ func (e ProgressionEnv) HITLStage(b bd.Bead) (st Stage, eligible bool) {
 		}
 		return Stage{Status: StatusReadyNotDispatched, Cause: cause}, false
 	}
+	if b.Kind == contract.KindPrototype {
+		if !e.openChart(b.Parent) {
+			return Stage{Status: StatusReadyNotDispatched, Cause: "human-launch-only:no-open-chart"}, false
+		}
+		for _, x := range e.Open {
+			if x.Kind == contract.KindChartConflict && x.Unclosed() && slices.Contains(x.BlockedBy, b.ID) {
+				return Stage{Status: StatusAwaitingPrerequisite, Cause: "chart-conflict", Holders: []string{x.ID}}, false
+			}
+		}
+	}
 	if p := e.priorityOf(b); p > e.Policy.MaxPriority {
 		return Stage{Status: StatusReadyNotDispatched, Cause: fmt.Sprintf("human-launch-only:priority-P%d-over-P%d", p, e.Policy.MaxPriority)}, false
 	}
@@ -511,20 +525,6 @@ func (e ProgressionEnv) order(bs []bd.Bead) []bd.Bead {
 	return slices.SortedStableFunc(slices.Values(bs), func(a, b bd.Bead) int {
 		return cmp.Or(cmp.Compare(e.priorityOf(a), e.priorityOf(b)), cmp.Compare(a.Priority, b.Priority), a.Created.Compare(b.Created), cmp.Compare(a.ID, b.ID))
 	})
-}
-
-// claimForProgression is the policy launch's one claim: the same dispatch.Claim the
-// loop takes for an AFK bead (the per-bead hold, then the status CAS), through the
-// same seam. A bead another launch (the TUI, a reconcile, the AFK path) holds or has
-// claimed refuses here, so one bead never gets two sessions. The caller releases the
-// hold once the session exists: from then on the detached-session table is the
-// liveness source of a HITL bead (ADR 0036).
-func claimForProgression(b bd.Bead) (release func(), err error) {
-	hold, err := claimBead(b)
-	if err != nil {
-		return nil, err
-	}
-	return hold.Release, nil
 }
 
 // PolicyWorking is the alive policy sessions of a session table that are working: each

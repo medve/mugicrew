@@ -43,7 +43,7 @@ func takeOver(t *testing.T, f *bdtest.Fake, id string) {
 	if err := f.Unclaim(id, bd.Mine()); err != nil {
 		t.Fatalf("unclaim: %v", err)
 	}
-	if err := f.Claim(id, "open"); err != nil {
+	if _, err := f.Claim(id, "open"); err != nil {
 		t.Fatalf("newer claim: %v", err)
 	}
 }
@@ -515,7 +515,7 @@ func TestClaimForRunPassesInsideItsOwnClaim(t *testing.T) {
 	t.Setenv("BEADS_DIR", t.TempDir())
 	f := bdtest.New(t, bd.Bead{ID: "mc-a", Kind: contract.KindSignal, Status: "open"}, bd.Bead{ID: "mc-z", Kind: contract.KindSignal, Status: "open"})
 	for _, id := range []string{"mc-a", "mc-z"} {
-		if err := f.Claim(id, "open"); err != nil {
+		if _, err := f.Claim(id, "open"); err != nil {
 			t.Fatal(err)
 		}
 	}
