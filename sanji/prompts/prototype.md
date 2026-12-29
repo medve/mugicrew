@@ -81,12 +81,15 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
 
    Run lightweight serving and compatible focused browser checks directly. Use
    a verified bundle from your worktree if available and its build inputs match.
-   Other workers wait while you hold the heavy lock, so hold it to compile and
-   never to serve or test. Build once under the lock, let the job exit, then
-   serve the finished bundle without the lock. Use a compiling dev server
+   For browser checks, hold the heavy lock only to compile, not to serve the
+   bundle or run filters: other workers wait. Build once under the lock, let the
+   job exit, then serve the finished bundle without the lock. Broad suites and
+   inseparable stacks stay under the lock. Use a compiling dev server
    (Angular `nx serve`, Storybook dev) only when the check needs the dev server
    itself or you are making several app edits in a row. Run it under the lock as
-   `timeout 10m <command>`, and stop it before you analyze results or wait. Run
+   `timeout --foreground -k 30s 10m pnpm exec <command>`, and stop it before you
+   analyze results or wait. Exit 124 or 137 means the limit stopped the server:
+   rerun any check it interrupted. Run
    focused filters against its URL without reacquiring the lock. After changing
    app build inputs, confirm a successful rebuild and verify the changed
    behavior. Use fresh browser state and assertions per run.

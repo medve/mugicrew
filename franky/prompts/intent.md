@@ -86,13 +86,16 @@ verified bundle from your worktree if available and its build inputs match,
 including configuration and local edits. Reuse it across test-only changes.
 Confirm any needed locked build passed before serving. Storybook builds are
 heavy too.
-Other workers wait while you hold the heavy lock, so hold it to compile and never
-to serve or test. Build once under the lock, let the job exit, then serve the
-finished bundle and run every filter without the lock.
+For browser checks, hold the heavy lock only to compile, not to serve the bundle or
+run filters: other workers wait. Build once under the lock, let the job exit, then
+serve the finished bundle and run every filter without the lock. Broad suites and
+inseparable stacks stay under the lock.
 Use a compiling dev server (Angular `nx serve`, Storybook dev) only when the check
 needs the dev server itself or you are making several app edits in a row. Run it
-under the lock as `timeout 10m <command>`, and stop it before you analyze results
-or wait. Run focused filters against its URL without reacquiring the lock.
+under the lock as `timeout --foreground -k 30s 10m pnpm exec <command>`, and stop it
+before you analyze results or wait. The limit includes its typecheck and first
+compile. Exit 124 or 137 means the limit stopped the server: rerun any check it
+interrupted. Run focused filters against its URL without reacquiring the lock.
 After changing app build inputs, confirm a successful rebuild and verify the
 changed behavior. Use fresh browser state and assertions per run.
 Use a dedicated free loopback port and verify the listener serves your worktree
@@ -166,6 +169,11 @@ An interrupted log leaves verification pending.
   focused run from the repository root, leave `CI` unset. Set `storybook_url`
   to your worktree's verified loopback URL and `story_file_pattern` to the
   repo-relative path of the affected `.stories.ts` file.
+  Build Storybook with the heavy wrapper and `pnpm nx run storybook-host:build-storybook`,
+  then serve it without the lock on a free port:
+  `node node_modules/http-server/bin/http-server dist/storybook-host -a 127.0.0.1 -p <port>`.
+  The Nx `test-storybook` target may compile and uses fixed port 6007. Leave it to CI,
+  or run it with the heavy wrapper if a local full run is required.
 
       TARGET_URL="${storybook_url:?set the verified local Storybook URL}" pnpm exec test-storybook \
         --config-dir libs/storybook-host/.storybook --maxWorkers 1 "${story_file_pattern:?set the story file path}"
@@ -201,11 +209,11 @@ An interrupted log leaves verification pending.
   To serve a matching bundle for those mocked checks, import `reqHandler` from
   the worktree's `dist/apps/caselaw-web-app/server/server.mjs` into a temporary
   `node:http` listener bound to `127.0.0.1` on a free port. Open it as
-  `http://localhost:<port>`: the app answers 400 to a `127.0.0.1` host. If repeated checks on
-  stable inputs justify building a missing bundle, use the cacheable CI command
-  `pnpm nx run caselaw-web-app:build-ng:development --source-map=false`.
+  `http://localhost:<port>`: the app answers 400 to a `127.0.0.1` host. If the
+  bundle is missing or stale, build it with the heavy wrapper and the cacheable CI
+  command `pnpm nx run caselaw-web-app:build-ng:development --source-map=false`.
   For an allowed Angular watch with ephemeral-port support, use the existing heavy wrapper with
-  `timeout 10m env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1 --output-style=stream`.
+  `timeout --foreground -k 30s 10m env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1 --output-style=stream`.
   Confirm HTTP readiness at the listener owned by your worktree's serve process,
   even if the log is quiet or colored.
   Use the designated runner and inputs for live, fixed-endpoint, incompatible

@@ -111,8 +111,8 @@ func TestPrototypePromptSeparatesHeavySetupFromFocusedChecks(t *testing.T) {
 	flat := strings.Join(strings.Fields(prototypePrompt("ws-proto", "/tmp/mugicrew-wt-1/wt")), " ")
 	for _, want := range []string{
 		"release its lock before running focused checks", "if available and its build inputs match",
-		"Run lightweight serving and compatible focused browser checks directly", "hold it to compile and never to serve or test",
-		"only when the check needs the dev server itself", "`timeout 10m <command>`", "without reacquiring the lock",
+		"Run lightweight serving and compatible focused browser checks directly", "hold the heavy lock only to compile, not to serve the bundle or run filters", "Broad suites and inseparable stacks stay under the lock",
+		"only when the check needs the dev server itself", "`timeout --foreground -k 30s 10m pnpm exec <command>`", "without reacquiring the lock",
 		"`run_in_background=true` and `timeout=7200000` (ms): the limit also counts the queue",
 		"After changing app build inputs", "verify the changed behavior", "fresh browser state and assertions",
 		"its listener is gone", "before another heavy job", "typechecks on final inputs after any watch has stopped",
