@@ -510,3 +510,16 @@ func TestBuildPromptChecksForMovedCheckpoint(t *testing.T) {
 		}
 	}
 }
+
+// validate-mr's static policies failed MRs that had passed Build and Review.
+func TestBuildPromptRunsStaticPolicies(t *testing.T) {
+	const cmd = "bash scripts/ci/consumer-checks.sh"
+	if p := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", VerificationRepo: "caselaw-project"}); strings.Count(p, cmd) != 1 {
+		t.Error("the caselaw-project prompt must name the static policies once")
+	}
+	for _, repo := range []string{"", "caselaw-manage", "caselaw-corpus", "caselaw-libs-angular"} {
+		if strings.Contains(implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", VerificationRepo: repo}), cmd) {
+			t.Errorf("%q has no such script", repo)
+		}
+	}
+}

@@ -31,12 +31,14 @@ type forgeArgs struct {
 	Branch      string        // the container's branch
 	Snapshot    string        // the Forge Review body: key lines, then the tagged snapshot
 	Filed       []filedBead
+	Open        []filedBead // published, still open beads of FiledKind from elsewhere
 }
 
 // filedBead is a container member already filed from this MR: status, close
 // reason and the note ids its Source: lines carry.
 type filedBead struct {
 	ID, Status, CloseReason string
+	Title                   string // set on forgeArgs.Open only
 	Notes                   []string
 }
 
@@ -70,13 +72,14 @@ func ledgerOf(notes string) map[string]string {
 }
 
 // filedFrom lists the container's beads of kind carrying a "Source: !<iid> …" line
-// for this MR, with the note ids those lines name.
-func filedFrom(containerID string, kind contract.Kind, iid int) ([]filedBead, error) {
+// for this MR, with the note ids those lines name, and apart from them the published,
+// still open ones that carry none: a note can repeat a Review's or a human's Critique.
+// Another session's Draft is left out, because a failed run deletes it.
+func filedFrom(containerID string, kind contract.Kind, iid int) (filed, open []filedBead, _ error) {
 	kids, err := bd.ChildrenOfKind(containerID, kind)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var out []filedBead
 	for _, k := range kids {
 		f := filedBead{ID: k.ID, Status: k.Status, CloseReason: k.CloseReason}
 		for _, src := range contract.SourcesOf(k.Description + "\n" + k.Notes) {
@@ -84,11 +87,15 @@ func filedFrom(containerID string, kind contract.Kind, iid int) ([]filedBead, er
 				f.Notes = append(f.Notes, src.Note)
 			}
 		}
-		if len(f.Notes) > 0 {
-			out = append(out, f)
+		switch {
+		case len(f.Notes) > 0:
+			filed = append(filed, f)
+		case k.Unclosed() && !k.Draft():
+			f.Title = k.Title
+			open = append(open, f)
 		}
 	}
-	return out, nil
+	return filed, open, nil
 }
 
 // runForgeReview is the Forge Review pass: render the frozen snapshot with the live
@@ -113,18 +120,18 @@ func runForgeReview(ctx contract.Ctx, bead bd.Bead) error {
 		return err
 	}
 	kind := contract.FiledKind(container.Kind)
-	filed, err := filedFrom(bead.Parent, kind, iid)
+	filed, open, err := filedFrom(bead.Parent, kind, iid)
 	if err != nil {
 		return err
 	}
-	a := forgeArgs{ReviewID: bead.ID, ContainerID: bead.Parent, FiledKind: kind, Snapshot: bead.Description, Filed: filed,
+	a := forgeArgs{ReviewID: bead.ID, ContainerID: bead.Parent, FiledKind: kind, Snapshot: bead.Description, Filed: filed, Open: open,
 		Branch: git.BranchName(string(container.Kind), bead.Parent)}
 	inv, err := contract.NewInvocation(bead.ID, forgeReviewPrompt(a))
 	if err != nil {
 		return err
 	}
-	fresh, _, _, open, err := bd.RunSession(ctx, inv, bd.Show)
-	if err != nil || !open {
+	fresh, _, _, live, err := bd.RunSession(ctx, inv, bd.Show)
+	if err != nil || !live {
 		return err
 	}
 	return forgeReviewTail(ctx, fresh, container, judge, mark)

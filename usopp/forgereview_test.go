@@ -92,8 +92,10 @@ func TestForgeReviewPromptCarriesSnapshotFiledBeadsDraftBlockAndRubric(t *testin
 			t.Errorf("prompt missing %q", want)
 		}
 	}
-	if strings.Contains(p, "ws-c3") {
-		t.Errorf("a bead with no Source: line for this MR must not be listed")
+	_, filed, _ := strings.Cut(p, "## Beads already filed from this MR")
+	filed, _, ok := strings.Cut(filed, "## Open beads from elsewhere")
+	if !ok || strings.Contains(filed, "ws-c3") {
+		t.Errorf("a bead with no Source: line for this MR must not be listed as filed from it")
 	}
 	if !strings.Contains(p, "ws-c2 [open] source notes: 701\n") { // not "d9" anywhere: the crewdocs hash path can contain it
 		t.Errorf("another MR's source note leaked into the filed list")
@@ -211,5 +213,33 @@ func TestForgeReviewSweptDuringFailedRunIsDone(t *testing.T) {
 	}
 	if d := r.f.Bead("dr-1"); r.closeReason() != "swept" || d.Priority != 2 || d.Status != "deferred" {
 		t.Errorf("swept forge-review touched the graph: close %q, draft %+v", r.closeReason(), d)
+	}
+}
+
+// A note can repeat a Critique that a Review or a human filed. The prompt lists the
+// published open ones apart from the beads filed from this MR.
+func TestForgeReviewPromptListsOpenCritiquesFromElsewhere(t *testing.T) {
+	r := newFR(t, "901 fold ws-e1 — covered\n902 fold ws-e1 — covered\n903 skip — praise",
+		bd.Bead{ID: "ws-e1", Title: "Rename x", Kind: contract.KindCritique, Parent: "ws-cp", Status: "in_progress", Description: "rename x"},
+		bd.Bead{ID: "ws-e2", Title: "Done", Kind: contract.KindCritique, Parent: "ws-cp", Status: "closed", CloseReason: "completed"},
+		bdtest.Draft("ws-other", bd.Bead{ID: "ws-e3", Title: "Unpublished", Kind: contract.KindCritique, Parent: "ws-cp"}),
+		bd.Bead{ID: "ws-e4", Title: "A Build", Kind: contract.KindBuild, Parent: "ws-cp", Status: "open"},
+		bd.Bead{ID: "ws-e5", Title: "Filed here", Kind: contract.KindCritique, Parent: "ws-cp", Status: "open", Description: "Source: !12 d0 701"})
+	h := &recordingHarness{}
+	if err := r.run(h); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	_, list, ok := strings.Cut(h.invs[0].Prompt, "## Open beads from elsewhere on this container")
+	list, _, _ = strings.Cut(list, "\n---\n")
+	if !ok || !strings.Contains(list, "- ws-e1 [in_progress] Rename x\n") {
+		t.Errorf("the open Critique is not listed: %q", list)
+	}
+	for _, id := range []string{"ws-e2", "ws-e3", "ws-e4", "ws-e5"} {
+		if strings.Contains(list, id) {
+			t.Errorf("%s must not be listed: %q", id, list)
+		}
+	}
+	if want := "completed: filed 0, folded 2, skipped 1; read through note 903"; r.closeReason() != want {
+		t.Errorf("close = %q, want %q", r.closeReason(), want)
 	}
 }

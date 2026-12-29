@@ -202,6 +202,13 @@ An interrupted log leaves verification pending.
   Local web Playwright specs use the separate `caselaw-web-app-e2e:e2e`
   target per `docs/development/ci-conventions.md`.
 {{- if eq .VerificationRepo "caselaw-project"}}
+  On the final committed tree, run the static policies of the `validate-mr` job once.
+  They take about 40 seconds, need no lock and stop at the first failure:
+
+      CASELAW_CI_ROOT="$(git rev-parse --path-format=absolute --git-common-dir)/../../caselaw-ci" bash scripts/ci/consumer-checks.sh
+
+  Fix a failure your branch causes and rerun. Record any other failure in the
+  check evidence and continue.
   If Nx is needed and the install is missing or stale, run `scripts/worktree-refresh.sh`
   without `flock` on the clean linked worktree before tracked edits. Reuse valid installs
   and preserve existing edits.

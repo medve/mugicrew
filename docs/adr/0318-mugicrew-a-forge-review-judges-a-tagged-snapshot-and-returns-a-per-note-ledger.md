@@ -42,6 +42,11 @@ correct on hand-check. Side ref: `refs/mugicrew/prototypes/mc-xw289`.
 5. **Bot summaries are skipped, but a concrete defect inside one is filed
    alone.** A bot's summary note that only points at its own diff thread is
    that thread's duplicate: one bead, both sources.
+6. **An open bead from elsewhere can take a fold** (added 2026-12-29). The prompt
+   also lists the container's published, open beads of the filed kind that name no
+   note of this MR. A note folds onto one only when that bead's body already holds
+   the whole ask. Otherwise it files. Without the list, one pass filed three
+   Critiques that an open one already covered, and all four ran at once.
 
 ## Considered Options
 
