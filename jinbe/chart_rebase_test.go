@@ -24,7 +24,7 @@ func TestChartPipelineRecovery(t *testing.T) {
 		"review", "infra", "repeat", "concurrent request", "matching request", "human request",
 		"late landing hold", "late chart hold", "late ancestor hold", "late blocker", "late policy withdrawal",
 		"late review", "late used allowance",
-		"late review closes landing", "late landing hold with red target",
+		"late review closes landing", "late review closes during graph read", "late landing hold with red target",
 		"workspace policy disabled", "workspace policy withdrawn", "local policy withdrawn",
 	} {
 		t.Run(tc, func(t *testing.T) {
@@ -121,6 +121,12 @@ func TestChartPipelineRecovery(t *testing.T) {
 			r := &jinbeSeamRec{head: "cafef00d", jobs: []forge.Job{job}}
 			g := seedLandingRig(t, r, l, cp, parent)
 			manualID := "ws-prev"
+			closeLanding := func() {
+				t.Helper()
+				if err := bd.Close(l.ID, "obsolete: review comment"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			concurrent = func() {
 				switch tc {
 				case "concurrent request":
@@ -141,9 +147,16 @@ func TestChartPipelineRecovery(t *testing.T) {
 				case "late landing hold", "late landing hold with red target":
 					g.Mutate(l.ID, func(b *bd.Bead) { b.Labels = append(b.Labels, "paused:manual") })
 				case "late review closes landing":
-					if err := bd.Close(l.ID, "obsolete: review comment"); err != nil {
-						t.Fatal(err)
-					}
+					closeLanding()
+				case "late review closes during graph read":
+					review := bd.Bead{ID: "ws-review", Parent: cp.ID, Kind: contract.KindForgeReview, Status: "open"}
+					g.Seed(review)
+					t.Cleanup(bd.Use(&closeOnChildRead{Core: g, parent: cp.ID, close: func() {
+						closeLanding()
+						if err := bd.Close(review.ID, "completed: changed Chart"); err != nil {
+							t.Fatal(err)
+						}
+					}}))
 				case "late chart hold":
 					g.Mutate(cp.ID, func(b *bd.Bead) { b.Labels = append(b.Labels, "paused:manual") })
 				case "late ancestor hold":
@@ -260,9 +273,9 @@ func TestChartPipelineRecovery(t *testing.T) {
 				return
 			}
 			switch tc {
-			case "late landing hold", "late landing hold with red target", "late review closes landing":
+			case "late landing hold", "late landing hold with red target", "late review closes landing", "late review closes during graph read":
 				fresh := g.Bead(l.ID)
-				if tc == "late review closes landing" {
+				if strings.HasPrefix(tc, "late review closes") {
 					if fresh.Open() || fresh.CloseReason != "obsolete: review comment" {
 						t.Fatalf("review close was changed: %+v", fresh)
 					}
@@ -297,4 +310,18 @@ func TestChartPipelineRecovery(t *testing.T) {
 			}
 		})
 	}
+}
+
+type closeOnChildRead struct {
+	bd.Core
+	parent string
+	close  func()
+}
+
+func (s *closeOnChildRead) List(q bd.Query) ([]bd.Bead, error) {
+	if q.Parent == s.parent && s.close != nil {
+		s.close()
+		s.close = nil
+	}
+	return s.Core.List(q)
 }

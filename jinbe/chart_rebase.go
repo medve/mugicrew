@@ -62,6 +62,9 @@ func rebaseFailedChart(l, cp bd.Bead, lg legs, base string, mr *forge.MR, facts 
 	// Serialize with TUI requests and Forge Review creation (ADR 0429).
 	outcome := chartRebaseDeclined
 	err = bd.WithLandLock(func(land bd.Serializer) error {
+		// Usopp can close a Landing before closing its Forge Review.
+		// Read the Landing after the reviews so a completed review cannot hide that close.
+		reviews, reviewErr := bd.ChildrenOfKind(cp.ID, contract.KindForgeReview)
 		freshLanding, err := bd.Show(l.ID)
 		if err != nil {
 			return err
@@ -93,9 +96,8 @@ func rebaseFailedChart(l, cp bd.Bead, lg legs, base string, mr *forge.MR, facts 
 		if blocked, err := bd.OpenBlockers(chart.ID); err != nil || len(blocked) > 0 {
 			return err
 		}
-		reviews, err := bd.ChildrenOfKind(cp.ID, contract.KindForgeReview)
-		if err != nil || slices.ContainsFunc(reviews, bd.Bead.Unclosed) {
-			return err
+		if reviewErr != nil || slices.ContainsFunc(reviews, bd.Bead.Unclosed) {
+			return reviewErr
 		}
 		id, created, err := bd.SpawnChildIfAbsent(cp.ID, bd.Successor{
 			Kind:           contract.KindChartConflict,
