@@ -99,12 +99,16 @@ Keep credentials and sensitive arguments out of the label.
 Include lock wait and total elapsed time in the existing check evidence when
 available. Prefer foreground runs for unlocked checks. For commands using `flock`,
 request background execution up front with a 120-minute timeout (7200000 ms)
-where supported. Keep the lock through completion and read the final status. Project
-`--background` and `--full` report `done: exit=N` in the job log. A successful
+where supported. Keep the locked command or wrapper in the tool job's foreground
+without a trailing `&`. Keep the lock through completion and read the final status.
+Project `--background` and `--full` report `done: exit=N` in the job log. A successful
 launch proves only that the job started. Never rerun just to collect timing.
-On resume, check the previous job and this checkout's Git directory for
-`test-db.*` logs before launching. For a read-only Git directory also check
+On resume, check the previous job by ID first, then look for `test-db.*` logs in
+this checkout's Git directory. For a read-only Git directory also check
 `/tmp/mugicrew-test-db.{{.BeadID}}.*`. Rejoin a running check by its job ID.
+If status is unclear, a writer on the exact log (`lsof -nP -- "$log"` if available)
+shows the check is active. A quiet log or no visible writer does not prove exit.
+Confirm the prior attempt has stopped before repeating.
 If the tool moves a command to the background, wait for its completion
 notification. Cancel only your own job by ID. Never poll by process name
 or kill by command pattern. Do not launch a duplicate.

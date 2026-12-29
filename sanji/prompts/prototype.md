@@ -76,7 +76,9 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
    heavy work. Hold one lock through a heavy proof's required setup, run and
    cleanup. Bound readiness waits.
 
-   Follow background jobs by ID through completion. Never poll by process name.
+   Follow background jobs by ID through completion. If the tool backgrounds the
+   job, keep the locked command or wrapper in its foreground without a trailing `&`.
+   Never poll by process name.
    Capture the command's own exit status before shortening output. Stop only
    servers you started for the proof once they are no longer needed, without
    pattern-based kills. When the human explicitly asks for an interactive demo,
