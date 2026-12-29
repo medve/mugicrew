@@ -318,7 +318,11 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 }
 
 func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
-	const recipe = "E2E_TARGET=local"
+	projectGuidance := []string{
+		"E2E_TARGET=local",
+		"scripts/worktree-refresh.sh",
+		"env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1",
+	}
 	for _, args := range []promptArgs{
 		{VerificationRepo: "caselaw-project"},
 		{VerificationRepo: "caselaw-project", Base: "deadbeef"},
@@ -329,15 +333,20 @@ func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
 		{},
 	} {
 		prompt := implementPrompt(args)
-		if strings.Contains(prompt, recipe) != (args.VerificationRepo == "caselaw-project") {
-			t.Errorf("wrong scope for the separate local browser server recipe in %+v", args)
+		for _, guidance := range projectGuidance {
+			if strings.Contains(prompt, guidance) != (args.VerificationRepo == "caselaw-project") {
+				t.Errorf("wrong scope for %q in %+v", guidance, args)
+			}
 		}
 		if args.Combined && !strings.Contains(prompt, "Reuse a combined suite only on the identical Git tree") {
 			t.Error("combined prompt must require evidence on the final tree")
 		}
 	}
-	if strings.Contains(conflictPrompt(promptArgs{Base: "deadbeef"}), recipe) {
-		t.Error("local browser recipe leaked into Conflict")
+	conflict := conflictPrompt(promptArgs{Base: "deadbeef"})
+	for _, guidance := range projectGuidance {
+		if strings.Contains(conflict, guidance) {
+			t.Errorf("%q leaked into Conflict", guidance)
+		}
 	}
 }
 

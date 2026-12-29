@@ -158,14 +158,19 @@ An interrupted log leaves verification pending.
   Local web Playwright specs use the separate `caselaw-web-app-e2e:e2e`
   target per `docs/development/ci-conventions.md`.
 {{- if eq .VerificationRepo "caselaw-project"}}
+  If Nx is needed and the install is missing or stale, run `scripts/worktree-refresh.sh`
+  directly on the clean linked worktree before tracked edits. Reuse valid installs
+  and preserve existing edits.
+  If a separate Angular server is needed and supports an ephemeral port, use the
+  existing lock with `env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1`.
+  Verify ownership at the URL printed after binding.
   For mocked cases with relative navigation, prefix only the focused Nx command
-  with `E2E_TARGET=local` and `BASE_URL` set to your verified loopback origin.
-  Pass a narrow Playwright filter with `--args`. Include `--project=local` for
-  `caselaw-web-app-e2e:e2e`, or use `caselaw-web-app-e2e:e2e-bdd` for BDD cases.
-  Check for absolute URLs, inspect Nx dependencies and confirm selection with
-  Playwright `--list`.
-  This drops `serve` and its typecheck dependency and disables retry traces and
-  blob reports by default. Preserve required typechecks, traces and reports.
+  with `E2E_TARGET=local` and `BASE_URL` set to the verified loopback origin. Pass
+  a narrow filter in `--args`, including `--project=local` for `caselaw-web-app-e2e:e2e`.
+  Use `caselaw-web-app-e2e:e2e-bdd` for BDD. Check for absolute URLs, inspect Nx
+  dependencies and confirm selection with Playwright `--list`. This drops `serve`
+  and its typecheck dependency and disables retry traces and blob reports by
+  default. Preserve required typechecks, traces and reports.
   Use the designated runner and inputs for live, fixed-endpoint, incompatible
   fixture, full and pinned checks.
 {{- end}}
