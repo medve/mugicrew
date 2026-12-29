@@ -158,6 +158,20 @@ A Conflict receipt is evidence for that owner to check, not combined proof.
 {{end -}}
 An interrupted log leaves verification pending.
 
+{{if eq .VerificationRepo "caselaw-libs-angular" -}}
+- CaseLaw Angular libraries: follow `libs/storybook-host/README.md`. For a
+  focused run from the repository root, leave `CI` unset. Set `storybook_url`
+  to your worktree's verified loopback URL and `story_file_pattern` to the
+  affected story's nonempty repo-relative file pattern.
+
+      TARGET_URL="$storybook_url" pnpm exec test-storybook \
+        --config-dir libs/storybook-host/.storybook --maxWorkers 1 "$story_file_pattern"
+
+  Pass the file pattern positionally. Avoid empty tag filters and `-t`. Use
+  `--listTests` for discovery if needed. Confirm the actual run executed the
+  intended, nonempty selection. A new local snapshot compares nothing. Run
+  final `pnpm typecheck` and keep the full Storybook CI job.
+{{else -}}
 {{if and (ne .VerificationRepo "caselaw-corpus") (ne .VerificationRepo "caselaw-manage") -}}
 - CaseLaw Project: follow `docs/agents/where-to-look.md` and its `test-run.sh`
   guidance. Use `--files` for focused specs and pgTAP (including migration
@@ -240,7 +254,7 @@ An interrupted log leaves verification pending.
 {{else if not .VerificationRepo -}}
 - Manage: use affected Nx targets with the repository cache for local work.
   Check both consumers and changed libraries. Keep the mandated CI flags in CI.
-{{end}}
+{{end}}{{end}}
 
 Under local resource pressure, opt into `TEST_RUN_BASE_SERIAL=1` for paired
 `test-run.sh --base` runs. For supported Nx commands, `--parallel=1` limits Nx

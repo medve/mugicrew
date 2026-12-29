@@ -349,8 +349,8 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	}
 	if bd.NativeContext(spec) {
 		args.VerificationRepo = bd.ContextOf(spec)
-	} else if bd.PlanRepo(spec) == "caselaw-manage" {
-		args.VerificationRepo = "caselaw-manage"
+	} else if repo := bd.PlanRepo(spec); repo == "caselaw-manage" || repo == "caselaw-libs-angular" {
+		args.VerificationRepo = repo
 	}
 	work := buildAttempt{started: bead, specID: specID}
 	if err := prepareBuildBranch(&work); err != nil {
