@@ -24,9 +24,10 @@ import (
 // Seams over the session table, the session start, the branch interlock and the locator,
 // vars so the policy's tests run without tmux.
 var (
-	readSessions = session.Sessions
-	startSession = session.StartPolicy
-	tryCodexExit = session.CodexAutoExit
+	readSessions    = session.Sessions
+	startSession    = session.StartPolicy
+	claimPolicyBead = dispatch.ClaimWithToken
+	tryCodexExit    = session.CodexAutoExit
 	// sessionLocator is where a human finds a bead's session (progression.awaiting_decision, ps --stages).
 	sessionLocator = session.Locator
 	// stallAfter is how long a policy session may sit on an ended turn with no closing
@@ -118,9 +119,12 @@ func (l *Loop) policyPlan(ready, open []bd.Bead, busy int) (env ProgressionEnv, 
 		if b.Event || b.Status != "open" || !pol.Covers(b.Kind) {
 			continue
 		}
-		// Use the complete list row for provenance and blockers. Ready
-		// supplies membership only and can omit dependency edges.
-		if full, found := env.Open[b.ID]; found && b.Kind == contract.KindGrilling {
+		// Ready supplies membership and can omit dependency edges.
+		if b.Kind == contract.KindGrilling || b.Kind == contract.KindPrototype {
+			full, found := env.Open[b.ID]
+			if !found || full.Kind != b.Kind || full.Status != "open" {
+				continue
+			}
 			b = full
 		}
 		seen[b.ID] = true
@@ -344,27 +348,33 @@ func (l *Loop) launchProgression(b bd.Bead) error {
 		return l.launchFailed(b, "launch-command", fmt.Errorf("launch returned %T", lc))
 	}
 	ac.Profile = profile
-	release, err := claimForProgression(b)
+	hold, token, err := claimPolicyBead(b)
 	if err != nil { // another launch has the bead: not a failure, nothing started
 		slog.Info("progression.claim_refused", append(eventlog.BeadAttrs(b), "err", err.Error())...)
 		return err
 	}
-	defer release()
+	defer hold.Release()
 	// The tick's read is old by now: a pause, a close or a held ancestor may have landed
 	// between it and the claim. Under the claim the bead is read again; any of them rolls
 	// the claim back and starts nothing.
-	if why := stillLaunchable(b.ID); why != "" {
-		_ = bd.Unclaim(b.ID)
+	if why := stillLaunchable(b, token); why != "" {
+		rollbackProgression(b.ID, token, false)
 		slog.Warn("progression.rolled_back", append(eventlog.BeadAttrs(b), "reason", why)...)
 		return fmt.Errorf("%w: %s", errNotLaunchable, why)
 	}
 	if err := bd.AddLabel(b.ID, ProgressionLaunchedLabel); err != nil {
-		_ = bd.Unclaim(b.ID)
+		if !rollbackProgression(b.ID, token, false) {
+			return fmt.Errorf("%w: claim changed while labelling: %v", errNotLaunchable, err)
+		}
 		return l.launchFailed(b, "label", err)
 	}
-	if err := startSession(b, ac); err != nil {
-		_ = bd.RemoveLabel(b.ID, ProgressionLaunchedLabel)
-		_ = bd.Unclaim(b.ID)
+	if err := startSession(b, ac, token); err != nil {
+		if !rollbackProgression(b.ID, token, true) {
+			return fmt.Errorf("%w: claim changed while starting: %v", errNotLaunchable, err)
+		}
+		if errors.Is(err, contract.ErrHeld) {
+			return fmt.Errorf("%w: %v", errNotLaunchable, err)
+		}
 		// No tmux fails every bead the same way: not this bead's failure, so no pause.
 		if errors.Is(err, session.ErrNoTmux) {
 			slog.Warn("progression.launch_failed", append(eventlog.BeadAttrs(b), "stage", "start", "global", true, "err", err.Error())...)
@@ -392,14 +402,28 @@ func (l *Loop) launchProgression(b bd.Bead) error {
 	return nil
 }
 
-// stillLaunchable re-reads id, claimed by this launch, and names why it must not start
+// stillLaunchable re-reads the expected bead and names why it must not start
 // a session: "" when it still may. The claim moved it to in_progress, so anything else
 // is a change under it; a pause label, or a manual or context pause on an ancestor
 // (closed ones included, as the AFK path reads them), holds it. An unreadable bead or
 // ancestor holds it too: a launch never runs on a guess.
-func stillLaunchable(id string) string {
-	cur, err := bd.Show(id)
-	if err != nil {
+func stillLaunchable(expected bd.Bead, token string) string {
+	id := expected.ID
+	defog := expected.Kind == contract.KindGrilling || expected.Kind == contract.KindPrototype
+	var cur bd.Bead
+	var err error
+	env := ProgressionEnv{}
+	lookup := bd.Show
+	if defog {
+		var chain []bd.Bead
+		chain, err = bd.ListWithAncestors(id)
+		env = ProgressionEnv{Policy: ProgressionSetting("."), Open: idleMap(chain)}
+		cur = env.Open[id]
+		lookup = env.lookup
+	} else {
+		cur, err = bd.Show(id)
+	}
+	if err != nil || cur.ID == "" {
 		return "unreadable"
 	}
 	if causes := bd.PausedCauses(cur); len(causes) > 0 {
@@ -411,12 +435,19 @@ func stillLaunchable(id string) string {
 	if cur.HasLabel(DecisionLabel) || cur.HasLabel(ProgressionLaunchedLabel) {
 		return "already-launched-or-waiting"
 	}
-	if cur.Kind == contract.KindGrilling {
-		chain, err := bd.ListWithAncestors(id)
-		env := ProgressionEnv{Policy: ProgressionSetting("."), Open: idleMap(chain)}
-		cur = env.Open[id]
-		if err != nil || cur.HasLabel(DecisionLabel) || bd.Paused(cur) || !env.routineGrilling(cur) || !env.inScope(cur) || env.priorityOf(cur) > env.Policy.MaxPriority {
-			return "grilling-no-longer-eligible"
+	if cur.Status != "in_progress" {
+		return "status:" + cur.Status
+	}
+	if !ownsProgressionClaim(cur, token) {
+		return "claim-changed"
+	}
+	if cur.Kind != expected.Kind || cur.Parent != expected.Parent {
+		return "kind-or-parent-changed"
+	}
+	if defog {
+		if !env.Policy.Covers(cur.Kind) || !env.openChart(cur.Parent) || !env.inScope(cur) || env.priorityOf(cur) > env.Policy.MaxPriority ||
+			cur.Kind == contract.KindGrilling && !env.routineGrilling(cur) || cur.Kind == contract.KindPrototype && AutoExitSetting(".").D <= 0 {
+			return string(cur.Kind) + "-no-longer-eligible"
 		}
 		if _, conflict, err := bd.OpenChartConflict(id); err != nil || conflict {
 			return "chart-conflict"
@@ -424,18 +455,64 @@ func stillLaunchable(id string) string {
 		if deps, err := bd.OpenBlockers(id); err != nil || len(deps) > 0 {
 			return "blocked"
 		}
+		if cur.Kind == contract.KindPrototype && env.prototypeAncestorBlocked(cur) {
+			return "blocked"
+		}
 	}
-	if cur.Status != "in_progress" {
-		return "status:" + cur.Status
-	}
-	anc, err := bd.PausedAncestor(cur, bd.Show)
+	anc, err := bd.PausedAncestor(cur, lookup)
 	if err != nil {
 		return "ancestor-unreadable"
 	}
 	if anc != "" {
 		return "held-ancestor:" + anc
 	}
+	if defog {
+		// Edge reads may have taken time. Confirm the same claim still owns the
+		// label write, including when the same actor has taken a replacement.
+		fresh, err := bd.Show(id)
+		if err != nil || !ownsProgressionClaim(fresh, token) {
+			return "claim-changed"
+		}
+		if fresh.Kind != cur.Kind || fresh.Parent != cur.Parent || bd.Paused(fresh) || fresh.HasLabel(DecisionLabel) || fresh.HasLabel(ProgressionLaunchedLabel) {
+			return "bead-changed"
+		}
+	}
 	return ""
+}
+
+func ownsProgressionClaim(b bd.Bead, token string) bool {
+	return token != "" && b.Status == "in_progress" && b.Assignee != "" &&
+		!bd.ClaimedElsewhere(b.Assignee) && bd.ClaimTokenOf(b) == token
+}
+
+// Re-read before each rollback write, under the launch's existing per-bead hold.
+// The assignee alone cannot distinguish two launches by the same actor.
+func rollbackProgression(id, token string, labelled bool) bool {
+	if labelled {
+		if cur, err := bd.Show(id); err != nil || !ownsProgressionClaim(cur, token) {
+			return false
+		}
+		_ = bd.RemoveLabel(id, ProgressionLaunchedLabel)
+	}
+	if cur, err := bd.Show(id); err != nil || !ownsProgressionClaim(cur, token) {
+		return false
+	}
+	_ = bd.Unclaim(id)
+	return true
+}
+
+// A fresh edge read includes blockers which a Ready or Show row may omit.
+func (e ProgressionEnv) prototypeAncestorBlocked(cur bd.Bead) bool {
+	seen := map[string]bool{cur.ID: true}
+	for b := e.Open[cur.Parent]; b.ID != "" && !seen[b.ID]; b = e.Open[b.Parent] {
+		seen[b.ID] = true
+		if b.Kind == contract.KindChart || b.Kind == contract.KindCheckpoint {
+			if blockers, err := bd.OpenBlockers(b.ID); err != nil || len(blockers) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // branchBusy is whether another worktree holds b's branch or, for an Errand (it has no

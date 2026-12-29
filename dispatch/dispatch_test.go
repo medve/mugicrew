@@ -1992,7 +1992,7 @@ type lockProbe struct {
 	held bool
 }
 
-func (p *lockProbe) Claim(id string, g bd.IfStatus) error {
+func (p *lockProbe) Claim(id string, g bd.IfStatus) (string, error) {
 	p.held = liveness.HeldIn(p.dir, id)
 	return p.Core.Claim(id, g)
 }

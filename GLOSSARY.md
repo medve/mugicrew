@@ -579,10 +579,11 @@ Each kind records a short **description** (top line), then as sub-bullets: its
     `mugicrew integrate`); `obsolete: <decider id>`; `superseded: <new id>`;
     `withdrawn` (needs `--discard` when the throwaway tree holds work);
     `cancelled: <initiative>`, by the same doors as a Grilling.
-  - _Notes:_ Throwaway by definition: code is pushed to a side ref
-    (`refs/mugicrew/prototypes/<chart-id>`), preserved for lineage but **never
-    merged** — downstream builds on the validated design in the Spec, not the
-    throwaway. The session commits its decisions on its own **Effort branch**
+  - _Notes:_ Capture throwaway code on the local side ref
+    `refs/mugicrew/prototypes/<prototype-id>` and record the exact commit on the
+    bead. The ref never merges. A Chart-level ref serves legacy lineage and is
+    created only if absent. Downstream builds on the validated design in the Spec.
+    The session commits its decisions on its own **Effort branch**
     and integrates them onto `chart/<id>`; the throwaway is built in a separate
     detached tree and never lands on either. Born `discovered-from` the bead whose work
     raised it (the Survey, the grilling being resolved, the prototype, the chart-conflict,

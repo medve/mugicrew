@@ -2,6 +2,7 @@ package session
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +13,7 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog/eventlogtest"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/registry"
 )
 
 // claimedBead is a bead in_progress under token, as cli.Claim leaves it.
@@ -112,8 +114,7 @@ func TestHitlRunUnderItsOwnClaimStillPublishes(t *testing.T) {
 
 // Start hands the agent the claim its launcher holds (ADR 0470): the env file the pane's
 // hitl-run applies carries the bead's current token, and not the launcher's inherited
-// one. This is every TUI, checkup, withdraw and progression launch (a policy launch claims
-// with dispatch.Claim, then calls Start).
+// one. Policy launches also require that the provided token still owns the bead.
 func TestStartHandsTheClaimTokenToThePane(t *testing.T) {
 	stubServer(t)
 	run := t.TempDir()
@@ -137,5 +138,39 @@ func TestStartHandsTheClaimTokenToThePane(t *testing.T) {
 	}
 	if got := handoffEnv(t, out)[bd.ClaimTokenEnv]; got != "cBEADTOKEN" {
 		t.Errorf("pane env %s = %q, want the bead's own token", bd.ClaimTokenEnv, got)
+	}
+	if err := os.Remove(out); err != nil {
+		t.Fatal(err)
+	}
+	bead := g.Bead("ws-sig")
+	bead.Kind = contract.KindSignal
+	g.Seed(bead)
+	cmd := contract.AgentCommand{Argv: []string{"claude"}, Env: map[string]string{bd.ClaimTokenEnv: "cPROFILE"}}
+	if err := StartPolicy(bead, cmd, "cOLDER"); err == nil {
+		t.Fatal("a stale policy launch started with the replacement claim")
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatal("a stale policy launch reached tmux", err)
+	}
+	draft := bdtest.Draft(bead.ID, bd.Bead{ID: "late-draft", Kind: contract.KindResearch})
+	g.Seed(draft)
+	cmd.ResolveArgv = func(string) ([]string, error) {
+		return cmd.Argv, bd.AddLabel(bead.ID, registry.DecisionLabel)
+	}
+	if err := StartPolicy(bead, cmd, "cBEADTOKEN"); !errors.Is(err, contract.ErrHeld) {
+		t.Fatalf("late decision hold was not observed: %v", err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) || g.Bead(draft.ID).Status != "deferred" {
+		t.Fatal("a late decision reached tmux or deleted the Draft", err)
+	}
+	cmd.ResolveArgv = nil
+	if err := bd.RemoveLabel(bead.ID, registry.DecisionLabel); err != nil {
+		t.Fatal(err)
+	}
+	if err := StartPolicy(bead, cmd, "cBEADTOKEN"); err != nil {
+		t.Fatal(err)
+	}
+	if got := handoffEnv(t, out)[bd.ClaimTokenEnv]; got != "cBEADTOKEN" {
+		t.Errorf("policy handoff token %q, want launch's own token", got)
 	}
 }

@@ -24,8 +24,10 @@ var (
 	progressionErrand string
 	//go:embed prompts/progression-grilling.md
 	progressionGrilling string
-	signalPolicy        = template.Must(template.New("signal").Parse(progressionSignal))
-	surveyPolicy        = template.Must(template.New("survey").Parse(progressionSurvey))
+	//go:embed prompts/progression-prototype.md
+	progressionPrototype string
+	signalPolicy         = template.Must(template.New("signal").Parse(progressionSignal))
+	surveyPolicy         = template.Must(template.New("survey").Parse(progressionSurvey))
 )
 
 // ProgressionBrief is the brief a policy-launched session of kind carries after its
@@ -40,6 +42,8 @@ func ProgressionBrief(kind Kind, routine bool) string {
 		parts = append(parts, strings.TrimSpace(Render(surveyPolicy, routine)))
 	case KindGrilling:
 		parts = append(parts, strings.TrimSpace(progressionGrilling))
+	case KindPrototype:
+		parts = append(parts, strings.TrimSpace(progressionPrototype))
 	case KindErrand:
 		parts = append(parts, strings.TrimSpace(progressionErrand))
 	}
@@ -69,7 +73,7 @@ type briefHarness struct {
 func (h briefHarness) LaunchCommand(inv Invocation) (LaunchCommand, error) {
 	inv.Prompt += "\n\n" + ProgressionBrief(h.kind, h.routine)
 	inv.Allow = append(slices.Clone(inv.Allow), ProgressionAllow(h.kind, inv.BeadID)...)
-	if h.routine && inv.BeadID != "" && (h.kind == KindSignal || h.kind == KindGrilling) {
+	if h.routine && inv.BeadID != "" && (h.kind == KindSignal || h.kind == KindGrilling || h.kind == KindPrototype) {
 		inv.Allow = append(inv.Allow, "Bash(bd update "+inv.BeadID+" --add-label progression:decision --append-notes:*)")
 	}
 	return h.Harness.LaunchCommand(inv)
@@ -80,7 +84,7 @@ func (h briefHarness) LaunchCommand(inv Invocation) (LaunchCommand, error) {
 // to its own bead where the command names one. A human decision on record is then not
 // refused by the auto-mode classifier for want of a person at the prompt (ADR 0473 §4).
 // They are claude permissions.allow rules naming one command prefix, so they widen
-// nothing the brief limits: `bd close <id>` closes only that Errand, `bd comments add
+// nothing the brief limits: `bd close <id>` closes only the session's bead, `bd comments add
 // <id>` comments only on it, `mugicrew reconcile <id>` reconciles only that Signal, and an
 // Errand's close is the exact command its brief gives (`--reason completed`). A prefix rule
 // cannot see flags: the brief stays the guard for `--initiative` and `--checkpoint`. Only

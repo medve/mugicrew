@@ -49,7 +49,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 
 	t.Run("a claim stamps its own execution token and a refused one writes none (ADR 0470)", func(t *testing.T) {
 		id := create(t, bd.CreateSpec{Title: "claimed"})
-		if err := c.Claim(id, "open"); err != nil {
+		if _, err := c.Claim(id, "open"); err != nil {
 			t.Fatal(err)
 		}
 		first, err := c.Show(id)
@@ -57,7 +57,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 		if err != nil || first.Status != "in_progress" || tok == "" {
 			t.Fatalf("Show after Claim = %s token %q, %v; want in_progress with a token", first.Status, tok, err)
 		}
-		if err := c.Claim(id, "open"); err == nil {
+		if _, err := c.Claim(id, "open"); err == nil {
 			t.Fatal("a second Claim of a held bead succeeded")
 		}
 		if again, _ := c.Show(id); bd.ClaimTokenOf(again) != tok {
@@ -66,7 +66,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 		if err := c.Unclaim(id, bd.Mine()); err != nil {
 			t.Fatal(err)
 		}
-		if err := c.Claim(id, "open"); err != nil {
+		if _, err := c.Claim(id, "open"); err != nil {
 			t.Fatal(err)
 		}
 		if next, _ := c.Show(id); bd.ClaimTokenOf(next) == "" || bd.ClaimTokenOf(next) == tok {
@@ -93,7 +93,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 		held := create(t, bd.CreateSpec{Title: "h", Labels: []string{label}})
 		draft := create(t, bd.CreateSpec{Title: "d", Labels: []string{label}, Deferred: true})
 		done := create(t, bd.CreateSpec{Title: "c", Labels: []string{label}})
-		if err := c.Claim(held, "open"); err != nil {
+		if _, err := c.Claim(held, "open"); err != nil {
 			t.Fatal(err)
 		}
 		if err := c.Close([]string{done}, "done", false); err != nil {
@@ -344,7 +344,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 	t.Run("a read-then-write under a held claim sets a field, reopens and deletes", func(t *testing.T) {
 		id := create(t, bd.CreateSpec{Title: "old", Description: "d"})
 		holder := create(t, bd.CreateSpec{Title: "holder"}) // a closed bead is reopened under another bead's claim
-		if err := c.Claim(holder, "open"); err != nil {
+		if _, err := c.Claim(holder, "open"); err != nil {
 			t.Fatal(err)
 		}
 		s := bd.UnderClaim(holder)
@@ -375,7 +375,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 	t.Run("SetField Description writes the whole body and Show reads it back", func(t *testing.T) {
 		id := create(t, bd.CreateSpec{Title: "body", Description: "old\nbody"})
 		holder := create(t, bd.CreateSpec{Title: "holder"})
-		if err := c.Claim(holder, "open"); err != nil {
+		if _, err := c.Claim(holder, "open"); err != nil {
 			t.Fatal(err)
 		}
 		if err := c.SetField(id, bd.Description, "new body\nline two", bd.UnderClaim(holder)); err != nil {
@@ -391,7 +391,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 		p2 := create(t, bd.CreateSpec{Type: "epic", Title: "parent two"})
 		id := create(t, bd.CreateSpec{Title: "member", Parent: p1})
 		holder := create(t, bd.CreateSpec{Title: "holder"})
-		if err := c.Claim(holder, "open"); err != nil {
+		if _, err := c.Claim(holder, "open"); err != nil {
 			t.Fatal(err)
 		}
 		for _, step := range []struct{ to, want string }{{p2, p2}, {"", ""}} {
@@ -407,7 +407,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 	t.Run("SetFields writes several fields in one call and Show reads them all back", func(t *testing.T) {
 		id := create(t, bd.CreateSpec{Title: "old", Description: "old body"})
 		holder := create(t, bd.CreateSpec{Title: "holder"})
-		if err := c.Claim(holder, "open"); err != nil {
+		if _, err := c.Claim(holder, "open"); err != nil {
 			t.Fatal(err)
 		}
 		err := c.SetFields(id, []bd.FieldValue{
@@ -427,7 +427,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 	t.Run("SetField Metadata merges: a key absent from the value is kept, a present key is overwritten", func(t *testing.T) {
 		id := create(t, bd.CreateSpec{Title: "meta"})
 		holder := create(t, bd.CreateSpec{Title: "holder"})
-		if err := c.Claim(holder, "open"); err != nil {
+		if _, err := c.Claim(holder, "open"); err != nil {
 			t.Fatal(err)
 		}
 		if err := c.SetField(id, bd.Metadata, `{"keep":"a","drop":"b"}`, bd.UnderClaim(holder)); err != nil {
@@ -448,7 +448,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 	t.Run("UnsetMetadata removes only that key", func(t *testing.T) {
 		id := create(t, bd.CreateSpec{Title: "meta", Metadata: bd.Meta{"keep": json.RawMessage(`"a"`), "drop": json.RawMessage(`"b"`)}})
 		holder := create(t, bd.CreateSpec{Title: "holder"})
-		if err := c.Claim(holder, "open"); err != nil {
+		if _, err := c.Claim(holder, "open"); err != nil {
 			t.Fatal(err)
 		}
 		if err := c.UnsetMetadata(id, "drop", bd.UnderClaim(holder)); err != nil {
@@ -467,7 +467,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 	held := func(t *testing.T) string {
 		t.Helper()
 		id := create(t, bd.CreateSpec{Title: "held"})
-		if err := c.Claim(id, "open"); err != nil {
+		if _, err := c.Claim(id, "open"); err != nil {
 			t.Fatalf("Claim(%s) = %v", id, err)
 		}
 		return id
@@ -486,10 +486,10 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 		if b := show(t, id); b.Status != "in_progress" || b.Assignee != string(bd.Mine()) {
 			t.Fatalf("claimed = %s held by %q", b.Status, b.Assignee)
 		}
-		if err := c.Claim(id, "open"); !errors.Is(err, bd.ErrClaimedSince) {
+		if _, err := c.Claim(id, "open"); !errors.Is(err, bd.ErrClaimedSince) {
 			t.Fatalf("re-Claim of my own claim = %v, want ErrClaimedSince", err)
 		}
-		if err := c.Claim("bdct-zz-nope", "open"); !bd.IsNotFound(err) {
+		if _, err := c.Claim("bdct-zz-nope", "open"); !bd.IsNotFound(err) {
 			t.Fatalf("Claim(unknown) = %v, want not-found", err)
 		}
 	})
@@ -583,7 +583,7 @@ func Contract(t *testing.T, mk func(t *testing.T) bd.Core, set func(t *testing.T
 		id := create(t, bd.CreateSpec{Title: "theirs"})
 		set(t, id, "in_progress", "someone-else")
 		var h *bd.HeldError
-		if err := c.Claim(id, "open"); !errors.As(err, &h) || h.Holder != "someone-else" {
+		if _, err := c.Claim(id, "open"); !errors.As(err, &h) || h.Holder != "someone-else" {
 			t.Fatalf("Claim(held by another) = %v, want HeldError{someone-else}", err)
 		}
 		if b := show(t, id); b.Assignee != "someone-else" {

@@ -47,7 +47,7 @@ func (floor) Supersede(string, string) error                         { return re
 func (floor) Create(bd.CreateSpec) (string, error)                   { return "", refuse("Create") }
 func (floor) AddLabels(string, ...string) error                      { return refuse("AddLabels") }
 func (floor) RemoveLabel([]string, string) error                     { return refuse("RemoveLabel") }
-func (floor) Claim(string, bd.IfStatus) error                        { return refuse("Claim") }
+func (floor) Claim(string, bd.IfStatus) (string, error)              { return "", refuse("Claim") }
 func (floor) Unclaim(string, bd.IfAssignee) error                    { return refuse("Unclaim") }
 func (floor) Close([]string, string, bool) error                     { return refuse("Close") }
 func (floor) Reopen(string, bd.Serializer) error                     { return refuse("Reopen") }

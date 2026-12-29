@@ -1439,7 +1439,14 @@ func HeldHint(held []Bead) string {
 // The same update stamps a fresh execution token in the bead's metadata (ClaimKey), so
 // the claim names the execution that holds it and a stale one can be told apart
 // (ADR 0470); a refused claim stamps nothing.
-func Claim(id string) error { return core.Claim(id, "open") }
+func Claim(id string) error {
+	_, err := ClaimWithToken(id)
+	return err
+}
+
+// ClaimWithToken also returns the token this CAS wrote, before any re-read can
+// mistake a replacement claim for this execution's own.
+func ClaimWithToken(id string) (string, error) { return core.Claim(id, "open") }
 
 // ErrClaimedSince is Claim's refusal when this actor already holds the bead (bd
 // exits 13, a status CAS mismatch): the caller's snapshot was stale.

@@ -150,6 +150,11 @@ func TestRecoverySignal(t *testing.T) {
 				if err != nil || signal.Parent != owner || signal.Kind != contract.KindSignal {
 					t.Fatal(signal, err)
 				}
+				for _, instruction := range []string{"bounded read-only observation", "existing authorization", "browser observation", "actual result and any gap on this Signal", "required independent post-merge review", "No new authority"} {
+					if !strings.Contains(signal.Description, instruction) {
+						t.Errorf("recovery Signal omitted %q", instruction)
+					}
+				}
 				f.Mutate(bid, func(x *bd.Bead) { x.Status = "closed" })
 				if got := fileRecovery(tk, id, owner); got != "check-owner" {
 					t.Fatal("duplicate signal", got)

@@ -417,8 +417,11 @@ func (Nami) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchCommand
 	switch bead.Kind {
 	case contract.KindGrilling:
 		prompt = grillingPrompt(bead.ID)
-		b, err := bd.Show(bead.ID)
-		if err == nil && hasSourceLine(b.Description) {
+		b, err := bd.ReadLaunchBead(bead)
+		if err != nil {
+			return nil, err
+		}
+		if hasSourceLine(b.Description) {
 			prompt = sourceGrillingPrompt(bead.ID)
 		}
 		cc, open, err := bd.OpenChartConflict(bead.ID)
@@ -428,11 +431,10 @@ func (Nami) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchCommand
 		if open {
 			prompt = escalationGrillingPrompt(bead.ID, cc)
 		}
-		b.ID = bead.ID
 		prompt = contract.WithDecisionSources(prompt, b.DecisionSourceIDs()...)
 		prompt = contexts.FocusByID(prompt, b.Parent, bd.Show)
 	case contract.KindSurvey:
-		b, err := bd.Show(bead.ID)
+		b, err := bd.ReadLaunchBead(bead)
 		if err != nil {
 			return nil, err
 		}

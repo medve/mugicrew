@@ -274,7 +274,7 @@ No TUI key, CLI verb, reconcile leg, loop step or doctor row creates a defog bea
 
 | Outcome | Close reason (exact) | Performed by / door | Side effects | Source |
 | --- | --- | --- | --- | --- |
-| completed | `prototyped: <one-line verdict>` | Sanji's prototype session, after `mugicrew integrate` exits 0 (the human launches it with the TUI launch key) | Decisions committed on `effort/<id>` and integrated onto `chart/<id>`; the throwaway stays on `refs/mugicrew/prototypes/<chart-id>` and never merges; a Decisions-so-far line appended to the Chart | `sanji/prompts/prototype.md` step 6; `sanji.Sanji.Launch`; `GLOSSARY.md` Prototype Notes |
+| completed | `prototyped: <one-line verdict>` | Sanji's session, after `mugicrew integrate` exits 0. A human can launch it from the TUI. Routine Survey progression can launch an eligible Prototype on an open Chart. | Decisions integrate from `effort/<id>` to `chart/<id>` and get a Decisions-so-far entry. The bead records the exact throwaway commit on `refs/mugicrew/prototypes/<prototype-id>`. The Chart-level ref is create-only for legacy lineage. | `sanji/prompts/prototype.md` step 6; `sanji.Sanji.Launch`; [Authorized progression](configuration.md#authorized-progression) |
 | withdrawn | `withdrawn` | the human's Withdraw of the Chart's chain head (TUI `X`, `mugicrew withdraw`): the defog bead is in the head's unclosed subtree | Closed leaves first with the rest of the subtree | `withdraw.Withdraw`, `bd.WithdrawSet` |
 | withdrawn (lone leaf) | `withdrawn` | the human's Withdraw of this one unclosed defog bead (TUI `X` on its row, `mugicrew withdraw <bead>`); refused for an escalation grilling while its chart-conflict is open, and for a live session | Closes alone, sweeping nothing | `withdraw.Withdraw` |
 | cancelled | `cancelled: <initiative>` | the human's Cancel of the owning Initiative | as withdrawn | `withdraw.Cancel`, `bd.CancelSet` |
@@ -282,6 +282,8 @@ No TUI key, CLI verb, reconcile leg, loop step or doctor row creates a defog bea
 | superseded | `superseded: <new id>` | `mugicrew supersede <bead> --with <new>` (also the door for a duplicate defog bead), with the same target refusals; a re-run adds only the missing edge | Adds the `supersedes` edge through `bd.Retire`; leaves the frontier | `bd.SupersededReason`; crew doc `defog-session.md` Obsolete the stale |
 
 A withdraw or cancel of a prototype whose throwaway tree holds work needs `--discard` (`withdraw/inventory.go` counts the throwaway tree).
+
+Technical proofs use bounded checks in either launch path. Sanji runs an interactive demo on explicit request in a human-led session. A policy-launched Prototype with an unresolved material decision records `progression:decision` and exits with the bead open for the usual hand-back.
 
 ### Born-with ordering
 

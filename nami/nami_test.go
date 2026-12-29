@@ -69,7 +69,7 @@ func TestSignalIsNoLongerNamis(t *testing.T) {
 // Grilling is agent-variety: the harness formats a session whose prompt names
 // the bead and closes it once answered (spec §9.3).
 func TestLaunchGrillingIsAgentSession(t *testing.T) {
-	bdtest.New(t, bd.Bead{ID: "ws-grl", Kind: contract.KindGrilling, Status: "open", Parent: "ws-chart"},
+	bdtest.New(t, bd.Bead{ID: "ws-grl", Kind: contract.KindGrilling, Status: "open", Parent: "ws-chart", DiscoveredFrom: []string{"ws-review"}},
 		bd.Bead{ID: "ws-chart", Kind: contract.KindChart, Status: "open"})
 	h := &stubHarness{}
 	lc, err := Nami{}.Launch(stubCtx{h}, contract.Bead{ID: "ws-grl", Kind: contract.KindGrilling})
@@ -84,6 +84,9 @@ func TestLaunchGrillingIsAgentSession(t *testing.T) {
 	}
 	if !strings.Contains(h.inv.Prompt, "`bd show ws-chart` and `bd comments ws-chart --json`") {
 		t.Error("grilling prompt must point to the original Chart records before interviewing")
+	}
+	if !strings.Contains(h.inv.Prompt, "`bd show ws-review` and `bd comments ws-review --json`") {
+		t.Error("grilling prompt must point to its discovered-from record")
 	}
 }
 
@@ -816,7 +819,7 @@ func TestChartConflictPromptLeavesIntegrateToGo(t *testing.T) {
 // reject close the Chart with --force (the open Survey is still its child).
 func TestLaunchSurveyRendersChartingPromptWithBothIDs(t *testing.T) {
 	bdtest.New(t, bd.Bead{ID: "ws-chart", Kind: contract.KindChart, Status: "open", Container: true},
-		bd.Bead{ID: "ws-srv", Kind: contract.KindSurvey, Status: "open", Parent: "ws-chart"})
+		bd.Bead{ID: "ws-srv", Kind: contract.KindSurvey, Status: "open", Parent: "ws-chart", CausedBy: "ws-source"})
 	h := &stubHarness{}
 	if _, err := (Nami{}).Launch(stubCtx{h}, contract.Bead{ID: "ws-srv", Kind: contract.KindSurvey}); err != nil {
 		t.Fatalf("Launch Survey: %v", err)
@@ -828,7 +831,8 @@ func TestLaunchSurveyRendersChartingPromptWithBothIDs(t *testing.T) {
 	for _, want := range []string{
 		"Survey: ws-srv (your bead — read it with: bd show ws-srv)",
 		"Chart: ws-chart (its parent — read it with: bd show ws-chart)",
-		"bd update ws-srv --claim",
+		"The launcher already claimed the Survey.",
+		"`bd show ws-source` and `bd comments ws-source --json`",
 		"-l kind:<grilling|research|prototype>,drafted-by:ws-srv",
 		"--parent ws-chart --no-inherit-labels --deps discovered-from:ws-srv",
 		"signal-filing.md",
@@ -842,7 +846,7 @@ func TestLaunchSurveyRendersChartingPromptWithBothIDs(t *testing.T) {
 		"mugicrew chart append ws-chart Destination",
 		"mugicrew errand new --drafted-by ws-srv --after ws-chart",
 		"mugicrew chart finish ws-chart --survey ws-srv",
-		`bd update ws-srv --notes "<decisions>"`,
+		`bd update ws-srv --append-notes "<decisions>"`,
 		`mugicrew chart append ws-chart Decisions-so-far "<gist> (ws-srv)"`,
 		"keep the Chart with its fog seeded, finish it in place, hand it back, reject it, or mark it a duplicate",
 		"handed back",
@@ -854,7 +858,7 @@ func TestLaunchSurveyRendersChartingPromptWithBothIDs(t *testing.T) {
 		}
 	}
 	for _, gone := range []string{
-		"bd update ws-chart --claim", "drafted-by:ws-chart", "--parent ws-srv",
+		"bd update ws-srv --claim", "bd update ws-chart --claim", "drafted-by:ws-chart", "--parent ws-srv",
 		"discovered-from ws-chart", "--from ws-chart", "bd close ws-srv", "Signal under triage", "mugicrew reconcile", "FAST LANE",
 		"so Luffy fast-lanes the new Signal", "Spawn at least one defog bead", "bd supersede",
 	} {
@@ -872,7 +876,7 @@ func TestLaunchRefusesChart(t *testing.T) {
 	}
 	for name, seed := range map[string]func(*bdtest.Fake){
 		"no parent":  func(*bdtest.Fake) {},
-		"read fails": func(f *bdtest.Fake) { f.FailOn("Show", "ws-srv", errors.New("bd: locked")) },
+		"read fails": func(f *bdtest.Fake) { f.FailOn("List", "*", errors.New("bd: locked")) },
 	} {
 		seed(bdtest.New(t, bd.Bead{ID: "ws-srv", Kind: contract.KindSurvey, Status: "open"}))
 		if _, err := (Nami{}).Launch(stubCtx{&stubHarness{}}, contract.Bead{ID: "ws-srv", Kind: contract.KindSurvey}); err == nil {

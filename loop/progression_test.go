@@ -73,8 +73,10 @@ func newProg(t *testing.T, config string, beads ...bd.Bead) *progHarness {
 	h := &progHarness{t: t, prompts: map[string]string{}, sessions: map[string]session.Info{}}
 	h.g = bdtest.New(t, beads...)
 	h.evs = eventlogtest.Capture(t)
-	oRead, oStart, oClaim, oLoc := readSessions, startSession, claimBead, sessionLocator
-	t.Cleanup(func() { readSessions, startSession, claimBead, sessionLocator = oRead, oStart, oClaim, oLoc })
+	oRead, oStart, oClaim, oPolicyClaim, oLoc := readSessions, startSession, claimBead, claimPolicyBead, sessionLocator
+	t.Cleanup(func() {
+		readSessions, startSession, claimBead, claimPolicyBead, sessionLocator = oRead, oStart, oClaim, oPolicyClaim, oLoc
+	})
 	sessionLocator = func(id string) string { return "tmux:" + id }
 	readSessions = func() (map[string]session.Info, error) {
 		h.mu.Lock()
@@ -85,7 +87,7 @@ func newProg(t *testing.T, config string, beads ...bd.Bead) *progHarness {
 		}
 		return out, nil
 	}
-	startSession = func(b bd.Bead, ac contract.AgentCommand) error {
+	startSession = func(b bd.Bead, ac contract.AgentCommand, _ string) error {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if h.startErr != nil {
@@ -98,6 +100,10 @@ func newProg(t *testing.T, config string, beads ...bd.Bead) *progHarness {
 	}
 	// the loop's real claim primitive's status CAS over the fake: the same bd.Claim the TUI's launch takes
 	claimBead = func(b bd.Bead) (*liveness.Hold, error) { return nil, bd.Claim(b.ID) }
+	claimPolicyBead = func(b bd.Bead) (*liveness.Hold, string, error) {
+		token, err := bd.ClaimWithToken(b.ID)
+		return nil, token, err
+	}
 	h.l = &Loop{Ctx: fakeCtx{}, Crew: map[string]contract.Crewmate{"luffy": fakeCrew{}, "nami": fakeCrew{}, "brook": fakeCrew{}}}
 	return h
 }
@@ -279,11 +285,11 @@ func TestProgressionFailedLaunchDoesNotStopTheNext(t *testing.T) {
 	h := newProg(t, policyOn, with(progBase, sig("a", 0, 0), sig("b", 0, time.Second))...)
 	n := 0
 	oStart := startSession
-	startSession = func(b bd.Bead, ac contract.AgentCommand) error {
+	startSession = func(b bd.Bead, ac contract.AgentCommand, token string) error {
 		if n++; n == 1 {
 			return errors.New("tmux refused")
 		}
-		return oStart(b, ac)
+		return oStart(b, ac, token)
 	}
 	h.progress()
 	if got := h.startedIDs(); !slices.Equal(got, []string{"b"}) {
@@ -806,7 +812,7 @@ func TestRoutineChartReviewAndDecision(t *testing.T) {
 		x.Status = "open"
 		x.Labels = []string{DecisionLabel} // a quota hold returned the launch label
 	})
-	if why := stillLaunchable("g"); why != "already-launched-or-waiting" {
+	if why := stillLaunchable(g, ""); why != "already-launched-or-waiting" {
 		t.Fatal(why)
 	}
 	if err := bd.AddComment("g", "ordinary comment"); err != nil {
