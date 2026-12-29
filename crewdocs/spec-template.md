@@ -56,10 +56,12 @@ The same ID and mode may have several rows. Each is required.
 Acceptance IDs: AC1
 Verify AC1 | local | Account component spec shows the saved rate after reload
 Verify AC1 | local | Account component spec shows the default after clearing the rate
+Verify AC1 | ci | Required storybook-test MR job passes the account settings interaction suite
 ```
 
-Choose `local` for runnable checks, `manual` for inspection, `ci` for pipeline jobs
-or `deployed` for checks on an environment. Name the test, job or evidence
+Use `local` for focused checks and required local and pre-push gates, `manual`
+for inspection, `ci` for pipeline jobs and `deployed` for environment checks.
+Keep MR, release and deployed evidence separate. Name the test, job or evidence
 source, scope and expected result. Keep shell commands out of Verify lines.
 
 Read the repository's test instructions. Preview known paths where supported.
@@ -68,11 +70,16 @@ In caselaw-project follow `docs/agents/where-to-look.md`. Preview supported
 files with `tools/dev-helpers/test-run.sh <worktree> --files <paths> --dry-run`.
 Include required migration guards. Leave the full platform pgTAP suite to CI.
 
-Assign focused checks to the changing slice. For each required broad check,
-record scope, expected outcome, owner and documented runner invocation.
-Omit runner internals. Assign it once on the combined tree. Preserve required
-earlier checks and proof for each distinct state. Keep pending checks with
-their owner until observed.
+Assign focused checks to the changing slice. Preserve required earlier checks
+and proof for each distinct outcome or state. Assign any required combined
+local check once to its existing owner and document how to run it.
+
+Use `ci` for broad regression coverage when an existing required MR job's rules
+and tests cover the outcome and the delivery owner can verify it before merge.
+Omit duplicate local Build steps throughout the Spec, including prose. Keep
+uncovered checks with their owners and all checks pending until observed. For
+MR regression, the job on the applicable source or merged-result revision must
+show that a nonempty set of tests covering the outcome ran and passed.
 
 ## Out of Scope
 

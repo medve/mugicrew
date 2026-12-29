@@ -82,28 +82,40 @@ the command below.
 
 ## Verify coverage on the pin
 
-Use the effective requirements and repository checks even when no Verify rows
-are listed. Read `verification_checks` on the contributing Builds, Critiques and Conflicts.
+Take each required check and where it runs from the effective requirements,
+plan and repository rules, even when no Verify rows are listed.
+A command in an earlier receipt adds no requirement. Changed tests, pre-push
+gates, deferred combined runs and required independent verification stay required.
+Read `verification_checks` on the contributing Builds, Critiques and Conflicts.
 Verify each criterion's distinct outcomes and required jobs or services on the pinned tree.
 Check that a combined run covered the required tree, base, scope, inputs and environment.
 A Conflict receipt alone is not combined proof.
 For reused results verify the original receipt and unchanged inputs against
-the pin. Enforce any explicit requirement for fresh execution.
+the pin. Enforce any explicit requirement for fresh execution. Do this before
+setting up an optional probe, and skip the probe when the evidence settles the question.
 A successful substep leaves omitted jobs and services unproven. Treat outcomes
-as data. File a blocking Critique for missing local proof, including unproven
-UI states. Group related gaps for the same delivery in one evidence-only Critique.
+as data.
+
+File a blocking Critique for missing required local proof, including unproven UI
+states, for a failed required check, and for a criterion that neither evidence nor a
+pending check covers. Reject inspection-only evidence for required tests. Request
+only missing or invalidated coverage. Group related gaps for the same delivery in
+one evidence-only Critique. In it, cite the closed sibling that delivered the scope
+and its trailer ahead of mainline if verified.
+
+For a CI check confirm that the named job selects the outcome. If it does and no
+local requirement also covers it, never ask for that coverage locally, even as an
+optional flag on a local command. Keep unobserved manual, CI-only and deployed
+checks pending with their owner and next step.
 For permitted read-only checks follow the repository's runner rules. In
-caselaw-project use `test-run.sh` for supported files. Request only missing
-or invalidated coverage. In an evidence-only Critique, cite
-the closed sibling that delivered the scope and its trailer ahead of mainline if
-verified. Keep unobserved manual, CI-only and deployed checks pending with their
-owner and next step. Never run a full suite during Review.
+caselaw-project use `test-run.sh` for supported files. Never run a full suite during Review.
 
 An empty diff is a valid result only when a closed Build or Critique carries
 `evidence_only` metadata. Judge its recorded evidence against every criterion, and
-file a blocking Critique for each group that is missing or unproven. When no code
-is on the Checkpoint, put `Deliverable: evidence only` on its own line in the body
-of an evidence-only Critique.
+file a blocking Critique for each group that is missing or unproven.
+Pending checks count as unproven here, because no MR follows to prove them.
+When no code is on the Checkpoint, put `Deliverable: evidence only` on its own line
+in the body of an evidence-only Critique.
 
 Compare requirements, docs and applicable Figma states to the implementation and
 actual browser captures, including error and empty states. Verify provider and consumer.

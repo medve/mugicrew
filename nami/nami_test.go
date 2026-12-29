@@ -1098,8 +1098,14 @@ func TestSpecTemplateVerificationExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan) != 2 || plan[0].ID != plan[1].ID || plan[0].Method != plan[1].Method {
-		t.Fatalf("want two distinct outcomes for the same ID and method, got %+v", plan)
+	if len(plan) != 3 {
+		t.Fatalf("want three verification rows, got %+v", plan)
+	}
+	savedRate, defaultRate, regression := plan[0], plan[1], plan[2]
+	if savedRate.Method != "local" || defaultRate.Method != "local" || regression.Method != "ci" ||
+		savedRate.ID != defaultRate.ID || savedRate.ID != regression.ID || savedRate.Evidence == defaultRate.Evidence ||
+		!strings.Contains(regression.Evidence, "storybook-test") {
+		t.Fatalf("want two distinct local outcomes and a storybook-test CI outcome for the same criterion, got %+v", plan)
 	}
 }
 
