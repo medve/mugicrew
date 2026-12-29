@@ -517,6 +517,17 @@ func TestBuildPromptRunsStaticPolicies(t *testing.T) {
 	if p := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", VerificationRepo: "caselaw-project"}); strings.Count(p, cmd) != 1 {
 		t.Error("the caselaw-project prompt must name the static policies once")
 	}
+	for _, combined := range []bool{false, true} {
+		p := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", VerificationRepo: "caselaw-project", Combined: combined})
+		for _, want := range []string{"CASELAW_CI_ROOT=", `CI_MERGE_REQUEST_DIFF_BASE_SHA="$(git merge-base origin/master HEAD)"`, `CI_MERGE_REQUEST_DIFF_HEAD_SHA="$(git rev-parse HEAD)"`} {
+			if !strings.Contains(p, want) {
+				t.Errorf("combined=%v: the static policies lack %q", combined, want)
+			}
+		}
+		if strings.Contains(p, "Fix a failure your branch causes") == combined {
+			t.Errorf("combined=%v: only an editing effort fixes a failure", combined)
+		}
+	}
 	for _, repo := range []string{"", "caselaw-manage", "caselaw-corpus", "caselaw-libs-angular"} {
 		if strings.Contains(implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", VerificationRepo: repo}), cmd) {
 			t.Errorf("%q has no such script", repo)

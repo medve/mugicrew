@@ -205,10 +205,13 @@ An interrupted log leaves verification pending.
   On the final committed tree, run the static policies of the `validate-mr` job once.
   They take about 40 seconds, need no lock and stop at the first failure:
 
-      CASELAW_CI_ROOT="$(git rev-parse --path-format=absolute --git-common-dir)/../../caselaw-ci" bash scripts/ci/consumer-checks.sh
+      CASELAW_CI_ROOT="$(git rev-parse --path-format=absolute --git-common-dir)/../../caselaw-ci" \
+        CI_MERGE_REQUEST_DIFF_BASE_SHA="$(git merge-base origin/master HEAD)" \
+        CI_MERGE_REQUEST_DIFF_HEAD_SHA="$(git rev-parse HEAD)" bash scripts/ci/consumer-checks.sh
 
-  Fix a failure your branch causes and rerun. Record any other failure in the
-  check evidence and continue.
+  Keep both SHAs: without them the policies misread a merge commit.
+  {{if .Combined}}Report a failure without editing files.{{else}}Fix a failure your branch causes and rerun. Record any other failure in the
+  check evidence and continue.{{end}}
   If Nx is needed and the install is missing or stale, run `scripts/worktree-refresh.sh`
   without `flock` on the clean linked worktree before tracked edits. Reuse valid installs
   and preserve existing edits.
