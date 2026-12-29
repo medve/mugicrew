@@ -48,21 +48,31 @@ The testing decisions that were settled. Include:
 - Which modules will be tested
 - Prior art for the tests (similar types of tests already in the codebase)
 
-Declare the in-scope criterion IDs on a plain line such as `Acceptance IDs: AC1 AC2`.
+Declare the in-scope criterion IDs on one plain line, as shown below.
 Use one row per observable outcome. Group IDs only when they share that check.
 The same ID and mode may have several rows. Each is required.
 
-`Verify AC1 | local | Account component spec shows the saved rate after reload`
-`Verify AC1 | local | Account component spec shows the default after clearing the rate`
+```text
+Acceptance IDs: AC1
+Verify AC1 | local | Account component spec shows the saved rate after reload
+Verify AC1 | local | Account component spec shows the default after clearing the rate
+```
 
 Choose `local` for runnable checks, `manual` for inspection, `ci` for pipeline jobs
-or `deployed` for checks on an environment. Read the owning repository's
-instructions and verify the target exists. Name the test, job or evidence
+or `deployed` for checks on an environment. Name the test, job or evidence
 source, scope and expected result. Keep shell commands out of Verify lines.
 
+Read the repository's test instructions. Preview known paths where supported.
+Confirm selected targets exist and plan separate proof for any gaps.
+In caselaw-project follow `docs/agents/where-to-look.md`. Preview supported
+files with `tools/dev-helpers/test-run.sh <worktree> --files <paths> --dry-run`.
+Include required migration guards. Leave the full platform pgTAP suite to CI.
+
 Assign focused checks to the changing slice. For each required broad check,
-record the command, expected outcome and execution stage in Testing Decisions.
-Name the owner of pending checks. Keep them pending until observed.
+record scope, expected outcome, owner and documented runner invocation.
+Omit runner internals. Assign it once on the combined tree. Preserve required
+earlier checks and proof for each distinct state. Keep pending checks with
+their owner until observed.
 
 ## Out of Scope
 

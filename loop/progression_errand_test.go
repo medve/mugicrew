@@ -274,12 +274,13 @@ func TestProgressionErrandChangedAfterTheClaimRollsBack(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := newProg(t, errandOn, with(progBase, errandBead("doc", errandDocFix, 1))...)
-			claimBead = func(b bd.Bead) (*liveness.Hold, error) {
-				if err := bd.Claim(b.ID); err != nil {
-					return nil, err
+			take := claimPolicyBead
+			claimPolicyBead = func(b bd.Bead) (*liveness.Hold, string, error) {
+				hold, token, err := take(b)
+				if err == nil {
+					h.g.Mutate("doc", c.edit)
 				}
-				h.g.Mutate("doc", c.edit)
-				return nil, nil
+				return hold, token, err
 			}
 			h.progress()
 			if got := h.startedIDs(); len(got) != 0 {

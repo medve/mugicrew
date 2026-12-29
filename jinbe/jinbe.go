@@ -233,7 +233,8 @@ func checkpointTrailer(id string) string { return git.TrailerFor(string(contract
 //     open incoming blocker, e.g. a before-land Errand (the land hold, Spec FR 15).
 //  3. Spawn the Landing (SpawnChildIfAbsent: one open at a time), in succession to
 //     the at-head Approval and carrying its pin, and leave the Checkpoint open. The
-//     Landing lands it (reconcileLanding) and the next pass closes it (step 1).
+//     Landing lands it (reconcileLanding) and the next pass closes it (step 1). An
+//     evidence-only Checkpoint has nothing to land and closes here (closeEvidenceOnly).
 //
 // It runs under the Checkpoint's claim: every spawn it makes (the Landing, the Review,
 // the Conflict, the carried Approval, the Remnant) names bd.UnderClaim(<the Checkpoint>)
@@ -264,6 +265,11 @@ func reconcileCheckpoint(cp bd.Bead) error {
 		return err
 	}
 	pin, _ := git.ParseCommit(approval.Description)
+	if evidence, err := contexts.EvidenceOnly(cp, pin); err != nil {
+		return err
+	} else if evidence {
+		return closeEvidenceOnly(cp, pin)
+	}
 	_, _, err = bd.SpawnChildIfAbsent(cp.ID, bd.Successor{
 		Kind:        contract.KindLanding,
 		Title:       cp.Title,
@@ -272,6 +278,28 @@ func reconcileCheckpoint(cp bd.Bead) error {
 		Serializer:  bd.UnderClaim(cp.ID),
 	})
 	return err
+}
+
+// closeEvidenceOnly closes an approved, drained and unblocked Checkpoint whose members
+// delivered evidence and no code (ADR 0475): there is no commit or MR to make, so no
+// Landing is spawned. A Landing would still have waited on a pause, so one on the
+// Checkpoint or an ancestor is read fresh and leaves it open.
+func closeEvidenceOnly(cp bd.Bead, pin string) error {
+	fresh, err := bd.Show(cp.ID)
+	if err != nil || bd.Paused(fresh) {
+		return err
+	}
+	if held, err := bd.PausedAncestor(fresh, bd.Show); err != nil || held != "" {
+		return err
+	}
+	if err := bd.Close(cp.ID, bd.EvidenceOnlyReason+" "+pin); err != nil {
+		return err
+	}
+	// A branch outcome never fails the pass, as in Zoro's Errand-only close.
+	if out, ok := contexts.DropMergedBranch(contexts.RepoOf(cp), checkpointBranch(cp.ID)); ok {
+		eventlog.RecordBranches([]bd.BranchOutcome{out}, "checkpoint", cp.ID)
+	}
+	return nil
 }
 
 // closeLanded rolls a landed container forward: under gitlab it first runs the final
@@ -597,6 +625,8 @@ func reconcileLandingOnce(l bd.Bead) (nested []any, _ error) {
 		return nested, landedClose(l, cp, branch, sha, name, lg) // before step 2: a stale pin merged is landed, not obsolete
 	} else if foreign := (*git.ForeignLanding)(nil); errors.As(err, &foreign) {
 		return nested, bd.HoldForeign(cp, foreign) // the Landing stays open (ADR 0187 §3)
+	} else if !errors.Is(err, git.ErrNotLanded) {
+		return nested, err // only a confirmed miss permits stale-pin cleanup
 	}
 	pin, _ := git.ParseCommit(l.Description)
 	head, err := lg.head("refs/heads/" + branch)
@@ -806,7 +836,8 @@ func mirrorMR(l, cp bd.Bead, branch, trailer string, lg legs, base string) (done
 		return true, holdTrailerless(cp, bd.UnderClaim(l.ID), l.ID, lg.repo, mrNaming{lg.mrPath, mr.WebURL, "merge request", "MR"}, git.TrailerFor(string(cp.Kind), cp.ID), iid, cmp.Or(mr.MergeCommitSHA, mr.SquashCommitSHA))
 	}
 	if mr.State == forge.StateOpened {
-		if err := forgeReviewArm(cp, &l, lg, mr); err != nil { // first: an open Forge Review holds the land, and a 429 is held by reconcileLanding
+		firstThreadReview, err := forgeReviewArm(cp, &l, lg, mr)
+		if err != nil {
 			return true, err
 		}
 		if err := closeOutArm(cp, lg, mr, branch, closeOutTarget{head: mr.SHA}); err != nil { // a 429 is held by reconcileLanding
@@ -826,6 +857,11 @@ func mirrorMR(l, cp bd.Bead, branch, trailer string, lg legs, base string) (done
 			if ran, err := ranOnHead(lg.proj, mr); err != nil {
 				return true, err
 			} else if ran {
+				// A filed review can obsolete this Landing. Keep its retry available
+				// for the next poll if the review leaves this head in play.
+				if firstThreadReview && !retriedPipeline(l.Description, mr.HeadPipeline.ID) {
+					return true, nil
+				}
 				return pipelineFailed(l, cp, lg, base, mr)
 			}
 			landOutcome(lg, l, eventlog.LandStalled, iid, "pipeline", mr.HeadPipeline.ID)

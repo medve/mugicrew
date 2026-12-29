@@ -234,7 +234,8 @@ func resolvedCloseReason(summary string) string {
 // Only a last non-empty line of "Resolved: <summary>" closes (Go writes the reason
 // "resolved: <summary>", ADR 0400 §1), and only once the
 // post-resolve check passes against the carried base and Go's mugicrew integrate
-// then publishes the rewrite (Spec FR 13–14); a failed check restores the
+// then publishes the rewrite (Spec FR 13–14). If the Chart landed during
+// resolution, the backstop owns any remaining work. A failed check restores the
 // session-start tip and fails the effort, publishing nothing. A Chart has no
 // review gate, so the close alone re-drains it — no Review. "Escalate: <title>"
 // files a grilling (escalateChartConflict, ADR 0079) and runs no check, so
@@ -273,9 +274,12 @@ func runChartConflict(ctx contract.Ctx, bead contract.Bead) error {
 	if err != nil {
 		return err
 	}
-	_, line, res, open, err := bd.RunSession(ctx, inv, bd.Show)
+	fresh, line, res, open, err := bd.RunSession(ctx, inv, bd.Show)
 	if err != nil || !open {
 		return err // errored Run: the bead stays open; closed (swept, or by a prior run): done, no check, no integrate
+	}
+	if bd.PausedBy(fresh, bd.PausedManual) || bd.PausedBy(fresh, bd.PausedAbandoned) {
+		return fmt.Errorf("chart-conflict %s is paused", b.ID)
 	}
 	if title, ok := strings.CutPrefix(line, escalateOutcome); ok {
 		// A gate-failed escalation publishes nothing (ADR 0443 §12): the backstop's integrate
@@ -302,12 +306,9 @@ func runChartConflict(ctx contract.Ctx, bead contract.Bead) error {
 	// integrated onto the Chart since Tip, which check 3 would flag as stray.
 	var out strings.Builder
 	switch rc := integrate(&out); rc {
-	case 0:
-	case 2: // logged integrate.conflict; with no agent left to resolve it, the backstop's re-run pauses it integrate-conflict (ADR 0102 §6)
-		return nil
-	case 4: // no cut point survived a rewrite: non-transient, the backstop's re-run pauses it integrate-conflict naming no-cut-point
-		return nil
-	case 5: // refused off its pinned tip: the backstop's re-run closes it moot, re-pins it once, or pauses it
+	case contract.ExitIntegrated:
+	case contract.ExitConflict, contract.ExitLanded, contract.ExitNoCutPoint, contract.ExitOffPin:
+		// Leave it open for the backstop to settle the refusal (ADR 0102 §6).
 		return nil
 	default:
 		return fmt.Errorf("chart-conflict %s: mugicrew integrate exited %d; nothing was closed: %s", bead.ID, rc, strings.TrimSpace(out.String()))
@@ -416,8 +417,11 @@ func (Nami) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchCommand
 	switch bead.Kind {
 	case contract.KindGrilling:
 		prompt = grillingPrompt(bead.ID)
-		b, err := bd.Show(bead.ID)
-		if err == nil && hasSourceLine(b.Description) {
+		b, err := bd.ReadLaunchBead(bead)
+		if err != nil {
+			return nil, err
+		}
+		if hasSourceLine(b.Description) {
 			prompt = sourceGrillingPrompt(bead.ID)
 		}
 		cc, open, err := bd.OpenChartConflict(bead.ID)
@@ -427,11 +431,10 @@ func (Nami) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchCommand
 		if open {
 			prompt = escalationGrillingPrompt(bead.ID, cc)
 		}
-		b.ID = bead.ID
 		prompt = contract.WithDecisionSources(prompt, b.DecisionSourceIDs()...)
 		prompt = contexts.FocusByID(prompt, b.Parent, bd.Show)
 	case contract.KindSurvey:
-		b, err := bd.Show(bead.ID)
+		b, err := bd.ReadLaunchBead(bead)
 		if err != nil {
 			return nil, err
 		}
@@ -727,7 +730,7 @@ func chartRemnantParagraph(chart bd.Bead) (string, error) {
 var promoteOrStampTmpl string
 
 func promoteOrStampPrompt(chartID string) string {
-	return fmt.Sprintf(promoteOrStampTmpl, chartID, wayfinderMapFields, contract.DraftInstruction(chartID), contract.LabelDefogged, contract.IntegrateExits(), completedDefogReasons, skippedDefogReasons)
+	return fmt.Sprintf(promoteOrStampTmpl, chartID, wayfinderMapFields, contract.DraftInstruction(chartID), contract.LabelDefogged, completedDefogReasons, skippedDefogReasons)
 }
 
 // Reconcile drives a bead to its conformant next state (spec §8.2), the single
@@ -1281,8 +1284,8 @@ func mergeBehindEmptyLand(chart bd.Bead, sha string) (string, error) {
 const (
 	ConflictRebase      = "rebase-conflict"
 	ConflictNumberClash = "number-clash"
-	// ConflictRequested is a human-filed rebase onto the pinned base (ADR 0262): no
-	// failed land stands behind it, and a clean rebase is a complete result.
+	// ConflictRequested is a rebase onto the pinned base (ADR 0262).
+	// A clean rebase is a complete result.
 	ConflictRequested = "requested"
 	// ConflictReplay is a respin's conflicting seed replay (Spec mc-d8xi1 D6): Base: is
 	// the mainline the respin was cut at, Tip: the stranded branch's old head, and

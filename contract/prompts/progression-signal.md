@@ -22,11 +22,22 @@
   evidence. Nor may you do **FAST LANE** (approval is Spec acceptance), {{if .}}any other **INITIATIVE**{{else}}**INITIATIVE**{{end}}
   or **REROUTE**, nor choose an Initiative for a Signal that has none when one is
   required. Each needs the human's yes.
-- When none of the permitted outcomes applies, do not run `mugicrew reconcile`. Record the decision packet on the Signal,
+- When none of the permitted outcomes applies, do not run `mugicrew reconcile`.
+  After the research above, if FAST LANE is eligible and recommended and only
+  explicit Spec acceptance remains, include the full proposed Spec verbatim in
+  the packet. Follow crew doc `spec-template.md`, including Errands when applicable.
+  If that exact text is already on this Signal, point to it instead. Keep the
+  decision short. The human may choose a Chart and must see any edited Spec
+  verbatim before accepting it.
+  The proposal is text for review only. Do not create a native Draft, write a
+  file, render a pane or change placement. For `<literal-packet>`, enclose the
+  whole packet in single quotes and replace each embedded apostrophe with
+  `'\''` so the shell passes one literal argument without expansion.
+  Record the packet on the Signal,
   {{if .}}keeping prior notes:
-  `bd update <signal-id> --add-label progression:decision --append-notes "<the packet>"`
+  `bd update <signal-id> --add-label progression:decision --append-notes <literal-packet>`
   {{else}}in one comment:
-  `bd comments add <signal-id> "<the packet>"`
-  {{end}}Leave the Signal open and draft nothing, then print the closing lines. Mugicrew
+  `bd comments add <signal-id> <literal-packet>`
+  {{end}}Leave the Signal open, then print the closing lines. Mugicrew
   keeps the Signal out of automatic launch and lists it as awaiting a human
   decision, with the packet as the record.

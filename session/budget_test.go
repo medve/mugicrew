@@ -53,6 +53,7 @@ func TestHITLLaunchByteBudget(t *testing.T) {
 		{luffy.Luffy{}, contract.KindApproval},
 	} {
 		b := bd.Bead{ID: "ws-rwch.12", Parent: "ws-rwch", Kind: c.kind, Title: title}
+		g.Mutate(b.ID, func(row *bd.Bead) { row.Kind = c.kind })
 		lc, err := c.crew.Launch(ctx, contract.Bead{ID: b.ID, Kind: c.kind})
 		if err != nil {
 			t.Fatalf("%s Launch: %v", c.kind, err)

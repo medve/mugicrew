@@ -11,6 +11,15 @@ use the structured result path in franky/build_result.go. An ordinary
 Skip active publication and busy Checkpoints. Require the base to contain the
 identified dependencies. Leave the native review and verification gates intact.
 
+For a technical repair, sprint recovery may pass one request to the same
+tick after two healthy observations and a successful delivery check. The
+consumer must lack the exact landed repair in its own repository, with no
+other missing dependency. Leave `paused:not-built` and the retry allowance
+intact until recovery verifies the commit on the consumer's new tip.
+Prefer a consumer that can resume immediately. A checked rebase goes first
+on its tick so a routine request cannot waste the check. A refusal waits for
+changed inputs. Read errors share recovery's existing two-attempt limit.
+
 The loop attempts at most one request per tick. It uses the landing poll
 interval for transient failures. An open Conflict or a previous requested
 Conflict on the same Checkpoint tip suppresses duplicate work across restarts.

@@ -139,12 +139,13 @@ func TestProgressionRollsBackWhenTheBeadChangedAfterTheClaim(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			h := newProg(t, policyOn, with(progBase, sig("a", 0, 0))...)
 			land := func() {}
-			claimBead = func(b bd.Bead) (*liveness.Hold, error) {
-				if err := bd.Claim(b.ID); err != nil {
-					return nil, err
+			take := claimPolicyBead
+			claimPolicyBead = func(b bd.Bead) (*liveness.Hold, string, error) {
+				hold, token, err := take(b)
+				if err == nil {
+					land() // the change lands after the claim, before the re-read
 				}
-				land() // the change lands after the claim, before the re-read
-				return nil, nil
+				return hold, token, err
 			}
 			land = func() { c.mutate(t) }
 			for range PauseAfter + 1 {
@@ -299,7 +300,7 @@ func TestStagesWritesNothing(t *testing.T) {
 func TestProgressionRealClaimHeldLockRefuses(t *testing.T) {
 	t.Setenv("BEADS_DIR", t.TempDir())
 	h := newProg(t, policyOn, with(progBase, sig("a", 0, 0))...)
-	claimBead = dispatch.Claim
+	claimPolicyBead = dispatch.ClaimWithToken
 	hold, err := liveness.Acquire("a") // a TUI run-now host or an AFK effort holds the bead
 	if err != nil {
 		t.Fatal(err)
@@ -380,7 +381,10 @@ func TestProgressionNoTmuxCountsTowardNoPause(t *testing.T) {
 	h.startErr = session.ErrNoTmux
 	attempts := 0
 	oStart := startSession
-	startSession = func(b bd.Bead, ac contract.AgentCommand) error { attempts++; return oStart(b, ac) }
+	startSession = func(b bd.Bead, ac contract.AgentCommand, token string) error {
+		attempts++
+		return oStart(b, ac, token)
+	}
 	for range PauseAfter + 2 {
 		h.progress()
 	}

@@ -211,20 +211,39 @@ func TestSprintIdleEvidence(t *testing.T) {
 	open := map[string]bd.Bead{"a": {ID: "a", ExternalRef: "jira-EX-1"}, "b": {ID: "b", ExternalRef: "jira-EX-2"}}
 	b := SprintBoard{Tickets: []jira.SprintTicket{{Key: "EX-1", Status: "In Progress"}}, Stages: map[string]Observation{"a": {Ticket: "EX-1"}, "sibling": {Ticket: "EX-1"}}}
 	for _, tt := range tests {
-		b.findIdle([]StageRow{{ID: "a", Stage: tt.stage}, {ID: "sibling", Stage: Stage{Status: StatusOperationalFailure}}}, open, SprintBoard{})
+		b.resolveOwners([]StageRow{{ID: "a", Stage: tt.stage}, {ID: "sibling", Stage: Stage{Status: StatusOperationalFailure}}}, open, SprintBoard{})
 		if (b.Tickets[0].Idle != "") != tt.idle {
 			t.Fatal(tt.name, b.Tickets)
 		}
 	}
 	b.Tickets = append(b.Tickets, jira.SprintTicket{Status: "On Hold"}, jira.SprintTicket{Status: "In Progress", BlocksOn: []string{"EX-2"}}, jira.SprintTicket{Status: "In Progress", MRWait: true})
-	b.findIdle(nil, open, SprintBoard{})
+	b.resolveOwners(nil, open, SprintBoard{})
 	if b.Tickets[0].Idle != "no-stage" || b.Tickets[1].Idle+b.Tickets[2].Idle+b.Tickets[3].Idle != "" {
 		t.Fatal(b.Tickets)
 	}
 	b.MRError = true
-	b.findIdle(nil, open, SprintBoard{})
+	b.resolveOwners(nil, open, SprintBoard{})
 	if b.Tickets[0].Idle != "" {
 		t.Fatal("unconfirmed idle")
+	}
+}
+
+// Naming an Errand's blockers must not make its ticket look active.
+func TestSprintBlockedClaimStaysIdle(t *testing.T) {
+	for _, holder := range []string{"near", "far", "lt"} {
+		x := bd.Bead{ID: "x", Kind: contract.KindErrand, Status: "in_progress", Parent: "i1", BlockedBy: []string{holder}}
+		open := idleMap([]bd.Bead{x,
+			{ID: "i1", Kind: contract.KindInitiative, Status: "open", ExternalRef: "jira-EX-1"},
+			{ID: "i2", Kind: contract.KindInitiative, Status: "open", ExternalRef: "jira-EX-2"},
+			{ID: "near", Kind: contract.KindResearch, Status: "open", Parent: "i1"},
+			{ID: "far", Kind: contract.KindResearch, Status: "open", Parent: "i2"},
+			{ID: "lt", Kind: contract.KindLatch, Status: "open", Parent: "i1"},
+		})
+		b := SprintBoard{Tickets: []jira.SprintTicket{{Key: "EX-1", Status: "In Progress"}}, Stages: map[string]Observation{"x": {Ticket: "EX-1"}}}
+		b.resolveOwners([]StageRow{{ID: "x", Stage: ProgressionEnv{Open: open}.runningHITL(x)}}, open, SprintBoard{})
+		if b.Tickets[0].Idle != "no-active-stage" {
+			t.Error("blocker hid a lost claim", holder)
+		}
 	}
 }
 
@@ -233,7 +252,7 @@ func TestSprintHolderKindIsNotActivity(t *testing.T) {
 		for _, ref := range []string{"jira-EX-1", ""} {
 			h := bd.Bead{ID: "holder", Kind: kind, ExternalRef: ref, Status: "open"}
 			b := SprintBoard{Tickets: []jira.SprintTicket{{Key: "EX-1", Status: "In Progress"}}, Stages: map[string]Observation{"child": {Ticket: "EX-1"}}}
-			b.findIdle([]StageRow{{ID: "child", Stage: waitOf([]bd.Bead{h})}}, map[string]bd.Bead{h.ID: h}, SprintBoard{})
+			b.resolveOwners([]StageRow{{ID: "child", Stage: waitOf([]bd.Bead{h})}}, map[string]bd.Bead{h.ID: h}, SprintBoard{})
 			if b.Tickets[0].Idle == "" {
 				t.Fatal("failed or unowned holder hid idle work", kind, ref)
 			}

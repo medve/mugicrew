@@ -144,7 +144,7 @@ func cutNested(id string, d route.Destination, r git.Repo, dir string) (string, 
 	if err := git.RequireIgnored(dir); err != nil {
 		return "", nil, err
 	}
-	host, hostDown, err := git.NewDetachedWorktree(git.Mainline())
+	host, hostDown, err := git.NewEffortHost(git.Mainline())
 	if err != nil {
 		return "", nil, err
 	}

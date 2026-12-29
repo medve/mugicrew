@@ -73,8 +73,10 @@ func newProg(t *testing.T, config string, beads ...bd.Bead) *progHarness {
 	h := &progHarness{t: t, prompts: map[string]string{}, sessions: map[string]session.Info{}}
 	h.g = bdtest.New(t, beads...)
 	h.evs = eventlogtest.Capture(t)
-	oRead, oStart, oClaim, oLoc := readSessions, startSession, claimBead, sessionLocator
-	t.Cleanup(func() { readSessions, startSession, claimBead, sessionLocator = oRead, oStart, oClaim, oLoc })
+	oRead, oStart, oClaim, oPolicyClaim, oLoc := readSessions, startSession, claimBead, claimPolicyBead, sessionLocator
+	t.Cleanup(func() {
+		readSessions, startSession, claimBead, claimPolicyBead, sessionLocator = oRead, oStart, oClaim, oPolicyClaim, oLoc
+	})
 	sessionLocator = func(id string) string { return "tmux:" + id }
 	readSessions = func() (map[string]session.Info, error) {
 		h.mu.Lock()
@@ -85,7 +87,7 @@ func newProg(t *testing.T, config string, beads ...bd.Bead) *progHarness {
 		}
 		return out, nil
 	}
-	startSession = func(b bd.Bead, ac contract.AgentCommand) error {
+	startSession = func(b bd.Bead, ac contract.AgentCommand, _ string) error {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		if h.startErr != nil {
@@ -98,6 +100,10 @@ func newProg(t *testing.T, config string, beads ...bd.Bead) *progHarness {
 	}
 	// the loop's real claim primitive's status CAS over the fake: the same bd.Claim the TUI's launch takes
 	claimBead = func(b bd.Bead) (*liveness.Hold, error) { return nil, bd.Claim(b.ID) }
+	claimPolicyBead = func(b bd.Bead) (*liveness.Hold, string, error) {
+		token, err := bd.ClaimWithToken(b.ID)
+		return nil, token, err
+	}
 	h.l = &Loop{Ctx: fakeCtx{}, Crew: map[string]contract.Crewmate{"luffy": fakeCrew{}, "nami": fakeCrew{}, "brook": fakeCrew{}}}
 	return h
 }
@@ -279,11 +285,11 @@ func TestProgressionFailedLaunchDoesNotStopTheNext(t *testing.T) {
 	h := newProg(t, policyOn, with(progBase, sig("a", 0, 0), sig("b", 0, time.Second))...)
 	n := 0
 	oStart := startSession
-	startSession = func(b bd.Bead, ac contract.AgentCommand) error {
+	startSession = func(b bd.Bead, ac contract.AgentCommand, token string) error {
 		if n++; n == 1 {
 			return errors.New("tmux refused")
 		}
-		return oStart(b, ac)
+		return oStart(b, ac, token)
 	}
 	h.progress()
 	if got := h.startedIDs(); !slices.Equal(got, []string{"b"}) {
@@ -806,7 +812,7 @@ func TestRoutineChartReviewAndDecision(t *testing.T) {
 		x.Status = "open"
 		x.Labels = []string{DecisionLabel} // a quota hold returned the launch label
 	})
-	if why := stillLaunchable("g"); why != "already-launched-or-waiting" {
+	if why := stillLaunchable(g, ""); why != "already-launched-or-waiting" {
 		t.Fatal(why)
 	}
 	if err := bd.AddComment("g", "ordinary comment"); err != nil {
@@ -853,6 +859,99 @@ func TestApprovalFailureAndDecisionHaveDifferentOwners(t *testing.T) {
 	}
 }
 
+func TestProgressionIdleManualSessions(t *testing.T) {
+	h := newProg(t, "concurrency = 1\n[progression]\nenabled = true\nmax_waiting = 1\n", with(progBase, sig("new", 0, 0))...)
+	h.sessions["prompt"] = session.Info{State: session.Alive, Waiting: session.WaitAsk}
+	h.sessions["turn"] = session.Info{State: session.Alive, Waiting: session.WaitTurn}
+	h.progress()
+	if got := h.startedIDs(); !slices.Equal(got, []string{"new"}) {
+		t.Fatalf("idle manual sessions took capacity or filled max_waiting: %v", got)
+	}
+	// A human can resume independently. Count that work on the next tick.
+	h.sessions["turn"] = session.Info{State: session.Alive}
+	if env := h.env(); env.Free != -1 || env.Waiting != 0 || env.Working != 1 {
+		t.Fatalf("after resume: free=%d waiting=%d working=%d", env.Free, env.Waiting, env.Working)
+	}
+}
+
+func TestRoutineStallOnlyAfterWatchThreshold(t *testing.T) {
+	pinClock(t, t0.Add(time.Hour))
+	h := newProg(t, policyOn+"routine = true\n", with(progBase, live("a"))...)
+	end := session.Info{State: session.Alive, Waiting: session.WaitTurn, TurnAt: t0.Add(59 * time.Minute)}
+	h.sessions["a"] = end // Auto-exit disarmed a minute after Stop, process about to exit.
+	h.progress()
+	end.TurnAt, end.Closing = t0, true
+	h.sessions["a"] = end
+	h.progress()
+	if st := h.env().runningHITL(h.g.Bead("a")); st.Status != StatusRunning || h.env().Working != 1 {
+		t.Errorf("closing session not working: %+v", st)
+	}
+	if len(stalledEvents(*h.evs)) != 0 || countEvents(*h.evs, "progression.awaiting_decision") != 0 {
+		t.Fatal("reported a normal exit as a stall or decision")
+	}
+	pinClock(t, t0.Add(time.Hour+11*time.Minute))
+	h.progress()
+	h.progress()
+	if evs := stalledEvents(*h.evs); len(evs) != 1 || evs[0].Attrs["cause"] != "session-closing" {
+		t.Fatal("hung close should still be reported once", evs)
+	}
+	end.Closing = false // an actual long unmarked stop
+	h.sessions["a"] = end
+	h.progress()
+	h.progress()
+	if evs := stalledEvents(*h.evs); len(evs) != 2 || evs[1].Attrs["cause"] != "turn-ended-without-closing-line" {
+		t.Fatal("expected one additional stall for the unmarked turn", evs)
+	}
+	// A decision published just after Stop still needs an immediate notice.
+	x := h.g.Bead("a")
+	x.Labels = append(x.Labels, DecisionLabel)
+	h.g.Seed(x)
+	h.progress()
+	h.progress()
+	if n := countEvents(*h.evs, "progression.awaiting_decision"); n != 1 {
+		t.Fatalf("got %d decision notices, want one", n)
+	}
+}
+
+func TestErrandDisarmOnlyDefersTheSameTurn(t *testing.T) {
+	b := live("errand")
+	b.Kind = contract.KindErrand
+	h := newProg(t, policyOn+"routine = true\n", b)
+	s := session.Info{State: session.Alive, Session: "one", Waiting: session.WaitTurn, TurnAt: t0, AutoExit: t0.Add(time.Minute)}
+	check := func(want int) {
+		t.Helper()
+		h.sessions[b.ID] = s
+		h.l.noticeTurns(h.env())
+		if got := countEvents(*h.evs, "progression.awaiting_decision"); got != want {
+			t.Fatalf("notices: got %d, want %d", got, want)
+		}
+	}
+	check(0)
+	s.AutoExit = time.Time{}
+	check(0) // exit in progress
+	check(1) // still here, human attention needed
+	check(1)
+	s.TurnAt, s.AutoExit = t0.Add(time.Hour), t0.Add(2*time.Hour)
+	check(1)
+	s.TurnAt, s.AutoExit = t0.Add(3*time.Hour), time.Time{}
+	check(2) // new question, immediate
+}
+
+func TestCloseDoesNotInheritAnUnstampedWait(t *testing.T) {
+	pinClock(t, t0)
+	h := newProg(t, policyOn, with(progBase, live("a"))...)
+	s := session.Info{State: session.Alive, Waiting: session.WaitTurn}
+	h.sessions["a"] = s
+	h.progress()
+	pinClock(t, t0.Add(time.Hour))
+	s.Closing = true
+	h.sessions["a"] = s
+	h.progress()
+	if evs := stalledEvents(*h.evs); len(evs) != 0 {
+		t.Fatal("fresh close inherited previous wait", evs)
+	}
+}
+
 func TestRoutineUnfinishedTurn(t *testing.T) {
 	env := ProgressionEnv{Policy: Progression{Routine: true}, Sessions: map[string]session.Info{"x": {State: session.Alive, Waiting: session.WaitTurn}}}
 	x := bd.Bead{ID: "x", Kind: contract.KindSignal}
@@ -866,6 +965,55 @@ func TestRoutineUnfinishedTurn(t *testing.T) {
 	x.Labels = append(x.Labels, DecisionLabel)
 	if env.runningHITL(x).Status != StatusAwaitingHumanDecision {
 		t.Fatal("decision hidden")
+	}
+}
+
+// A manual hold or an Errand's own blockers explain a claim with no session. Nothing
+// else does, and neither hides what a session shows.
+func TestMissingSessionNamesItsHold(t *testing.T) {
+	open := idleMap([]bd.Bead{
+		{ID: "i1", Kind: contract.KindInitiative, Status: "open", ExternalRef: "jira-EX-1"},
+		{ID: "i2", Kind: contract.KindInitiative, Status: "open", ExternalRef: "jira-EX-2"},
+		{ID: "r1", Kind: contract.KindResearch, Status: "open", Parent: "i1"},
+		{ID: "r2", Kind: contract.KindResearch, Status: "open", Parent: "i1"},
+		{ID: "far", Kind: contract.KindResearch, Status: "open", Parent: "i2"},
+		{ID: "unlinked", Kind: contract.KindResearch, Status: "open"},
+		{ID: "lt", Kind: contract.KindLatch, Status: "open", Parent: "i1"},
+	})
+	const launched, manual, failing = ProgressionLaunchedLabel, "paused:manual", "paused:failing"
+	exited := session.Info{State: session.Exited, RC: 1}
+	prompt := session.Info{State: session.Alive, Waiting: session.WaitAsk}
+	for _, c := range []struct {
+		name    string
+		kind    contract.Kind
+		labels  []string
+		blocked []string
+		session session.Info
+		status  StageStatus
+		cause   string
+		holders []string
+	}{
+		{name: "held survey", kind: contract.KindSurvey, labels: []string{launched, manual}, status: StatusManualHold, cause: "paused:manual"},
+		{name: "lost survey", kind: contract.KindSurvey, labels: []string{launched}, status: StatusOperationalFailure, cause: "claim-without-session"},
+		{name: "technical pause", kind: contract.KindSurvey, labels: []string{failing}, status: StatusOperationalFailure, cause: "claim-without-session"},
+		{name: "lost survey with a blocker", kind: contract.KindSurvey, blocked: []string{"r1"}, status: StatusOperationalFailure, cause: "claim-without-session"},
+		{name: "exited", kind: contract.KindSurvey, labels: []string{manual}, session: exited, status: StatusOperationalFailure, cause: "session-exited-rc-1"},
+		{name: "prompt", kind: contract.KindSurvey, labels: []string{manual}, session: prompt, status: StatusAwaitingHumanDecision, cause: "prompt-up"},
+		{name: "blocked errand", kind: contract.KindErrand, blocked: []string{"r1", "r2"}, status: StatusAwaitingPrerequisite, cause: "blocked-by-prerequisite", holders: []string{"r1", "r2"}},
+		{name: "launched with local blocker", kind: contract.KindErrand, labels: []string{launched}, blocked: []string{"r1"}, status: StatusAwaitingHumanDecision, cause: "claim-at-rest"},
+		{name: "held blocked errand", kind: contract.KindErrand, labels: []string{manual}, blocked: []string{"r1"}, status: StatusManualHold, cause: "paused:manual"},
+		{name: "paused blocked errand", kind: contract.KindErrand, labels: []string{failing}, blocked: []string{"r1"}, status: StatusOperationalFailure, cause: "claim-at-rest"},
+		{name: "unknown holder", kind: contract.KindErrand, blocked: []string{"gone"}, status: StatusOperationalFailure, cause: "claim-at-rest"},
+		{name: "launched with distant blocker", kind: contract.KindErrand, labels: []string{launched}, blocked: []string{"far"}, status: StatusAwaitingHumanDecision, cause: "claim-at-rest"},
+		{name: "other ticket", kind: contract.KindErrand, blocked: []string{"r1", "far"}, status: StatusOperationalFailure, cause: "claim-at-rest", holders: []string{"r1", "far"}},
+		{name: "no ticket", kind: contract.KindErrand, blocked: []string{"unlinked"}, status: StatusOperationalFailure, cause: "claim-at-rest", holders: []string{"unlinked"}},
+		{name: "latch", kind: contract.KindErrand, blocked: []string{"lt"}, status: StatusOperationalFailure, cause: "claim-at-rest", holders: []string{"lt"}},
+	} {
+		x := bd.Bead{ID: "x", Kind: c.kind, Status: "in_progress", Parent: "i1", Labels: c.labels, BlockedBy: c.blocked}
+		env := ProgressionEnv{Open: open, Sessions: map[string]session.Info{"x": c.session}}
+		if st := env.runningHITL(x); st.Status != c.status || st.Cause != c.cause || !slices.Equal(st.Holders, c.holders) {
+			t.Errorf("%s = %+v, want %s %s %v", c.name, st, c.status, c.cause, c.holders)
+		}
 	}
 }
 

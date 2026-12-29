@@ -24,9 +24,10 @@ import (
 // Seams over the session table, the session start, the branch interlock and the locator,
 // vars so the policy's tests run without tmux.
 var (
-	readSessions = session.Sessions
-	startSession = session.StartPolicy
-	tryCodexExit = session.CodexAutoExit
+	readSessions    = session.Sessions
+	startSession    = session.StartPolicy
+	claimPolicyBead = dispatch.ClaimWithToken
+	tryCodexExit    = session.CodexAutoExit
 	// sessionLocator is where a human finds a bead's session (progression.awaiting_decision, ps --stages).
 	sessionLocator = session.Locator
 	// stallAfter is how long a policy session may sit on an ended turn with no closing
@@ -118,9 +119,12 @@ func (l *Loop) policyPlan(ready, open []bd.Bead, busy int) (env ProgressionEnv, 
 		if b.Event || b.Status != "open" || !pol.Covers(b.Kind) {
 			continue
 		}
-		// Use the complete list row for provenance and blockers. Ready
-		// supplies membership only and can omit dependency edges.
-		if full, found := env.Open[b.ID]; found && b.Kind == contract.KindGrilling {
+		// Ready supplies membership and can omit dependency edges.
+		if b.Kind == contract.KindGrilling || b.Kind == contract.KindPrototype {
+			full, found := env.Open[b.ID]
+			if !found || full.Kind != b.Kind || full.Status != "open" {
+				continue
+			}
 			b = full
 		}
 		seen[b.ID] = true
@@ -292,10 +296,7 @@ func slicesAnyLabelled(open []bd.Bead) bool {
 }
 
 // newProgressionEnv assembles the env from a tick's reads. afkBusy is the AFK efforts
-// holding slots (without the policy's own sessions). Free is the shared pool minus
-// those, minus the policy sessions that are working, minus a human's live sessions;
-// a policy session idle on a decision holds no slot. A Pool of 0 (the machine-local
-// cap) therefore holds the policy too.
+// holding slots. Free subtracts those and all working sessions, whoever started them.
 func newProgressionEnv(pol Progression, open []bd.Bead, sessions map[string]session.Info, limited bool, afkBusy int) ProgressionEnv {
 	env := ProgressionEnv{Policy: pol, Open: map[string]bd.Bead{}, Sessions: sessions, Limited: limited,
 		AutoExitOn: AutoExitSetting(".").D > 0, closed: map[string]bd.Bead{}}
@@ -347,27 +348,33 @@ func (l *Loop) launchProgression(b bd.Bead) error {
 		return l.launchFailed(b, "launch-command", fmt.Errorf("launch returned %T", lc))
 	}
 	ac.Profile = profile
-	release, err := claimForProgression(b)
+	hold, token, err := claimPolicyBead(b)
 	if err != nil { // another launch has the bead: not a failure, nothing started
 		slog.Info("progression.claim_refused", append(eventlog.BeadAttrs(b), "err", err.Error())...)
 		return err
 	}
-	defer release()
+	defer hold.Release()
 	// The tick's read is old by now: a pause, a close or a held ancestor may have landed
 	// between it and the claim. Under the claim the bead is read again; any of them rolls
 	// the claim back and starts nothing.
-	if why := stillLaunchable(b.ID); why != "" {
-		_ = bd.Unclaim(b.ID)
+	if why := stillLaunchable(b, token); why != "" {
+		rollbackProgression(b.ID, token, false)
 		slog.Warn("progression.rolled_back", append(eventlog.BeadAttrs(b), "reason", why)...)
 		return fmt.Errorf("%w: %s", errNotLaunchable, why)
 	}
 	if err := bd.AddLabel(b.ID, ProgressionLaunchedLabel); err != nil {
-		_ = bd.Unclaim(b.ID)
+		if !rollbackProgression(b.ID, token, false) {
+			return fmt.Errorf("%w: claim changed while labelling: %v", errNotLaunchable, err)
+		}
 		return l.launchFailed(b, "label", err)
 	}
-	if err := startSession(b, ac); err != nil {
-		_ = bd.RemoveLabel(b.ID, ProgressionLaunchedLabel)
-		_ = bd.Unclaim(b.ID)
+	if err := startSession(b, ac, token); err != nil {
+		if !rollbackProgression(b.ID, token, true) {
+			return fmt.Errorf("%w: claim changed while starting: %v", errNotLaunchable, err)
+		}
+		if errors.Is(err, contract.ErrHeld) {
+			return fmt.Errorf("%w: %v", errNotLaunchable, err)
+		}
 		// No tmux fails every bead the same way: not this bead's failure, so no pause.
 		if errors.Is(err, session.ErrNoTmux) {
 			slog.Warn("progression.launch_failed", append(eventlog.BeadAttrs(b), "stage", "start", "global", true, "err", err.Error())...)
@@ -395,14 +402,28 @@ func (l *Loop) launchProgression(b bd.Bead) error {
 	return nil
 }
 
-// stillLaunchable re-reads id, claimed by this launch, and names why it must not start
+// stillLaunchable re-reads the expected bead and names why it must not start
 // a session: "" when it still may. The claim moved it to in_progress, so anything else
 // is a change under it; a pause label, or a manual or context pause on an ancestor
 // (closed ones included, as the AFK path reads them), holds it. An unreadable bead or
 // ancestor holds it too: a launch never runs on a guess.
-func stillLaunchable(id string) string {
-	cur, err := bd.Show(id)
-	if err != nil {
+func stillLaunchable(expected bd.Bead, token string) string {
+	id := expected.ID
+	defog := expected.Kind == contract.KindGrilling || expected.Kind == contract.KindPrototype
+	var cur bd.Bead
+	var err error
+	env := ProgressionEnv{}
+	lookup := bd.Show
+	if defog {
+		var chain []bd.Bead
+		chain, err = bd.ListWithAncestors(id)
+		env = ProgressionEnv{Policy: ProgressionSetting("."), Open: idleMap(chain)}
+		cur = env.Open[id]
+		lookup = env.lookup
+	} else {
+		cur, err = bd.Show(id)
+	}
+	if err != nil || cur.ID == "" {
 		return "unreadable"
 	}
 	if causes := bd.PausedCauses(cur); len(causes) > 0 {
@@ -414,12 +435,19 @@ func stillLaunchable(id string) string {
 	if cur.HasLabel(DecisionLabel) || cur.HasLabel(ProgressionLaunchedLabel) {
 		return "already-launched-or-waiting"
 	}
-	if cur.Kind == contract.KindGrilling {
-		chain, err := bd.ListWithAncestors(id)
-		env := ProgressionEnv{Policy: ProgressionSetting("."), Open: idleMap(chain)}
-		cur = env.Open[id]
-		if err != nil || cur.HasLabel(DecisionLabel) || bd.Paused(cur) || !env.routineGrilling(cur) || !env.inScope(cur) || env.priorityOf(cur) > env.Policy.MaxPriority {
-			return "grilling-no-longer-eligible"
+	if cur.Status != "in_progress" {
+		return "status:" + cur.Status
+	}
+	if !ownsProgressionClaim(cur, token) {
+		return "claim-changed"
+	}
+	if cur.Kind != expected.Kind || cur.Parent != expected.Parent {
+		return "kind-or-parent-changed"
+	}
+	if defog {
+		if !env.Policy.Covers(cur.Kind) || !env.openChart(cur.Parent) || !env.inScope(cur) || env.priorityOf(cur) > env.Policy.MaxPriority ||
+			cur.Kind == contract.KindGrilling && !env.routineGrilling(cur) || cur.Kind == contract.KindPrototype && AutoExitSetting(".").D <= 0 {
+			return string(cur.Kind) + "-no-longer-eligible"
 		}
 		if _, conflict, err := bd.OpenChartConflict(id); err != nil || conflict {
 			return "chart-conflict"
@@ -427,18 +455,64 @@ func stillLaunchable(id string) string {
 		if deps, err := bd.OpenBlockers(id); err != nil || len(deps) > 0 {
 			return "blocked"
 		}
+		if cur.Kind == contract.KindPrototype && env.prototypeAncestorBlocked(cur) {
+			return "blocked"
+		}
 	}
-	if cur.Status != "in_progress" {
-		return "status:" + cur.Status
-	}
-	anc, err := bd.PausedAncestor(cur, bd.Show)
+	anc, err := bd.PausedAncestor(cur, lookup)
 	if err != nil {
 		return "ancestor-unreadable"
 	}
 	if anc != "" {
 		return "held-ancestor:" + anc
 	}
+	if defog {
+		// Edge reads may have taken time. Confirm the same claim still owns the
+		// label write, including when the same actor has taken a replacement.
+		fresh, err := bd.Show(id)
+		if err != nil || !ownsProgressionClaim(fresh, token) {
+			return "claim-changed"
+		}
+		if fresh.Kind != cur.Kind || fresh.Parent != cur.Parent || bd.Paused(fresh) || fresh.HasLabel(DecisionLabel) || fresh.HasLabel(ProgressionLaunchedLabel) {
+			return "bead-changed"
+		}
+	}
 	return ""
+}
+
+func ownsProgressionClaim(b bd.Bead, token string) bool {
+	return token != "" && b.Status == "in_progress" && b.Assignee != "" &&
+		!bd.ClaimedElsewhere(b.Assignee) && bd.ClaimTokenOf(b) == token
+}
+
+// Re-read before each rollback write, under the launch's existing per-bead hold.
+// The assignee alone cannot distinguish two launches by the same actor.
+func rollbackProgression(id, token string, labelled bool) bool {
+	if labelled {
+		if cur, err := bd.Show(id); err != nil || !ownsProgressionClaim(cur, token) {
+			return false
+		}
+		_ = bd.RemoveLabel(id, ProgressionLaunchedLabel)
+	}
+	if cur, err := bd.Show(id); err != nil || !ownsProgressionClaim(cur, token) {
+		return false
+	}
+	_ = bd.Unclaim(id)
+	return true
+}
+
+// A fresh edge read includes blockers which a Ready or Show row may omit.
+func (e ProgressionEnv) prototypeAncestorBlocked(cur bd.Bead) bool {
+	seen := map[string]bool{cur.ID: true}
+	for b := e.Open[cur.Parent]; b.ID != "" && !seen[b.ID]; b = e.Open[b.Parent] {
+		seen[b.ID] = true
+		if b.Kind == contract.KindChart || b.Kind == contract.KindCheckpoint {
+			if blockers, err := bd.OpenBlockers(b.ID); err != nil || len(blockers) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // branchBusy is whether another worktree holds b's branch or, for an Errand (it has no
@@ -530,8 +604,8 @@ func askName(s session.Info) string {
 }
 
 // noticeTurns is the awaiting-decision step. A policy session at a permission prompt is
-// one progression.awaiting_permission while the prompt stays up. Every policy session whose turn ended with no
-// closing line armed is a decision waiting on the human, recorded as exactly one
+// one progression.awaiting_permission while the prompt stays up. A decision waiting
+// on the human at the end of a turn is recorded as exactly one
 // progression.awaiting_decision per (bead, session, turn), the turn being the session's
 // @turnat stamp, so a later tick on the same turn is quiet and a new turn ending is a new
 // event. A turn that ended on a Plan usage limit is no decision: it is a provider wait
@@ -548,26 +622,34 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 	l.mu.Lock()
 	for id, s := range env.Sessions {
 		b, ok := env.Open[id]
-		if !ok || !b.HasLabel(ProgressionLaunchedLabel) {
+		armed := s.Waiting == session.WaitTurn && s.Armed() && !s.Closing
+		if !ok || !b.HasLabel(ProgressionLaunchedLabel) || (!idleWaiting(s) && !armed) {
 			delete(l.noticed, id)
 			continue
 		}
-		ask := s.State == session.Alive && s.Waiting == session.WaitAsk
-		if !ask && (s.State != session.Alive || s.Waiting != session.WaitTurn || s.Armed()) {
-			delete(l.noticed, id) // not on an ended turn or a prompt: the next one is new
-			continue
-		}
+		ask := s.Waiting == session.WaitAsk
 		// A prompt has no stamp of its own: it is told once while it stays up, and again
 		// when the session has left it and a prompt comes up anew.
-		key := fmt.Sprintf("%s@%d", s.Session, s.TurnAt.UnixNano())
+		// The decision label may arrive one tick after the end of the turn.
+		key := fmt.Sprintf("%s@%d/%s", s.Session, s.TurnAt.UnixNano(), env.unfinishedTurn(b))
 		if ask {
 			key = s.Session + "|" + askName(s)
 		}
-		if l.noticed[id] == key {
-			continue
-		}
 		if l.noticed == nil {
 			l.noticed = map[string]string{}
+		}
+		if armed {
+			l.noticed[id] = key + "/armed"
+			continue
+		}
+		// Auto-exit disarms just before exit. Give that same turn one
+		// poll to disappear. Prompts and explicit decisions never wait.
+		if !ask && !b.HasLabel(DecisionLabel) && l.noticed[id] == key+"/armed" {
+			delete(l.noticed, id)
+			continue
+		}
+		if l.noticed[id] == key {
+			continue
 		}
 		l.noticed[id] = key
 		fresh = append(fresh, endedTurn{b, s, ask})
@@ -588,15 +670,15 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 			l.limited(t.b, lim, attrs)
 			continue
 		}
+		// The watchdog reports persistent unmarked routine stops.
+		if env.unfinishedTurn(t.b) != StatusAwaitingHumanDecision {
+			continue
+		}
 		turn := ""
 		if !t.s.TurnAt.IsZero() {
 			turn = t.s.TurnAt.UTC().Format(time.RFC3339Nano)
 		}
-		event := "progression.awaiting_decision"
-		if env.unfinishedTurn(t.b) == StatusOperationalFailure {
-			event = "progression.stalled"
-		}
-		slog.Warn(event, append(attrs, "turn", turn, "message", t.s.TurnMsg)...)
+		slog.Warn("progression.awaiting_decision", append(attrs, "turn", turn, "message", t.s.TurnMsg)...)
 	}
 }
 
@@ -629,13 +711,14 @@ func (l *Loop) limited(b bd.Bead, lim contract.Limit, attrs []any) {
 	slog.Warn("progression.limited", append(attrs, "resets_at", lim.ResetsAt.UTC().Format(time.RFC3339), "source", lim.Source)...)
 }
 
-// watch is the stall watchdog over every live policy session; it records one
-// progression.stalled per (bead, session, clock start), with the locator, and never
-// touches the session (a forced exit would publish whatever Drafts exist). Two causes:
-// a turn that ended with no closing line for stallAfter (its Drafts publish only at a
-// clean exit), and a turn that has not ended for MaxTurnMin minutes while its pane has
-// produced no output for stallAfter. Both clocks are tmux's (@turnat, the session's
-// creation, the window's last output), so a loop restart does not reset them.
+type firstWait struct {
+	session, cause string
+	at             time.Time
+}
+
+// watch reports a stuck turn or close once per session and clock start.
+// Prefer tmux timestamps. For unstamped stops and closes the first observed
+// wait starts the clock. Never force an exit: it could publish incomplete Drafts.
 func (l *Loop) watch(env ProgressionEnv) {
 	type stall struct {
 		b     bd.Bead
@@ -657,21 +740,28 @@ func (l *Loop) watch(env ProgressionEnv) {
 		var since time.Time
 		var extra []any
 		switch {
-		case s.Waiting == session.WaitTurn && !s.Armed():
+		case s.Closing || s.Waiting == session.WaitTurn && !s.Armed() && !b.HasLabel(DecisionLabel):
 			cause, since = "turn-ended-without-closing-line", s.TurnAt
-			if since.IsZero() { // a session that never stamped a turn: first seen on it
+			if s.Closing { // A decision may have waited hours before the human closed it.
+				cause, since = "session-closing", time.Time{}
+			}
+			if since.IsZero() {
 				if l.turnFirst == nil {
-					l.turnFirst = map[string]time.Time{}
+					l.turnFirst = map[string]firstWait{}
 				}
-				if _, ok := l.turnFirst[id]; !ok {
-					l.turnFirst[id] = now()
+				first := l.turnFirst[id]
+				if first.session != s.Session || first.cause != cause {
+					first = firstWait{s.Session, cause, now()}
+					l.turnFirst[id] = first
 				}
-				since = l.turnFirst[id]
+				since = first.at
+			} else {
+				delete(l.turnFirst, id)
 			}
 			if now().Sub(since) < stallAfter {
 				continue
 			}
-		case s.Waiting == session.NotWaiting && !s.Closing && !s.Armed():
+		case s.Waiting == session.NotWaiting && !s.Armed():
 			delete(l.turnFirst, id)
 			// The turn began when its prompt was submitted (@turnstart, the hook), or when its
 			// last turn ended if that is later (a Stop with background work pending). With neither

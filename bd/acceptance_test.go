@@ -74,18 +74,38 @@ func TestCombinedSuiteNeedsNativeTreeWhenCorpusDeferred(t *testing.T) {
 
 func TestSuiteDelimiterAndPacket(t *testing.T) {
 	for _, tc := range []struct {
-		status string
-		ok     bool
+		suite              string
+		ordinary, deferred bool
 	}{
-		{"passed deferred combined suite run-34", true}, {`passed\trun`, true}, {"passed ref", true}, {"passed: ref", true}, {"passed:  ref", true}, {"passed:ref", false}, {"passed :", false}, {"passed: ", false}, {"passed:: ref", false}, {"passed: failed run", false}, {"failed ref", false}, {"not-applicable none", false},
+		{"passed deferred combined suite run-34", true, true},
+		{`passed\trun`, true, true},
+		{"passed ref", true, true},
+		{"passed: ref", true, true},
+		{"passed:  ref", true, true},
+		{"not-applicable no local suite", true, false},
+		{"not-applicable: evidence-only checkpoint", true, false},
+		{"passed:ref", false, false},
+		{"passed :", false, false},
+		{"passed: ", false, false},
+		{"passed:: ref", false, false},
+		{"passed: failed run", false, false},
+		{"failed ref", false, false},
+		{"not-applicable:no separator", false, false},
+		{"not-applicable: ", false, false},
+		{"not-applicable:: ref", false, false},
+		{"not-applicable: skipped tests", false, false},
 	} {
-		line := `{"head":"abc","suite":"` + tc.status + `","evidence":{"A":"proof-101"}}`
+		line := `{"head":"abc","suite":"` + tc.suite + `","evidence":{"A":"proof-101"}}`
 		a := Bead{Description: ReceiptPrefix + line}
-		if err := (Acceptance{IDs: []string{"A"}}).Check(a, "abc", true); (err == nil) != tc.ok {
-			t.Errorf("%q: %v", tc.status, err)
+		scope := Acceptance{IDs: []string{"A"}}
+		if err := scope.Check(a, "abc", false); (err == nil) != tc.ordinary {
+			t.Errorf("ordinary %q: %v", tc.suite, err)
 		}
-		if (Acceptance{IDs: []string{"A"}}).Check(a, "xyz", true) == nil || (Acceptance{IDs: []string{"B"}}).Check(a, "abc", true) == nil {
-			t.Fatal("stale or incomplete proof")
+		if err := scope.Check(a, "abc", true); (err == nil) != tc.deferred {
+			t.Errorf("deferred %q: %v", tc.suite, err)
+		}
+		if scope.Check(a, "xyz", false) == nil || (Acceptance{IDs: []string{"B"}}).Check(a, "abc", false) == nil {
+			t.Fatalf("stale or incomplete proof for %q", tc.suite)
 		}
 	}
 }

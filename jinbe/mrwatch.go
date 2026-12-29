@@ -146,7 +146,7 @@ func reconcileMRWatch(w bd.Bead) error {
 					slog.Warn("mrwatch.mr_link_write_failed", append(eventlog.BeadAttrs(w), "err", err)...)
 				}
 			}
-			if err = forgeReviewArm(cp, nil, lg, mr); err == nil {
+			if _, err = forgeReviewArm(cp, nil, lg, mr); err == nil {
 				err = closeOutArm(cp, lg, mr, git.BranchName(string(cp.Kind), cp.ID), closeOutTarget{head: mr.SHA})
 			}
 			if err == nil {

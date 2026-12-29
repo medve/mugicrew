@@ -41,7 +41,12 @@ A stopped Build can return to normal dispatch once after a changed checkpoint, s
 
 New Chart-authored Specs require a plain line such as `Acceptance IDs: AC1 AC2`. Map each ID to its source, cheapest credible check and evidence location. A single check or browser walkthrough can cover multiple criteria. Record affected Figma states, screenshots, documentation and both sides of service contracts as applicable.
 
-Only an intermediate Build with an open hard-dependent Build in the same Checkpoint and a Spec manifest may declare `full_suite.status` as `deferred`. Mandatory per-change checks remain mandatory. Parallel siblings, final Builds and conflicts cannot defer. A passing local suite must cover the integrated Git tree before a protected review can pass. Changes to that tree invalidate the receipt. Review verifies scope and environment and records one reference per criterion at the pinned commit. A missing result goes back as a Critique. Approval stays unified. CI-only and deployed checks remain separate requirements.
+For new work, `full_suite` covers the assigned local scope. Build and Critique
+run focused checks and the designated owner runs required combined checks on
+the final tree. Review checks evidence on the pin and groups missing verification
+into one evidence-only Critique. Legacy Checkpoints with `suite:deferred` retain
+their combined verification owner and tree requirement. Approval stays unified.
+CI-only and deployed checks remain separate requirements.
 
 ## Changes and requests
 

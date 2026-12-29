@@ -78,9 +78,8 @@ var ParentKind = func(id string) (contract.Kind, error) {
 func Route(b bd.Bead) (Destination, error) {
 	switch b.Kind {
 	case contract.KindChart:
-		// The AFK judge's (promote-or-stamp) committing session works on effort/<chart-id> and integrates
-		// onto its OWN Chart branch, which no tree checks out (Spec D1, FR 4). A
-		// defogged Chart's effort is its land (then the bd-only speccing session): a land step.
+		// The AFK judge reads the Chart in an effort worktree and publishes
+		// graph changes only. A defogged Chart lands from its own tip.
 		c := git.BranchName(string(contract.KindChart), b.ID)
 		if b.HasLabel(contract.LabelDefogged) {
 			return Destination{Placement: Detached, Branch: c}, nil
@@ -127,7 +126,7 @@ func Route(b bd.Bead) (Destination, error) {
 		}
 		d := leaf(b, git.BranchName(string(contract.KindChart), b.Parent))
 		if b.Kind == contract.KindPrototype {
-			d.Ref = prototypeRef(b.Parent)
+			d.Ref = git.PrototypeRef(b.ID)
 		}
 		return d, nil
 	default:
@@ -173,10 +172,6 @@ func leaf(b bd.Bead, c string) Destination {
 func errNoParent(b bd.Bead) error {
 	return fmt.Errorf("route: %s bead %q has no parent membership edge; cannot resolve container chart", b.Kind, b.ID)
 }
-
-// prototypeRef is the side ref a prototype commits to, keyed on its parent Chart id
-// (ADR 0009: refs/mugicrew/prototypes/<chart-id>) — reachable for lineage, never merged.
-func prototypeRef(chartID string) string { return "refs/mugicrew/prototypes/" + chartID }
 
 // HasTree reports whether b's effort may run in a tree the orphan reading's cwd
 // scan can search: any placement but repo-root, and an unroutable bead too, so a

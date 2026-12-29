@@ -209,7 +209,7 @@ var (
 	landedBase    = git.LandedBase
 	fetchForge    = func() (string, error) { return git.FetchMainline(git.ForgeRemote()) }
 	cutBranch     = git.CutBranch
-	branchOutcome = deleteCheckpointBranch
+	branchOutcome = contexts.DropMergedBranch
 
 	// The child-repo legs of a nested context's bead (Spec D2, D3); repoOf reads
 	// no config for an unlabelled bead.
@@ -513,19 +513,4 @@ func reconcileSpec(ctx contract.Ctx, spec bd.Bead) error {
 		}
 	}
 	return nil
-}
-
-// deleteCheckpointBranch deletes branch in r (a nested context's child repo, or
-// the Workspace for ""), shaped on bd's deleteDraftBranches: a missing branch is
-// skipped (ok false), one with work off mainline is kept, and git's refusal for a
-// branch a worktree holds is kept too.
-func deleteCheckpointBranch(r git.Repo, branch string) (bd.BranchOutcome, bool) {
-	if _, err := r.Head("refs/heads/" + branch); err != nil {
-		return bd.BranchOutcome{}, false
-	}
-	err := errors.New("has work")
-	if r.IsAncestor("refs/heads/"+branch, r.Mainline()) {
-		err = r.DeleteBranch(branch)
-	}
-	return bd.BranchOutcome{Branch: branch, Err: err}, true
 }

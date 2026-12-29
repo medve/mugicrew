@@ -35,12 +35,19 @@ the description holds what is needed and why.
 {{define "verification-scope" -}}
 ## Verification scope
 
-Run the repository's focused checks directly in this session. Start with this
-slice's changes. For a repair, reproduce the failing check first, fix it here
-and rerun only failed, missing or invalidated checks. Reuse evidence for the
-same HEAD and equivalent checks. Never count a passing substep as a pass
+The repository's runner and CI rules take precedence over assigned commands.
+Use focused checks and preserve the required scope on this revision, including
+new tests. For a repair, reproduce the failing check first, fix it here
+and rerun only failed, missing or invalidated checks. Never count a passing substep as a pass
 for a failed command. Unexpected failures, skipped or empty runs leave
 required checks pending. Leave CI-only checks pending.
+
+When inputs are ready, run the cheap checks already required for the changed
+code, tests and base before related heavy work.
+For a known required upstream fix, check its actual effect, not its
+commit ID. Use the base each check requires, keep any pinned Base or Tip and never
+substitute a stale base to hide a failure. Lag alone justifies no extra rebase.
+Report a missing fix under "Hand off failed verification" below.
 
 {{if .Combined -}}
 `full_suite` describes combined coverage on this Checkpoint's final tree.
@@ -57,17 +64,24 @@ Run required combined coverage once on the final tree when this effort owns it.
 Name any outstanding combined check in the handoff.
 
 Run ordinary checks directly by default, including Corpus `make check-repository`,
-Python unit tests, focused specs, lightweight Bats and lint. Inspect the target
-or dry run for actual work. On Linux share one lock only for heavy work such as
-migrations, full builds, broad suites and heavy integration or browser stacks.
+Python unit tests, focused specs, lightweight Bats, lint and typechecks.
+Run worktree setup such as `pnpm install --frozen-lockfile` directly. Run Nx
+`ci-tags` directly with its `bddgen` dependency when it only lists tests via
+Playwright `--list` without starting a browser or server. Inspect the target
+or dry run for actual work. On Linux share one lock only for heavy work including
+migrations, full builds, broad suites such as Corpus `make check` and `make -j check`,
+and heavy integration or browser stacks.
+Lock only the heavy command and its required setup and cleanup. Bound readiness waits.
 Check existing runner evidence first. Group compatible HTTP and browser scenarios
 on the same HEAD in one focused run when the runner supports it. Preserve phase
 order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
 mutable stack across worktrees.
 
-Capture output and exit status on the first run, before reading the log with
-`tail`. Reuse the runner's log or pass a safe label identifying the command or
-target and scope to this Bash wrapper, followed by the command and its arguments.
+Capture output and exit status on the first run. Keep each run's failure details
+before a shared runner log is overwritten. For direct Nx comparisons,
+`--output-style=static` can capture those details in each run's own log.
+Use this Bash wrapper only for heavy work. Pass a safe label identifying the
+command or target and scope, followed by the command and its arguments.
 Keep credentials and sensitive arguments out of the label.
 
     (( $# >= 2 )) && [[ $1 =~ [[:alnum:]] ]] || { printf 'Pass a safe check label and the command.\n' >&2; exit 2; }
@@ -77,7 +91,7 @@ Keep credentials and sensitive arguments out of the label.
     log=$(mktemp "$dir/test-db.XXXXXXXX" || mktemp "/tmp/mugicrew-test-db.{{.BeadID}}.XXXXXXXX") || exit 1
     printf 'log=%s\n' "$log"
     {
-        printf 'head=%s target=%s PGTAP_FILES=%s\n' "$(git rev-parse HEAD)" "$target" "${PGTAP_FILES:-ALL}"
+        printf 'head=%s target=%s PGTAP_FILES=%s PGTAP_SHARDS=%s\n' "$(git rev-parse HEAD)" "$target" "${PGTAP_FILES:-ALL}" "${PGTAP_SHARDS:-1}"
         rc=0
         time flock --verbose /tmp/mugicrew-heavy.lock "$@" || rc=$?
         printf 'done: exit=%s\n' "$rc"
@@ -86,20 +100,39 @@ Keep credentials and sensitive arguments out of the label.
     exit "$rc"
 
 Include lock wait and total elapsed time in the existing check evidence when
-available. Prefer foreground runs. For background jobs keep the lock around
-the heavy work through completion and read the worker's final status. Project
-`--background` and `--full` report `done: exit=N` in the job log. A successful
+available. Prefer foreground runs for unlocked checks. For commands using `flock`,
+request background execution up front with a 120-minute timeout (7200000 ms)
+where supported. Keep the locked command or wrapper in the tool job's foreground
+without a trailing `&`. Keep the lock through completion and read the final status.
+Project `--background` and `--full` report `done: exit=N` in the job log. A successful
 launch proves only that the job started. Never rerun just to collect timing.
-On resume, check the previous job and this checkout's Git directory for
-`test-db.*` logs before launching. For a read-only Git directory also check
+On resume, check the previous job by ID first, then look for `test-db.*` logs in
+this checkout's Git directory. For a read-only Git directory also check
 `/tmp/mugicrew-test-db.{{.BeadID}}.*`. Rejoin a running check by its job ID.
+If status is unclear, a writer on the exact log (`lsof -nP -- "$log"` if available)
+shows the check is active. A quiet log or no visible writer does not prove exit.
+Confirm the prior attempt has stopped before repeating.
 If the tool moves a command to the background, wait for its completion
-notification. Never poll by process name or launch a duplicate.
+notification. Cancel only your own job by ID. Never poll by process name
+or kill by command pattern. Do not launch a duplicate.
 For long commands with nested waits, give the outer `exec` more time than
 the inner `write_stdin` (e.g. 60 s outside, 55 s inside). If the outer call
 yields, use `wait` on the same cell with a long interval.
-Reuse a receipt only if it identifies the matching HEAD, command and scope and
-records the final exit.
+When planning checks, read `verification_checks` (`bd show <id> --json`) on this
+bead and its relevant siblings, including closed Conflicts. If a cited report lacks a
+result, check its owner and look for updates in its repository before a
+costly rerun (`git log -5 --all -- <record-path>`). Verify the original result.
+Require the tested HEAD, command, scope and successful final exit. Match the inputs and
+environment, plus the tree and base for a combined run. If HEAD moved,
+compare the diff and the target's inputs, including dependencies, fixtures,
+runner and environment. Reuse only proven unchanged checks. Cite the original
+receipt, tested revision and why it still applies to the current HEAD.
+Rerun if uncertain or if fresh execution on this revision is required.
+{{if or .Combined .DeferredSuite -}}
+Reuse a combined suite only on the identical Git tree with matching scope
+and base. A different tree requires a fresh combined run by its owner.
+A Conflict receipt is evidence for that owner to check, not combined proof.
+{{end -}}
 An interrupted log leaves verification pending.
 
 {{if and (ne .VerificationRepo "caselaw-corpus") (ne .VerificationRepo "caselaw-manage") -}}
@@ -107,11 +140,16 @@ An interrupted log leaves verification pending.
   guidance. Use `--files` for focused specs and pgTAP (including migration
   guards), `--base <ref>` for regression proof and `--full` separately for
   affected modules that require it. Leave the full pgTAP suite to CI. On CLW
-  worktrees, do not run Nx test targets by hand or pass `--skip-nx-cache`.
+  and effort branches, never invoke Nx `test` or `test-current-schema`
+  directly or pass `--skip-nx-cache`. Check the targets in `--dry-run` exist.
+  Local web Playwright specs use the separate `caselaw-web-app-e2e:e2e`
+  target per `docs/development/ci-conventions.md`. For explicit exclusions
+  in a shared spec, filter those exact cases and verify the selection with
+  `--list`. A tag or previous failure alone never authorizes an exclusion.
   If the helper cannot run a required check, use another documented runner only
   when authorized for this worktree under the existing guard rules. Otherwise
   record the verification gap. Lint only changed projects and follow repository
-  policy for CI build checks. Preview with `--dry-run`. Skip empty selections,
+  policy for CI build checks. Skip empty selections,
   identify any missing coverage and run only the relevant mapped checks.
   Exit 3 with `base=unproven` needs the base log and a working baseline.
   With `base=green`, check the regression test and reference revision.
@@ -127,14 +165,20 @@ An interrupted log leaves verification pending.
   A CI unit mapping alone does not require every local suite. For Corpus PACER
   Go changes use `bash scripts/test-corpus-go.sh connect` and the affected
   integration service. The module script already runs vet, tests and build.
-  Keep focused tests separate from `make test-db`. It runs six services
-  even with PGTAP_FILES. For SQL feedback use the repository pgTAP scope
-  and the affected service. Use `PGTAP_FILES` with the focused Compose runner
-  under the same heavy lock, even for one file. Preserve the required final SQL integration.
-  For Corpus `make test-db`, request background execution up front with a
-  120-minute command timeout (7200000 ms) where supported. Automatic background
-  after a foreground timeout can still kill the job. On tools that yield,
-  resume the same command. Keep the lock and log through wait and execution.
+  Where it applies, run Corpus `make check-repeatable-not-deleted` before SQL runs.
+  For Corpus SQL feedback (including Critique fixes and rebases), export
+  `PGTAP_FILES` with the affected filenames before calling the wrapper.
+  Group compatible files for one revision in one run. Keep the red run, but skip
+  a separate green run when this effort's required final run covers those files
+  on identical inputs. Self-review and required fresh gates still apply.
+  Run the focused Compose runner with
+  `--up api-db --run pgtap` under the same heavy lock. Omitting the list
+  runs all files. `make test-db` still starts six services with a short list.
+  Only the owner of required final SQL integration should
+  `export PGTAP_FILES=ALL PGTAP_SHARDS=3` in a subshell before invoking
+  the wrapper with label `corpus-full-sql` and command `make test-db`. Record it as
+  `make test-db` with shard count, scope and final exit. Preserve any parallel
+  failure. Use a serial control only to investigate a specific failure.
   Only exit 75 with "timed out waiting for the local Corpus test slot"
   identifies the runner's slot timeout. Diagnose other exits from the log.
 {{end -}}
@@ -164,8 +208,10 @@ observed result or log, and the next action and its owner. Read the existing
 verification comments and retained work before repeating a check or filing work.
 
 - Before a broad baseline rerun or a new repair Signal, compare the failing
-  assertion and its history with mainline. If the Checkpoint lacks a required
-  upstream fix, report `behind-mainline` with the commit and evidence. A pass
+  assertion and its history with mainline. {{if and .Base (not .Combined)}}Keep the pinned Base. If
+  it lacks a required upstream fix, cite the commit and evidence and follow the
+  separate technical repair instructions below.{{else}}If the Checkpoint lacks a required
+  upstream fix, report `behind-mainline` with the commit and evidence.{{end}} A pass
   on a different assertion cannot replace the required final branch check.
 - Repair local failures here first. Use native `retry` only if resuming later is necessary.
   Retry cleanup discards every Draft. Leave the evidence and the action on this

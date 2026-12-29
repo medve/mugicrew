@@ -51,6 +51,25 @@ var verifiedCommit = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 
 func shortEvidence(s string) bool { return strings.TrimSpace(s) != "" && len(s) <= 1024 }
 
+// A retry after a reset would start from the new branch and forget the old work.
+func (a buildAttempt) retainedLoss() string {
+	if c := a.alignment; c != nil {
+		ok, err := c.Repo.Contains("refs/heads/"+git.EffortBranch(a.started.ID), c.Head)
+		if err != nil {
+			return c.Error() + ". Could not confirm retained history: " + err.Error()
+		}
+		if !ok {
+			return c.Error() + ". Restore the retained history before retrying."
+		}
+	}
+	return ""
+}
+
+func recordBuildHold(b bd.Bead, h session.BuildHold, detail string) error {
+	metaErr := bd.SetMetadataUnder(b.ID, session.HoldKey, h, bd.UnderClaim(b.ID))
+	return errors.Join(holdBuild(b, h.Reason, "hold", detail), metaErr)
+}
+
 // completeBuild leaves holds with the original effort and hands off a successful
 // close only after publishing the verified Git tree. Run-now can repair existing
 // retryable pauses, but a pause added while the worker ran always takes priority.
@@ -65,6 +84,17 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return errors.Join(err, fmt.Errorf("Build has an inherited hold %q", cause))
 	}
 	report, err := parseBuildResult(line)
+	if loss := a.retainedLoss(); loss != "" {
+		if err == nil && report.Status == "hold" && report.Cause == "" {
+			report.Detail += "\n" + loss
+		} else {
+			// Completing a linked repair cannot restore the original branch.
+			if err == nil && report.Status == "hold" {
+				loss += fmt.Sprintf("\n%s %s: %s", report.Cause, report.Repair, report.Detail)
+			}
+			return recordBuildHold(fresh, session.BuildHold{Reason: "retry-base"}, loss)
+		}
+	}
 	if started.Kind == contract.KindConflict {
 		if deferred, err := deferUnpublishedConflict(fresh, line); deferred {
 			return err
@@ -87,11 +117,10 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return retryBuild(fresh, report.Cause, report.Detail)
 	case "hold":
 		h := session.BuildHold{Reason: "needs-human"}
-		if report.Cause == "technical-repair" {
+		if report.Cause != "" {
 			h = session.BuildHold{Reason: report.Cause, Repair: report.Repair}
 		}
-		metaErr := bd.SetMetadataUnder(fresh.ID, session.HoldKey, h, bd.UnderClaim(fresh.ID))
-		return errors.Join(holdBuild(fresh, h.Reason, report.Status, report.Detail), metaErr)
+		return recordBuildHold(fresh, h, report.Detail)
 	case "behind-mainline":
 		if started.Kind == contract.KindConflict {
 			return holdBuild(fresh, "needs-human", "behind-mainline", report.Detail)
@@ -128,13 +157,20 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		return err
 	}
 	integrate := integrateVerifiedBuild
+	if c := a.alignment; c != nil {
+		_, hasTip := git.ParseTip(fresh.Description)
+		_, hasBase := git.ParseBase(fresh.Description)
+		if bd.DeclaresEvidenceOnly(fresh) || hasTip || hasBase {
+			return holdBuild(fresh, "retry-base", "retry-base", c.Error()+". The Build assignment changed.")
+		}
+	}
+	evidenceTip := "" // the unchanged tip an evidence-only slice is accepted on
 	if bd.CombinedOwner(fresh) {
 		var pin string
 		if json.Unmarshal(fresh.Metadata["combined_verification"], &pin) != nil || !verifiedCommit.MatchString(pin) {
 			return errors.New("combined verification requires a valid Checkpoint assignment")
 		}
 	} else if report.NoChange != nil {
-		integrate = integrateVerifiedNoChange
 		// A pinned Critique rewrite is the work itself, like a Conflict's: the same
 		// invalid-result retry, never a hold.
 		_, hasBase := git.ParseBase(fresh.Description)
@@ -142,13 +178,38 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		if fresh.Kind == contract.KindCritique && hasBase && hasTip {
 			return retryBuild(fresh, "verification-gap", "a pinned Critique rewrite cannot report no_change: the rewrite is the work")
 		}
-		// The claim must name where the scope lives, and that place must exist on the
-		// Checkpoint, before the tree comparison in Git is allowed to publish nothing.
-		if err := verifyNoChangeEvidence(fresh, wt, report.NoChange.Evidence); err != nil {
+		// A slice approved as evidence-only has no delivering sibling: its passed checks on
+		// a Checkpoint with nothing ahead of mainline are the deliverable (ADR 0475). The
+		// line must predate the run, so a worker cannot grant it to itself mid-run.
+		if bd.DeclaresEvidenceOnly(started) && bd.DeclaresEvidenceOnly(fresh) {
+			if evidenceTip, err = evidenceOnlyTip(fresh, wt); err != nil {
+				return err
+			}
+		}
+		// Otherwise the claim must name where the scope lives, and that place must exist on
+		// the Checkpoint, before the tree comparison in Git is allowed to publish nothing.
+		proofTip := evidenceTip
+		if evidenceTip != "" {
+			if i := slices.IndexFunc(report.Checks, func(c buildCheck) bool { return c.Status != "passed" }); i >= 0 {
+				detail := fmt.Sprintf("an evidence-only slice needs every check observed: %q is %s", report.Checks[i].Name, report.Checks[i].Status)
+				if !bd.Paused(fresh) {
+					return retryBuild(fresh, "verification-gap", detail)
+				}
+				return holdBuild(fresh, "integration", "verification-gap", detail)
+			}
+		} else if proofTip, err = verifyNoChangeEvidence(fresh, wt, report.NoChange.Evidence); err != nil {
 			if !bd.Paused(fresh) {
 				return retryBuild(fresh, "invalid-no-change-evidence", err.Error())
 			}
 			return holdBuild(fresh, "integration", "invalid-no-change-evidence", err.Error())
+		}
+		integrate = func(b bd.Bead, wt, head string) error {
+			return integrateVerifiedNoChange(b, wt, head, proofTip)
+		}
+	}
+	if a.base != "" {
+		if err := a.checkSubmittedBase(fresh, wt, report.Head); err != nil {
+			return err
 		}
 	}
 	var spec bd.Bead
@@ -156,26 +217,6 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 		spec, err = bd.VerificationSpec(a.specID)
 		if err != nil {
 			return err
-		}
-		if a.base != "" {
-			repo, err := session.BuildRepo(fresh, wt)
-			if err != nil {
-				return err
-			}
-			if d, e := route.Route(fresh); e == nil && d.Mode == route.Replace {
-				if now, e := repo.Head("refs/heads/" + d.Container); e == nil && now != d.Tip && !repo.PublishedRewrite(fresh.ID, now) {
-					return session.OffPinBuild(fresh, repo)
-				}
-			}
-			base, err := repo.MergeBase(repo.Mainline(), report.Head)
-			if err == nil && base != a.base && a.startTip != "" {
-				if now, e := repo.Head("refs/heads/" + git.BranchName(string(contract.KindCheckpoint), fresh.Parent)); e == nil && now != a.startTip && repo.IsAncestor(now, report.Head) {
-					return retryBuild(fresh, "checkpoint-moved", "submitted HEAD includes a new Checkpoint tip with a different review base")
-				}
-			}
-			if err != nil || base != a.base {
-				return retryBuild(fresh, "verification-gap", "submitted HEAD no longer matches the expected base")
-			}
 		}
 		if a.scope != verificationScope(fresh, parent, spec) {
 			return retryBuild(fresh, "verification-gap", "task or verification scope changed during implementation")
@@ -189,14 +230,16 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 	if report.FullSuite.Status == "deferred" && !parent.HasLabel(bd.DeferredSuite) {
 		return retryBuild(fresh, "verification-gap", "report the required local coverage of this slice")
 	}
-	if err := bd.SetMetadataUnder(fresh.ID, "verification_checks", struct {
-		Head                  string
-		Checks                []buildCheck
-		BuildCheck, FullSuite *buildCheck
-	}{report.Head, report.Checks, report.BuildCheck, report.FullSuite}, bd.UnderClaim(fresh.ID)); err != nil {
+	if err := saveVerificationChecks(fresh.ID, report); err != nil {
 		return err
 	}
 	if err := integrate(fresh, wt, report.Head); err != nil {
+		if errors.Is(err, git.ErrCheckpointBehind) {
+			return session.HoldBuildBehindMainline(fresh, err.Error())
+		}
+		if errors.Is(err, git.ErrMissingIntegration) && !bd.Paused(fresh) {
+			return retryBuild(fresh, "invalid-no-change-evidence", err.Error())
+		}
 		if (errors.Is(err, git.ErrVerificationStale) || errors.Is(err, git.ErrContended)) && !bd.Paused(fresh) {
 			return retryBuild(fresh, "checkpoint-moved", err.Error())
 		}
@@ -214,6 +257,12 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 			}
 		}
 	}
+	if evidenceTip != "" {
+		// Luffy and Jinbe read it to finish the approved Checkpoint with nothing to land.
+		if err := bd.SetMetadataUnder(fresh.ID, bd.EvidenceOnlyKey, evidenceTip, bd.UnderClaim(fresh.ID)); err != nil {
+			return err
+		}
+	}
 	if report.NoChange != nil && !bd.CombinedOwner(fresh) {
 		// The acceptance stays visible beside the evidence it rested on.
 		if err := bd.AddComment(fresh.ID, "No change: "+strings.TrimSpace(report.NoChange.Evidence)); err != nil {
@@ -227,6 +276,16 @@ func (a buildAttempt) completeBuild(ctx contract.Ctx, fresh bd.Bead, line string
 	}
 	slog.Info("verification.completed", append(eventlog.BeadAttrs(fresh), "head", report.Head, "status", report.FullSuite.Status, "checks", len(report.Checks))...)
 	return bd.CloseWithHandoffOnPublish(ctx, fresh.ID, finishReason(fresh), verifiedBuildHandoff(report))
+}
+
+// saveVerificationChecks keeps the attested checks on the bead for the next owner
+// and Review. It is evidence only: recordSuite alone grants combined proof.
+func saveVerificationChecks(id string, report buildResult) error {
+	return bd.SetMetadataUnder(id, "verification_checks", struct {
+		Head                  string
+		Checks                []buildCheck
+		BuildCheck, FullSuite *buildCheck
+	}{report.Head, report.Checks, report.BuildCheck, report.FullSuite}, bd.UnderClaim(id))
 }
 
 func verifiedBuildHandoff(report buildResult) bd.Handoff {
@@ -262,6 +321,10 @@ func completeConflict(fresh bd.Bead, report buildResult) error {
 			return err
 		}
 		return retryBuild(fresh, "unbound-verification", err.Error())
+	}
+	// Save before clearing any pause or label, so a failed write leaves them in place.
+	if err := saveVerificationChecks(fresh.ID, report); err != nil {
+		return err
 	}
 	if bd.PausedBy(fresh, bd.PausedNotBuilt) {
 		if err := bd.Unpause(fresh.ID, bd.PausedNotBuilt); err != nil {
@@ -339,6 +402,7 @@ func holdBuild(b bd.Bead, reason, cause, detail string) error {
 var integrateVerifiedBuild = session.IntegrateVerifiedBuild
 var integrateVerifiedNoChange = session.IntegrateVerifiedNoChange
 var verifyNoChangeEvidence = session.VerifyNoChangeEvidence
+var evidenceOnlyTip = session.EvidenceOnlyTip
 var verifyConflictResolution = session.VerifyConflictResolution
 
 var conflictUnpublished = session.ConflictRewriteUnpublished
@@ -388,4 +452,45 @@ func recordSuite(b, cp bd.Bead, wt, head string, dbPassed bool, spec bd.Bead) er
 		return err
 	}
 	return bd.RecordSuite(b.ID, bd.CombinedKey(cp, spec, base, tree), dbPassed)
+}
+
+func (a buildAttempt) checkSubmittedBase(b bd.Bead, wt, head string) error {
+	repo, err := session.BuildRepo(b, wt)
+	if err != nil {
+		return err
+	}
+	d, err := route.Route(b)
+	if err != nil {
+		return err
+	}
+	tip, err := repo.Head("refs/heads/" + d.Container)
+	if err != nil {
+		return err
+	}
+	if d.Mode == route.Replace && tip != d.Tip && !repo.PublishedRewrite(b.ID, tip) {
+		return session.OffPinBuild(b, repo)
+	}
+	if c := a.alignment; c != nil {
+		if _, e := repo.Head("MERGE_HEAD"); !errors.Is(e, git.ErrMissingRef) || !repo.IsAncestor(c.Head, head) || !repo.IsAncestor(c.Tip, head) {
+			return holdBuild(b, "retry-base", "retry-base", c.Error()+". Verify a completed merge with the current checkpoint.")
+		}
+		if !repo.IsAncestor(tip, head) {
+			return retryBuild(b, "checkpoint-moved", "merge the new checkpoint tip before verification")
+		}
+	}
+	base, err := repo.MergeBase(repo.Mainline(), head)
+	if err == nil && base == a.base {
+		return nil
+	}
+	if err == nil && a.startTip != "" && tip != a.startTip && repo.IsAncestor(tip, head) {
+		return retryBuild(b, "checkpoint-moved", "submitted HEAD includes a new Checkpoint tip with a different review base")
+	}
+	if err == nil && tip == a.startTip && d.Mode == route.Squash && !bd.CombinedOwner(b) {
+		if _, err := repo.VerifyEffortHead(b.ID, head); err == nil {
+			if err := checkSquashBase(b, repo, tip, head, base); err != nil {
+				return err
+			}
+		}
+	}
+	return retryBuild(b, "verification-gap", "submitted HEAD no longer matches the expected base")
 }

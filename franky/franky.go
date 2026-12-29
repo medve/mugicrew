@@ -24,6 +24,8 @@ import (
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/nami"
+	"jayulabs.org/mugicrew/route"
 	"jayulabs.org/mugicrew/session"
 	"jayulabs.org/mugicrew/zoro"
 )
@@ -43,6 +45,11 @@ func (Franky) Run(ctx contract.Ctx, bead contract.Bead) error {
 	b, err := bd.Show(bead.ID)
 	if err != nil {
 		return err
+	}
+	if b.Kind == contract.KindConflict {
+		if err := checkConflictHold(b); err != nil {
+			return err
+		}
 	}
 	if b.Metadata[session.HoldKey] != nil {
 		if err := bd.ClearMetadataUnder(b.ID, session.HoldKey, bd.UnderClaim(b.ID)); err != nil {
@@ -302,6 +309,7 @@ func intentOf(checkpointID string) (specID string, surgeries []bd.Bead, err erro
 type buildAttempt struct {
 	started                       bd.Bead
 	specID, scope, base, startTip string
+	alignment                     *git.AlignmentConflict
 }
 
 func verificationScope(b, cp, spec bd.Bead) string {
@@ -345,17 +353,20 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		args.VerificationRepo = "caselaw-manage"
 	}
 	work := buildAttempt{started: bead, specID: specID}
+	if err := prepareBuildBranch(&work); err != nil {
+		return err
+	}
 	var scope strings.Builder
+	if c := work.alignment; c != nil {
+		fmt.Fprintf(&scope, "\nBefore verification, merge checkpoint %s into this retained effort at %s. Preserve both histories and both sides' work. Resolve only mechanical conflicts. Hold for any new decision or permission.\n", c.Tip, c.Head)
+	}
 	if specID != "" {
 		cp, err := bd.Show(bead.Parent)
 		if err != nil {
 			return err
 		}
-		if bd.NativeContext(spec) || cp.HasLabel(bd.DeferredSuite) || strings.Contains(spec.Description, "Acceptance IDs:") || cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil {
-			err = work.prepareBranch(cp)
-			if err != nil {
-				return err
-			}
+		legacyPlan := cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil
+		if legacyPlan || bd.NativeContext(spec) || cp.HasLabel(bd.DeferredSuite) || strings.Contains(spec.Description, "Acceptance IDs:") {
 			if bd.ObsoleteSuite(cp, spec, work.base) {
 				if err := bd.RemoveLabel(cp.ID, bd.DeferredSuite); err != nil {
 					return err
@@ -368,12 +379,13 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 			_, plan, planErr := bd.CheckpointPlan(cp, spec)
 			if planErr != nil {
 				fmt.Fprintf(&scope, "\nLegacy check mapping needs review (%v). Read the effective Spec and checkpoint metadata. Preserve all obligations and report any unresolved gap.\n", planErr)
+			} else if legacyPlan {
+				scope.WriteString("\nLegacy verification plan for reference. Follow your assignment and verify legacy suggestions against the actual checkout.\n")
+				for _, c := range plan {
+					fmt.Fprintf(&scope, "%s %s — %s\n", c.ID, c.Method, c.Evidence)
+				}
 			}
 			work.scope = verificationScope(bead, cp, spec)
-			scope.WriteString("\nVerification scope from the Spec. Use current project tools and verify legacy suggestions against the actual checkout.\n")
-			for _, c := range plan {
-				fmt.Fprintf(&scope, "%s %s — %s\n", c.ID, c.Method, c.Evidence)
-			}
 			args.DeferredSuite = cp.HasLabel(bd.DeferredSuite)
 			if cp.HasLabel(bd.DeferredCorpus) {
 				scope.WriteString("Only for combined verification, include the required unfiltered Corpus database result as a check named make test-db.\n")
@@ -389,8 +401,10 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 	return work.runAndFinish(ctx, inv)
 }
 
-// Prepare retained work without asking a planner for permission to start.
-func (a *buildAttempt) prepareBranch(cp bd.Bead) error {
+var prepareBuildBranch = (*buildAttempt).prepareBranch
+
+// The integration route determines the base even when no verification plan exists.
+func (a *buildAttempt) prepareBranch() error {
 	bead := a.started
 	wd, err := os.Getwd()
 	if err != nil {
@@ -400,22 +414,44 @@ func (a *buildAttempt) prepareBranch(cp bd.Bead) error {
 	if err != nil {
 		return err
 	}
-	_, pinnedBase := git.ParseBase(bead.Description)
+	d, err := route.Route(bead)
+	if err != nil {
+		return err
+	}
+	squash := d.Mode == route.Squash && !bd.CombinedOwner(bead)
 	_, pinnedTip := git.ParseTip(bead.Description)
-	if !pinnedBase && !pinnedTip && !bd.CombinedOwner(bead) && (bead.Kind == contract.KindBuild || bead.Kind == contract.KindCritique) {
+	_, pinnedBase := git.ParseBase(bead.Description)
+	// A stopped rebase detaches HEAD at an intermediate commit. Resume the
+	// original effort before judging any changes made by the rebase.
+	ref := "HEAD"
+	if repo.RebaseInProgress() {
+		ref = "refs/heads/" + d.Branch
+	} else if squash && !pinnedTip && !pinnedBase {
 		if effort, e := repo.CurrentEffort(); e == nil && effort == bead.ID {
-			branch := git.BranchName(string(contract.KindCheckpoint), cp.ID)
-			e = repo.AlignRetry(bead.ID, branch)
+			e = repo.AlignRetry(bead.ID, d.Container)
 			if errors.Is(e, git.ErrVerificationStale) {
-				e = repo.AlignRetry(bead.ID, branch)
+				e = repo.AlignRetry(bead.ID, d.Container)
 			}
 			if e != nil {
-				return session.HoldBuild(bead, "retry-base", "retry-base", e.Error())
+				if bead.Kind != contract.KindBuild || bd.DeclaresEvidenceOnly(bead) || !errors.As(e, &a.alignment) {
+					return session.HoldBuild(bead, "retry-base", "retry-base", e.Error())
+				}
+				// Verify against the base of the checkpoint the worker must merge.
+				if _, err := repo.VerifyEffortHead(bead.ID, a.alignment.Head); err != nil {
+					return err
+				}
+				ref = a.alignment.Tip
 			}
 		}
 	}
-	a.startTip, _ = repo.Head("refs/heads/" + git.BranchName(string(contract.KindCheckpoint), cp.ID))
-	base, err := zoro.VerificationBase(repo, bead, "HEAD")
+	a.startTip, err = repo.Head("refs/heads/" + d.Container)
+	if err != nil {
+		return err
+	}
+	if a.alignment != nil && a.alignment.Tip != a.startTip {
+		return git.ErrVerificationStale
+	}
+	base, err := zoro.VerificationBase(repo, bead, ref)
 	if errors.Is(err, git.ErrOffPin) {
 		return session.OffPinBuild(bead, repo)
 	}
@@ -423,7 +459,18 @@ func (a *buildAttempt) prepareBranch(cp bd.Bead) error {
 		return err
 	}
 	a.base = base
+	if squash {
+		return checkSquashBase(bead, repo, a.startTip, ref, base)
+	}
 	return nil
+}
+
+func checkSquashBase(b bd.Bead, repo git.Repo, tip, head, base string) error {
+	err := repo.CheckSquashBase(tip, head, base)
+	if errors.Is(err, git.ErrCheckpointBehind) {
+		return session.HoldBuildBehindMainline(b, err.Error())
+	}
+	return err
 }
 
 // runConflict is the conflict handler: read the "Base: <sha>" pin off the bead body
@@ -434,6 +481,14 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 	base, ok := git.ParseBase(bead.Description)
 	if !ok {
 		return fmt.Errorf("franky: conflict bead %s carries no Base: pin", bead.ID)
+	}
+	// A merge can win the race with an already queued rebase.
+	if name, err := git.LandStrategyName(); err != nil {
+		return err
+	} else if name == git.LandStrategyGitlab {
+		if landed, err := skipLandedConflict(ctx, bead); err != nil || landed {
+			return err
+		}
 	}
 	specID, surgeries, err := intentOf(bead.Parent)
 	if err != nil {
@@ -448,12 +503,81 @@ func runConflict(ctx contract.Ctx, bead bd.Bead) error {
 	return (buildAttempt{started: bead, specID: specID}).runAndFinish(ctx, inv)
 }
 
+func checkConflictHold(b bd.Bead) error {
+	if bd.PausedBy(b, bd.PausedManual) || bd.PausedBy(b, bd.PausedAbandoned) || bd.PausedBy(b, bd.PausedContext) {
+		return fmt.Errorf("Conflict %s is paused", b.ID)
+	}
+	if held, err := bd.PausedAncestor(b, bd.Show); err != nil {
+		return err
+	} else if held != "" {
+		return fmt.Errorf("Conflict %s is held by %s", b.ID, held)
+	}
+	return nil
+}
+
+func skipLandedConflict(ctx contract.Ctx, b bd.Bead) (bool, error) {
+	cp, err := bd.Show(b.Parent)
+	if err != nil {
+		return false, err
+	}
+	repo, err := session.BuildRepo(b, ".")
+	if err != nil {
+		return false, err
+	}
+	if repo == "." && contexts.RepoOf(cp) != "" {
+		return false, fmt.Errorf("missing nested Conflict checkout for %s", b.ID)
+	}
+	if err := repo.FetchForAutoRebase(); err != nil {
+		return false, err
+	}
+	_, err = repo.LandedBase(git.TrailerFor(string(contract.KindCheckpoint), b.Parent))
+	if errors.Is(err, git.ErrNotLanded) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	// A clean effort already on the nested Checkpoint integrates as a no-op
+	// before the landed check. Hand its close to dispatch, or it stays ready
+	// forever. The backstop still owns unpublished work and Replay pins.
+	if _, pinned := git.ParseTip(b.Description); !pinned || repo == "." || nami.BodyVariant(b.Description) == nami.ConflictReplay || repo.RebaseInProgress() {
+		return true, nil
+	}
+	head, err := repo.Head("HEAD")
+	if err != nil {
+		return true, err
+	}
+	if onBranch, err := repo.Contains("refs/heads/"+git.BranchName("checkpoint", b.Parent), head); err != nil || !onBranch {
+		return true, err
+	}
+	if _, err := repo.VerifyEffortHead(b.ID, head); err != nil {
+		return true, err
+	}
+	fresh, err := bd.Show(b.ID)
+	if err != nil || !fresh.Open() {
+		return true, err
+	}
+	if fresh.Parent != b.Parent || fresh.Kind != b.Kind || fresh.Description != b.Description {
+		return true, fmt.Errorf("Conflict %s changed during the landing check", b.ID)
+	}
+	if err := checkConflictHold(fresh); err != nil {
+		return true, err
+	}
+	return true, bd.CloseOnPublish(ctx, b.ID, bd.ContainerLandedReason, nil)
+}
+
 // runAndFinish is the tail both handlers share: run the session (a bead closed
 // out from under it is done, FR49), then tie the Critiques it drafted to its bead
 // (discovered-from, before anything publishes), then raise a pivot the agent filed —
 // else finish.
 func (a buildAttempt) runAndFinish(ctx contract.Ctx, inv contract.Invocation) error {
 	fresh, line, res, open, err := bd.RunSession(ctx, inv, bd.Show)
+	failed := res.Exit != 0 || res.Signal != "" || res.Summary.IsError
+	if (err != nil || failed) && open && fresh.ID == a.started.ID && !bd.Paused(fresh) && !errors.Is(err, bd.ErrSuperseded) {
+		if loss := a.retainedLoss(); loss != "" {
+			return errors.Join(err, recordBuildHold(fresh, session.BuildHold{Reason: "retry-base"}, loss))
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -466,7 +590,7 @@ func (a buildAttempt) runAndFinish(ctx contract.Ctx, inv contract.Invocation) er
 	if !open {
 		return nil
 	}
-	if res.Exit != 0 || res.Signal != "" || res.Summary.IsError {
+	if failed {
 		return errors.New("Build provider did not finish successfully")
 	}
 	return a.finishSession(ctx, fresh, buildResultLine(res.Output, line))

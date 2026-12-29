@@ -337,14 +337,6 @@ func (l *Loop) sweep(open []bd.Bead) {
 			s.board.Project = c.Sprint.Project
 		}
 	}
-	if s.checking != nil {
-		select {
-		case result := <-s.checking:
-			s.checking = nil
-			l.finishRecovery(result, open)
-		default:
-		}
-	}
 	if s.pending == nil {
 		if time.Now().Before(s.due) {
 			return
@@ -421,9 +413,7 @@ func (l *Loop) sweep(open []bd.Bead) {
 		b.clearRanking()
 		slog.Warn("sprint.graph_unavailable")
 	}
-	b.findIdle(rows, byID, s.board)
-
-	b.resolveFeedback(byID)
+	b.resolveOwners(rows, byID, s.board)
 	b.route(l.CommonDir, open)
 	b.checkImpacts()
 	for i, t := range b.Tickets {
@@ -514,7 +504,7 @@ func observe(r StageRow, x bd.Bead, ticket string, old Observation, at time.Time
 // A ticket can have many stages. One live worker or a confirmed wait
 // anywhere in its chain explains why it hasn't advanced. A stalled sibling,
 // an unowned claim or a dependency on another idle stage does not.
-func (b *SprintBoard) findIdle(rows []StageRow, open map[string]bd.Bead, old SprintBoard) {
+func (b *SprintBoard) findIdle(rows []StageRow, open map[string]bd.Bead, old SprintBoard, lookup ownerLookup) {
 	explained := map[string]bool{}
 	seen := map[string]bool{}
 	for _, r := range rows {
@@ -565,11 +555,11 @@ func (b *SprintBoard) findIdle(rows []StageRow, open map[string]bd.Bead, old Spr
 		t.Idle = "no-active-stage"
 		if !seen[t.Key] {
 			t.Idle = "no-stage"
-			if owner, err := duplicateOwner(t.Key, open); err != nil {
+			if owner, err := lookup(t.Key); err != nil {
 				t.Idle = "check-owner"
 				b.Gaps = append(b.Gaps, "cannot confirm native owner for "+t.Key)
-			} else if owner != "" {
-				t.Owner, t.Idle = owner, ""
+			} else if owner.Initiative != "" && (owner.Checkpoint != "" || open[owner.Initiative].ExternalRef != "jira-"+t.Key) {
+				t.Owner, t.Idle = owner.Initiative, ""
 				continue
 			}
 		}

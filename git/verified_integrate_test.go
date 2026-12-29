@@ -45,9 +45,19 @@ func TestVerifyCheckpointSuite(t *testing.T) {
 	}
 }
 
-// The no_change acceptance passes only against the tip the claim was compared with:
-// a container that moved under it is errMoved, so the caller retries against the new
-// tip instead of accepting a claim verified against a stale one.
+func TestUnchangedBuildNeedsDeliveryEvidence(t *testing.T) {
+	integrateRepo(t)
+	head := mustGit(t, "rev-parse", "HEAD")
+	_, _, err := Repo("").IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", head, "", "", "")
+	if !errors.Is(err, ErrMissingIntegration) || errors.Is(err, ErrVerificationStale) {
+		t.Fatalf("expected missing delivery, got %v", err)
+	}
+	if got := mustGit(t, "rev-parse", integCP); got != head {
+		t.Fatal("unexpected integration", got)
+	}
+}
+
+// An intervening tip change invalidates the no_change claim.
 func TestAcceptNoChangeRefusesAMovedTip(t *testing.T) {
 	integrateRepo(t)
 	tip := mustGit(t, "rev-parse", integCP)
@@ -132,7 +142,11 @@ func TestAlignRetryKeepsBothHistories(t *testing.T) {
 			mustGit(t, "restore", "mine")
 			err := r.AlignRetry("b1", integCP)
 			if conflict {
-				if err == nil || mustGit(t, "rev-parse", "HEAD") != head || mustGit(t, "status", "--porcelain") != "" {
+				var c *AlignmentConflict
+				if !errors.As(err, &c) || c.Head != head || c.Tip != mustGit(t, "rev-parse", integCP) {
+					t.Fatal("missing exact conflict pair", err)
+				}
+				if mustGit(t, "rev-parse", "HEAD") != head || mustGit(t, "status", "--porcelain") != "" {
 					t.Fatal("conflict changed retained checkout")
 				}
 				return
@@ -144,10 +158,44 @@ func TestAlignRetryKeepsBothHistories(t *testing.T) {
 			if err := r.AlignRetry("b1", integCP); err != nil || mustGit(t, "rev-parse", "HEAD") != aligned {
 				t.Fatal("not idempotent", err)
 			}
-			sha, _, err := r.IntegrateVerifiedBuild(integCP, "b1", "Build", "Build: b1", aligned, "", "", false)
+			sha, _, err := r.IntegrateVerifiedBuild(integCP, "b1", "Build", "Build: b1", aligned, "", "", "")
 			if err != nil || sha == "" || mustGit(t, "rev-parse", sha+"^{tree}") != mustGit(t, "rev-parse", aligned+"^{tree}") {
 				t.Fatal("aligned publication", err)
 			}
+			again, _, err := r.IntegrateVerifiedBuild(integCP, "b1", "Build", "Build: b1", aligned, "", "", "")
+			if err != nil || again != "" || mustGit(t, "rev-parse", integCP) != sha {
+				t.Fatal("repeated close lost the original publication", again, err)
+			}
 		})
+	}
+}
+
+// An ordinary squash would import upstream files without their ancestry.
+func TestVerifiedSquashDoesNotImportMainline(t *testing.T) {
+	root := integrateRepo(t)
+	r := Repo("")
+	siblingMoves(t, "feature", "original")
+	mustGit(t, "merge", "--ff-only", integCP)
+	tip := mustGit(t, "rev-parse", integCP)
+	if err := os.WriteFile(root+"/unrelated", []byte("upstream"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, "-C", root, "add", "unrelated")
+	mustGit(t, "-C", root, "commit", "-qm", "upstream")
+	mustGit(t, "merge", "--no-edit", r.Mainline())
+	head := mustGit(t, "rev-parse", "HEAD")
+	_, _, err := r.IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", head, "", "", "")
+	if !errors.Is(err, ErrCheckpointBehind) || mustGit(t, "rev-parse", integCP) != tip || mustGit(t, "rev-parse", "HEAD") != head {
+		t.Fatal("upstream changes squashed into the checkpoint", err)
+	}
+	// Once the checkpoint itself includes upstream, an ordinary slice can land.
+	mustGit(t, "update-ref", "refs/heads/"+integCP, head, tip)
+	if err := os.WriteFile("local", []byte("slice"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit(t, "add", "local")
+	mustGit(t, "commit", "-qm", "slice")
+	if _, _, err = r.IntegrateVerifiedBuild(integCP, "b1", "test", "Build: b1", mustGit(t, "rev-parse", "HEAD"), "", "", ""); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -89,7 +89,7 @@ func classifyStages(env ProgressionEnv, ready, open []bd.Bead, orphaned map[stri
 // Interactive interviews and legacy launchers can leave questions in the pane.
 // Routine launches explicitly mark decisions. An unmarked stop needs diagnosis.
 func (e ProgressionEnv) unfinishedTurn(b bd.Bead) StageStatus {
-	if e.Policy.Routine && b.HasLabel(ProgressionLaunchedLabel) && !b.HasLabel(DecisionLabel) && b.Kind != contract.KindErrand {
+	if (e.Policy.Routine || b.Kind == contract.KindPrototype) && b.HasLabel(ProgressionLaunchedLabel) && !b.HasLabel(DecisionLabel) && b.Kind != contract.KindErrand {
 		return StatusOperationalFailure
 	}
 	return StatusAwaitingHumanDecision
@@ -97,7 +97,8 @@ func (e ProgressionEnv) unfinishedTurn(b bd.Bead) StageStatus {
 
 // runningHITL is the stage of an in_progress HITL bead from its session: a prompt up
 // or an ended turn is the human's, an exited pane or a claim with no session is a
-// failure to name, anything else is running.
+// failure to name unless a manual hold or an Errand's blockers explain the missing
+// session, anything else is running.
 func (e ProgressionEnv) runningHITL(b bd.Bead) Stage {
 	auto := ""
 	if b.HasLabel(ProgressionLaunchedLabel) {
@@ -107,6 +108,8 @@ func (e ProgressionEnv) runningHITL(b bd.Bead) Stage {
 	switch s.State {
 	case session.Alive:
 		switch {
+		case s.Closing:
+			return Stage{Status: StatusRunning, Cause: "closing" + auto}
 		case s.Waiting == session.WaitAsk:
 			return Stage{Status: StatusAwaitingHumanDecision, Cause: "prompt-up" + auto, Locator: sessionLocator(b.ID)}
 		case s.Waiting == session.WaitTurn && s.Armed():
@@ -118,14 +121,39 @@ func (e ProgressionEnv) runningHITL(b bd.Bead) Stage {
 	case session.Exited:
 		return Stage{Status: StatusOperationalFailure, Cause: fmt.Sprintf("session-exited-rc-%d", s.RC)}
 	}
+	if bd.PausedBy(b, bd.PausedManual) {
+		return Stage{Status: StatusManualHold, Cause: "paused:manual"}
+	}
 	switch b.Kind {
-	case contract.KindSurgery, contract.KindErrand, contract.KindDiscussion, contract.KindCheckup:
-		if auto != "" && b.Kind == contract.KindErrand {
+	case contract.KindErrand:
+		// A launched Errand at rest has raised a decision (ADR 0471).
+		if auto != "" {
 			return Stage{Status: StatusAwaitingHumanDecision, Cause: "claim-at-rest"}
 		}
+		return e.blockedAtRest(b)
+	case contract.KindSurgery, contract.KindDiscussion, contract.KindCheckup:
 		return Stage{Status: StatusOperationalFailure, Cause: "claim-at-rest"}
 	}
 	return Stage{Status: StatusOperationalFailure, Cause: "claim-without-session"}
+}
+
+// blockedAtRest names the open blockers of an Errand at rest. The sprint board reads a
+// wait on another ticket, a Latch or an MR Watch as progress (findIdle), so such a
+// holder is only listed and st stays: it must not hide a lost claim.
+func (e ProgressionEnv) blockedAtRest(b bd.Bead) Stage {
+	st := Stage{Status: StatusOperationalFailure, Cause: "claim-at-rest"}
+	holders := e.holdersOf(b)
+	if len(holders) == 0 || bd.Paused(b) {
+		return st
+	}
+	wait, ticket := waitOf(holders), TicketOf(b, e.Open)
+	if ticket == "" || slices.ContainsFunc(holders, func(h bd.Bead) bool {
+		return h.Kind == contract.KindLatch || h.Kind == contract.KindMRWatch || TicketOf(h, e.Open) != ticket
+	}) {
+		st.Holders = wait.Holders
+		return st
+	}
+	return wait
 }
 
 // afkStage is an open AFK stage's status: the shared holds first, then, on the

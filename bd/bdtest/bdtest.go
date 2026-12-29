@@ -415,7 +415,7 @@ func (f *Fake) Skeleton() (bd.Skeleton, error) {
 		if b.Status == "closed" && closed.IsZero() {
 			closed = time.Now()
 		}
-		sk.Beads = append(sk.Beads, bd.SkeletonBead{ID: id, Kind: kind, Status: b.Status, Type: typ, Created: b.Created, Closed: closed, CloseReason: b.CloseReason})
+		sk.Beads = append(sk.Beads, bd.SkeletonBead{ID: id, Kind: kind, Status: b.Status, Type: typ, Created: b.Created, Closed: closed, CloseReason: b.CloseReason, ExternalRef: b.ExternalRef, Paused: bd.Paused(*b)})
 		for _, e := range edgesFrom(b) {
 			sk.Edges = append(sk.Edges, bd.SkeletonEdge{From: id, To: e[0], Type: e[1]})
 		}
@@ -760,25 +760,25 @@ func (f *Fake) closeIDs(ids []string, reason string) error {
 	return nil
 }
 
-func (f *Fake) Claim(id string, g bd.IfStatus) error {
+func (f *Fake) Claim(id string, g bd.IfStatus) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if err := f.enter("Claim", id); err != nil {
-		return err
+		return "", err
 	}
 	b, ok := f.beads[id]
 	if !ok {
-		return noIssueMatching(id)
+		return "", noIssueMatching(id)
 	}
 	if b.Status != string(g) {
 		msg := fmt.Sprintf("status mismatch: %s has status %q, expected %q", id, b.Status, g)
 		switch {
 		case b.Assignee != "" && b.Assignee != Actor: // held by another actor: bd's reassign refusal
-			return &bd.HeldError{Holder: b.Assignee, Err: fmt.Errorf("cannot reassign %s: held by %q", id, b.Assignee)}
+			return "", &bd.HeldError{Holder: b.Assignee, Err: fmt.Errorf("cannot reassign %s: held by %q", id, b.Assignee)}
 		case b.Status == "in_progress": // this actor's own claim: the caller's snapshot was stale
-			return fmt.Errorf("%w: %s", bd.ErrClaimedSince, msg)
+			return "", fmt.Errorf("%w: %s", bd.ErrClaimedSince, msg)
 		}
-		return errors.New(msg)
+		return "", errors.New(msg)
 	}
 	b.Status, b.Assignee = "in_progress", Actor
 	f.claims++
@@ -786,8 +786,9 @@ func (f *Fake) Claim(id string, g bd.IfStatus) error {
 	if b.Metadata == nil {
 		b.Metadata = bd.Meta{}
 	}
-	b.Metadata[bd.ClaimKey], _ = json.Marshal(fmt.Sprintf("claim-%d", f.claims)) // as cli.Claim stamps its token
-	return nil
+	token := fmt.Sprintf("claim-%d", f.claims)
+	b.Metadata[bd.ClaimKey], _ = json.Marshal(token) // as cli.Claim stamps its token
+	return token, nil
 }
 
 // AddComment appends a comment by Actor.

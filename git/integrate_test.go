@@ -374,6 +374,37 @@ func TestEffortRefsListsEffortBranches(t *testing.T) {
 	}
 }
 
+func TestEffortRoot(t *testing.T) {
+	newRepo(t)
+	mustGit(t, "branch", integCP)
+	root := t.TempDir()
+	for _, invalid := range []string{"relative", filepath.Join(root, "missing")} {
+		mustGit(t, "config", "--local", "mugicrew.effortRoot", invalid)
+		if _, down, err := NewEffortWorktree("b1", integCP, ""); err == nil {
+			down()
+			t.Fatalf("accepted invalid effort root %q", invalid)
+		}
+	}
+	mustGit(t, "config", "--local", "mugicrew.effortRoot", root)
+	wt, down, err := NewEffortWorktree("b1", integCP, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer down()
+	want, _ := filepath.EvalSymlinks(root)
+	if filepath.Dir(filepath.Dir(wt)) != want || !IsTempWorktree(wt) {
+		t.Fatal(wt)
+	}
+	land, cleanup, err := NewDetachedWorktree(integCP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup()
+	if filepath.Dir(filepath.Dir(land)) == want {
+		t.Fatal("detached worktree used the effort root")
+	}
+}
+
 // An effort tree is cut on effort/<id> at the container's tip when the branch is
 // new, and reuses the branch, prior commits and all, when it already exists (Spec
 // D2, FR 2–3): the roll forward after a failed or abandoned effort.

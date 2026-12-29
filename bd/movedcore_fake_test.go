@@ -91,7 +91,7 @@ func TestAdoptAndReleaseOnFake(t *testing.T) {
 		bd.Bead{ID: "t-head", Status: "open", Kind: contract.KindErrand},
 		bd.Bead{ID: "t-holder", Status: "open"},
 	)
-	if err := f.Claim("t-holder", "open"); err != nil {
+	if _, err := f.Claim("t-holder", "open"); err != nil {
 		t.Fatal(err)
 	}
 	s := bd.UnderClaim("t-holder")

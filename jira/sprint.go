@@ -121,10 +121,23 @@ func readIssues(ctx context.Context, project string, prior []SprintTicket, last 
 			returned[r.Key] = true
 		}
 	}
+	out := make([]SprintTicket, len(items))
+	seen := map[string]bool{}
+	for i, r := range items {
+		f := r.Fields
+		if seen[r.Key] || Key(r.Key) != r.Key || !strings.HasPrefix(r.Key, project+"-") || f.Status.Name == "" || f.Priority.Name == "" || f.IssueType.Name == "" {
+			return nil, fmt.Errorf("incomplete Jira row")
+		}
+		seen[r.Key] = true
+		out[i] = SprintTicket{Key: r.Key, Priority: f.Priority.Name, Status: f.Status.Name, Bug: strings.EqualFold(f.IssueType.Name, "bug")}
+	}
 	cache := map[string]SprintTicket{}
-	if age := time.Since(last); age >= 0 && age < time.Hour && len(prior) > 0 {
+	if age := time.Since(last); !last.IsZero() && age >= 0 && len(prior) > 0 {
 		var keys []string
 		for _, t := range prior {
+			if !seen[t.Key] {
+				continue
+			}
 			if t.Status == "In Testing" && (t.Baseline == nil || t.Feedback == nil) || t.Return != "" && t.Feedback == nil {
 				continue // missing or pre-upgrade feedback needs a fresh read
 			}
@@ -143,33 +156,29 @@ func readIssues(ctx context.Context, project string, prior []SprintTicket, last 
 					return nil, fmt.Errorf("invalid cached issue key")
 				}
 			}
-			// A blocker can close or reopen without editing its dependent.
-			changed, err := search(fmt.Sprintf("key in (%s) AND updated >= -%dm", strings.Join(keys, ","), int(age.Minutes())+3))
+			// Cover the four-minute poll and rounding. A missing key is
+			// never evidence that an issue or its blockers stayed unchanged.
+			minutes := int(age.Minutes()) + 5
+			unchanged, err := search(fmt.Sprintf("key in (%s) AND updated < -%dm", strings.Join(keys, ","), minutes))
 			if err != nil {
-				return nil, err
+				if age < time.Hour || ctx.Err() != nil {
+					return nil, err
+				}
+				unchanged = nil // Preserve the full refresh after a long gap.
 			}
-			for _, c := range changed {
-				delete(cache, c.Key)
-				for k, t := range cache {
-					if slices.Contains(t.Linked, c.Key) {
-						delete(cache, k)
-					}
+			confirmed := map[string]bool{}
+			for _, row := range unchanged {
+				confirmed[row.Key] = true
+			}
+			for k, t := range cache {
+				if !confirmed[k] || slices.ContainsFunc(t.Linked, func(key string) bool { return !confirmed[key] }) {
+					delete(cache, k)
 				}
 			}
 		}
 	}
 	// acli search cannot project issuelinks. Bound concurrent detail reads
 	// and fail the whole snapshot if any requested item is incomplete.
-	out := make([]SprintTicket, len(items))
-	seen := map[string]bool{}
-	for i, r := range items {
-		f := r.Fields
-		if seen[r.Key] || Key(r.Key) != r.Key || !strings.HasPrefix(r.Key, project+"-") || f.Status.Name == "" || f.Priority.Name == "" || f.IssueType.Name == "" {
-			return nil, fmt.Errorf("incomplete Jira row")
-		}
-		seen[r.Key] = true
-		out[i] = SprintTicket{Key: r.Key, Priority: f.Priority.Name, Status: f.Status.Name, Bug: strings.EqualFold(f.IssueType.Name, "bug")}
-	}
 	load := func(batch []SprintTicket) error {
 		var wg sync.WaitGroup
 		slots := make(chan struct{}, 4)

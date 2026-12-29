@@ -8,8 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -20,7 +24,7 @@ import (
 	"jayulabs.org/mugicrew/internal/retry"
 )
 
-// run shells out to the bd CLI and returns trimmed stdout. Every bd call routes
+// run shells out to the bd CLI and returns stdout. Every bd call routes
 // through here, so the §3.1 footguns are encapsulated in one place. A var so a
 // test can fake the CLI and assert the argv a read sends.
 var run = func(args ...string) (string, error) { return runIn("", args...) }
@@ -34,7 +38,7 @@ func runIn(dir string, args ...string) (string, error) {
 	if err := errUnpinned(args...); err != nil {
 		return "", err
 	}
-	rootRead := slices.Equal(args, []string{"sql", "--csv", graphRootSQL})
+	rootRead := isGraphRootRead(args)
 	var out string
 	err := retry.Do(func() error {
 		var err error
@@ -61,6 +65,9 @@ func execBd(dir string, args ...string) (string, error) {
 		}
 		return "", fmt.Errorf("bd %s: %w", strings.Join(args, " "), err)
 	}
+	if isGraphRootRead(args) {
+		return string(out), nil // preserve CSV row boundaries for identity checks
+	}
 	return strings.TrimSpace(string(out)), nil
 }
 
@@ -79,17 +86,117 @@ func init() {
 // (docs/research/stable-per-graph-identity-for-the-graph-trailer.md).
 const graphRootSQL = "SELECT commit_hash FROM dolt_commit_ancestors WHERE parent_hash IS NULL"
 
-// readGraphRoot is the Bead Graph's Dolt root commit hash, exactly one.
+// A journal marker is only a lookup hint. In Dolt 2.5.0 commit_order is
+// height. If the longest path spans the entire ancestry there is only one
+// root. Also compare visible rows: shallow clones can omit a parent while
+// the closure still contains it. Restrict this proof to the tested version.
+const rootPrefix = "SELECT commit_hash FROM dolt_log WHERE commit_hash='"
+
+func linearGraphRootSQL(hint string) string {
+	return rootPrefix + hint + `' AND commit_order=1 AND dolt_version()='2.5.0'
+ AND (SELECT COUNT(*) FROM dolt_branches)=1
+ AND (SELECT hash FROM dolt_branches LIMIT 1)=dolt_hashof('HEAD')
+ AND (SELECT COUNT(*) FROM dolt_log)=(
+   SELECT commits_ahead+1 FROM dolt_branch_status('` + hint + `',dolt_hashof('HEAD'))
+   WHERE commits_behind=0 AND commits_ahead+1=(
+     SELECT commit_order FROM dolt_log WHERE commit_hash=dolt_hashof('HEAD')))`
+}
+
+func isGraphRootRead(args []string) bool {
+	if len(args) != 3 || args[0] != "sql" || args[1] != "--csv" {
+		return false
+	}
+	if args[2] == graphRootSQL {
+		return true
+	}
+	rest, ok := strings.CutPrefix(args[2], rootPrefix)
+	return ok && len(rest) >= 32 && doltRootHash.MatchString(rest[:32]) && args[2] == linearGraphRootSQL(rest[:32])
+}
+
+func graphRootHint() string {
+	common, err := git.CommonDir()
+	if err != nil {
+		return ""
+	}
+	path := filepath.Join(common, "mugicrew", "events.jsonl.stalls-enabled")
+	if st, err := os.Lstat(path); err != nil || !st.Mode().IsRegular() || st.Size() != 32 {
+		return ""
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 33))
+	if err != nil || !doltRootHash.Match(data) {
+		return ""
+	}
+	return string(data)
+}
+
 func readGraphRoot() (string, error) {
+	if hint := graphRootHint(); hint != "" {
+		out, err := run("sql", "--csv", linearGraphRootSQL(hint))
+		if err == nil {
+			root, err := parseGraphRoot(out)
+			if err != nil {
+				return "", err
+			}
+			if root == hint {
+				return root, nil
+			}
+			if root != "" {
+				return "", errors.New("bd: unexpected Dolt root lookup result")
+			}
+		} else if !unsupportedLinearGraphRoot(err) {
+			return "", fmt.Errorf("bd: read Bead Graph root: %w", err)
+		}
+	}
 	out, err := run("sql", "--csv", graphRootSQL)
 	if err != nil {
 		return "", fmt.Errorf("bd: read Bead Graph root: %w", err)
 	}
-	rows := strings.Fields(out) // header, then one hash per root commit
-	if len(rows) != 2 {
-		return "", fmt.Errorf("bd: returned %d Dolt root commits, want exactly 1: %q", max(len(rows)-1, 0), out)
+	root, err := parseGraphRoot(out)
+	if err == nil && root == "" {
+		return "", errors.New("bd: returned 0 Dolt root commits, want exactly 1")
 	}
-	return rows[1], nil
+	return root, err
+}
+
+var doltRootHash = regexp.MustCompile(`^[0-9a-v]{32}$`)
+
+func parseGraphRoot(out string) (string, error) {
+	// bd's CSV writer emits a plain header and one unquoted hash per row.
+	rows := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	if rows[0] != "commit_hash" {
+		return "", errors.New("bd: invalid Dolt root CSV header")
+	}
+	switch len(rows) {
+	case 1:
+		return "", nil
+	case 2:
+		if !doltRootHash.MatchString(rows[1]) {
+			return "", errors.New("bd: invalid Dolt root commit hash")
+		}
+		return rows[1], nil
+	default:
+		return "", fmt.Errorf("bd: returned %d Dolt root commits, want exactly 1", len(rows)-1)
+	}
+}
+
+// A graph can use an older Dolt without the newer log fields or functions.
+// Only these feature errors permit a second query. In particular, a failed
+// read can never be treated as an empty CSV result.
+var unsupportedLinearGraphRootSQL = regexp.MustCompile(
+	`^Error: query error: (?:Error [0-9]{4} \([0-9A-Z]{5}\): )?(?:` +
+		`column ["']?(?:commit_order|hash)["']? could not be found in any table in scope|` +
+		`function: 'dolt_(?:hashof|version)' not found|table function: 'dolt_branch_status' not found|` +
+		`table not found: dolt_(?:log|branches)` +
+		`)$`)
+
+func unsupportedLinearGraphRoot(err error) bool {
+	var exit *exec.ExitError
+	return errors.As(err, &exit) && unsupportedLinearGraphRootSQL.MatchString(strings.TrimSpace(string(exit.Stderr)))
 }
 
 // newSignalArgs is the pure argv for filing a Signal, split out so the §3.1

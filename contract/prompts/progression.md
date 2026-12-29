@@ -70,5 +70,7 @@ that does not depend on it. A decision blocks only what depends on it.
 
 ### Finish
 
-When all the independent authorized work is done, print the closing lines the
-instructions give and stop. That clean exit is what publishes your work.
+Finish your background work first. When the independent authorized work is done,
+print the closing lines and stop. That clean exit publishes your work. If a late
+notification arrives after the closing lines, repeat them only if the outcome is
+still complete and unchanged.

@@ -27,9 +27,8 @@ type Core interface {
 	Ready() ([]Bead, error)
 	Edges(id string, dir Dir, typ string) ([]EdgeRow, error)
 	Comments(id string) ([]Comment, error)
-	// Skeleton is every edge and every bead's id, kind, status, type, created time, closed time
-	// and close reason, with no title and no body (ADR 0442 §1): one source for DefaultIDs,
-	// ListSubtree, LoadLineage, Kinds and Spine.
+	// Skeleton reads the graph shape without titles or bodies (ADR 0442 §1).
+	// DefaultIDs, ListSubtree, LoadLineage, Kinds, Spine and ReadFeedback share it.
 	Skeleton() (Skeleton, error)
 	// SearchClosed is bd search <word> -s closed: the closed beads whose title or id contains
 	// word, in any case, in bd's search row shape (no parent, no dependencies). A read.
@@ -45,7 +44,7 @@ type Core interface {
 	Create(spec CreateSpec) (string, error)
 	AddLabels(id string, labels ...string) error
 	RemoveLabel(ids []string, label string) error
-	Claim(id string, g IfStatus) error
+	Claim(id string, g IfStatus) (string, error)
 	Unclaim(id string, g IfAssignee) error
 	Close(ids []string, reason string, force bool) error
 	Reopen(id string, s Serializer) error
@@ -427,9 +426,13 @@ func (cli) RemoveLabel(ids []string, label string) error {
 	return err
 }
 
-func (cli) Claim(id string, g IfStatus) error {
-	_, err := run("update", id, "--if-status", string(g), "--status", "in_progress", "--assignee", actor(), "--set-metadata", ClaimKey+"="+newClaimToken())
-	return classifyClaim(err)
+func (cli) Claim(id string, g IfStatus) (string, error) {
+	token := newClaimToken()
+	_, err := run("update", id, "--if-status", string(g), "--status", "in_progress", "--assignee", actor(), "--set-metadata", ClaimKey+"="+token)
+	if err != nil {
+		return "", classifyClaim(err)
+	}
+	return token, nil
 }
 
 func (cli) Unclaim(id string, g IfAssignee) error {

@@ -27,16 +27,19 @@ func BuildKind(kind contract.Kind) bool {
 // IntegrateVerifiedBuild publishes only the committed tree attested by the
 // current Build session. The Git operation and the event remain workspace-scoped.
 func IntegrateVerifiedBuild(b bd.Bead, wt, head string) error {
-	return integrateVerified(b, wt, head, false)
+	return integrateVerified(b, wt, head, "")
 }
 
 // IntegrateVerifiedNoChange accepts a verified slice whose tree already equals the
 // Checkpoint tip, publishing no synthetic commit. Git re-proves the equality.
-func IntegrateVerifiedNoChange(b bd.Bead, wt, head string) error {
-	return integrateVerified(b, wt, head, true)
+func IntegrateVerifiedNoChange(b bd.Bead, wt, head, proofTip string) error {
+	if proofTip == "" {
+		return errors.New("no-change acceptance requires the proven Checkpoint tip")
+	}
+	return integrateVerified(b, wt, head, proofTip)
 }
 
-func integrateVerified(b bd.Bead, wt, head string, noChange bool) error {
+func integrateVerified(b bd.Bead, wt, head, noChangeTip string) error {
 	if !BuildKind(b.Kind) {
 		return fmt.Errorf("expected a Build or Critique, got %s", b.Kind)
 	}
@@ -72,9 +75,9 @@ func integrateVerified(b bd.Bead, wt, head string, noChange bool) error {
 		return repo.VerifyCheckpointSuite(d.Container, b.ID, head)
 	}
 	subject := git.IntegrateSubject(string(b.Kind), b.ID, b.Title, subjectContext(b))
-	sha, retries, err := repo.IntegrateVerifiedBuild(d.Container, b.ID, subject, git.TrailerFor(string(b.Kind), b.ID), head, pin, base, noChange)
+	sha, retries, err := repo.IntegrateVerifiedBuild(d.Container, b.ID, subject, git.TrailerFor(string(b.Kind), b.ID), head, pin, base, noChangeTip)
 	attrs := child.attrs()
-	if noChange {
+	if noChangeTip != "" {
 		attrs = append(attrs, "no_change", true)
 	}
 	eventlog.RecordIntegrate(b, d.Container, sha, retries, eventlog.ByBackstop, err, attrs...)
@@ -266,7 +269,7 @@ func OffPinBuild(b bd.Bead, repo git.Repo) error {
 			}
 		}
 	}
-	return HoldBuild(cur, "retry-base", "off-pin", fmt.Sprintf("Checkpoint tip %s differs from pin %s. Preserve effort/%s and reconcile its work with the current tip before retrying", tip, old, cur.ID))
+	return HoldBuild(cur, "retry-base", "off-pin", fmt.Sprintf("Checkpoint tip %s differs from pin %s. Preserve effort/%s. Compare its changes with the new tip and verify the original failure there. Retrying the unchanged pin cannot publish this rewrite.", tip, old, cur.ID))
 }
 
 // FinishBuildTree keeps unpublished commits on the effort branch and leaves a
@@ -442,6 +445,7 @@ var holdRecords = map[string][3]string{
 	"retry-unrecorded":     {"none: the retry budget could not be recorded", "Beads refused the retry marker write", "an operator: repair Beads, then run-now or lift paused:not-built"},
 	"needs-human":          {"none: the worker reported a boundary only a person can cross", "the human decision or access named in the first line", "that decision or access, then run-now or lift paused:not-built"},
 	"technical-repair":     {"the worker reported a separate verification prerequisite", "the technical prerequisite named in the first line", "confirm the repair receipt and resolve the dependency named in the first line, then resume the held verification"},
+	"checkpoint-landed":    {"stopped verification after the merge", "this effort cannot integrate into the landed Checkpoint", "check the Signal or Remnant for remaining work and reuse applicable evidence"},
 	"retry-base":           {"alignment before verification", "the retained effort or checkpoint changed", "preserve local edits and resolve the checkout before retrying"},
 	"integration":          {"publication of the attested tree to the Checkpoint", "the Checkpoint state named in the first line", "an operator: resolve that state, then run-now or lift paused:not-built"},
 	"worker-closed":        {"reopened the bead and kept the retained work", "the worker closed its own bead before Franky published a verified tree", "run-now once the work is verified, or lift paused:not-built"},
@@ -516,7 +520,7 @@ func HoldBuild(b bd.Bead, reason, cause, detail string) error {
 // Checkpoint proves. It is retryable under its own cause, not as a moved tip.
 var ErrNoChangeEvidence = errors.New("no_change evidence names no delivering commit or sibling on the Checkpoint")
 
-// VerifyNoChangeEvidence accepts a no_change claim only when its evidence, read
+// VerifyNoChangeEvidence returns the proven tip only when the evidence, read
 // whole, names a closed member of the same Checkpoint that delivered work and whose
 // own trailer is on the Checkpoint, or a commit in mainline..checkpoint that carries
 // such a member's trailer (a member's delivery, never plain history or a hand
@@ -524,18 +528,18 @@ var ErrNoChangeEvidence = errors.New("no_change evidence names no delivering com
 // and matches the evidence's words in memory, so the number of words costs nothing.
 // A refusal is retryable: the worker can name the delivering commit or bead, or drop
 // the claim and verify its own change.
-func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) error {
+func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) (string, error) {
 	repo, _, err := buildRepo(b, wt)
 	if err != nil {
-		return err
+		return "", err
 	}
 	tip, err := containerTip(repo, git.BranchName("checkpoint", b.Parent))
 	if err != nil {
-		return err
+		return "", err
 	}
 	kids, err := bd.ListChildren(b.Parent)
 	if err != nil {
-		return err
+		return "", err
 	}
 	members := map[string]bd.Bead{} // closed members of this Checkpoint that delivered work
 	for _, k := range kids {
@@ -545,7 +549,7 @@ func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) error {
 	}
 	ahead, err := repo.TrailersAhead(repo.Mainline(), tip)
 	if err != nil {
-		return err
+		return "", err
 	}
 	onCheckpoint := map[string]bool{} // trailer lines of the commits mainline lacks
 	for _, c := range ahead {
@@ -558,18 +562,43 @@ func VerifyNoChangeEvidence(b bd.Bead, wt, evidence string) error {
 	}) {
 		tok = strings.Trim(tok, ".-_")
 		if m, ok := members[tok]; ok && onCheckpoint[git.TrailerFor(string(m.Kind), m.ID)] {
-			return nil
+			return tip, nil
 		}
 		if len(tok) < 7 || !hexOnly(strings.ToLower(tok)) {
 			continue
 		}
 		for _, c := range ahead {
 			if strings.HasPrefix(c.SHA, strings.ToLower(tok)) && carriesMemberTrailer(c, members) {
-				return nil
+				return tip, nil
 			}
 		}
 	}
-	return ErrNoChangeEvidence
+	return "", ErrNoChangeEvidence
+}
+
+// EvidenceOnlyTip is the Checkpoint tip an evidence-only slice may complete on: nothing is
+// ahead of mainline and no sibling claims code (ADR 0475). "" means the Checkpoint carries
+// work, so the slice needs the sibling evidence VerifyNoChangeEvidence reads.
+func EvidenceOnlyTip(b bd.Bead, wt string) (string, error) {
+	repo, _, err := buildRepo(b, wt)
+	if err != nil {
+		return "", err
+	}
+	tip, err := containerTip(repo, git.BranchName("checkpoint", b.Parent))
+	if err != nil {
+		return "", err
+	}
+	kids, err := bd.ListChildren(b.Parent)
+	if err != nil {
+		return "", err
+	}
+	if _, delivered := bd.EvidenceOnlyMembers(kids, b.ID); delivered {
+		return "", nil
+	}
+	if on, err := contexts.OnMainline(repo, tip); err != nil || !on {
+		return "", err
+	}
+	return tip, nil
 }
 
 // carriesMemberTrailer reports whether commit c has the trailer of one of members.

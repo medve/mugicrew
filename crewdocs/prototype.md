@@ -2,9 +2,10 @@
 
 # Prototype
 
-A prototype is **throwaway code that answers a question**. The question decides
-the shape. Everything it produces, the throwaway and any code folded from it,
-is pushed to the side ref your prompt names, never to a branch that merges.
+A prototype is **throwaway code that answers a question**. Capture it on the
+local side ref your prompt names. Use the interactive exploration and handover
+below only when the human requested a demo. For technical proofs, follow the
+measurement and capture instructions in your stage prompt.
 
 ## Pick a branch
 
@@ -47,7 +48,7 @@ assumption at the top of the prototype.
    (UI), print or render the full relevant state so the human can see what
    changed.
 6. **Capture it when done.** Commit the prototype, with any code folded from it,
-   in its throwaway tree and push it to the side ref as a **primary source**.
+   in its throwaway tree and record it on the local side ref as a **primary source**.
    Record the answer (the verdict and the question it settled) on the bead. What
    merges is only the validated decision, written as a doc, never the code.
 
@@ -88,7 +89,7 @@ themselves, so it speaks their language, not the code's.
    that shouldn't be possible" or "huh, I assumed X": those are the bugs in the
    _idea_. Add actions or scenarios as they ask.
 5. **Capture the answer and the prototype.** Once it has answered its question,
-   record the answer, then push the whole prototype to the side ref as rule 6
+   record the answer, then capture the whole prototype on the side ref as rule 6
    says: the HTML shell and the validated reducer / machine / function set
    together, the module lifted into the real module's place in that tree if the
    human wants it shaped for later. Being one file, it stays re-runnable there.
@@ -154,7 +155,7 @@ on its own is a vacuum where every variant looks fine.
    feedback is usually "the header from B with the sidebar from C": the design
    they actually want.
 6. **Capture the answer and clean up.** Once a variant has won, record which and
-   why, then push it all to the side ref as rule 6 says: fold the winner into
+   why, then capture it on the side ref as rule 6 says: fold the winner into
    the page (A) or promote it to a real route (B) in the throwaway tree, and keep
    the losing variants and the switcher beside it there, as the primary source.
    Nothing of it merges; the decision does, as a doc.
@@ -163,3 +164,40 @@ Anti-patterns: variants differing only in colour or copy; a shared `<Layout>`
 across variants (a shared `<Header>` is fine); variants wired to real mutations
 (point them at a stub); treating variant code as production-ready (it was
 written under prototype constraints: rewrite it properly when folded in).
+
+## Hand over a requested interactive demo
+
+**Hand it over** once the prototype is runnable (so the human sees it, not a
+build error). Open the panes below before capture and tree removal. Stop only the demo
+servers and panes you started when the human is done or the tree must be removed. MUGICREW_HITL_PANE holds
+<socket>,<pane id> of your own pane on mugicrew's private tmux server (TMUX
+is not set, so a bare tmux finds no server). If MUGICREW_HITL_PANE is empty
+or unset, run no tmux at all (no pane, no session, no server). The panes are
+ordinary tmux panes carrying only the @protopane user option, and mugicrew
+does not track or reap them.
+
+Server pane, for both the LOGIC and the UI branch. It makes the right-hand
+column beside your full-height pane. The server command for UI is the
+project's own dev-server start command; for LOGIC it is
+python3 -m http.server -b 127.0.0.1 <port> -d <dir of the demo>, with <port>
+a free localhost port you pick (bound to 127.0.0.1 so the demo is not
+exposed off the machine and two sessions don't collide). Split your window
+with -P -F so tmux prints the new pane id, record it as the server pane id, then tag it:
+
+    tmux -S "${MUGICREW_HITL_PANE%%,*}" split-window -t "${MUGICREW_HITL_PANE#*,}" -h -l 40% -c <scratch tree> -P -F '#{pane_id}' '<server command>'
+    tmux -S "${MUGICREW_HITL_PANE%%,*}" set-option -p -t <server pane id> @protopane 1
+
+Trigger pane, which applies to both the LOGIC and the UI branch. The target
+is http://127.0.0.1:<port>/<demo>.html for LOGIC, and the URL the dev server
+reports once it is up for UI. Open the pane only when MUGICREW_HITL_PANE is
+set, $BROWSER is non-empty, and command -v succeeds on $BROWSER's first word;
+otherwise open no trigger pane (the server pane alone makes the column and
+the URL goes in chat). Split the *server pane* so the trigger sits below it,
+tag it the same way, running a POSIX sh loop (no bash-only read -p) with
+$BROWSER unquoted so a value with arguments works:
+
+    tmux -S "${MUGICREW_HITL_PANE%%,*}" split-window -t <server pane id> -v -c <scratch tree> -P -F '#{pane_id}' 'while printf "Press Enter to open %s in %s\n" "<target>" "$BROWSER"; read -r _; do $BROWSER "<target>"; done'
+    tmux -S "${MUGICREW_HITL_PANE%%,*}" set-option -p -t <trigger pane id> @protopane 1
+
+In every case print the target in the chat (and for UI the start command and
+<scratch tree>) so the human can open or re-run it.

@@ -132,25 +132,48 @@ type contextLayer struct {
 	Context map[string]Context
 }
 
-// Contexts is the declared [context.*] table; nil means none. Both layers are
-// re-read every call, unknown keys are ignored and the local layer wins as a whole
-// table; a missing or unusable layer reads as none and falls through. An entry
-// carrying both repo and path is warned and dropped: undeclared (ADR 0166).
-func Contexts(root string) map[string]Context {
+// DeclaredContexts returns the raw declaration table and its source file. A layer
+// with no declarations falls through. The first layer with declarations wins in full.
+// Entries with both repo and path remain visible for diagnostics.
+func DeclaredContexts(root string) (map[string]Context, string) {
 	for _, path := range []string{LocalPath(root), SharedPath(root)} {
 		var l contextLayer
-		if Decode(path, &l) != Set || len(l.Context) == 0 {
+		md, state := DecodeMeta(path, &l)
+		if state != Set || len(l.Context) == 0 {
 			continue
 		}
-		for name, c := range l.Context {
-			if c.Repo != "" && c.Path != "" {
-				slog.Warn("config.unusable", "path", path, "err", "context."+name+": repo and path are exclusive")
+		// Use key presence so an invalid cap stays a limit and empty declarations or
+		// unknown fields still count toward the layer's declaration table.
+		limitsOnly := make(map[string]bool)
+		for _, key := range md.Keys() {
+			if len(key) >= 3 && strings.EqualFold(key[0], "context") {
+				limitOnly, seen := limitsOnly[key[1]]
+				limitsOnly[key[1]] = strings.EqualFold(key[2], "max_afk") && (!seen || limitOnly)
+			}
+		}
+		for name, limitOnly := range limitsOnly {
+			if limitOnly {
 				delete(l.Context, name)
 			}
 		}
-		return l.Context
+		if len(l.Context) > 0 {
+			return l.Context, path
+		}
 	}
-	return nil
+	return nil, ""
+}
+
+// Contexts is the declared [context.*] table; nil means none. An entry carrying
+// both repo and path is warned and dropped: undeclared (ADR 0166).
+func Contexts(root string) map[string]Context {
+	table, path := DeclaredContexts(root)
+	for name, c := range table {
+		if c.Repo != "" && c.Path != "" {
+			slog.Warn("config.unusable", "path", path, "err", "context."+name+": repo and path are exclusive")
+			delete(table, name)
+		}
+	}
+	return table
 }
 
 // Repos maps each repo = context name to its dir; nil when none is declared.
@@ -645,7 +668,7 @@ type capLayer struct {
 // contextKeys are the keys a [context.<name>] table reads; any other is a typo.
 var contextKeys = []string{"path", "repo", "gate", "gate_command", "sequences", "max_afk"}
 
-// ContextCaps is the per-context dispatch cap: each declared [context.<name>]
+// ContextCaps is the per-context dispatch cap: each [context.<name>]
 // max_afk = N (N >= 1) maps name to N, at most N AFK efforts of that context run
 // at once (ADR 0473). Both layers are re-read every call and each context falls through
 // per key: the local layer's max_afk wins where it sets a usable one, else the shared

@@ -8,13 +8,20 @@ import (
 	"testing"
 
 	"jayulabs.org/mugicrew/bd"
+	"jayulabs.org/mugicrew/bd/bdtest"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/forge"
 	"jayulabs.org/mugicrew/git"
 )
 
 func TestChartPipelineRecovery(t *testing.T) {
-	for _, tc := range []string{"merged results", "branch", "paused", "ancestor hold", "outside scope", "off", "current", "red", "missing", "stale main", "read error", "moved", "train", "armed", "review", "infra", "repeat", "concurrent request", "matching request", "human request"} {
+	for _, tc := range []string{
+		"merged results", "branch", "paused", "ancestor hold", "outside scope", "off",
+		"current", "red", "missing", "stale main", "read error", "moved", "train", "armed",
+		"review", "infra", "repeat", "concurrent request", "matching request", "human request",
+		"late landing hold", "late chart hold", "late ancestor hold", "late blocker", "late policy withdrawal",
+		"late review", "late used allowance",
+	} {
 		t.Run(tc, func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			if err := exec.Command("git", "init", "-q").Run(); err != nil {
@@ -61,7 +68,12 @@ func TestChartPipelineRecovery(t *testing.T) {
 				return m, nil
 			}
 			l := openLanding("cafef00d")
-			l.Description += "\nMR: !7\nRetried: pipeline 42\n"
+			l.Description += "\nMR: !7\n"
+			if tc == "branch" {
+				l.Description += "Checked: base\n"
+			} else {
+				l.Description += "Retried: pipeline 42\n"
+			}
 			cp := bd.Bead{ID: "ws-cp", Kind: contract.KindChart, Title: "Research", Status: "in_progress", Parent: "ws-root"}
 			parent := bd.Bead{ID: "ws-root", Kind: contract.KindInitiative, Status: "open"}
 			if tc == "paused" {
@@ -74,10 +86,36 @@ func TestChartPipelineRecovery(t *testing.T) {
 			if tc == "infra" {
 				job.FailureReason = "runner_system_failure"
 			}
-			g := seedLandingRig(t, &jinbeSeamRec{head: "cafef00d", jobs: []forge.Job{job}}, l, cp, parent)
-			if tc == "concurrent request" {
-				concurrent = func() {
+			r := &jinbeSeamRec{head: "cafef00d", jobs: []forge.Job{job}}
+			g := seedLandingRig(t, r, l, cp, parent)
+			withdrawPolicy := func() {
+				t.Helper()
+				if err := os.WriteFile(".mugicrew/config.toml", []byte("[progression]\nenabled=false\n"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			concurrent = func() {
+				switch tc {
+				case "concurrent request":
 					g.Seed(bd.Bead{ID: "ws-prev", Parent: cp.ID, Kind: contract.KindChartConflict, Status: "open", Description: "Base: base\nTip: cafef00d\nvariant: requested"})
+					withdrawPolicy()
+				case "late landing hold":
+					g.Mutate(l.ID, func(b *bd.Bead) { b.Labels = append(b.Labels, "paused:manual") })
+				case "late chart hold":
+					g.Mutate(cp.ID, func(b *bd.Bead) { b.Labels = append(b.Labels, "paused:manual") })
+				case "late ancestor hold":
+					g.Mutate(parent.ID, func(b *bd.Bead) { b.Labels = append(b.Labels, "paused:manual") })
+				case "late blocker":
+					g.Seed(bd.Bead{ID: "ws-blocker", Kind: contract.KindSignal, Status: "open"})
+					if err := g.AddEdge(cp.ID, "ws-blocker", "blocks"); err != nil {
+						t.Fatal(err)
+					}
+				case "late policy withdrawal":
+					withdrawPolicy()
+				case "late review":
+					g.Seed(bd.Bead{ID: "ws-review", Parent: cp.ID, Kind: contract.KindForgeReview, Status: "open"})
+				case "late used allowance":
+					g.Seed(bd.Bead{ID: "ws-prev", Parent: cp.ID, Kind: contract.KindChartConflict, Status: "closed", Description: "Automatic CI rebase: !7\nLanding: ws-old\n"})
 				}
 			}
 			if tc == "review" {
@@ -105,17 +143,39 @@ func TestChartPipelineRecovery(t *testing.T) {
 			if tc == "moved" {
 				mr.SHA = "other"
 			}
-			_, err := pipelineFailed(g.Bead(l.ID), cp, legs{}, "base", mr)
-			holds := holdsOn(t, cp.ID)
-			if tc == "read error" {
-				if err == nil || len(holds) != 0 || !g.Bead(l.ID).Open() {
-					t.Fatalf("expected recoverable read error: %v, holds %v", err, holds)
+			if tc == "branch" {
+				mr.State, mr.UserNotesCount, pl.SHA = forge.StateOpened, 1, mr.SHA
+				r.mr = mr
+				r.discussions = []forge.Discussion{thread(disc1, note(11, 5, "fix"))}
+				tick := func() {
+					t.Helper()
+					if _, err := mirrorMR(g.Bead(l.ID), cp, "chart/ws-cp", "", legs{}, "base"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				tick()
+				reviews := spawnedReviews(t)
+				if len(reviews) != 1 || len(r.retries) != 0 || reads != 0 {
+					t.Fatalf("first poll: reviews %d, retries %v, target reads %d", len(reviews), r.retries, reads)
+				}
+				tick()
+				if len(r.retries) != 1 || r.retries[0] != pl.ID || reads != 0 {
+					t.Fatalf("second poll: retries %v, target reads %d", r.retries, reads)
+				}
+				g.Mutate(reviews[0].ID, func(b *bd.Bead) {
+					b.Status = "closed"
+					b.Description += "\nAwarded: 0\n"
+				})
+				tick()
+			} else if _, err := pipelineFailed(g.Bead(l.ID), cp, legs{}, "base", mr); tc == "read error" {
+				if err == nil || len(holdsOn(t, cp.ID)) != 0 || !g.Bead(l.ID).Open() {
+					t.Fatalf("expected recoverable read error, got %v", err)
 				}
 				return
-			}
-			if err != nil {
+			} else if err != nil {
 				t.Fatal(err)
 			}
+			holds := holdsOn(t, cp.ID)
 			kids, err := bd.OpenChildrenOfKindBeads(cp.ID, contract.KindChartConflict)
 			if err != nil {
 				t.Fatal(err)
@@ -134,8 +194,32 @@ func TestChartPipelineRecovery(t *testing.T) {
 				if ok, err := rebaseFailedChart(l, cp, legs{}, "base", mr, nil); err != nil || !ok || reads != 1 {
 					t.Fatalf("replay: %v %v reads=%d", ok, err, reads)
 				}
-			} else if len(holds) != 1 || len(kids) > 0 && (tc != "human request" || kids[0].ID != "ws-prev") {
+				if tc == "merged results" {
+					g.Mutate(kids[0].ID, func(b *bd.Bead) { b.Status = "closed" })
+					next := openLanding("newtip")
+					next.ID = "ws-next-land"
+					next.Description += "\nMR: !7\nRetried: pipeline 43\n"
+					g.Seed(bdtest.Claimed(next))
+					mr.SHA, pl.ID = "newtip", 43
+					if _, err := pipelineFailed(g.Bead(next.ID), cp, legs{}, "newbase", mr); err != nil {
+						t.Fatal(err)
+					}
+					all, err := bd.ChildrenOfKind(cp.ID, contract.KindChartConflict)
+					if err != nil || len(all) != 1 || all[0].ID != kids[0].ID || reads != 1 || len(holdsOn(t, cp.ID)) != 1 {
+						t.Fatalf("second failure after the target moved: requests %v, reads %d, err %v", all, reads, err)
+					}
+				}
+				return
+			}
+			wantHolds := 1
+			if tc == "late blocker" {
+				wantHolds++
+			}
+			if len(holds) != wantHolds || len(kids) > 0 && (tc != "human request" || kids[0].ID != "ws-prev") {
 				t.Fatalf("holds %v conflicts %v", holds, kids)
+			}
+			if strings.HasPrefix(tc, "late ") && reads != 1 {
+				t.Fatalf("expected the mutation during the target read, got %d reads", reads)
 			}
 			if tc == "infra" && (!strings.Contains(holds[0].Description, infraErrandLead) || reads != 0) {
 				t.Fatal("infra routing changed")

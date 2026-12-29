@@ -176,9 +176,9 @@ func ParseSweptReason(reason string) (SweptReason, bool) {
 }
 
 // NothingToLandReason prefixes the close reason of a Checkpoint whose Spec laid
-// Errands and no Builds: there is nothing to land. It deliberately does not start
-// with ObsoleteReason, which drives retireStragglers' cascade and the backstop's
-// swept-parent handling.
+// Errands and no Builds, or whose approved members delivered evidence only (ADR 0475):
+// there is nothing to land. It deliberately does not start with ObsoleteReason, which
+// drives retireStragglers' cascade and the backstop's swept-parent handling.
 const NothingToLandReason = "nothing to land:"
 
 // ContainerLandedReason prefixes the close reason of a child whose integrate was
@@ -556,6 +556,12 @@ func specOf(id string, causedBy func(string, contract.Kind) (string, bool, error
 // ADR 0035 §10). No such successor returns ("", false, nil).
 func SuccessorOf(id string, want contract.Kind) (succID string, found bool, err error) {
 	return kindAlong(id, Up, "caused-by", want)
+}
+
+// SuccessorsOf returns every caused-by successor, including closed ones.
+// Callers proving a unique handoff must not pick the first matching kind.
+func SuccessorsOf(id string) ([]Bead, error) {
+	return depTargets(id, string(Up), "caused-by")
 }
 
 // InitiativeOf is the Initiative a successor of b is born into (Spec D2, FR11):
@@ -1433,7 +1439,14 @@ func HeldHint(held []Bead) string {
 // The same update stamps a fresh execution token in the bead's metadata (ClaimKey), so
 // the claim names the execution that holds it and a stale one can be told apart
 // (ADR 0470); a refused claim stamps nothing.
-func Claim(id string) error { return core.Claim(id, "open") }
+func Claim(id string) error {
+	_, err := ClaimWithToken(id)
+	return err
+}
+
+// ClaimWithToken also returns the token this CAS wrote, before any re-read can
+// mistake a replacement claim for this execution's own.
+func ClaimWithToken(id string) (string, error) { return core.Claim(id, "open") }
 
 // ErrClaimedSince is Claim's refusal when this actor already holds the bead (bd
 // exits 13, a status CAS mismatch): the caller's snapshot was stale.

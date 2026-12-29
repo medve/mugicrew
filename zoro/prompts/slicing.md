@@ -38,9 +38,11 @@ before relying on a newer statement. Never turn a failed lookup into a
 product question or ask again about a settled choice.
 
 Check that the proposed behavior solves the problem, the simplest existing
-project mechanism suffices, and every AC has an observable result. Resolve
-routine technical gaps in the Build descriptions with sources and focused
-checks. Preserve CI, deployment and manual obligations. Do not silently change
+project mechanism suffices, and every AC has an observable result. If a cited
+report lacks a result, check its owner and look for updates in its repository
+(`git log -5 --all -- <record-path>`). Pass the source and tested revision
+or the specific gap to the Build. Resolve routine technical gaps in Build
+descriptions. Preserve CI, deployment and manual obligations. Do not silently change
 a requirement or waive evidence. A proposed Spec cannot authorize its own
 expansion. Drop optional extras and use the simplest adequate approach within
 the agreed requirements. If meeting them needs an unapproved change such as wider scope, a new service
@@ -67,13 +69,18 @@ Break the work into **tracer-bullet** Builds.
 - A completed Build is demoable or verifiable on its own.
 - Each Build is sized to fit in a single fresh context window.
 - Any prefactoring is sequenced first.
-- Assign focused checks to the slice that changes the behavior. For required
-  combined local coverage, name the responsible Build in its body, with the
-  Spec's command and expected outcome. Use the sole Build or the existing
-  Build where the relevant dependencies converge. If parallel Builds have no
-  such owner, let Review check existing coverage and identify any specific gap.
-  Keep CI-only work in CI.
+- Assign focused checks to the slice that changes the behavior. Correct stale
+  commands against the repository's runner. In caselaw-project use `test-run.sh`
+  for supported files and leave full platform pgTAP to CI. Preserve the required scope,
+  outcomes and per-state proof. For combined local coverage, name the
+  responsible Build once, with the runner and expected outcome. Use the sole
+  Build or the existing Build where the relevant dependencies converge.
+  If parallel Builds have no such owner, let Review check existing coverage
+  and identify any specific gap. Keep CI-only work in CI.
   Do not add a dependency or stage just to assign verification.
+- When the Spec asks a Build for evidence only, with no repository change, put
+  `Deliverable: evidence only` on its own line in that Build's body and name each
+  check to observe. Never use it for a Build that may need a change.
 
 </vertical-slice-rules>
 

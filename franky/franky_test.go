@@ -1,6 +1,7 @@
 package franky
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
@@ -65,10 +66,18 @@ type stubCtx struct{ h contract.Harness }
 
 func (c stubCtx) Harness() contract.Harness { return c.h }
 
+func stubBuildCheckout(t *testing.T) {
+	t.Helper()
+	prev := prepareBuildBranch
+	t.Cleanup(func() { prepareBuildBranch = prev })
+	prepareBuildBranch = func(*buildAttempt) error { return nil }
+}
+
 // cpGraph seeds a Checkpoint "ws-cp" caused-by a Spec "ws-spec" (when withSpec) and
 // the given beads, and installs it as bd's core.
 func cpGraph(t *testing.T, withSpec bool, beads ...bd.Bead) *bdtest.Fake {
 	t.Helper()
+	stubBuildCheckout(t)
 	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", Container: true}
 	seed := []bd.Bead{cp}
 	if withSpec {
@@ -271,18 +280,25 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 			for _, want := range []string{
 				"Check existing runner evidence first", "Group compatible HTTP and browser scenarios on the same HEAD",
 				"Keep incompatible fixtures in separate stacks", "Never share a mutable stack across worktrees", "outer `exec` more time", "same cell",
-				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks", "same HEAD and equivalent checks",
+				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
+				"broad suites such as Corpus `make check` and `make -j check`",
+				"Run worktree setup such as `pnpm install --frozen-lockfile` directly", "Use this Bash wrapper only for heavy work",
+				"Cancel only your own job by ID", "Never poll by process name or kill by command pattern",
+				"Run Nx `ci-tags` directly with its `bddgen` dependency", "Playwright `--list` without starting a browser or server",
 				"a safe label identifying the command or target and scope", "Keep credentials and sensitive arguments out of the label",
-				"(( $# >= 2 ))", "target=$1 shift", "Reuse a receipt only if it identifies the matching HEAD, command and scope and records the final exit",
+				"(( $# >= 2 ))", "target=$1 shift", "tested HEAD, command, scope and successful final exit",
+				"Reuse only proven unchanged checks", "Rerun if uncertain or if fresh execution on this revision is required",
 				`time flock --verbose /tmp/mugicrew-heavy.lock "$@"`, "lock wait and total elapsed time",
 				`|| rc=$? printf 'done: exit=%s\n' "$rc" } >"$log" 2>&1 tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
-				"Rejoin a running check", "request background execution up front", "7200000 ms", "Only exit 75", "under the same heavy lock",
+				"Rejoin a running check", "For commands using `flock`, request background execution up front", "7200000 ms", "Only exit 75", "under the same heavy lock",
 				"test-db.XXXXXXXX", "/tmp/mugicrew-test-db.mc-" + kind + ".*", "Never poll by process name",
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
 				"fleet `scripts/validate.sh` to CI", "`.caselaw/native-service.json`",
-				"On CLW worktrees, do not run Nx test targets by hand or pass `--skip-nx-cache`",
+				"On CLW and effort branches, never invoke Nx `test` or `test-current-schema` directly or pass `--skip-nx-cache`",
+				"`caselaw-web-app-e2e:e2e` target per `docs/development/ci-conventions.md`",
+				"filter those exact cases and verify the selection with `--list`", "A tag or previous failure alone never authorizes an exclusion",
 				"when authorized for this worktree", "Otherwise record the verification gap",
 				"`TEST_RUN_BASE_SERIAL=1`", "`--parallel=1` limits Nx tasks", "`--test-concurrency` only",
 			} {
@@ -304,7 +320,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 func TestBuildPromptCritiqueMayCloseNotNeeded(t *testing.T) {
 	b := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", SpecID: "ws-spec"})
 	for _, want := range []string{
-		"not needed or is\nalready fixed",
+		"not needed or is already fixed",
 		`bd close mc-x --reason "rejected: <why`,
 		`bd close mc-x --reason "accepted: <what`,
 		`bd close mc-x --reason "deferred: <why`,
@@ -314,6 +330,23 @@ func TestBuildPromptCritiqueMayCloseNotNeeded(t *testing.T) {
 		if !strings.Contains(b, want) {
 			t.Errorf("build prompt lacks %q", want)
 		}
+	}
+}
+
+func TestBuildPromptAfterLanding(t *testing.T) {
+	for _, args := range []promptArgs{
+		{Checkpoint: "ws-cp"}, {Checkpoint: "ws-cp", Base: "abc123", Replace: true}, {Checkpoint: "ws-cp", Combined: true},
+	} {
+		body := strings.Join(strings.Fields(implementPrompt(args)), " ")
+		if !strings.Contains(body, "bd show ws-cp") || !strings.Contains(body, `"cause":"checkpoint-landed"`) {
+			t.Error("missing landed Checkpoint handoff")
+		}
+		if !args.Combined && !strings.Contains(body, "no commits since the effort was cut") {
+			t.Error("a committed Critique cannot use an unchanged verdict")
+		}
+	}
+	if strings.Contains(conflictPrompt(promptArgs{}), "checkpoint-landed") {
+		t.Error("a Conflict must use the integration backstop")
 	}
 }
 
@@ -562,6 +595,7 @@ func TestRunPivotRaiseGatesCheckpointAndClosesPivoted(t *testing.T) {
 // ws-cp →caused-by→ Rollback →related→ old Checkpoint →caused-by→ Spec, which no
 // one-hop caused-by read would find.
 func TestPivotRaiseResolvesSpecThroughRollback(t *testing.T) {
+	stubBuildCheckout(t)
 	piv := bdtest.Draft("ws-build", bd.Bead{ID: "ws-piv", Kind: contract.KindPivot, DiscoveredFrom: []string{"ws-build"}})
 	f := bdtest.New(t,
 		bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: "ws-rb"},
@@ -594,8 +628,92 @@ func TestRunPivotRaiseWithoutSpecFails(t *testing.T) {
 	}
 }
 
-// Run(conflict) reads the Base: pin off the bead body and hands it to the resolve
-// agent, then drives the same tail.
+type landingPublisher struct {
+	stubCtx
+	close string
+}
+
+func (p *landingPublisher) CloseOnPublish(reason string) { p.close = reason }
+func (*landingPublisher) EdgeOnPublish(contract.Edge)    { panic("unexpected conflict edge") }
+
+func TestConflictLandingCheckBeforeModel(t *testing.T) {
+	ws, kid := contextstest.Workspace(t)
+	remote := t.TempDir()
+	contextstest.Git(t, ws, "clone", "-q", kid, remote)
+	contextstest.Git(t, kid, "remote", "add", "origin", remote)
+	strategy := git.LandStrategyName
+	t.Cleanup(func() { git.LandStrategyName = strategy })
+	git.LandStrategyName = func() (string, error) { return git.LandStrategyGitlab, nil }
+	defer git.SetGraphID("ours")()
+	tip := contextstest.Git(t, kid, "rev-parse", "HEAD")
+	b := bdtest.Claimed(bd.Bead{ID: "ws-conf", Kind: contract.KindConflict, Parent: "ws-cp", Description: git.BasePin(tip) + "\n" + git.TipPin(tip)})
+	cp := bd.Bead{ID: b.Parent, Kind: contract.KindCheckpoint, Status: "open", Labels: []string{contextstest.Label}}
+	g := bdtest.New(t, b, cp)
+	if _, err := skipLandedConflict(nil, b); err == nil {
+		t.Fatal("missing child must not use host")
+	}
+	contextstest.Git(t, kid, "switch", "-qc", git.EffortBranch(b.ID))
+	contextstest.Git(t, kid, "branch", "checkpoint/ws-cp")
+	if landed, err := skipLandedConflict(nil, b); err != nil || landed {
+		t.Fatalf("before merge: %t %v", landed, err)
+	}
+	h := verifiedHarness(t)
+	run := func() error { return (Franky{}).Run(stubCtx{h}, contract.Bead{ID: b.ID, Kind: b.Kind}) }
+	for _, id := range []string{"foreign", "ours"} {
+		contextstest.Git(t, remote, "commit", "--allow-empty", "-qm", "merge\n\nCheckpoint: ws-cp\nGraph: "+id)
+		p := &landingPublisher{stubCtx: stubCtx{h}}
+		err := (Franky{}).Run(p, contract.Bead{ID: b.ID, Kind: b.Kind})
+		if (id == "foreign") != (err != nil) || len(h.invs) != 0 {
+			t.Fatalf("%s: %v, sessions %d", id, err, len(h.invs))
+		}
+		if !g.Bead(b.ID).Open() || id == "ours" && p.close != bd.ContainerLandedReason || id == "foreign" && p.close != "" {
+			t.Fatalf("%s: expected only our landing to hand dispatch a close, got %q", id, p.close)
+		}
+	}
+	for _, desc := range []string{b.Description + "\nvariant: replay", git.BasePin(tip)} {
+		g.Seed(b)
+		g.Mutate(b.ID, func(v *bd.Bead) { v.Description = desc })
+		if err := run(); err != nil || !g.Bead(b.ID).Open() {
+			t.Fatalf("retired a replay or unpinned Conflict: %v", err)
+		}
+	}
+	g.Seed(b)
+	contextstest.Git(t, kid, "commit", "--allow-empty", "-qm", "effort-only rewrite")
+	if err := run(); err != nil || !g.Bead(b.ID).Open() {
+		t.Fatalf("preflight must leave a unique rewrite for the backstop: %v", err)
+	}
+	contextstest.Git(t, kid, "branch", "-f", "checkpoint/ws-cp", "HEAD")
+	contextstest.Git(t, remote, "commit", "--allow-empty", "-qm", "unrelated change")
+	if err := run(); err != nil || g.Bead(b.ID).CloseReason != bd.ContainerLandedReason || len(h.invs) != 0 {
+		t.Fatalf("already published rewrite must not restart: %v", err)
+	}
+	g.Seed(b)
+	if err := os.WriteFile(kid+"/dirty", []byte("uncommitted"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err == nil || !g.Bead(b.ID).Open() {
+		t.Fatal("dirty effort was retired")
+	}
+	if err := os.Remove(kid + "/dirty"); err != nil {
+		t.Fatal(err)
+	}
+	g.Mutate(cp.ID, func(v *bd.Bead) { v.Labels = append(v.Labels, "paused:manual") })
+	if _, err := skipLandedConflict(nil, b); err == nil || !g.Bead(b.ID).Open() {
+		t.Fatal("late inherited hold ignored")
+	}
+	g.Seed(cp)
+	g.Mutate(b.ID, func(v *bd.Bead) { v.Labels = []string{"paused:manual"} })
+	if _, err := skipLandedConflict(nil, b); err == nil || !g.Bead(b.ID).Open() {
+		t.Fatal("late manual hold ignored")
+	}
+	b.Labels = []string{"paused:manual"}
+	b.Metadata = bd.Meta{"mugicrew_build_hold": []byte("{}")}
+	g.Seed(b)
+	if err := run(); err == nil || len(h.invs) > 0 || g.Bead(b.ID).Metadata["mugicrew_build_hold"] == nil {
+		t.Fatalf("manual pause: %v", err)
+	}
+}
+
 func TestRunConflictReadsBasePin(t *testing.T) {
 	conf := bdtest.Claimed(bd.Bead{ID: "ws-conf", Kind: contract.KindConflict, Parent: "ws-cp", Description: "Base: cafef00d\n"})
 	cpGraph(t, true, conf)
@@ -979,6 +1097,7 @@ var ctxFocus = "\n\n" + contexts.FocusLine(map[string]string{"mugicrew": "apps/m
 // ADR 0157: build, conflict and surgery prompts are the old render, plus exactly the
 // focus line under a labelled container; no table or an unlabelled one changes nothing.
 func TestFrankyFocusLine(t *testing.T) {
+	stubBuildCheckout(t)
 	run := func(label string) []string {
 		cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: "ws-spec"}
 		if label != "" {
@@ -1013,6 +1132,7 @@ func TestFrankyFocusLine(t *testing.T) {
 // ADR 0157: critique and conflict runs are the old render, plus exactly the focus
 // line under a labelled container; no table or an unlabelled one changes nothing.
 func TestFrankyFocusLineCritiqueConflict(t *testing.T) {
+	stubBuildCheckout(t)
 	run := func(label string) []string {
 		cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", Container: true, CausedBy: "ws-spec"}
 		if label != "" {
@@ -1263,6 +1383,30 @@ func TestCombinedVerificationResumesCorpusChecks(t *testing.T) {
 	}
 }
 
+func TestCorpusParallelScope(t *testing.T) {
+	const full = "export PGTAP_FILES=ALL PGTAP_SHARDS=3"
+	for _, args := range []promptArgs{
+		{VerificationRepo: "caselaw-corpus"},
+		{VerificationRepo: "caselaw-corpus", Base: "deadbeef", DeferredSuite: true},
+		{VerificationRepo: "caselaw-corpus", Combined: true},
+	} {
+		p := implementPrompt(args)
+		if strings.Contains(p, "Reuse a combined suite only on the identical Git tree") != (args.Combined || args.DeferredSuite) {
+			t.Errorf("wrong combined evidence rule for %+v", args)
+		}
+		if strings.Count(p, full) != 1 || !strings.Contains(p, "Only the owner of required final SQL integration") ||
+			!strings.Contains(p, "${PGTAP_SHARDS:-1}") || !strings.Contains(p, "label `corpus-full-sql` and command `make test-db`") ||
+			!strings.Contains(p, "--up api-db --run pgtap") || strings.Contains(p, "full pgTAP suite to CI") {
+			t.Errorf("missing distinction between focused and final Corpus checks for %+v", args)
+		}
+	}
+	for _, repo := range []string{"caselaw-manage", "caselaw-project"} {
+		if strings.Contains(implementPrompt(promptArgs{VerificationRepo: repo}), full) {
+			t.Errorf("Corpus sharding leaked into %s", repo)
+		}
+	}
+}
+
 func TestSiblingBuildsReachWorkerWithoutPlanApproval(t *testing.T) {
 	ctxRepo(t, "")
 	if err := exec.Command("git", "symbolic-ref", "HEAD", "refs/heads/main").Run(); err != nil {
@@ -1271,20 +1415,96 @@ func TestSiblingBuildsReachWorkerWithoutPlanApproval(t *testing.T) {
 	if err := exec.Command("git", "-c", "user.name=test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base").Run(); err != nil {
 		t.Fatal(err)
 	}
-	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-manage"}, Description: "Acceptance IDs: A\nVerify A | corpus-db | pgTAP 32 and 34"}
+	if err := exec.Command("git", "branch", "checkpoint/ws-cp").Run(); err != nil {
+		t.Fatal(err)
+	}
+	spec := bd.Bead{ID: "ws-spec", Kind: contract.KindSpec, Status: "closed", Labels: []string{"context:caselaw-project"}, Description: `Acceptance IDs: AC8
+Verify AC8 | local | pagination browser check passes
+Verify AC8 | local | details browser check passes
+Verify AC8 | local | all browser checks pass together on the final tree`}
 	cp := bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open", CausedBy: spec.ID}
-	first := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID, Status: "open"}
+	first := bd.Bead{ID: "ws-build", Kind: contract.KindBuild, Parent: cp.ID, Status: "open", Description: "AC8: pagination browser check passes"}
 	sibling := first
 	sibling.ID = "ws-sibling"
-	f := bdtest.New(t, spec, cp, bdtest.Claimed(first), bdtest.Claimed(sibling))
+	sibling.Description = "AC8: details browser check passes. Combined owner after pagination: all browser checks pass together on the final tree."
+	critique := bd.Bead{ID: "ws-critique", Kind: contract.KindCritique, Parent: cp.ID, Status: "open", Description: "AC8: reproduce the details browser defect"}
+	f := bdtest.New(t, spec, cp, bdtest.Claimed(first), bdtest.Claimed(sibling), bdtest.Claimed(critique))
 	stop := errors.New("worker reached")
 	h := &recordingHarness{err: stop}
-	for _, b := range []bd.Bead{first, sibling} {
-		if err := runImplement(stubCtx{h}, f.Bead(b.ID)); !errors.Is(err, stop) || bd.Paused(f.Bead(b.ID)) {
+	for i, b := range []bd.Bead{first, sibling, critique} {
+		if err := runImplement(stubCtx{h}, f.Bead(b.ID)); !errors.Is(err, stop) || len(h.invs) != i+1 || bd.Paused(f.Bead(b.ID)) {
 			t.Fatal("implementation blocked", err)
 		}
+		inv := h.invs[i]
+		if inv.ReadOnly || inv.BeadID != b.ID {
+			t.Fatalf("wrong worker invocation for %s", b.ID)
+		}
+		for _, want := range []string{"bd show " + b.ID, "bd show " + spec.ID, "`test-run.sh`", "keep mandatory per-change checks", "assigned Build or Critique", "Record each assigned outcome"} {
+			if !strings.Contains(inv.Prompt, want) {
+				t.Errorf("%s prompt misses %q", b.ID, want)
+			}
+		}
+		for _, row := range []string{"pagination browser check passes", "details browser check passes", "all browser checks pass together on the final tree"} {
+			if strings.Contains(inv.Prompt, row) {
+				t.Errorf("%s received flattened Spec row %q", b.ID, row)
+			}
+		}
 	}
-	if len(h.invs) != 2 || h.invs[0].ReadOnly || h.invs[1].ReadOnly {
-		t.Fatal("unexpected planner session", len(h.invs))
+}
+
+func TestLegacyVerificationScopeReachesWorker(t *testing.T) {
+	const legacy = "AC1 local — legacy SQL assertion"
+	const amended = "AC2 local — amended SQL assertion"
+	for _, tc := range []struct {
+		name                     string
+		amend, invalid, combined bool
+		want, absent             []string
+	}{
+		{name: "intermediate", want: []string{legacy, "`deferred` and name the outstanding checks"}, absent: []string{amended}},
+		{name: "amended combined", amend: true, combined: true, want: []string{legacy, amended, "## Combined verification", "unfiltered Corpus database result", "`full_suite.status` must be `passed`"}, absent: []string{"`deferred` and name the outstanding checks"}},
+		{name: "invalid mapping", invalid: true, want: []string{"Legacy check mapping needs review", "unreadable legacy checks", "`deferred` and name the outstanding checks"}, absent: []string{legacy, amended}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := openBuild()
+			if tc.combined {
+				b.Kind = contract.KindCritique
+				b.Metadata = bd.Meta{"combined_verification": []byte(`"` + verifiedHead + `"`)}
+			}
+			f := cpGraph(t, true, b)
+			f.Mutate("ws-spec", func(s *bd.Bead) { s.Labels = []string{"context:caselaw-corpus"} })
+			a := bd.AdoptedPlan{Base: "old", Rows: "Acceptance IDs: AC1\nVerify AC1 | local | legacy SQL assertion"}
+			a.Digest = a.DigestFor("ws-cp", f.Bead("ws-spec"))
+			raw, err := json.Marshal(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.invalid {
+				raw = []byte(`{}`)
+			}
+			f.Mutate("ws-cp", func(cp *bd.Bead) {
+				cp.Labels = []string{bd.DeferredSuite, bd.DeferredCorpus}
+				cp.Metadata = bd.Meta{bd.Adoption: raw}
+			})
+			if tc.amend {
+				if err := f.AddComment("ws-spec", "AMENDMENT (decision)\nAcceptance IDs: AC2\nVerify AC2 | local | amended SQL assertion"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stop := errors.New("worker reached")
+			h := &recordingHarness{err: stop}
+			if err := runImplement(stubCtx{h}, f.Bead(b.ID)); !errors.Is(err, stop) || len(h.invs) != 1 {
+				t.Fatalf("worker invocation = %d, err = %v", len(h.invs), err)
+			}
+			for _, want := range tc.want {
+				if !strings.Contains(h.invs[0].Prompt, want) {
+					t.Errorf("prompt misses %q", want)
+				}
+			}
+			for _, absent := range tc.absent {
+				if strings.Contains(h.invs[0].Prompt, absent) {
+					t.Errorf("prompt unexpectedly includes %q", absent)
+				}
+			}
+		})
 	}
 }

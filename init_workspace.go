@@ -202,8 +202,8 @@ func runInitWorkspace(args []string, in io.Reader, w io.Writer) int {
 		}
 		ctxEdits = contextEdits(cur.Context, want)
 	}
-	if local := localContexts(root); local {
-		fmt.Fprintf(w, "note: the local layer config.local.toml (%s) declares [context.*], which hides the shared Contexts on this machine; the shared file is still written\n", cfglayer.LocalPath(root))
+	if _, source := cfglayer.DeclaredContexts(root); source != "" && source == cfglayer.LocalPath(root) {
+		fmt.Fprintf(w, "note: the local layer config.local.toml (%s) declares [context.*], which hides the shared Contexts on this machine; the shared file is still written\n", source)
 	}
 
 	edits := []cfglayer.Edit{
@@ -322,10 +322,4 @@ func contextEdits(cur map[string]cfglayer.Context, want []declaredContext) []cfg
 		}
 	}
 	return append(edits, adds...)
-}
-
-// localContexts reports whether the machine-local layer declares [context.*].
-func localContexts(root string) bool {
-	var l struct{ Context map[string]cfglayer.Context }
-	return cfglayer.Decode(cfglayer.LocalPath(root), &l) == cfglayer.Set && len(l.Context) > 0
 }

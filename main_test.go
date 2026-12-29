@@ -4469,7 +4469,7 @@ func TestRunReconcileRefusesAHeldBead(t *testing.T) {
 	t.Cleanup(func() { reconcileRun = orig })
 	g := bdtest.New(t, bd.Bead{ID: "mc-x", Kind: contract.KindSignal, Status: "open"}, bd.Bead{ID: "mc-y", Kind: contract.KindSignal, Status: "open"})
 	for _, id := range []string{"mc-x", "mc-y"} {
-		if err := g.Claim(id, "open"); err != nil {
+		if _, err := g.Claim(id, "open"); err != nil {
 			t.Fatal(err)
 		}
 	}

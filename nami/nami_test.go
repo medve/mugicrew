@@ -69,7 +69,7 @@ func TestSignalIsNoLongerNamis(t *testing.T) {
 // Grilling is agent-variety: the harness formats a session whose prompt names
 // the bead and closes it once answered (spec §9.3).
 func TestLaunchGrillingIsAgentSession(t *testing.T) {
-	bdtest.New(t, bd.Bead{ID: "ws-grl", Kind: contract.KindGrilling, Status: "open", Parent: "ws-chart"},
+	bdtest.New(t, bd.Bead{ID: "ws-grl", Kind: contract.KindGrilling, Status: "open", Parent: "ws-chart", DiscoveredFrom: []string{"ws-review"}},
 		bd.Bead{ID: "ws-chart", Kind: contract.KindChart, Status: "open"})
 	h := &stubHarness{}
 	lc, err := Nami{}.Launch(stubCtx{h}, contract.Bead{ID: "ws-grl", Kind: contract.KindGrilling})
@@ -84,6 +84,9 @@ func TestLaunchGrillingIsAgentSession(t *testing.T) {
 	}
 	if !strings.Contains(h.inv.Prompt, "`bd show ws-chart` and `bd comments ws-chart --json`") {
 		t.Error("grilling prompt must point to the original Chart records before interviewing")
+	}
+	if !strings.Contains(h.inv.Prompt, "`bd show ws-review` and `bd comments ws-review --json`") {
+		t.Error("grilling prompt must point to its discovered-from record")
 	}
 }
 
@@ -771,12 +774,9 @@ func TestRunChartConflictFailedCheckRestores(t *testing.T) {
 	}
 }
 
-// A passing check whose integrate exits 1 (transient) fails the effort naming
-// the exit; one exiting 2 (a replay conflict, a held or landed Chart) returns nil
-// for the backstop's re-run to pause it integrate-conflict (ADR 0102 §6). Neither
-// closes.
+// A transient refusal fails the effort. The backstop owns the other refusals.
 func TestRunChartConflictFailedIntegrateClosesNothing(t *testing.T) {
-	for rc, wantErr := range map[int]bool{1: true, 2: false} {
+	for rc, wantErr := range map[int]bool{1: true, 2: false, 3: false, 4: false, 5: false} {
 		r := chartConflictSeams(t, nil)
 		r.integrateRC = rc
 		err := (Nami{}).Run(stubCtx{&stubHarness{out: "Resolved: done"}}, contract.Bead{ID: "ws-cf", Kind: contract.KindChartConflict})
@@ -786,6 +786,18 @@ func TestRunChartConflictFailedIntegrateClosesNothing(t *testing.T) {
 		if !r.f.Bead("ws-cf").Open() {
 			t.Errorf("exit %d: a failed integrate must close nothing", rc)
 		}
+	}
+}
+
+func TestLandedChartConflictKeepsHumanHold(t *testing.T) {
+	r := chartConflictSeams(t, nil)
+	r.integrateRC = contract.ExitLanded
+	h := &stubHarness{out: "Resolved: done", onRun: func() {
+		r.f.Mutate("ws-cf", func(b *bd.Bead) { b.Labels = append(b.Labels, "paused:manual") })
+	}}
+	err := (Nami{}).Run(stubCtx{h}, contract.Bead{ID: "ws-cf", Kind: contract.KindChartConflict})
+	if err == nil || !bd.PausedBy(r.f.Bead("ws-cf"), bd.PausedManual) || !r.f.Bead("ws-cf").Open() {
+		t.Fatal("a paused conflict should not be settled by the backstop")
 	}
 }
 
@@ -807,7 +819,7 @@ func TestChartConflictPromptLeavesIntegrateToGo(t *testing.T) {
 // reject close the Chart with --force (the open Survey is still its child).
 func TestLaunchSurveyRendersChartingPromptWithBothIDs(t *testing.T) {
 	bdtest.New(t, bd.Bead{ID: "ws-chart", Kind: contract.KindChart, Status: "open", Container: true},
-		bd.Bead{ID: "ws-srv", Kind: contract.KindSurvey, Status: "open", Parent: "ws-chart"})
+		bd.Bead{ID: "ws-srv", Kind: contract.KindSurvey, Status: "open", Parent: "ws-chart", CausedBy: "ws-source"})
 	h := &stubHarness{}
 	if _, err := (Nami{}).Launch(stubCtx{h}, contract.Bead{ID: "ws-srv", Kind: contract.KindSurvey}); err != nil {
 		t.Fatalf("Launch Survey: %v", err)
@@ -819,7 +831,8 @@ func TestLaunchSurveyRendersChartingPromptWithBothIDs(t *testing.T) {
 	for _, want := range []string{
 		"Survey: ws-srv (your bead — read it with: bd show ws-srv)",
 		"Chart: ws-chart (its parent — read it with: bd show ws-chart)",
-		"bd update ws-srv --claim",
+		"The launcher already claimed the Survey.",
+		"`bd show ws-source` and `bd comments ws-source --json`",
 		"-l kind:<grilling|research|prototype>,drafted-by:ws-srv",
 		"--parent ws-chart --no-inherit-labels --deps discovered-from:ws-srv",
 		"signal-filing.md",
@@ -833,7 +846,7 @@ func TestLaunchSurveyRendersChartingPromptWithBothIDs(t *testing.T) {
 		"mugicrew chart append ws-chart Destination",
 		"mugicrew errand new --drafted-by ws-srv --after ws-chart",
 		"mugicrew chart finish ws-chart --survey ws-srv",
-		`bd update ws-srv --notes "<decisions>"`,
+		`bd update ws-srv --append-notes "<decisions>"`,
 		`mugicrew chart append ws-chart Decisions-so-far "<gist> (ws-srv)"`,
 		"keep the Chart with its fog seeded, finish it in place, hand it back, reject it, or mark it a duplicate",
 		"handed back",
@@ -845,7 +858,7 @@ func TestLaunchSurveyRendersChartingPromptWithBothIDs(t *testing.T) {
 		}
 	}
 	for _, gone := range []string{
-		"bd update ws-chart --claim", "drafted-by:ws-chart", "--parent ws-srv",
+		"bd update ws-srv --claim", "bd update ws-chart --claim", "drafted-by:ws-chart", "--parent ws-srv",
 		"discovered-from ws-chart", "--from ws-chart", "bd close ws-srv", "Signal under triage", "mugicrew reconcile", "FAST LANE",
 		"so Luffy fast-lanes the new Signal", "Spawn at least one defog bead", "bd supersede",
 	} {
@@ -863,7 +876,7 @@ func TestLaunchRefusesChart(t *testing.T) {
 	}
 	for name, seed := range map[string]func(*bdtest.Fake){
 		"no parent":  func(*bdtest.Fake) {},
-		"read fails": func(f *bdtest.Fake) { f.FailOn("Show", "ws-srv", errors.New("bd: locked")) },
+		"read fails": func(f *bdtest.Fake) { f.FailOn("List", "*", errors.New("bd: locked")) },
 	} {
 		seed(bdtest.New(t, bd.Bead{ID: "ws-srv", Kind: contract.KindSurvey, Status: "open"}))
 		if _, err := (Nami{}).Launch(stubCtx{&stubHarness{}}, contract.Bead{ID: "ws-srv", Kind: contract.KindSurvey}); err == nil {
@@ -1015,6 +1028,9 @@ func TestNamiPromptsConventionalCommits(t *testing.T) {
 // Spec D6.5 / FR 35: promote-or-stamp splices the stamp label from
 // contract.LabelDefogged, so it can't drift from the loop's dispatch gate.
 func TestPromoteOrStampSplicesLabelDefogged(t *testing.T) {
+	if strings.Contains(promoteOrStampPrompt("mc-x"), "mugicrew integrate") {
+		t.Error("graph-only judgement must not ask for integration after the stamp changes the Chart route")
+	}
 	if strings.Contains(promoteOrStampTmpl, "chart:defogged") {
 		t.Error("promote-or-stamp template must not write chart:defogged as a literal")
 	}
@@ -1064,7 +1080,27 @@ func TestSpeccingPromptCarriesForkSpecifics(t *testing.T) {
 	if !slices.Contains(promptguard.CrewDocRefs(p), "spec-template.md") {
 		t.Error("speccing prompt must read crew doc spec-template.md")
 	}
-	assertSpecSections(t, "spec-template.md", promptguard.Docs(t)["spec-template.md"])
+	doc := promptguard.Docs(t)["spec-template.md"]
+	assertSpecSections(t, "spec-template.md", doc)
+	for _, want := range []string{"test-run.sh", "--files", "--dry-run", "migration guards", "full platform pgTAP suite to CI"} {
+		if !strings.Contains(doc, want) {
+			t.Errorf("spec-template.md missing %q", want)
+		}
+	}
+}
+
+func TestSpecTemplateVerificationExample(t *testing.T) {
+	doc := promptguard.Docs(t)["spec-template.md"]
+	if err := bd.ValidateNewPlan(doc); err != nil {
+		t.Fatalf("spec-template.md verification example: %v", err)
+	}
+	plan, err := bd.ParsePlan(doc, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan) != 2 || plan[0].ID != plan[1].ID || plan[0].Method != plan[1].Method {
+		t.Fatalf("want two distinct outcomes for the same ID and method, got %+v", plan)
+	}
 }
 
 // FR 43: speccing an escalated Chart reads the evidence's held Errands into
@@ -1267,15 +1303,12 @@ func TestChartConflictPins(t *testing.T) {
 	}
 }
 
-// Spec FR 56, D14: Nami's committing sessions (research, grilling on the
-// defog-session skeleton, the Chart's promote-or-stamp) work on their own effort
-// branch and name mugicrew integrate before any bd close. Chart-conflict's
+// Committing sessions name mugicrew integrate before any bd close. Chart-conflict's
 // integrate is Go's, after its post-resolve check (TestChartConflictPromptLeavesIntegrateToGo).
 func TestCommittingPromptsIntegrateEffortBranch(t *testing.T) {
 	for name, got := range map[string]string{
 		"research":         researchPrompt("mc-x"),
 		"grilling":         grillingPrompt("mc-x"),
-		"promote-or-stamp": promoteOrStampPrompt("mc-x"),
 		"defog-session.md": promptguard.Docs(t)["defog-session.md"],
 	} {
 		if !promptguard.IntegratesBeforeClose(got) {
@@ -1652,9 +1685,8 @@ func TestChartConflictAndRenumberBodiesCiteADRsWithSlug(t *testing.T) {
 // from the session exit constants (ADR 0328).
 func TestPromptsCarryIntegrateExits(t *testing.T) {
 	for name, got := range map[string]string{
-		"research":         researchPrompt("mc-x"),
-		"grilling":         grillingPrompt("mc-x"),
-		"promote-or-stamp": promoteOrStampPrompt("mc-x"),
+		"research": researchPrompt("mc-x"),
+		"grilling": grillingPrompt("mc-x"),
 	} {
 		if !strings.Contains(got, contract.IntegrateExits()) {
 			t.Errorf("%s prompt lacks the integrate exit block", name)

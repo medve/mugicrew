@@ -6,10 +6,11 @@
 them; the TOML below is the reference for hand edits.
 
 A Workspace can declare Contexts, named subtrees a Chart or Checkpoint targets,
-as `[context.<name>]` tables with a `path` key. No table means no contexts. The
-local layer wins as a whole table, like other settings. Put `[context.*]` tables
-last in `config.toml`: a top-level key written after one (such as `concurrency`)
-is absorbed into that table, not read as a setting.
+as `[context.<name>]` tables with a `path` key. Entries containing only `max_afk`
+set limits. If any declarations remain in the machine-local layer, its whole
+declaration table wins. Otherwise, the checked-in declaration table applies. Put
+`[context.*]` tables last in `config.toml`: a top-level key written after one
+(such as `concurrency`) is absorbed into that table, not read as a setting.
 
 ```toml
 concurrency = 3
@@ -47,6 +48,10 @@ is serialised by a machine-wide lock:
 repo = "caselaw-corpus"
 max_afk = 1
 ```
+
+To change just the limit on one machine, add `[context.caselaw-corpus]` with only
+`max_afk` to the machine-local config. The same declaration table still supplies
+the repositories, paths and gates.
 
 The cap shares the pool's accounting (`concurrency`, the machine-local `afk-pool-cap`): a
 bead whose context is full waits without taking a pool slot, and the next candidate of
@@ -150,17 +155,16 @@ See ADR 0447 (`docs/adr/0447-mugicrew-pending-background-work-holds-waiting-back
 
 ## Authorized progression
 
-A Signal, a Survey or an Errand is a HITL stage: the loop's AFK path never dispatches it, and a
-human presses launch (ADR 0006, ADR 0129). `[progression]` is an opt-in policy that
-lets the loop launch the eligible ones itself, on the Workspace's say-so. It is off
-unless `enabled = true`.
+The loop's AFK path never dispatches human-launched stages such as Signal and
+Survey (ADR 0006, ADR 0129). `[progression]` is an opt-in policy that lets the
+loop launch eligible HITL stages itself. It is off unless `enabled = true`.
 
 ```toml
 [progression]
 enabled = true
 routine = true                # optional, defaults to false. Upgrade the loop before adding this key.
 auto_rebase = true            # optional, defaults to false. Requires a loop supporting this key.
-kinds = ["signal", "survey", "errand"]  # default ["signal", "survey"]; these three are the only kinds a policy can cover
+kinds = ["signal", "survey", "errand"]  # configurable entry points, default ["signal", "survey"]
 max_priority = 2              # launch P0 to P2 (effective priority); default 1 (P0 and P1)
 max_waiting = 3               # policy sessions idle on a decision at once; default 3
 max_turn_minutes = 90         # a turn not ended this long, with a quiet pane, is progression.stalled; default 90
@@ -180,13 +184,18 @@ Checkpoint rebase when a required landed change is missing or a Build or
 Critique reports a verified mainline gap. Priority and initiative and label
 filters apply. Generic build failures never trigger it. See [ADR 0474](adr/0474-checkpoint-rebase.md).
 With routine Survey processing also enabled, a stale Chart may receive one
-[rebase after failed MR CI](adr/0475-chart-ci-rebase.md) against a verified green target.
+[rebase after failed MR CI](adr/0476-chart-ci-rebase.md) against a verified green target.
 
 With `routine = true`, a Survey with no remaining questions submits its map
 to the normal Chart judge. The Survey policy also covers Grilling records
 from a closed Forge Review on that Chart and records with an explicit
-`progression:auto` label and a documented answer. Chart conflicts still
-require human review. Signal triage can route an explicitly authorized,
+`progression:auto` label and a documented answer. It can also launch a ready
+Prototype under an open Chart to run a bounded technical proof. The same scope,
+priority, holds, prerequisites, provider and capacity checks apply. The session
+records verified evidence and the local capture on the Prototype, integrates any
+decision docs, and closes a resolved record. Human launches support interactive
+exploration and demos. Chart conflict decisions still require human review.
+Signal triage can route an explicitly authorized,
 unambiguous Jira mirror into an Initiative within the existing scope.
 An unscoped Signal policy can pick up unowned In Progress work after
 two consistent sprint observations and the existing delivery check.
@@ -194,8 +203,8 @@ Intake alone grants no implementation permission.
 
 Use `mugicrew ps --stages` to see the decision owners, including those
 without a Jira mapping. Their dependents wait on a prerequisite. Inspect
-the owner's notes, comments, and earlier decisions first. A routine Signal
-or Grilling records an unresolved question as `progression:decision`.
+the owner's notes, comments, and earlier decisions first. A routine Signal,
+Grilling or Prototype records an unresolved question as `progression:decision`.
 A provider reset leaves this hold intact. After an authorized answer,
 record its source and scope on the original open, unclaimed owner with
 no live session. Use one update. For Grilling also pass
@@ -205,7 +214,7 @@ no live session. Use one update. For Grilling also pass
 bd update ID --append-notes TEXT --remove-label progression:decision --remove-label progression:launched
 ```
 
-This permits one ordinary Signal or Grilling turn subject to the same launch
+This permits one ordinary Signal, Grilling or Prototype turn subject to the same launch
 checks. Do not use that command on an Approval. An explicit decision stays
 with its owner. A technical Approval fallback without a recorded decision
 appears as an operational failure and still needs the native handoff.
@@ -278,21 +287,20 @@ picks share the one pool in one order of effective priority, then age (oldest fi
 is not starved by a P2 build, and a bead that cannot launch never holds back an unrelated one.
 
 A branch another worktree holds is read before anything is written: one `progression.waiting`
-(`branch-busy`) per holder, and the bead is untouched until the branch is free. The launch takes the
-loop's one claim (`dispatch.Claim`), re-reads the bead under it (a pause, a close or a held ancestor
-that landed since the tick's read rolls the claim back with `progression.rolled_back`), then writes
-`progression:launched`, then starts the session in tmux with the stage prompt, the
-policy brief and the closing line. An open record retains its launch label after exit.
-In routine mode an unmarked stop on a Signal, Survey or Grilling is an
+(`branch-busy`) per holder, and the bead is untouched until the branch is free.
+`dispatch.ClaimWithToken` takes the loop's one claim and returns its token. The
+launcher rechecks eligibility under that claim before writing `progression:launched`.
+The tmux session receives that token, the stage prompt, the policy brief and
+the closing line. An open record retains its launch label after exit.
+An unmarked stop in a routine policy session other than an Errand is an
 operational failure. Check for an unfinished question before retrying.
 For legacy sessions inspect the recorded packet before clearing
 `progression:launched`. A manual launch ignores this label.
 
-Launching a session does not authorize what it proposes. The brief tells it the
-autonomy boundary, to research before it asks, and to raise a decision as a packet:
-notes on a routine Signal or Grilling, a comment on a legacy Signal or an Errand, or a grilling defog bead in a Survey. The session still needs
-the agent's own tool permissions: one that stops on a permission prompt shows as
-awaiting a human decision.
+The policy brief defines the session's authority and requires research before
+it records a decision on the graph through the stage's existing workflow. The
+agent's tool permissions still apply. A session at a permission prompt shows
+as awaiting a human decision.
 
 `mugicrew ps --stages [--json]` lists every open leaf stage with one status and cause:
 `ready-not-dispatched`, `running`, `awaiting-human-decision`, `awaiting-external-owner`,
@@ -329,6 +337,24 @@ Opting in only lets a loop Upgrade, and only an `npm i -g` install; ProjectLocal
 pnpm/yarn global, npx, unknown and from-source builds always read off. The
 Release notice opt-outs (`MUGICREW_RELEASE_NOTICE=0`, `[release] notice = false`)
 turn it off too, and `MUGICREW_EFFORT` plays no part.
+
+## Effort worktrees
+
+If the workstation clears temporary storage on restart, choose an existing
+absolute directory on a persistent volume with room for concurrent checkouts
+and their dependencies. Run this in the Workspace, using a path visible to
+both the launcher and workers:
+
+```sh
+git config --local mugicrew.effortRoot /absolute/path/to/worktrees
+```
+
+New effort trees, including the hosts of nested efforts, use that directory.
+Landing and other scratch work still use the system temporary directory.
+Normal teardown is unchanged. After a crash, inspect and save uncommitted
+files before recovery. This option preserves the directory across restarts,
+but does not commit changes. Remove the setting with
+`git config --local --unset mugicrew.effortRoot` to restore the default for new work.
 
 ## Local verification
 

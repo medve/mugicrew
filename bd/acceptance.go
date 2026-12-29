@@ -372,11 +372,8 @@ func CheckProof(line, pin string, ids []string, deferred bool) error {
 	if sep < 0 {
 		return fmt.Errorf("invalid suite evidence")
 	}
-	status, ref := p.Suite[:sep], p.Suite[sep+1:]
-	if status == "passed:" {
-		status = "passed"
-	}
-	ref = strings.TrimSpace(ref)
+	status := strings.TrimSuffix(p.Suite[:sep], ":")
+	ref := strings.TrimSpace(p.Suite[sep+1:])
 	if ref == "" || strings.HasPrefix(ref, ":") {
 		return fmt.Errorf("invalid suite evidence")
 	}

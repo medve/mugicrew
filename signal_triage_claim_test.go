@@ -296,7 +296,7 @@ func TestSignalTriageSupersededPublishesAndReleasesNothing(t *testing.T) {
 		if err := r.f.Unclaim("sig1", bd.Mine()); err != nil { // a recover or abort frees it...
 			t.Fatal(err)
 		}
-		if err := r.f.Claim("sig1", "open"); err != nil { // ...and a newer execution claims it
+		if _, err := r.f.Claim("sig1", "open"); err != nil { // ...and a newer execution claims it
 			t.Fatal(err)
 		}
 		return nil

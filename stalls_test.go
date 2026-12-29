@@ -85,6 +85,10 @@ func TestAgentStallExplanation(t *testing.T) {
 	if !ok || strings.Contains(r.Detail, "private") || !strings.Contains(r.Detail, "local-check") {
 		t.Fatal(r)
 	}
+	e.Raw["status"], e.Raw["cause"] = "hold", "checkpoint-landed"
+	if r, ok := stallEvent(e); !ok || !strings.Contains(r.Detail, "hold (checkpoint-landed)") || strings.Contains(r.Detail, "private") {
+		t.Fatal(r)
+	}
 	e.Raw["status"] = "verified"
 	if _, ok := stallEvent(e); ok {
 		t.Fatal("routine outcome captured")

@@ -123,7 +123,15 @@ func (Luffy) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchComman
 			}
 			decisionPin = pin
 		}
-		prompt = approvalPrompt(bead.ID, chart, specID != "", surgeries, a.HasLabel(registry.AutoApproveFailedLabel) && decisionPin == "", strategy == git.LandStrategyGitlab)
+		viaMR := strategy == git.LandStrategyGitlab
+		if viaMR {
+			evidence, err := evidenceOnly(parent, a)
+			if err != nil {
+				return nil, fmt.Errorf("luffy.Launch: %w", err)
+			}
+			viaMR = !evidence // no MR to un-draft: the human's OK closes the Approval
+		}
+		prompt = approvalPrompt(bead.ID, chart, specID != "", surgeries, a.HasLabel(registry.AutoApproveFailedLabel) && decisionPin == "", viaMR)
 		if decisionPin != "" {
 			prompt += fmt.Sprintf(decisionHITL, bead.ID, decisionPin, resolvedLine(decisionPin))
 		}
@@ -376,6 +384,16 @@ func handOffDecision(a bd.Bead, pin, reason string) error {
 	return bd.AddLabel(a.ID, registry.AutoApproveFailedLabel)
 }
 
+// evidenceOnlyDecision is the question an evidence-only Checkpoint leaves a human when
+// auto-approve is off: with no MR there is no un-draft to approve it by (ADR 0475).
+const evidenceOnlyDecision = "This Checkpoint delivers evidence only, so there is no Merge Request to un-draft. Does the recorded evidence satisfy the acceptance criteria?"
+
+// evidenceOnly is contexts.EvidenceOnly at Approval a's pin.
+func evidenceOnly(container, a bd.Bead) (bool, error) {
+	pin, _ := git.ParseCommit(a.Description)
+	return contexts.EvidenceOnly(container, pin)
+}
+
 func decisionPending(a bd.Bead) bool {
 	_, recorded := git.ParseLine(a.Notes, bd.ApprovalDecisionKey)
 	return recorded || a.HasLabel(registry.DecisionLabel)
@@ -476,6 +494,9 @@ func OpenFallbackMR(approvalID string) error {
 		if err := checkAcceptance(container, a, spec); err != nil {
 			return err
 		}
+	}
+	if evidence, err := evidenceOnly(container, a); err != nil || evidence {
+		return err // nothing to publish: the human's OK in the session closes the Approval
 	}
 	if err := ApprovalMR.Open(container, a, true); err != nil {
 		return fmt.Errorf("luffy.OpenFallbackMR: approval %s: open MR: %w", approvalID, err)
@@ -600,6 +621,17 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 		container, err := bd.Show(a.Parent)
 		if err != nil {
 			return fmt.Errorf("luffy.Run: approval %s: %w", bead.ID, err)
+		}
+		if evidence, err := evidenceOnly(container, a); err != nil {
+			return fmt.Errorf("luffy.Run: approval %s: %w", bead.ID, err)
+		} else if evidence { // no diff, so no MR: auto-approve closes it, else a human does
+			if !waits {
+				return bd.CloseOnPublish(ctx, bead.ID, bd.ApprovedReason, nil)
+			}
+			if err := handOffDecision(a, pin, evidenceOnlyDecision); err != nil {
+				return err
+			}
+			return bd.EdgesOnPublish(ctx, bead.ID, nil)
 		}
 		if waits {
 			if open, draft, err := ApprovalMR.Draft(container); err != nil {

@@ -89,9 +89,10 @@ siblings integrated since the pinned Tip; until it does, your bead stays open
 If you can't resolve a replay conflict: `git rebase --abort`, note why on your
 bead (`bd comments add {{.BeadID}} "<why>"`), leave it open and return the
 `hold` result under "Report verification". On any other note-and-stop exit
-(integrate refused: held, landed, off its pin, no cut point), return what you
-have: your commits stay on the effort branch, Franky leaves the Conflict open
-and its backstop re-runs integrate, retries or pauses it.
+(integrate refused: held, landed, off its pin, no cut point), keep the commits
+on the effort branch. If all checks passed, return the verified HEAD and evidence
+below. Franky rechecks publication and its backstop handles the refusal.
+An integration refusal alone does not require a human decision.
 
 {{template "verification-scope" .}}
 
@@ -101,15 +102,19 @@ Franky closes a Conflict resolved only on a verified result. Run the required
 checks and a self-review on your clean committed tree before `mugicrew integrate`.
 If a required check fails, commit your work and return `retry` or `hold` below.
 After a successful integrate, the HEAD it left is the published one.
-If integrate replayed siblings onto your branch and moved HEAD, check that new
-HEAD again. End your final message with one JSON object, as plain text with no code
+If integrate replayed siblings onto your branch and moved HEAD, recheck the
+evidence and rerun invalidated checks. Franky saves your checks as
+`verification_checks` for the next owner and Review. Keep each `evidence` within
+1024 bytes. For runs, cite the command, tested HEAD, scope, inputs, environment
+and exit, plus tree and base for combined coverage. Link logs for details.
+End your final message with one JSON object, as plain text with no code
 fence and nothing after it, naming that final HEAD. Its fields are exactly the ones
 below; `evidence` is where an explanation goes (there is no `reason` field):
 
-- When every required check has passed on that HEAD, return
+- When passing evidence covers every required check on that HEAD, return
   `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<required local scope and result>"},"self_review":{"status":"passed","evidence":"<completed self-review>"}}`.
   Use `not-applicable` with the concrete reason only when no such check applies.
-  A check that did not run, failed, or ran on a different tree is not `passed`.
+  Never report a reused check as a fresh execution.
 - For an authorized recoverable local failure, return
   `{"build_result":"retry","cause":"test-environment","detail":"<failed or missing check, observed cause, authorized next action>"}`
   (`test-environment`, `migration-conflict` or `local-check`). Franky resumes the

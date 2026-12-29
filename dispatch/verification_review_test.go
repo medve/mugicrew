@@ -188,7 +188,9 @@ func TestNativeBuildStaleOrUnprovenVerificationRetriesOnceThenHoldsOnce(t *testi
 			if bd.Paused(b) || !b.HasLabel(retryUsedLabel) {
 				t.Fatalf("first refusal must be the granted retry: %+v", b.Labels)
 			}
-			if got := commentsWith(t, nativeBuildID, "Verification retry: "); len(got) != 1 || !strings.Contains(got[0], "no_change") || !strings.Contains(got[0], "Re-sync") {
+			if got := commentsWith(t, nativeBuildID, "Verification retry: "); len(got) != 1 || !strings.Contains(got[0], "no_change") ||
+				strings.Contains(got[0], "Re-sync") != (name == "changed head") ||
+				(name == "unclaimed no-op" && (!strings.Contains(got[0], "Cite a closed sibling") || strings.Contains(got[0], "Checkpoint moved"))) {
 				t.Fatalf("retry comment = %q", got)
 			}
 			if _, err := runNativeBuild(t, graph, worker, nil); err == nil {

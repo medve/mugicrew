@@ -2,10 +2,27 @@ package bd
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	"jayulabs.org/mugicrew/contract"
 )
+
+// ReadLaunchBead reads a HITL stage with its graph sources. Show's thinner
+// dependency rows omit the caused-by and discovered-from IDs.
+func ReadLaunchBead(stage contract.Bead) (Bead, error) {
+	if stage.ID == "" {
+		return Bead{}, errors.New("launch bead has no ID")
+	}
+	rows, err := ListByID([]string{stage.ID})
+	if err != nil {
+		return Bead{}, err
+	}
+	if len(rows) != 1 || rows[0].ID != stage.ID || rows[0].Kind != stage.Kind {
+		return Bead{}, fmt.Errorf("cannot confirm %s is the expected %s bead", stage.ID, stage.Kind)
+	}
+	return rows[0], nil
+}
 
 // DecisionSourceIDs returns the stage's own record and its direct graph sources.
 // DiscoveredFrom identifies where evidence was found. Callers can name other

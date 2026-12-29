@@ -9,15 +9,13 @@ is clear.
 Survey: %[1]s (your bead — read it with: bd show %[1]s)
 Chart: %[4]s (its parent — read it with: bd show %[4]s)
 
-Your bead is the Survey: you claim it and draft as it. The map lives on the
+Draft as the Survey under the launcher's existing claim. The map lives on the
 Chart: you parent, append to, link and push back on the Chart.
 
-## Claim it first
+## Start under the launcher's claim
 
-Before any other work, claim the Survey so a second charting session skips it:
-     bd update %[1]s --claim
-If it is already claimed by you (the launcher may have claimed it), carry on.
-If someone else holds it, stop and tell the human.
+The launcher already claimed the Survey. Check the record and stop if this
+session no longer owns the claim. Keep the existing claim.
 
 ## Chart, don't build
 
@@ -60,14 +58,19 @@ whole-description bd update:
 1. Read the Destination and the Notes Luffy wrote: they are what the human
    already settled. Start from them; do not re-ask what they answer.
 2. Check the Chart records and primary sources before asking how to reach the
-   Destination. For material choices that remain, Read crew doc grilling.md and
-   crew doc domain-modeling.md, and follow them. Route unresolved source access
-   to research or to the owner who can supply the specific access or evidence.
+   Destination. Reconcile the acceptance criteria of related and sibling work,
+   relevant design states (including responsive layouts), and prior decisions
+   against the current question. Carry forward each applicable answer with its
+   source and resolve routine implementation details in the map. Use a Prototype
+   for a genuine measurement. Reserve a Grilling for a material choice that
+   remains after those checks. Read crew doc grilling.md and crew doc
+   domain-modeling.md for that choice. Route unresolved source access to research
+   or to the owner who can supply the specific access or evidence.
 3. Map the frontier breadth-first: fan out across the whole space, surfacing
    the open questions and the first steps takeable now.
 4. Write Notes, Not-yet-specified and Out-of-scope with mugicrew chart append.
-   Keeping the Chart with fog, leave Decisions-so-far empty: it fills as defog
-   beads close. Finishing in place (see "Finish in place"), append one line per
+   While fog remains, preserve existing Decisions-so-far entries; new entries
+   come from resolved defog beads. Finishing in place (see "Finish in place"), append one line per
    settled decision, each naming the Survey's ID.
 5. Seed fog, or finish in place with no fog. To seed fog, spawn at least one
    defog bead — mixed kinds, one or more — each a Draft child of the Chart:
@@ -107,13 +110,13 @@ The Destination is Luffy's scope call. You may push back on it only these ways:
      mugicrew signal offshoot --from %[1]s --drafted-by %[1]s --order none ...
   then close:
      bd close %[4]s --force --reason "handed back: <why>"
-- **Finish in place** a Chart with no fog left, whether or not it needs an ADR:
-  you could write its whole Spec now. Only on the human's explicit assent to
-  "no fog"; never on your own judgment. Then, in order:
+- **Finish in place** a Chart with no fog left when you could write its whole
+  Spec now. In a manual Survey, get explicit assent to "no fog". In a policy
+  Survey, follow the progression brief. Then, in order:
   1. Write any ADR the decisions need on your effort branch (Read crew doc
      sequence-number.md before numbering one).
-  2. Record the decisions in the Survey's notes:
-       bd update %[1]s --notes "<decisions>"
+  2. Append the decisions to the Survey's notes:
+       bd update %[1]s --append-notes "<decisions>"
   3. For each decision, append a line naming the Survey:
        mugicrew chart append %[4]s Decisions-so-far "<gist> (%[1]s)"
   4. Stamp the Chart defogged:
@@ -121,10 +124,10 @@ The Destination is Luffy's scope call. You may push back on it only these ways:
   5. Exit cleanly and close neither bead: mugicrew closes the Survey, and the
      stamped Chart goes on to its Spec.
   If %[4]s already carries chart:defogged and a Decisions-so-far line names
-  %[1]s, a prior session finished it before it crashed: read the Survey's notes
-  back and ask the human "still no fog?". On assent, re-run chart finish and
-  exit clean. Otherwise draft fog (settling removes the stamp), or hand the Chart
-  back for a wrong Destination.
+  %[1]s, read the Survey's notes and check whether its prior outcome still
+  applies. Ask "still no fog?" only in a manual Survey. Follow the progression
+  brief in a policy Survey. Re-run chart finish and exit cleanly once the result
+  is confirmed. Route any new fog or Destination issue under the same rules.
 - **Reject** (bd close %[4]s --force --reason "rejected: <why>") or **duplicate**
   (mugicrew duplicate %[4]s <original-id>) only on the human's explicit assent.
   Any sub-reason for a reject goes in the detail after "rejected: " and is never

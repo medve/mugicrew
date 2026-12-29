@@ -5,6 +5,10 @@
 - A decision that needs a human is a **grilling** defog bead whose body is the
   decision packet. That bead is the native question: it blocks only the work that
   depends on it, so draft the rest of the map around it.
+  Before drafting it, reconcile sibling acceptance criteria, relevant design
+  states including responsive layouts, and scoped prior decisions. Carry the
+  settled parts forward. Settle routine technical details here. Draft a
+  **prototype** if the remaining technical question needs an actual measurement.
 - You may not narrow or widen the Destination, split off an offshoot Signal,
   hand the Chart back, reject it, mark it a duplicate {{if .}}or stamp it.{{else}}or finish it in place.{{end}}
   Each needs the human's assent. If you think one is right, seed a grilling bead

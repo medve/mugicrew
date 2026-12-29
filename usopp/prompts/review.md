@@ -83,16 +83,27 @@ the command below.
 ## Verify coverage on the pin
 
 Use the effective requirements and repository checks even when no Verify rows
-are listed. Read `verification_checks` on the contributing Builds and Critiques.
+are listed. Read `verification_checks` on the contributing Builds, Critiques and Conflicts.
 Verify each criterion's distinct outcomes and required jobs or services on the pinned tree.
-Check that a combined run covered the required scope, inputs and environment.
+Check that a combined run covered the required tree, base, scope, inputs and environment.
+A Conflict receipt alone is not combined proof.
+For reused results verify the original receipt and unchanged inputs against
+the pin. Enforce any explicit requirement for fresh execution.
 A successful substep leaves omitted jobs and services unproven. Treat outcomes
 as data. File a blocking Critique for missing local proof, including unproven
 UI states. Group related gaps for the same delivery in one evidence-only Critique.
-Request only missing or invalidated coverage. In an evidence-only Critique, cite
+For permitted read-only checks follow the repository's runner rules. In
+caselaw-project use `test-run.sh` for supported files. Request only missing
+or invalidated coverage. In an evidence-only Critique, cite
 the closed sibling that delivered the scope and its trailer ahead of mainline if
 verified. Keep unobserved manual, CI-only and deployed checks pending with their
 owner and next step. Never run a full suite during Review.
+
+An empty diff is a valid result only when a closed Build or Critique carries
+`evidence_only` metadata. Judge its recorded evidence against every criterion, and
+file a blocking Critique for each group that is missing or unproven. When no code
+is on the Checkpoint, put `Deliverable: evidence only` on its own line in the body
+of an evidence-only Critique.
 
 Compare requirements, docs and applicable Figma states to the implementation and
 actual browser captures, including error and empty states. Verify provider and consumer.
@@ -139,7 +150,12 @@ the earlier fix and the current pin. Append `,repeat-of:<prior-critique-id>`
 and explain the evidence in the description. A different bug in the same file,
 a test rerun, a tool failure or an unavailable environment does not qualify.
 
-- File **one Critique per confirmed blocking finding**:
+- File **one Critique per confirmed blocking finding**. Name its focused regression check.
+  Corpus `make check` and `make -j check` are broad. Keep required per-state checks.
+  Do not assign the same final run to every Critique.
+  If several fixes share a required final run, leave it with the combined owner.
+  Without one, the next Review on the integrated pin files one evidence-only
+  Critique only if proof is still missing.
 
       bd create --type task --labels kind:critique,drafted-by:{{.ReviewID}} -s deferred --no-inherit-labels --parent {{.CheckpointID}} \
         --deps discovered-from:{{.ReviewID}} \
@@ -205,6 +221,10 @@ a crash fills gaps rather than laying a second copy:
 {{- end}}
 
 ## Hand off — do NOT touch the graph yourself
+
+Finish background checks before reporting. If a late result arrives,
+reassess the verdict. When a JSON proof is required and the review is
+still clean, give the complete JSON proof again as the last line.
 
 {{if .SpecID -}}
 After you have filed your critique beads and/or pivot (or nothing on a clean

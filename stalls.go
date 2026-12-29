@@ -56,7 +56,7 @@ func stallEvent(e eventlog.Event) (stallRow, bool) {
 		// on the bead rather than being copied into this journal.
 		cause, _ := e.Raw["cause"].(string)
 		switch cause {
-		case "local-check", "migration-conflict", "test-environment", "technical-repair":
+		case "local-check", "migration-conflict", "test-environment", "technical-repair", "checkpoint-landed":
 			status += " (" + cause + ")"
 		}
 		r.Detail = status + ". Check the stage record and bd comments " + e.Bead + " --json."

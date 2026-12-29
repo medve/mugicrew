@@ -1,11 +1,8 @@
 // Package sanji holds Sanji, the prototyping crewmate. He owns the one kind
-// `prototype` — a defog bead resolved by a high-fidelity throwaway that settles
-// an interface-design question during charting (ADR 0017). Prototype is HITL, so
-// the loop never dispatches it: Launch composes the one session a human opens,
-// and Run is a loud error. The throwaway lands to a LOCAL side ref that is never
-// merged (ADR 0009). Beyond naming the throwaway's temp path, Sanji is
-// pure-prompt — the launched agent crafts every bd/git command, the human only
-// authorizes (§9.2, mirrors Nami's grilling).
+// `prototype`, a defog bead resolved by a throwaway that answers a question
+// during charting (ADR 0017). Prototype is HITL: Launch composes the session
+// opened by a human or the workspace's progression policy, and Run rejects AFK
+// dispatch. The throwaway lands on a local side ref that never merges (ADR 0009).
 package sanji
 
 import (
@@ -33,28 +30,22 @@ func (Sanji) Run(_ contract.Ctx, bead contract.Bead) error {
 	return fmt.Errorf("sanji.Run: kind %q is HITL (prototype), not a loop kind — open it via Launch", bead.Kind)
 }
 
-// Launch composes the one HITL command a human opens for a prototype bead (ADR
-// 0017 §1). The interface is as thin as the bare activation contract — no
-// decision packet, no consolidation (Sanji is not Luffy): one AgentCommand
-// wrapping prototypePrompt. A non-prototype kind is a loud error, mirroring
-// Nami's Launch default.
+// Launch composes one HITL command for a prototype bead (ADR 0017 §1).
 func (Sanji) Launch(ctx contract.Ctx, bead contract.Bead) (contract.LaunchCommand, error) {
 	if bead.Kind != contract.KindPrototype {
 		return nil, fmt.Errorf("sanji.Launch: kind %q is not a launchable HITL kind", bead.Kind)
 	}
-	inv, err := contract.NewInvocation(bead.ID, contexts.FocusUnder(prototypePrompt(bead.ID, git.TempWorktreePath(bead.ID)), bead.ID, bd.Show))
+	b, err := bd.ReadLaunchBead(bead)
+	if err != nil {
+		return nil, err
+	}
+	prompt := contract.WithDecisionSources(prototypePrompt(bead.ID, git.TempWorktreePath(bead.ID)), b.DecisionSourceIDs()...)
+	inv, err := contract.NewInvocation(bead.ID, contexts.FocusByID(prompt, b.Parent, bd.Show))
 	if err != nil {
 		return nil, err
 	}
 	return ctx.Harness().LaunchCommand(inv)
 }
-
-// prototypeSideRef is the local ref a throwaway lands on (ADR 0009/0017 §3). It is
-// keyed on the parent Chart id, which Launch does not carry (contract.Bead is
-// ID+Kind only) — so <chart-id> is a placeholder the agent resolves from the
-// bead's parent, not a Go value. The ref format mirrors route.prototypeRef (named
-// here too, since route's is unexported and contract.Bead carries no parent).
-const prototypeSideRef = "refs/mugicrew/prototypes/<chart-id>"
 
 //go:embed prompts/prototype.md
 var prototypeTmpl string
@@ -70,5 +61,5 @@ var prototypeTmpl string
 // mugicrew's and blocks nothing (ADR 0071). Pure — asserted through the Launch seam test, mirroring
 // Nami's grillingPrompt.
 func prototypePrompt(prototypeID, scratch string) string {
-	return fmt.Sprintf(prototypeTmpl, prototypeID, prototypeSideRef, scratch, contract.DraftInstruction(prototypeID), contract.IntegrateExits(), bd.ObsoleteReason, bd.SupersededReason)
+	return fmt.Sprintf(prototypeTmpl, prototypeID, git.PrototypeRef(prototypeID), scratch, contract.DraftInstruction(prototypeID), contract.IntegrateExits(), bd.ObsoleteReason, bd.SupersededReason, git.PrototypeRef("<chart-id>"))
 }
