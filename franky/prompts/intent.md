@@ -73,19 +73,20 @@ Run worktree setup such as `pnpm install --frozen-lockfile` directly. Run Nx
 Playwright `--list` without starting a browser or server. Inspect the target
 or dry run for actual work. On Linux use the shared lock for cold builds,
 migrations, broad suites such as Corpus `make check` and `make -j check`, and
-heavy integration or browser stacks. Release the lock before separable focused
-checks. Keep inseparable heavy setup, run and cleanup under the lock.
+heavy integration or browser stacks. Hold it through shutdown for required
+Angular `nx serve` or equivalent heavy watch compilation. Release the lock
+before separable focused checks. Keep inseparable heavy setup, run and cleanup
+under the lock.
 Check existing runner evidence first. Group compatible HTTP and browser scenarios
 on the same HEAD in one focused run when the runner supports it. Preserve phase
 order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
 mutable stack across worktrees.
-Run a few focused browser cases and lightweight serving directly with a verified
-build from your worktree that matches the tested revision and local edits. Reuse
-that build while its inputs match. Use a free loopback port dedicated to your
-worker and verify the listener serves that worktree and the tests use its URL.
-Verify exclusive ownership for fixed-port checks. Start lightweight serving
-outside the lock after any heavy setup finishes. Bound readiness waits and
-stop only the server you started when the checks finish.
+After any heavy setup, run lightweight serving and a few focused browser cases
+directly with a verified prebuilt bundle from your worktree. Reuse it while its
+inputs match, including revision and local edits. Use a free loopback port
+dedicated to your worker and verify the listener serves that worktree and tests
+use its URL. Verify exclusive ownership for fixed-port checks. Bound readiness
+waits and stop only the server you started when checks finish.
 
 Capture each check's output and exit status on the first run, before cleanup or
 log display. Record expected control failures and propagate unexpected failures
