@@ -102,7 +102,10 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
    and `timeout=7200000` (ms): the limit also counts the queue.
    Follow background jobs by ID through completion. If the tool backgrounds the
    job, keep the locked command or wrapper in its foreground without a trailing `&`.
-   Never poll by process name or kill by command pattern.
+   Never poll by process name or kill by command pattern. In Claude, never wait on
+   your own background task with a shell loop: end your turn, and its completion
+   notification resumes you. A leftover loop keeps your finished session open. When every
+   required check has finished, stop your remaining background tasks by ID, then report.
    Capture the command's own exit status before shortening output. Stop only
    your server and confirm its listener is gone when the cycle ends, before
    another heavy job, unrelated work or idle waits. Run required typechecks on

@@ -195,7 +195,7 @@ Verify AC8 | ci | type check passes`
 		`AC8 | local | "details browser check passes"`, `AC8 | local | "all browser checks pass together on the final tree"`,
 		`AC8 | ci | "the integration job passes"`, `AC8 | ci | "type check passes"`, "each criterion's distinct outcomes",
 		"A command in an earlier receipt adds no requirement", "File a blocking Critique for missing required local proof", "never ask for that coverage locally",
-		"any pending check with its owner", "no required local suite applies", "End a readiness wait at once when the server process has exited", "Never install through a linked `node_modules`", "the limit also counts the queue", "Include exactly these IDs: AC8"} {
+		"any pending check with its owner", "no required local suite applies", "End a readiness wait at once when the server process has exited", "Never install through a linked `node_modules`", "the limit also counts the queue", "with a shell loop: end your turn, and its completion notification resumes you", "Include exactly these IDs: AC8"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("review prompt missing %q", want)
 		}
