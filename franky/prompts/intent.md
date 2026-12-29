@@ -62,23 +62,35 @@ checks remain on this intermediate slice, report `full_suite.status` as
 Read the repository and effective Spec for assigned checks and expected outcomes.
 Run required combined coverage once on the final tree when this effort owns it.
 Name any outstanding combined check in the handoff.
+Before a required full run, record in the check evidence which workflow rule or
+acceptance criterion requires it and why focused checks and retained evidence
+fall short.
 
 Run ordinary checks directly by default, including Corpus `make check-repository`,
 Python unit tests, focused specs, lightweight Bats, lint and typechecks.
 Run worktree setup such as `pnpm install --frozen-lockfile` directly. Run Nx
 `ci-tags` directly with its `bddgen` dependency when it only lists tests via
 Playwright `--list` without starting a browser or server. Inspect the target
-or dry run for actual work. On Linux share one lock only for heavy work including
-migrations, full builds, broad suites such as Corpus `make check` and `make -j check`,
-and heavy integration or browser stacks.
-Lock only the heavy command and its required setup and cleanup. Bound readiness waits.
+or dry run for actual work. On Linux use the shared lock for cold builds,
+migrations, broad suites such as Corpus `make check` and `make -j check`, and
+heavy integration or browser stacks. Release the lock before separable focused
+checks. Keep inseparable heavy setup, run and cleanup under the lock.
 Check existing runner evidence first. Group compatible HTTP and browser scenarios
 on the same HEAD in one focused run when the runner supports it. Preserve phase
 order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
 mutable stack across worktrees.
+Run a few focused browser cases and lightweight serving directly with a verified
+build from your worktree that matches the tested revision and local edits. Reuse
+that build while its inputs match. Use a free loopback port dedicated to your
+worker and verify the listener serves that worktree and the tests use its URL.
+Verify exclusive ownership for fixed-port checks. Start lightweight serving
+outside the lock after any heavy setup finishes. Bound readiness waits and
+stop only the server you started when the checks finish.
 
-Capture output and exit status on the first run. Keep each run's failure details
-before a shared runner log is overwritten. For direct Nx comparisons,
+Capture each check's output and exit status on the first run, before cleanup or
+log display. Record expected control failures and propagate unexpected failures
+through the wrapper's exit status. Keep failure details before a shared runner
+log is overwritten. For direct Nx comparisons,
 `--output-style=static` can capture those details in each run's own log.
 Use this Bash wrapper only for heavy work. Pass a safe label identifying the
 command or target and scope, followed by the command and its arguments.
@@ -143,9 +155,22 @@ An interrupted log leaves verification pending.
   and effort branches, never invoke Nx `test` or `test-current-schema`
   directly or pass `--skip-nx-cache`. Check the targets in `--dry-run` exist.
   Local web Playwright specs use the separate `caselaw-web-app-e2e:e2e`
-  target per `docs/development/ci-conventions.md`. For explicit exclusions
-  in a shared spec, filter those exact cases and verify the selection with
-  `--list`. A tag or previous failure alone never authorizes an exclusion.
+  target per `docs/development/ci-conventions.md`.
+{{- if eq .VerificationRepo "caselaw-project"}}
+  For mocked cases with relative navigation, prefix only the focused Nx command
+  with `E2E_TARGET=local` and `BASE_URL` set to your verified loopback origin.
+  Pass a narrow Playwright filter with `--args`. Include `--project=local` for
+  `caselaw-web-app-e2e:e2e`, or use `caselaw-web-app-e2e:e2e-bdd` for BDD cases.
+  Check for absolute URLs, inspect Nx dependencies and confirm selection with
+  Playwright `--list`.
+  This drops `serve` and its typecheck dependency and disables retry traces and
+  blob reports by default. Preserve required typechecks, traces and reports.
+  Use the designated runner and inputs for live, fixed-endpoint, incompatible
+  fixture, full and pinned checks.
+{{- end}}
+  For explicit exclusions in a shared spec, filter those exact cases and verify
+  the selection with `--list`. A tag or previous failure alone never authorizes
+  an exclusion.
   If the helper cannot run a required check, use another documented runner only
   when authorized for this worktree under the existing guard rules. Otherwise
   record the verification gap. Lint only changed projects and follow repository

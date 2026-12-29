@@ -107,6 +107,15 @@ func TestPrototypePromptDraftsFogBeforeClose(t *testing.T) {
 	}
 }
 
+func TestPrototypePromptSeparatesHeavySetupFromFocusedChecks(t *testing.T) {
+	flat := strings.Join(strings.Fields(prototypePrompt("ws-proto", "/tmp/mugicrew-wt-1/wt")), " ")
+	if !strings.Contains(flat, "Release the lock before separable focused checks") ||
+		!strings.Contains(flat, "verified build from your worktree") ||
+		!strings.Contains(flat, "Follow background jobs by ID through completion") {
+		t.Error("prototype prompt must separate focused checks and await heavy jobs")
+	}
+}
+
 // Spec mc-3cnhf.70 FR3, FR8, FR10: the prototype's defog create is born discovered-from
 // the prototype, with ordering written in the same create.
 func TestPrototypePromptDefogCreateCarriesDiscoveredFrom(t *testing.T) {

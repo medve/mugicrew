@@ -362,13 +362,25 @@ Spec assigns acceptance criteria, focused checks and any required final
 coverage. Build and Critique run the repository's tools directly, repair
 failures in the same session and report evidence on the committed tree.
 Review checks this evidence against the combined change. Run broad checks
-only where the project or Spec requires them.
+only where the project or Spec requires them. Before a required full run, record
+which workflow rule or acceptance criterion requires it and why focused checks
+and retained evidence fall short.
 
 Run ordinary checks directly. Corpus `make check-repository` runs Python checks.
-Inspect the target or native dry run for migrations, full builds, broad suites
+Inspect the target or native dry run for migrations, cold builds, broad suites
 and heavy integration or browser stacks. On Linux, workers cooperate using
 `time flock --verbose /tmp/mugicrew-heavy.lock <command>` for heavy work only.
 This serializes participating commands across worktrees sharing /tmp.
+Release the lock before separable focused checks. Keep inseparable heavy setup,
+run and cleanup under the lock.
+
+Run a few focused browser cases and lightweight serving directly with a verified
+build from your worktree that matches the tested revision and local edits. Reuse
+that build while its inputs match. Choose a free loopback port dedicated to the
+worker, verify the listener serves that worktree and confirm the URL the tests
+use. Verify exclusive ownership for fixed-port checks. Start lightweight serving
+outside the lock after any heavy setup finishes, and stop only the server you
+started when the checks finish.
 
 Save the exit status before displaying a log excerpt. Include observed lock
 wait and total elapsed time in the check evidence. Prefer foreground commands.

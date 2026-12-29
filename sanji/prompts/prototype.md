@@ -72,17 +72,28 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
    applicable decisions, run a bounded experiment with a relevant control when
    it clarifies the result, and capture the commands, inputs and observed
    outcome. Follow repository setup instructions. Run ordinary dependency setup
-   directly by default. On Linux, use `flock /tmp/mugicrew-heavy.lock` only for
-   heavy work. Hold one lock through a heavy proof's required setup, run and
-   cleanup. Bound readiness waits and individual browser actions separately so a
-   missing control cannot consume the whole case timeout.
+   directly by default. On Linux, use `flock /tmp/mugicrew-heavy.lock` for cold
+   builds, migrations, broad suites and heavy integration or browser stacks.
+   Release the lock before separable focused checks. Keep inseparable heavy
+   setup, run and cleanup under the lock. Before a required full run, record
+   which workflow rule or acceptance criterion requires it and why focused
+   checks and retained evidence fall short.
+
+   Run a few focused browser cases and lightweight serving directly with a
+   verified build from your worktree that matches the tested revision and local
+   edits. Reuse that build while its inputs match. Use a free loopback port
+   dedicated to your worker and verify the listener serves that worktree and
+   the tests use its URL. Verify exclusive ownership for fixed-port checks.
+   Start lightweight serving outside the lock after any heavy setup finishes.
+   Bound readiness waits and individual browser actions separately so a missing
+   control cannot consume the whole case timeout.
 
    Follow background jobs by ID through completion. If the tool backgrounds the
    job, keep the locked command or wrapper in its foreground without a trailing `&`.
    Never poll by process name.
    Capture the command's own exit status before shortening output. Stop only
-   servers you started for the proof once they are no longer needed, without
-   pattern-based kills. When the human explicitly asks for an interactive demo,
+   the server you started when the checks finish, without pattern-based kills.
+   When the human explicitly asks for an interactive demo,
    read crew doc prototype.md for the exploration and handover instructions.
 4. **Capture durable decisions as docs** on effort/%[1]s: an ADR (format:
    crew doc ADR-FORMAT.md, then crew doc sequence-number.md to number it) or a
