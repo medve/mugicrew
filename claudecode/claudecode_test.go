@@ -53,6 +53,7 @@ func TestRunArgsCarryHeadlessFlags(t *testing.T) {
 		"--permission-mode", "acceptEdits",
 		"--allowedTools", "Read,Grep,Glob,Bash,Write,Edit",
 		"--name", "ws-42",
+		"--settings", `{"crossSessionInbound":"accept"}`,
 	} {
 		if !has(args, want) {
 			t.Errorf("runArgs missing %q; got %v", want, args)

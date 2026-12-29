@@ -45,7 +45,7 @@ func (record ClaudeRecording) Check(t *testing.T, result contract.Result, err er
 	want := []string{
 		dir, "-p", inv.Prompt, "--output-format", "json",
 		"--permission-mode", "acceptEdits",
-		"--allowedTools", "Read,Grep,Glob,Bash,Write,Edit",
+		"--allowedTools", "Read,Grep,Glob,Bash,Write,Edit", "--settings", `{"crossSessionInbound":"accept"}`,
 		"--session-id", inv.SessionID,
 	}
 	want = append(want, extraArgs...)

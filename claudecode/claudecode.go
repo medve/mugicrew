@@ -60,6 +60,9 @@ func (b *Backend) runArgs(inv contract.Invocation) []string {
 			"Bash(git status:*)", "Bash(git log:*)", "Bash(git show:*)", "Bash(git diff:*)")
 	} else {
 		args = append(args, "--permission-mode", "acceptEdits", "--allowedTools", "Read,Grep,Glob,Bash,Write,Edit")
+		// Without accept, Claude Code holds a message from a session in bypass mode for
+		// a human approval that a headless worker cannot show, then drops it.
+		args = append(args, "--settings", `{"crossSessionInbound":"accept"}`)
 	}
 	if inv.SessionID != "" {
 		args = append(args, "--session-id", inv.SessionID)
