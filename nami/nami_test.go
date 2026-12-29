@@ -1089,6 +1089,20 @@ func TestSpeccingPromptCarriesForkSpecifics(t *testing.T) {
 	}
 }
 
+func TestSpecTemplateVerificationExample(t *testing.T) {
+	doc := promptguard.Docs(t)["spec-template.md"]
+	if err := bd.ValidateNewPlan(doc); err != nil {
+		t.Fatalf("spec-template.md verification example: %v", err)
+	}
+	plan, err := bd.ParsePlan(doc, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan) != 2 || plan[0].ID != plan[1].ID || plan[0].Method != plan[1].Method {
+		t.Fatalf("want two distinct outcomes for the same ID and method, got %+v", plan)
+	}
+}
+
 // FR 43: speccing an escalated Chart reads the evidence's held Errands into
 // adopted ## Errands entries.
 func TestSpeccingPromptAdoptsHeldErrands(t *testing.T) {
