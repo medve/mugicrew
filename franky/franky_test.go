@@ -282,10 +282,14 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"Keep incompatible fixtures in separate stacks", "Never share a mutable stack across worktrees", "outer `exec` more time", "same cell",
 				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
-				"Release the lock before separable focused checks", "Before a required full run, record in the check evidence",
-				"Hold it through shutdown for required Angular `nx serve` or equivalent heavy watch compilation",
+				"release its lock before running focused checks", "Before a required full run, record in the check evidence",
+				"Run lightweight serving and compatible focused browser checks directly", "across test-only changes",
+				"if available and its build inputs match", "required Angular `nx serve` or equivalent heavy watch compilation",
+				"one job across edits and filters", "heavy lock through shutdown", "while it runs", "without reacquiring the lock",
+				"After changing app build inputs", "verify the changed behavior", "fresh browser state and assertions",
+				"its listener is gone", "before another heavy job", "typechecks on final inputs after any watch has stopped",
 				"broad suites such as Corpus `make check` and `make -j check`",
-				"Run worktree setup such as `pnpm install --frozen-lockfile` directly", "Use this Bash wrapper only for heavy work",
+				"`pnpm install --frozen-lockfile` without `flock`", "Use this Bash wrapper only for heavy work",
 				"Cancel only your own job by ID", "Never poll by process name or kill by command pattern",
 				"Run Nx `ci-tags` directly with its `bddgen` dependency", "Playwright `--list` without starting a browser or server",
 				"a safe command or target label with scope", "Keep credentials and sensitive arguments out of the label",
@@ -294,7 +298,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				`time flock --verbose /tmp/mugicrew-heavy.lock "$@"`, "lock wait and total elapsed time",
 				`|| rc=$? printf 'done: exit=%s\n' "$rc" } >"$log" 2>&1 tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
 				"Rejoin a running check", "`run_in_background=true` and `timeout=7200000` (ms) before launch",
-				"Follow the same tool job by ID to its completion notification and final status", "confirm the locked build passed before serving the bundle", "Only exit 75", "under the same heavy lock",
+				"Follow the same tool job by ID to its completion notification and final status", "locked build passed before serving", "Only exit 75", "under the same heavy lock",
 				"test-db.XXXXXXXX", "/tmp/mugicrew-test-db.mc-" + kind + ".*", "Never poll by process name",
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
@@ -320,8 +324,13 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 
 func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
 	projectGuidance := []string{
+		"first verify your worktree's server is ready",
 		"E2E_TARGET=local",
 		"scripts/worktree-refresh.sh",
+		"pnpm nx run caselaw-web-app:build-ng:development --source-map=false",
+		"import `reqHandler`",
+		"`dist/apps/caselaw-web-app/server/server.mjs`",
+		"bound to `127.0.0.1` on a free port",
 		"env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1",
 		"`--retries=0` in `--args`",
 	}
@@ -334,7 +343,7 @@ func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
 		{VerificationRepo: "other"},
 		{},
 	} {
-		prompt := implementPrompt(args)
+		prompt := strings.Join(strings.Fields(implementPrompt(args)), " ")
 		for _, guidance := range projectGuidance {
 			if strings.Contains(prompt, guidance) != (args.VerificationRepo == "caselaw-project") {
 				t.Errorf("wrong scope for %q in %+v", guidance, args)
@@ -344,7 +353,7 @@ func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
 			t.Error("combined prompt must require evidence on the final tree")
 		}
 	}
-	conflict := conflictPrompt(promptArgs{Base: "deadbeef"})
+	conflict := strings.Join(strings.Fields(conflictPrompt(promptArgs{Base: "deadbeef"})), " ")
 	for _, guidance := range projectGuidance {
 		if strings.Contains(conflict, guidance) {
 			t.Errorf("%q leaked into Conflict", guidance)
