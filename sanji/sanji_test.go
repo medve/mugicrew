@@ -109,11 +109,16 @@ func TestPrototypePromptDraftsFogBeforeClose(t *testing.T) {
 
 func TestPrototypePromptSeparatesHeavySetupFromFocusedChecks(t *testing.T) {
 	flat := strings.Join(strings.Fields(prototypePrompt("ws-proto", "/tmp/mugicrew-wt-1/wt")), " ")
-	if !strings.Contains(flat, "Release the lock before separable focused checks") ||
-		!strings.Contains(flat, "Hold it through shutdown for required Angular `nx serve` or equivalent heavy watch compilation") ||
-		!strings.Contains(flat, "verified prebuilt bundle from your worktree") ||
-		!strings.Contains(flat, "Follow background jobs by ID through completion") {
-		t.Error("prototype prompt must separate focused checks and await heavy jobs")
+	for _, want := range []string{
+		"release its lock before running focused checks", "if available and its build inputs match",
+		"one job across edits and filters", "heavy lock through shutdown", "while it runs", "without reacquiring the lock",
+		"After changing app build inputs", "verify the changed behavior", "fresh browser state and assertions",
+		"typechecks on final inputs", "its listener is gone",
+		"Follow background jobs by ID through completion",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("prototype prompt misses verification guidance %q", want)
+		}
 	}
 }
 

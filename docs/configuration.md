@@ -371,16 +371,20 @@ Inspect the target or native dry run for migrations, cold builds, broad suites
 and heavy integration or browser stacks. On Linux, workers cooperate using
 `time flock --verbose /tmp/mugicrew-heavy.lock <command>` for heavy work only.
 This serializes participating commands across worktrees sharing /tmp.
-Hold it through shutdown for required Angular `nx serve` or equivalent heavy
-watch compilation. Release the lock before separable focused checks. Keep
-inseparable heavy setup, run and cleanup under the lock.
+Keep inseparable heavy setup, run and cleanup under the lock. Finish separable
+heavy setup and release its lock before running focused checks.
 
-After any heavy setup, run lightweight serving and a few focused browser cases
-directly with a verified prebuilt bundle from your worktree. Reuse it while its
-inputs match, including revision and local edits. Choose a free loopback port
-dedicated to the worker, verify the listener serves that worktree and confirm
-the URL the tests use. Verify exclusive ownership for fixed-port checks and
-stop only the server you started when checks finish.
+Run compatible focused browser checks directly. Use a verified bundle from
+the worker's worktree if available and its build inputs match. When app edits
+need a watch, keep one job across edits and filters under the heavy lock through
+shutdown. Read its log for readiness and rebuilds while it runs. Run focused filters against its
+URL without reacquiring the lock. After changing app build inputs, confirm a
+successful rebuild and verify the changed behavior. Use fresh browser state and
+assertions per run. Run required typechecks on final inputs. Use a dedicated free
+loopback port and verify the listener serves that worktree and tests use its URL.
+Confirm exclusive ownership for fixed ports. Bound readiness and rebuild waits.
+Stop only your server and confirm its listener is gone when the cycle ends,
+before unrelated work or idle waits.
 
 Save the exit status before displaying a log excerpt. Include observed lock
 wait and total elapsed time in the check evidence. Prefer foreground for unlocked

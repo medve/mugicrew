@@ -68,27 +68,33 @@ fall short.
 
 Run ordinary checks directly by default, including Corpus `make check-repository`,
 Python unit tests, focused specs, lightweight Bats, lint and typechecks.
-Run worktree setup such as `pnpm install --frozen-lockfile` directly. Run Nx
+Run worktree setup such as `pnpm install --frozen-lockfile` without `flock`. Run Nx
 `ci-tags` directly with its `bddgen` dependency when it only lists tests via
 Playwright `--list` without starting a browser or server. Inspect the target
 or dry run for actual work. On Linux use the shared lock for cold builds,
 migrations, broad suites such as Corpus `make check` and `make -j check`, and
-heavy integration or browser stacks. Hold it through shutdown for required
-Angular `nx serve` or equivalent heavy watch compilation. Release the lock
-before separable focused checks. Keep inseparable heavy setup, run and cleanup
-under the lock.
+heavy integration or browser stacks. Keep inseparable heavy setup, run and
+cleanup under the lock. Finish separable heavy setup and release its lock
+before running focused checks.
 Check existing runner evidence first. Group compatible HTTP and browser scenarios
 on the same HEAD in one focused run when the runner supports it. Preserve phase
 order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
 mutable stack across worktrees.
-Run lightweight serving and a few focused browser cases directly with a verified
-prebuilt bundle from your worktree while inputs match, including revision and local
-edits. If Storybook needs a build, confirm the locked build passed before serving
-the bundle, waiting for readiness and running focused checks directly. Nx
-Storybook targets that build are heavy. Use a free loopback port dedicated to
-your worker and verify the listener serves that worktree and tests use its URL.
-Verify exclusive ownership for fixed-port checks. Bound readiness waits and
-stop only the server you started when checks finish.
+
+Run compatible focused browser checks directly. Use a verified bundle from your
+worktree if available and its build inputs match, including configuration and
+local edits. Reuse it across test-only changes. Confirm any needed locked build
+passed before serving. Storybook builds are heavy too.
+When app edits need a watch, keep one job across edits and filters under the
+heavy lock through shutdown. Read its log for readiness and rebuilds while it
+runs. Run focused filters against its URL without reacquiring the lock. After
+changing app build inputs, confirm a successful rebuild and verify the changed
+behavior. Use fresh browser state and assertions per run. Run required typechecks
+on final inputs.
+Use a dedicated free loopback port and verify the listener serves your worktree
+and tests use its URL. Confirm exclusive ownership for fixed ports. Bound
+readiness and rebuild waits. Stop only your server and confirm its listener
+is gone when the cycle ends, before unrelated work or idle waits.
 
 Capture each check's output and exit status on the first run, before cleanup or
 log display. Record expected control failures and propagate unexpected failures
@@ -163,18 +169,24 @@ An interrupted log leaves verification pending.
   If Nx is needed and the install is missing or stale, run `scripts/worktree-refresh.sh`
   directly on the clean linked worktree before tracked edits. Reuse valid installs
   and preserve existing edits.
-  If a separate Angular server is needed and supports an ephemeral port, use the
-  existing lock with `env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1`.
-  Verify ownership at the URL printed after binding.
-  For mocked cases with relative navigation, prefix only the focused Nx command
-  with `E2E_TARGET=local` and `BASE_URL` set to the verified loopback origin. Pass
-  a narrow filter in `--args`, including `--project=local` for `caselaw-web-app-e2e:e2e`.
+  For mocked cases with relative navigation, first verify your worktree's server
+  is ready. Then prefix only the focused Nx command with `E2E_TARGET=local` and
+  `BASE_URL` set to its verified loopback origin. Pass a narrow filter in `--args`,
+  including `--project=local` for `caselaw-web-app-e2e:e2e`.
   Use `caselaw-web-app-e2e:e2e-bdd` for BDD. For optional local controls intended
   to fail, include `--retries=0` in `--args` unless retries or retry traces are
   required. Confirm the expected assertion failed. Check for absolute URLs, inspect Nx
   dependencies and confirm selection with Playwright `--list`. This drops `serve`
   and its typecheck dependency and disables retry traces and blob reports by
   default. Preserve required typechecks, traces and reports.
+  To serve a matching bundle for those mocked checks, import `reqHandler` from
+  the worktree's `dist/apps/caselaw-web-app/server/server.mjs` into a temporary
+  `node:http` listener bound to `127.0.0.1` on a free port. If repeated checks on
+  stable inputs justify building a missing bundle, use the cacheable CI command
+  `pnpm nx run caselaw-web-app:build-ng:development --source-map=false`.
+  For a required Angular watch with ephemeral-port support, use the existing
+  lock with `env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1`.
+  Verify ownership at the URL printed after binding.
   Use the designated runner and inputs for live, fixed-endpoint, incompatible
   fixture, full and pinned checks.
 {{- end}}

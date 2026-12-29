@@ -74,24 +74,28 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
    outcome. Follow repository setup instructions. Run ordinary dependency setup
    directly by default. On Linux, use `flock /tmp/mugicrew-heavy.lock` for cold
    builds, migrations, broad suites and heavy integration or browser stacks.
-   Hold it through shutdown for required Angular `nx serve` or equivalent heavy
-   watch compilation. Release the lock before separable focused checks. Keep
-   inseparable heavy setup, run and cleanup under the lock. Before a required
-   full run, name the workflow rule or acceptance criterion that requires it
-   and explain why focused checks and retained evidence fall short.
+   Keep inseparable heavy setup, run and cleanup under the lock. Finish separable
+   heavy setup and release its lock before running focused checks. Before a
+   required full run, name the workflow rule or acceptance criterion that requires
+   it and explain why focused checks and retained evidence fall short.
 
-   After any heavy setup, run lightweight serving and a few focused browser
-   cases directly with a verified prebuilt bundle from your worktree. Reuse it
-   while its inputs match, including revision and local edits. Use a free
-   loopback port dedicated to your worker and verify the listener serves that
-   worktree and tests use its URL. Verify exclusive ownership for fixed-port checks.
-   Bound readiness waits and individual browser actions separately.
+   Run compatible focused browser checks directly. Use a verified bundle from
+   your worktree if available and its build inputs match. When app edits need a
+   watch, keep one job across edits and filters under the heavy lock through
+   shutdown. Read its log for readiness and rebuilds while it runs. Run focused filters against
+   its URL without reacquiring the lock. After changing app build inputs, confirm
+   a successful rebuild and verify the changed behavior. Use fresh browser state
+   and assertions per run. Run required typechecks on final inputs.
+   Use a dedicated free loopback port and verify the listener serves your worktree
+   and tests use its URL. Confirm exclusive ownership for fixed ports. Bound
+   readiness and rebuild waits and individual browser actions.
 
    Follow background jobs by ID through completion. If the tool backgrounds the
    job, keep the locked command or wrapper in its foreground without a trailing `&`.
-   Never poll by process name.
+   Never poll by process name or kill by command pattern.
    Capture the command's own exit status before shortening output. Stop only
-   the server you started when the checks finish, without pattern-based kills.
+   your server and confirm its listener is gone when the cycle ends, before
+   unrelated work or idle waits.
    When the human explicitly asks for an interactive demo,
    read crew doc prototype.md for the exploration and handover instructions.
 4. **Capture durable decisions as docs** on effort/%[1]s: an ADR (format:
