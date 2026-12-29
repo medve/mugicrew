@@ -383,7 +383,9 @@ the URL the tests use. Verify exclusive ownership for fixed-port checks and
 stop only the server you started when checks finish.
 
 Save the exit status before displaying a log excerpt. Include observed lock
-wait and total elapsed time in the check evidence. Prefer foreground commands.
+wait and total elapsed time in the check evidence. Prefer foreground for unlocked
+checks. Where supported, start locked work as a background tool job with its
+command in the job's foreground.
 For asynchronous runners cover the actual work and wait for the final result
 in the native log. Use the repository's own cleanup.
 

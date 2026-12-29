@@ -81,21 +81,27 @@ Check existing runner evidence first. Group compatible HTTP and browser scenario
 on the same HEAD in one focused run when the runner supports it. Preserve phase
 order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
 mutable stack across worktrees.
-After any heavy setup, run lightweight serving and a few focused browser cases
-directly with a verified prebuilt bundle from your worktree. Reuse it while its
-inputs match, including revision and local edits. Use a free loopback port
-dedicated to your worker and verify the listener serves that worktree and tests
-use its URL. Verify exclusive ownership for fixed-port checks. Bound readiness
-waits and stop only the server you started when checks finish.
+Run lightweight serving and a few focused browser cases directly with a verified
+prebuilt bundle from your worktree while inputs match, including revision and local
+edits. If Storybook needs a build, confirm the locked build passed before serving
+the bundle, waiting for readiness and running focused checks directly. Nx
+Storybook targets that build are heavy. Use a free loopback port dedicated to
+your worker and verify the listener serves that worktree and tests use its URL.
+Verify exclusive ownership for fixed-port checks. Bound readiness waits and
+stop only the server you started when checks finish.
 
 Capture each check's output and exit status on the first run, before cleanup or
 log display. Record expected control failures and propagate unexpected failures
 through the wrapper's exit status. Keep failure details before a shared runner
 log is overwritten. For direct Nx comparisons,
 `--output-style=static` can capture those details in each run's own log.
-Use this Bash wrapper only for heavy work. Pass a safe label identifying the
-command or target and scope, followed by the command and its arguments.
-Keep credentials and sensitive arguments out of the label.
+Prefer foreground runs for unlocked checks. For heavy Claude Bash jobs set
+`run_in_background=true` and `timeout=7200000` (ms) before launch. Elsewhere
+request background execution and the same timeout where supported. Keep the
+command or wrapper in the tool job's foreground without a trailing `&`.
+Use this Bash wrapper only for heavy work. Pass a safe command or target label
+with scope, then the command and arguments. Keep credentials and sensitive
+arguments out of the label.
 
     (( $# >= 2 )) && [[ $1 =~ [[:alnum:]] ]] || { printf 'Pass a safe check label and the command.\n' >&2; exit 2; }
     target=$1
@@ -112,22 +118,18 @@ Keep credentials and sensitive arguments out of the label.
     tail -n 20 "$log"
     exit "$rc"
 
-Include lock wait and total elapsed time in the existing check evidence when
-available. Prefer foreground runs for unlocked checks. For commands using `flock`,
-request background execution up front with a 120-minute timeout (7200000 ms)
-where supported. Keep the locked command or wrapper in the tool job's foreground
-without a trailing `&`. Keep the lock through completion and read the final status.
-Project `--background` and `--full` report `done: exit=N` in the job log. A successful
-launch proves only that the job started. Never rerun just to collect timing.
-On resume, check the previous job by ID first, then look for `test-db.*` logs in
-this checkout's Git directory. For a read-only Git directory also check
-`/tmp/mugicrew-test-db.{{.BeadID}}.*`. Rejoin a running check by its job ID.
-If status is unclear, a writer on the exact log (`lsof -nP -- "$log"` if available)
-shows the check is active. A quiet log or no visible writer does not prove exit.
-Confirm the prior attempt has stopped before repeating.
-If the tool moves a command to the background, wait for its completion
-notification. Cancel only your own job by ID. Never poll by process name
-or kill by command pattern. Do not launch a duplicate.
+Keep the lock through heavy completion. Follow the same tool job by ID to its
+completion notification and final status. Never poll for its wrapper marker in
+a second shell. For Project `--background` and `--full`, wait for `done: exit=N`
+in the native job log.
+Record observed lock wait and total elapsed time in the existing evidence. Never
+rerun just to collect timing.
+On resume, check the job ID first. Rejoin a running check. Then check `test-db.*`
+logs in this checkout's Git directory or `/tmp/mugicrew-test-db.{{.BeadID}}.*` if
+it is read-only. When status is unclear, a writer on the exact log
+(`lsof -nP -- "$log"` if available) shows activity. Silence or no visible writer
+does not prove exit. Confirm the prior attempt stopped before repeating.
+Cancel only your own job by ID. Never poll by process name or kill by command pattern.
 For long commands with nested waits, give the outer `exec` more time than
 the inner `write_stdin` (e.g. 60 s outside, 55 s inside). If the outer call
 yields, use `wait` on the same cell with a long interval.
