@@ -81,20 +81,22 @@ on the same HEAD in one focused run when the runner supports it. Preserve phase
 order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
 mutable stack across worktrees.
 
-Run compatible focused browser checks directly. Use a verified bundle from your
-worktree if available and its build inputs match, including configuration and
-local edits. Reuse it across test-only changes. Confirm any needed locked build
-passed before serving. Storybook builds are heavy too.
-When app edits need a watch, keep one job across edits and filters under the
-heavy lock through shutdown. Read its log for readiness and rebuilds while it
-runs. Run focused filters against its URL without reacquiring the lock. After
-changing app build inputs, confirm a successful rebuild and verify the changed
-behavior. Use fresh browser state and assertions per run. Run required typechecks
-on final inputs.
+Run lightweight serving and compatible focused browser checks directly. Use a
+verified bundle from your worktree if available and its build inputs match,
+including configuration and local edits. Reuse it across test-only changes.
+Confirm any needed locked build passed before serving. Storybook builds are
+heavy too.
+For required Angular `nx serve` or equivalent heavy watch compilation, keep
+one job across edits and filters under the heavy lock through shutdown. Read its
+log for readiness and rebuilds while it runs. Run focused filters against its
+URL without reacquiring the lock. After changing app build inputs, confirm a
+successful rebuild and verify the changed behavior. Use fresh browser state and
+assertions per run.
 Use a dedicated free loopback port and verify the listener serves your worktree
 and tests use its URL. Confirm exclusive ownership for fixed ports. Bound
-readiness and rebuild waits. Stop only your server and confirm its listener
-is gone when the cycle ends, before unrelated work or idle waits.
+readiness and rebuild waits. Stop only your server and confirm its listener is
+gone when the cycle ends, before another heavy job, unrelated work or idle waits.
+Run required typechecks on final inputs after any watch has stopped.
 
 Capture each check's output and exit status on the first run, before cleanup or
 log display. Record expected control failures and propagate unexpected failures

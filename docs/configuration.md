@@ -374,17 +374,19 @@ This serializes participating commands across worktrees sharing /tmp.
 Keep inseparable heavy setup, run and cleanup under the lock. Finish separable
 heavy setup and release its lock before running focused checks.
 
-Run compatible focused browser checks directly. Use a verified bundle from
-the worker's worktree if available and its build inputs match. When app edits
-need a watch, keep one job across edits and filters under the heavy lock through
-shutdown. Read its log for readiness and rebuilds while it runs. Run focused filters against its
-URL without reacquiring the lock. After changing app build inputs, confirm a
-successful rebuild and verify the changed behavior. Use fresh browser state and
-assertions per run. Run required typechecks on final inputs. Use a dedicated free
-loopback port and verify the listener serves that worktree and tests use its URL.
+Run lightweight serving and compatible focused browser checks directly. Use a
+verified bundle from the worker's worktree if available and its build inputs
+match. For required Angular `nx serve` or equivalent heavy watch compilation,
+keep one job across edits and filters under the heavy lock through shutdown.
+Read its log for readiness and rebuilds while it runs. Run focused filters
+against its URL without reacquiring the lock. After changing app build inputs,
+confirm a successful rebuild and verify the changed behavior. Use fresh browser
+state and assertions per run. Use a dedicated free loopback port and verify the
+listener serves that worktree and tests use its URL.
 Confirm exclusive ownership for fixed ports. Bound readiness and rebuild waits.
 Stop only your server and confirm its listener is gone when the cycle ends,
-before unrelated work or idle waits.
+before another heavy job, unrelated work or idle waits. Run required typechecks
+on final inputs after any watch has stopped.
 
 Save the exit status before displaying a log excerpt. Include observed lock
 wait and total elapsed time in the check evidence. Prefer foreground for unlocked

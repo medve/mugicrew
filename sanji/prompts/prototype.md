@@ -79,13 +79,14 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
    required full run, name the workflow rule or acceptance criterion that requires
    it and explain why focused checks and retained evidence fall short.
 
-   Run compatible focused browser checks directly. Use a verified bundle from
-   your worktree if available and its build inputs match. When app edits need a
-   watch, keep one job across edits and filters under the heavy lock through
-   shutdown. Read its log for readiness and rebuilds while it runs. Run focused filters against
+   Run lightweight serving and compatible focused browser checks directly. Use
+   a verified bundle from your worktree if available and its build inputs match.
+   For required Angular `nx serve` or equivalent heavy watch compilation, keep
+   one job across edits and filters under the heavy lock through shutdown. Read
+   its log for readiness and rebuilds while it runs. Run focused filters against
    its URL without reacquiring the lock. After changing app build inputs, confirm
    a successful rebuild and verify the changed behavior. Use fresh browser state
-   and assertions per run. Run required typechecks on final inputs.
+   and assertions per run.
    Use a dedicated free loopback port and verify the listener serves your worktree
    and tests use its URL. Confirm exclusive ownership for fixed ports. Bound
    readiness and rebuild waits and individual browser actions.
@@ -95,7 +96,8 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
    Never poll by process name or kill by command pattern.
    Capture the command's own exit status before shortening output. Stop only
    your server and confirm its listener is gone when the cycle ends, before
-   unrelated work or idle waits.
+   another heavy job, unrelated work or idle waits. Run required typechecks on
+   final inputs after any watch has stopped.
    When the human explicitly asks for an interactive demo,
    read crew doc prototype.md for the exploration and handover instructions.
 4. **Capture durable decisions as docs** on effort/%[1]s: an ADR (format:

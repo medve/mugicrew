@@ -111,9 +111,10 @@ func TestPrototypePromptSeparatesHeavySetupFromFocusedChecks(t *testing.T) {
 	flat := strings.Join(strings.Fields(prototypePrompt("ws-proto", "/tmp/mugicrew-wt-1/wt")), " ")
 	for _, want := range []string{
 		"release its lock before running focused checks", "if available and its build inputs match",
+		"Run lightweight serving and compatible focused browser checks directly", "required Angular `nx serve` or equivalent heavy watch compilation",
 		"one job across edits and filters", "heavy lock through shutdown", "while it runs", "without reacquiring the lock",
 		"After changing app build inputs", "verify the changed behavior", "fresh browser state and assertions",
-		"typechecks on final inputs", "its listener is gone",
+		"its listener is gone", "before another heavy job", "typechecks on final inputs after any watch has stopped",
 		"Follow background jobs by ID through completion",
 	} {
 		if !strings.Contains(flat, want) {
