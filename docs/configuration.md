@@ -376,9 +376,12 @@ heavy setup and release its lock before running focused checks.
 
 Run lightweight serving and compatible focused browser checks directly. Use a
 verified bundle from the worker's worktree if available and its build inputs
-match. For required Angular `nx serve` or equivalent heavy watch compilation,
-keep one job across edits and filters under the heavy lock through shutdown.
-Read its log for readiness and rebuilds while it runs. Run focused filters
+match. For browser checks hold the heavy lock only to compile: build once, release
+the lock, then serve the finished bundle and run filters without it. A compiling dev server (Angular
+`nx serve`, Storybook dev) is for checks that need the dev server itself or for
+several app edits in a row. It runs under the lock with `timeout --foreground -k 30s 10m`, so a cancelled job leaves no
+server holding the lock, and stops
+before analysis or idle waits. Run focused filters
 against its URL without reacquiring the lock. After changing app build inputs,
 confirm a successful rebuild and verify the changed behavior. Use fresh browser
 state and assertions per run. Use a dedicated free loopback port and verify the
@@ -391,7 +394,8 @@ on final inputs after any watch has stopped.
 Save the exit status before displaying a log excerpt. Include observed lock
 wait and total elapsed time in the check evidence. Prefer foreground for unlocked
 checks. Where supported, start locked work as a background tool job with its
-command in the job's foreground.
+command in the job's foreground. Give it the longest time limit the tool allows,
+because the limit also counts the queue.
 For asynchronous runners cover the actual work and wait for the final result
 in the native log. Use the repository's own cleanup.
 

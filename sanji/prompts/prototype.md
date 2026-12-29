@@ -81,16 +81,24 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
 
    Run lightweight serving and compatible focused browser checks directly. Use
    a verified bundle from your worktree if available and its build inputs match.
-   For required Angular `nx serve` or equivalent heavy watch compilation, keep
-   one job across edits and filters under the heavy lock through shutdown. Read
-   its log for readiness and rebuilds while it runs. Run focused filters against
-   its URL without reacquiring the lock. After changing app build inputs, confirm
-   a successful rebuild and verify the changed behavior. Use fresh browser state
-   and assertions per run.
+   For browser checks, hold the heavy lock only to compile, not to serve the
+   bundle or run filters: other workers wait. Build once under the lock, let the
+   job exit, then serve the finished bundle without the lock. Broad suites and
+   inseparable stacks stay under the lock. Use a compiling dev server
+   (Angular `nx serve`, Storybook dev) only when the check needs the dev server
+   itself or you are making several app edits in a row. Run it under the lock as
+   `timeout --foreground -k 30s 10m pnpm exec <command>`, and stop it before you
+   analyze results or wait. Exit 124 or 137 means the limit stopped the server:
+   rerun any check it interrupted. Run
+   focused filters against its URL without reacquiring the lock. After changing
+   app build inputs, confirm a successful rebuild and verify the changed
+   behavior. Use fresh browser state and assertions per run.
    Use a dedicated free loopback port and verify the listener serves your worktree
    and tests use its URL. Confirm exclusive ownership for fixed ports. Bound
    readiness and rebuild waits and individual browser actions.
 
+   Every Claude Bash call that takes the heavy lock needs `run_in_background=true`
+   and `timeout=7200000` (ms): the limit also counts the queue.
    Follow background jobs by ID through completion. If the tool backgrounds the
    job, keep the locked command or wrapper in its foreground without a trailing `&`.
    Never poll by process name or kill by command pattern.

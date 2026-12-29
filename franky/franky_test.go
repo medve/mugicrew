@@ -284,8 +284,8 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
 				"release its lock before running focused checks", "Before a required full run, record in the check evidence",
 				"Run lightweight serving and compatible focused browser checks directly", "across test-only changes",
-				"if available and its build inputs match", "required Angular `nx serve` or equivalent heavy watch compilation",
-				"one job across edits and filters", "heavy lock through shutdown", "while it runs", "without reacquiring the lock",
+				"if available and its build inputs match", "hold the heavy lock only to compile, not to serve the bundle or run filters", "Broad suites and inseparable stacks stay under the lock",
+				"only when the check needs the dev server itself", "`timeout --foreground -k 30s 10m pnpm exec <command>`", "without reacquiring the lock",
 				"After changing app build inputs", "verify the changed behavior", "fresh browser state and assertions",
 				"its listener is gone", "before another heavy job", "typechecks on final inputs after any watch has stopped",
 				"broad suites such as Corpus `make check` and `make -j check`",
@@ -298,7 +298,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"Reuse only proven unchanged checks", "Rerun if uncertain or if fresh execution on this revision is required",
 				`time flock --verbose /tmp/mugicrew-heavy.lock "$@"`, "lock wait and total elapsed time",
 				`|| rc=$? printf 'done: exit=%s\n' "$rc" } >"$log" 2>&1 tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
-				"Rejoin a running check", "`run_in_background=true` and `timeout=7200000` (ms) before launch",
+				"Rejoin a running check", "`run_in_background=true` and `timeout=7200000` (ms): the limit also counts the queue",
 				"Follow the same tool job by ID to its completion notification and final status", "locked build passed before serving", "Only exit 75", "under the same heavy lock",
 				"test-db.XXXXXXXX", "/tmp/mugicrew-test-db.mc-" + kind + ".*", "Never poll by process name",
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
@@ -328,11 +328,12 @@ func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
 		"first verify your worktree's server is ready",
 		"E2E_TARGET=local",
 		"`scripts/worktree-refresh.sh` without `flock` on the clean linked worktree before tracked edits",
-		"pnpm nx run caselaw-web-app:build-ng:development --source-map=false",
+		"build it with the heavy wrapper and the cacheable CI command `pnpm nx run caselaw-web-app:build-ng:development --source-map=false`",
 		"import `reqHandler`",
 		"`dist/apps/caselaw-web-app/server/server.mjs`",
 		"bound to `127.0.0.1` on a free port",
-		"use the existing heavy wrapper with `env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1 --output-style=stream`",
+		"Open it as `http://localhost:<port>`",
+		"use the existing heavy wrapper with `timeout --foreground -k 30s 10m env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1 --output-style=stream`",
 		"Confirm HTTP readiness at the listener owned by your worktree's serve process, even if the log is quiet or colored",
 		"`--retries=0` in `--args`",
 	}
@@ -654,7 +655,7 @@ func TestFrankyVerificationAdviceForSpec(t *testing.T) {
 				for _, want := range []string{
 					`TARGET_URL="${storybook_url:?set the verified local Storybook URL}" pnpm exec test-storybook`,
 					`--config-dir libs/storybook-host/.storybook --maxWorkers 1 "${story_file_pattern:?set the story file path}"`,
-					"--listTests", "nonempty selection", "pnpm typecheck", "full Storybook CI job",
+					"--listTests", "`pnpm nx run storybook-host:build-storybook`", "nonempty selection", "pnpm typecheck", "full Storybook CI job",
 				} {
 					if !strings.Contains(prompt, want) {
 						t.Errorf("library prompt is missing %q", want)
