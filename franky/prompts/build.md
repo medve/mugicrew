@@ -150,11 +150,12 @@ check and again right before your result:
     git merge-base --is-ancestor checkpoint/{{.Checkpoint}} HEAD && echo current || echo moved
 
 If it moved, compare `git merge-base {{"{{"}}MAINLINE{{"}}"}} HEAD` with
-`git merge-base {{"{{"}}MAINLINE{{"}}"}} checkpoint/{{.Checkpoint}}`. If they match, merge the
-tip into your effort branch in this session. Preserve the slice's work and the
-Checkpoint's changes. Rerun only checks whose inputs changed, then report the new HEAD.
-If they differ, the Checkpoint has a new mainline base: do not merge or start another
-heavy check. Report what you verified, and Franky realigns the effort.
+`git merge-base {{"{{"}}MAINLINE{{"}}"}} checkpoint/{{.Checkpoint}}`, then merge the tip into your effort
+branch in this session. Preserve the slice's work and the Checkpoint's changes.
+If the two bases matched, rerun the checks whose inputs changed, under the reuse rules
+above, and report the new HEAD. If they differed, the Checkpoint has a new mainline
+base and needs a new session: start no heavy check and return `retry` with cause
+`local-check`, naming the merged HEAD, the tested HEAD and its receipts.
 {{- end}}
 {{end}}Do not run `mugicrew integrate` yourself.
 

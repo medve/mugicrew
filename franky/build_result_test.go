@@ -495,8 +495,8 @@ func TestBuildPromptChecksForMovedCheckpoint(t *testing.T) {
 	}
 	plain := strings.Join(strings.Fields(inv.Prompt), " ")
 	for _, want := range []string{check, "before each heavy final check and again right before your result",
-		" HEAD` with `git merge-base ", "Rerun only checks whose inputs changed, then report the new HEAD",
-		"do not merge or start another heavy check"} {
+		" HEAD` with `git merge-base ", "then merge the tip into your effort branch in this session", "rerun the checks whose inputs changed, under the reuse rules above, and report the new HEAD",
+		"start no heavy check and return `retry` with cause `local-check`"} {
 		if !strings.Contains(plain, want) {
 			t.Errorf("build prompt lacks %q", want)
 		}
