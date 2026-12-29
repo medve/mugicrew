@@ -88,14 +88,15 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
    (Angular `nx serve`, Storybook dev) only when the check needs the dev server
    itself or you are making several app edits in a row. Run it under the lock as
    `timeout --foreground -k 30s 10m pnpm exec <command>`, and stop it before you
-   analyze results or wait. Exit 124 or 137 means the limit stopped the server:
-   rerun any check it interrupted. Run
+   analyze results or wait. Exit 124, or 137 after about 10 minutes, means the
+   limit stopped the server: rerun any check it interrupted. Run
    focused filters against its URL without reacquiring the lock. After changing
    app build inputs, confirm a successful rebuild and verify the changed
    behavior. Use fresh browser state and assertions per run.
    Use a dedicated free loopback port and verify the listener serves your worktree
    and tests use its URL. Confirm exclusive ownership for fixed ports. Bound
-   readiness and rebuild waits and individual browser actions.
+   readiness and rebuild waits and individual browser actions. End a readiness wait
+   at once when the server process has exited.
 
    Every Claude Bash call that takes the heavy lock needs `run_in_background=true`
    and `timeout=7200000` (ms): the limit also counts the queue.

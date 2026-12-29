@@ -94,13 +94,14 @@ Use a compiling dev server (Angular `nx serve`, Storybook dev) only when the che
 needs the dev server itself or you are making several app edits in a row. Run it
 under the lock as `timeout --foreground -k 30s 10m pnpm exec <command>`, and stop it
 before you analyze results or wait. The limit includes its typecheck and first
-compile. Exit 124 or 137 means the limit stopped the server: rerun any check it
-interrupted. Run focused filters against its URL without reacquiring the lock.
+compile. Exit 124, or 137 after about 10 minutes, means the limit stopped the server:
+rerun any check it interrupted. An earlier 137 may be an out-of-memory kill. Run focused filters against its URL without reacquiring the lock.
 After changing app build inputs, confirm a successful rebuild and verify the
 changed behavior. Use fresh browser state and assertions per run.
 Use a dedicated free loopback port and verify the listener serves your worktree
 and tests use its URL. Confirm exclusive ownership for fixed ports. Bound
-readiness and rebuild waits. Stop only your server and confirm its listener is
+readiness and rebuild waits, and end them at once when the server process has exited.
+Stop only your server and confirm its listener is
 gone when the cycle ends, before another heavy job, unrelated work or idle waits.
 Run required typechecks on final inputs after any watch has stopped.
 

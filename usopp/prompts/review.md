@@ -110,6 +110,16 @@ checks pending with their owner and next step.
 For permitted read-only checks follow the repository's runner rules. In
 caselaw-project use `test-run.sh` for supported files. Never run a full suite during Review.
 
+Other workers wait on `/tmp/mugicrew-heavy.lock`. For a browser check first reuse a
+bundle whose build inputs match the pin. Otherwise check that the install works, then
+build once with `flock /tmp/mugicrew-heavy.lock <build command>` and the Nx cache on.
+After the lock is released, serve the finished bundle and run the filters without it.
+If the check needs the dev server itself, start it under the lock with
+`timeout --foreground -k 30s 10m pnpm exec <command>`. End a readiness wait at once when
+the server process has exited. Build the base tree only if the finding depends on
+comparing the two. Every Claude Bash call that takes the lock needs
+`run_in_background=true` and `timeout=7200000` (ms): the limit also counts the queue.
+
 An empty diff is a valid result only when a closed Build or Critique carries
 `evidence_only` metadata. Judge its recorded evidence against every criterion, and
 file a blocking Critique for each group that is missing or unproven.
