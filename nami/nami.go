@@ -1284,8 +1284,8 @@ func mergeBehindEmptyLand(chart bd.Bead, sha string) (string, error) {
 const (
 	ConflictRebase      = "rebase-conflict"
 	ConflictNumberClash = "number-clash"
-	// ConflictRequested is a human-filed rebase onto the pinned base (ADR 0262): no
-	// failed land stands behind it, and a clean rebase is a complete result.
+	// ConflictRequested is a rebase onto the pinned base (ADR 0262).
+	// A clean rebase is a complete result.
 	ConflictRequested = "requested"
 	// ConflictReplay is a respin's conflicting seed replay (Spec mc-d8xi1 D6): Base: is
 	// the mainline the respin was cut at, Tip: the stranded branch's old head, and
@@ -1331,7 +1331,7 @@ func ChartConflictBody(chartID, base, tip, variant string, clashes []string) str
 	intro += ` (ADR 0011 (mugicrew-chart-conflict-policy), ADR 0219 (mugicrew-the-adr…)). It is resolved AFK; closing it
 re-drains the Chart and reconcileChart re-lands it.`
 	if variant == ConflictRequested {
-		intro = "Requested rebase (ADR 0262 (mugicrew-a-requested-rebase-is-a-human-filed-conflict-variant…)): a human asked for this Chart to be rebased onto mainline;\nit is not a land conflict. It is resolved AFK; closing it re-drains the Chart."
+		intro = "Requested rebase (ADR 0262 (mugicrew-a-requested-rebase-is-a-human-filed-conflict-variant…)): the Chart needs a rebase onto mainline;\nit is not a land conflict. It is resolved AFK; closing it re-drains the Chart."
 	}
 	body := fmt.Sprintf(`%s
 

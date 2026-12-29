@@ -65,9 +65,9 @@ resolution leaves two numbered files sharing a number, also renumber as below.
 
 ## Variant: requested
 
-A human asked for this rebase; no land failed. Rebase the Chart branch onto the
-carried base exactly as for `rebase-conflict` and resolve any conflicts. A clean
-rebase with nothing to resolve is a complete result: end with `Resolved:`.
+Rebase the Chart branch onto the carried base exactly as for `rebase-conflict`
+and resolve any conflicts. A clean rebase with nothing to resolve is a complete
+result: end with `Resolved:`.
 
 ## Variant: gate-failed
 

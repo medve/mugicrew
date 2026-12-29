@@ -79,7 +79,7 @@ func TestPipelineFailureNamesNestedMR(t *testing.T) {
 						title, body = rows[0].Title, rows[0].Description
 					}
 				} else {
-					_, err = pipelineFailed(g.Bead("ws-land"), cp, legs{mrPath: path}, pl)
+					_, err = pipelineFailed(g.Bead("ws-land"), cp, legs{mrPath: path}, "", &forge.MR{HeadPipeline: &pl})
 					if holds := holdsOn(t, "ws-cp"); err == nil && len(holds) == 1 {
 						title, body = holds[0].Title, holds[0].Description
 					}

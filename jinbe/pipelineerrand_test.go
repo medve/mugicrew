@@ -34,7 +34,7 @@ func pipelineErrandBody(t *testing.T, name, path string, kind contract.Kind, rea
 		l.Description += "\nMR: !7\nMR link: https://gl/mr/7\nRetried: pipeline 42\n"
 		cp := bd.Bead{ID: "ws-cp", Kind: kind, Title: "Ship", Status: "in_progress"}
 		g := seedLandingRig(t, r, l, cp)
-		_, err = pipelineFailed(g.Bead("ws-land"), cp, legs{mrPath: path}, pl)
+		_, err = pipelineFailed(g.Bead("ws-land"), cp, legs{mrPath: path}, "", &forge.MR{HeadPipeline: &pl})
 		if holds := holdsOn(t, "ws-cp"); err == nil && len(holds) == 1 {
 			body = holds[0].Description
 		}
