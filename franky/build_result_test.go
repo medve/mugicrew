@@ -266,6 +266,16 @@ func TestNoChangeIsOfferedToBuildsButNotToPinnedCritiqueRewrites(t *testing.T) {
 	if !foundReport {
 		t.Fatal("the JSON report must apply only when the bead remains open")
 	}
+	flatReport := strings.Join(strings.Fields(report), " ")
+	for _, instruction := range []string{
+		"Franky reads only the last answer",
+		"end every reply with the complete current result even if unchanged",
+		"An invalid result may consume the one automatic verification retry",
+	} {
+		if !strings.Contains(flatReport, instruction) {
+			t.Errorf("result instructions missing %q", instruction)
+		}
+	}
 	if !strings.Contains(verdict, "Keep a Critique for missing verification open and follow Evidence-only completion below") {
 		t.Fatal("the verdict guidance must direct missing verification to the evidence-only action")
 	}

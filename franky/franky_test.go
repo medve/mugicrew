@@ -288,12 +288,13 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"Run worktree setup such as `pnpm install --frozen-lockfile` directly", "Use this Bash wrapper only for heavy work",
 				"Cancel only your own job by ID", "Never poll by process name or kill by command pattern",
 				"Run Nx `ci-tags` directly with its `bddgen` dependency", "Playwright `--list` without starting a browser or server",
-				"a safe label identifying the command or target and scope", "Keep credentials and sensitive arguments out of the label",
+				"a safe command or target label with scope", "Keep credentials and sensitive arguments out of the label",
 				"(( $# >= 2 ))", "target=$1 shift", "tested HEAD, command, scope and successful final exit",
 				"Reuse only proven unchanged checks", "Rerun if uncertain or if fresh execution on this revision is required",
 				`time flock --verbose /tmp/mugicrew-heavy.lock "$@"`, "lock wait and total elapsed time",
 				`|| rc=$? printf 'done: exit=%s\n' "$rc" } >"$log" 2>&1 tail -n 20 "$log"`, `exit "$rc"`, "done: exit=N",
-				"Rejoin a running check", "For commands using `flock`, request background execution up front", "7200000 ms", "Only exit 75", "under the same heavy lock",
+				"Rejoin a running check", "`run_in_background=true` and `timeout=7200000` (ms) before launch",
+				"Follow the same tool job by ID to its completion notification and final status", "confirm the locked build passed before serving the bundle", "Only exit 75", "under the same heavy lock",
 				"test-db.XXXXXXXX", "/tmp/mugicrew-test-db.mc-" + kind + ".*", "Never poll by process name",
 				"Leave CI-only checks pending", "skipped or empty runs leave required checks pending",
 				"`--files`", "`--base <ref>`", "`--full` separately", "full pgTAP suite to CI",
@@ -318,7 +319,12 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 }
 
 func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
-	const recipe = "E2E_TARGET=local"
+	projectGuidance := []string{
+		"E2E_TARGET=local",
+		"scripts/worktree-refresh.sh",
+		"env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1",
+		"`--retries=0` in `--args`",
+	}
 	for _, args := range []promptArgs{
 		{VerificationRepo: "caselaw-project"},
 		{VerificationRepo: "caselaw-project", Base: "deadbeef"},
@@ -329,15 +335,20 @@ func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
 		{},
 	} {
 		prompt := implementPrompt(args)
-		if strings.Contains(prompt, recipe) != (args.VerificationRepo == "caselaw-project") {
-			t.Errorf("wrong scope for the separate local browser server recipe in %+v", args)
+		for _, guidance := range projectGuidance {
+			if strings.Contains(prompt, guidance) != (args.VerificationRepo == "caselaw-project") {
+				t.Errorf("wrong scope for %q in %+v", guidance, args)
+			}
 		}
 		if args.Combined && !strings.Contains(prompt, "Reuse a combined suite only on the identical Git tree") {
 			t.Error("combined prompt must require evidence on the final tree")
 		}
 	}
-	if strings.Contains(conflictPrompt(promptArgs{Base: "deadbeef"}), recipe) {
-		t.Error("local browser recipe leaked into Conflict")
+	conflict := conflictPrompt(promptArgs{Base: "deadbeef"})
+	for _, guidance := range projectGuidance {
+		if strings.Contains(conflict, guidance) {
+			t.Errorf("%q leaked into Conflict", guidance)
+		}
 	}
 }
 

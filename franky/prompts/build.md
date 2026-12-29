@@ -171,9 +171,11 @@ that HEAD. Never add that line yourself. If it is missing, no sibling delivered 
 scope and the slice needs no change, report a hold that says so.
 
 {{end}}If the bead remains open, end your final message with one JSON object and
-nothing after it. Write it as plain text, not inside a code fence. A result that
-cannot be read, or has an unknown or missing field, is sent back to you once with
-the field named. The required fields, by result:
+nothing after it. Write it as plain text outside code fences. Franky reads only
+the last answer. After a late task notification, end every reply with the complete
+current result even if unchanged. Update it for new evidence, using `retry` or
+`hold` as appropriate. An invalid result may consume the one automatic
+verification retry. The required fields, by result:
 
 - `verified`: `build_result`, `head` (the full 40-character `git rev-parse HEAD`),
   `checks` (one or more `{"name","status","evidence"}`), `build_check`,
@@ -204,8 +206,8 @@ cannot resolve in place and report the hold so the controller preserves it.{{end
 - For an authorized recoverable local verification failure, return
   `{"build_result":"retry","cause":"test-environment","detail":"<failed or missing check, observed cause, authorized next action>"}`.
   Use `test-environment`, `migration-conflict`, or `local-check` as appropriate.
-  Franky can resume this effort once with the saved work. Use this only when the
-  action is already within the task's permissions.
+  Franky can resume with the saved work if the automatic retry is still available.
+  Use this only when the action is already within the task's permissions.
 {{if or .Combined (not .Base)}}- When code required by this slice is on mainline and missing from the Checkpoint,
   return `{"build_result":"behind-mainline","detail":"<what is missing>"}`.
 {{end}}- When progress requires access, approval, a product decision, or other human
