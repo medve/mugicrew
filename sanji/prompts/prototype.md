@@ -74,7 +74,8 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
    outcome. Follow repository setup instructions. Run ordinary dependency setup
    directly by default. On Linux, use `flock /tmp/mugicrew-heavy.lock` only for
    heavy work. Hold one lock through a heavy proof's required setup, run and
-   cleanup. Bound readiness waits.
+   cleanup. Bound readiness waits and individual browser actions separately so a
+   missing control cannot consume the whole case timeout.
 
    Follow background jobs by ID through completion. If the tool backgrounds the
    job, keep the locked command or wrapper in its foreground without a trailing `&`.
