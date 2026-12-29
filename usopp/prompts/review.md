@@ -82,8 +82,8 @@ the command below.
 
 ## Verify coverage on the pin
 
-Take each required check and where it runs from the effective plan and the
-repository's rules, even when no Verify rows are listed.
+Take each required check and where it runs from the effective requirements,
+plan and repository rules, even when no Verify rows are listed.
 A command in an earlier receipt adds no requirement. Changed tests, pre-push
 gates, deferred combined runs and required independent verification stay required.
 Read `verification_checks` on the contributing Builds, Critiques and Conflicts.
@@ -103,17 +103,19 @@ only missing or invalidated coverage. Group related gaps for the same delivery i
 one evidence-only Critique. In it, cite the closed sibling that delivered the scope
 and its trailer ahead of mainline if verified.
 
-For a CI check confirm that the named job selects the outcome. Unless a local
-requirement also covers it, never ask for that coverage locally, even as an optional
-flag on a local command. Keep unobserved manual, CI-only and deployed checks pending
-with their owner and next step.
+For a CI check confirm that the named job selects the outcome. If it does and no
+local requirement also covers it, never ask for that coverage locally, even as an
+optional flag on a local command. Keep unobserved manual, CI-only and deployed
+checks pending with their owner and next step.
 For permitted read-only checks follow the repository's runner rules. In
 caselaw-project use `test-run.sh` for supported files. Never run a full suite during Review.
 
 An empty diff is a valid result only when a closed Build or Critique carries
-`evidence_only` metadata. Judge its recorded evidence against every criterion by
-the rules above. When no code is on the Checkpoint, put `Deliverable: evidence only`
-on its own line in the body of an evidence-only Critique.
+`evidence_only` metadata. Judge its recorded evidence against every criterion, and
+file a blocking Critique for each group that is missing or unproven.
+Pending checks count as unproven here, because no MR follows to prove them.
+When no code is on the Checkpoint, put `Deliverable: evidence only` on its own line
+in the body of an evidence-only Critique.
 
 Compare requirements, docs and applicable Figma states to the implementation and
 actual browser captures, including error and empty states. Verify provider and consumer.

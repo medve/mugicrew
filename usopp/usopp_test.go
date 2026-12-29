@@ -166,7 +166,7 @@ func TestReviewPromptShowsVerificationPlan(t *testing.T) {
 			"focused regression check", "Do not assign the same final run to every Critique",
 			"Corpus `make check` and `make -j check` are broad", "If several fixes share a required final run",
 			"the next Review on the integrated pin", "only if proof is still missing",
-			"closed sibling that delivered the scope", "owner and next step",
+			"closed sibling that delivered the scope", "owner and next step", "Pending checks count as unproven here",
 			"Finish background checks before reporting", "reassess the verdict", "complete JSON proof again as the last line",
 		} {
 			if !strings.Contains(p, want) {
@@ -195,7 +195,7 @@ Verify AC8 | ci | type check passes`
 		`AC8 | local | "details browser check passes"`, `AC8 | local | "all browser checks pass together on the final tree"`,
 		`AC8 | ci | "the integration job passes"`, `AC8 | ci | "type check passes"`, "each criterion's distinct outcomes",
 		"A command in an earlier receipt adds no requirement", "File a blocking Critique for missing required local proof", "never ask for that coverage locally",
-		"then any pending check with its owner", "no required local suite applies", "Include exactly these IDs: AC8"} {
+		"any pending check with its owner", "no required local suite applies", "Include exactly these IDs: AC8"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("review prompt missing %q", want)
 		}
