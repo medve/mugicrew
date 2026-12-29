@@ -74,12 +74,12 @@ Assign focused checks to the changing slice. Preserve required earlier checks
 and proof for each distinct outcome or state. Assign any required combined
 local check once to its existing owner and document how to run it.
 
-Use only a `ci` row for broad regression coverage when an existing required MR
-job's rules and selected tests cover the outcome and the delivery owner can
-verify it before merge. Keep uncovered checks with their existing owners and
-keep checks pending until observed. For MR regression coverage, verify that
-the job on the applicable source or merged-result revision ran and passed a
-nonempty set of tests covering the outcome.
+Use `ci` for broad regression coverage when an existing required MR job's rules
+and tests cover the outcome and the delivery owner can verify it before merge.
+Omit duplicate local Build steps throughout the Spec, including prose. Keep
+uncovered checks with their owners and all checks pending until observed. For
+MR regression, the job on the applicable source or merged-result revision must
+show that a nonempty set of tests covering the outcome ran and passed.
 
 ## Out of Scope
 
