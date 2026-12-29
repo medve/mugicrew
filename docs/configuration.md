@@ -6,10 +6,11 @@
 them; the TOML below is the reference for hand edits.
 
 A Workspace can declare Contexts, named subtrees a Chart or Checkpoint targets,
-as `[context.<name>]` tables with a `path` key. No table means no contexts. The
-local layer wins as a whole table, like other settings. Put `[context.*]` tables
-last in `config.toml`: a top-level key written after one (such as `concurrency`)
-is absorbed into that table, not read as a setting.
+as `[context.<name>]` tables with a `path` key. Entries containing only `max_afk`
+set limits. If any declarations remain in the machine-local layer, its whole
+declaration table wins. Otherwise, the checked-in declaration table applies. Put
+`[context.*]` tables last in `config.toml`: a top-level key written after one
+(such as `concurrency`) is absorbed into that table, not read as a setting.
 
 ```toml
 concurrency = 3
@@ -47,6 +48,10 @@ is serialised by a machine-wide lock:
 repo = "caselaw-corpus"
 max_afk = 1
 ```
+
+To change just the limit on one machine, add `[context.caselaw-corpus]` with only
+`max_afk` to the machine-local config. The same declaration table still supplies
+the repositories, paths and gates.
 
 The cap shares the pool's accounting (`concurrency`, the machine-local `afk-pool-cap`): a
 bead whose context is full waits without taking a pool slot, and the next candidate of
