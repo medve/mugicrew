@@ -322,6 +322,7 @@ func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
 		"E2E_TARGET=local",
 		"scripts/worktree-refresh.sh",
 		"env PORT=0 pnpm exec nx run caselaw-web-app:serve --host=127.0.0.1",
+		"`--retries=0` in `--args`",
 	}
 	for _, args := range []promptArgs{
 		{VerificationRepo: "caselaw-project"},

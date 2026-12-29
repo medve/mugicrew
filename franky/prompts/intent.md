@@ -167,7 +167,9 @@ An interrupted log leaves verification pending.
   For mocked cases with relative navigation, prefix only the focused Nx command
   with `E2E_TARGET=local` and `BASE_URL` set to the verified loopback origin. Pass
   a narrow filter in `--args`, including `--project=local` for `caselaw-web-app-e2e:e2e`.
-  Use `caselaw-web-app-e2e:e2e-bdd` for BDD. Check for absolute URLs, inspect Nx
+  Use `caselaw-web-app-e2e:e2e-bdd` for BDD. For optional local controls intended
+  to fail, include `--retries=0` in `--args` unless retries or retry traces are
+  required. Confirm the expected assertion failed. Check for absolute URLs, inspect Nx
   dependencies and confirm selection with Playwright `--list`. This drops `serve`
   and its typecheck dependency and disables retry traces and blob reports by
   default. Preserve required typechecks, traces and reports.
