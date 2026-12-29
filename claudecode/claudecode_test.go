@@ -53,6 +53,7 @@ func TestRunArgsCarryHeadlessFlags(t *testing.T) {
 		"--permission-mode", "acceptEdits",
 		"--allowedTools", "Read,Grep,Glob,Bash,Write,Edit",
 		"--name", "ws-42",
+		"--settings", `{"crossSessionInbound":"accept"}`,
 	} {
 		if !has(args, want) {
 			t.Errorf("runArgs missing %q; got %v", want, args)
@@ -734,6 +735,9 @@ func TestRunReportsTheSessionPid(t *testing.T) {
 
 func TestReadOnlyHeadless(t *testing.T) {
 	args := New("sonnet").runArgs(contract.Invocation{ReadOnly: true, Prompt: "assess", BeadID: "EX-1"})
+	if has(args, "--settings") {
+		t.Errorf("read-only assessment must keep the default message policy; got %v", args)
+	}
 	if !has(args, "dontAsk") || !has(args, "Bash(bd show:*)") || !has(args, "Read,Grep,Glob") || has(args, "Read,Grep,Glob,Bash,Write,Edit") || has(args, "acceptEdits") {
 		t.Fatal(args)
 	}

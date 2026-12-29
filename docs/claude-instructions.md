@@ -50,6 +50,7 @@ policy if that target is absent. See [Claude Code's import documentation](https:
 a disposable no-remote repository and linked worktree. The fixture observed
 the intended starting directory, the original `-p` prompt, `--output-format json`,
 `--permission-mode acceptEdits`, `--allowedTools Read,Grep,Glob,Bash,Write,Edit`,
+`--settings {"crossSessionInbound":"accept"}`,
 the session ID, the test profile's model, and the session name. This is the
 complete command after `claude`. The fixture returns a fixed acknowledgement.
 Claude Code owns file loading, settings sources, hooks, tools, and approvals.
