@@ -365,7 +365,8 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 		if err != nil {
 			return err
 		}
-		if bd.NativeContext(spec) || cp.HasLabel(bd.DeferredSuite) || strings.Contains(spec.Description, "Acceptance IDs:") || cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil {
+		legacyPlan := cp.Metadata[bd.Adoption] != nil || spec.Metadata[bd.ReviewedPlan] != nil
+		if legacyPlan || bd.NativeContext(spec) || cp.HasLabel(bd.DeferredSuite) || strings.Contains(spec.Description, "Acceptance IDs:") {
 			if bd.ObsoleteSuite(cp, spec, work.base) {
 				if err := bd.RemoveLabel(cp.ID, bd.DeferredSuite); err != nil {
 					return err
@@ -378,12 +379,13 @@ func runImplement(ctx contract.Ctx, bead bd.Bead) error {
 			_, plan, planErr := bd.CheckpointPlan(cp, spec)
 			if planErr != nil {
 				fmt.Fprintf(&scope, "\nLegacy check mapping needs review (%v). Read the effective Spec and checkpoint metadata. Preserve all obligations and report any unresolved gap.\n", planErr)
+			} else if legacyPlan {
+				scope.WriteString("\nLegacy verification plan for reference. Follow your assignment and verify legacy suggestions against the actual checkout.\n")
+				for _, c := range plan {
+					fmt.Fprintf(&scope, "%s %s — %s\n", c.ID, c.Method, c.Evidence)
+				}
 			}
 			work.scope = verificationScope(bead, cp, spec)
-			scope.WriteString("\nVerification scope from the Spec. Use current project tools and verify legacy suggestions against the actual checkout.\n")
-			for _, c := range plan {
-				fmt.Fprintf(&scope, "%s %s — %s\n", c.ID, c.Method, c.Evidence)
-			}
 			args.DeferredSuite = cp.HasLabel(bd.DeferredSuite)
 			if cp.HasLabel(bd.DeferredCorpus) {
 				scope.WriteString("Only for combined verification, include the required unfiltered Corpus database result as a check named make test-db.\n")
