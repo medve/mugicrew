@@ -202,6 +202,8 @@ configured. No mugicrew config framework.
 
 - **AFK `Run`** (no TTY):
   `claude -p "<prompt>" --output-format json --permission-mode acceptEdits --allowedTools "Read,Grep,Glob,Bash,Write,Edit" --settings '{"crossSessionInbound":"accept"}' --session-id <uuid> [--model X] --name <beadID>`.
+  `--settings` lets another local session of the same user message the worker without
+  a human approval, and overrides a user-level `hold` or `refuse`. Read-only assessments omit it.
   The session id is a pre-assigned UUIDv4 → `SessionID`; JSON `.result` → `Output`.
   Exit 0 = success; non-zero (incl. 143 SIGTERM / 137 killed), or exit 0 with
   `is_error:true`, = error. On success and error alike the `Result` carries the
