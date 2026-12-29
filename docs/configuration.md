@@ -280,21 +280,20 @@ picks share the one pool in one order of effective priority, then age (oldest fi
 is not starved by a P2 build, and a bead that cannot launch never holds back an unrelated one.
 
 A branch another worktree holds is read before anything is written: one `progression.waiting`
-(`branch-busy`) per holder, and the bead is untouched until the branch is free. The launch takes the
-loop's one claim (`dispatch.Claim`), re-reads the bead under it (a pause, a close or a held ancestor
-that landed since the tick's read rolls the claim back with `progression.rolled_back`), then writes
-`progression:launched`, then starts the session in tmux with the stage prompt, the
-policy brief and the closing line. An open record retains its launch label after exit.
-In routine mode an unmarked stop on a Signal, Survey or Grilling is an
+(`branch-busy`) per holder, and the bead is untouched until the branch is free.
+`dispatch.ClaimWithToken` takes the loop's one claim and returns its token. The
+launcher rechecks eligibility under that claim before writing `progression:launched`.
+The tmux session receives that token, the stage prompt, the policy brief and
+the closing line. An open record retains its launch label after exit.
+An unmarked stop in a routine policy session other than an Errand is an
 operational failure. Check for an unfinished question before retrying.
 For legacy sessions inspect the recorded packet before clearing
 `progression:launched`. A manual launch ignores this label.
 
-Launching a session does not authorize what it proposes. The brief tells it the
-autonomy boundary, to research before it asks, and to raise a decision as a packet:
-notes on a routine Signal or Grilling, a comment on a legacy Signal or an Errand, or a grilling defog bead in a Survey. The session still needs
-the agent's own tool permissions: one that stops on a permission prompt shows as
-awaiting a human decision.
+The policy brief defines the session's authority and requires research before
+it records a decision on the graph through the stage's existing workflow. The
+agent's tool permissions still apply. A session at a permission prompt shows
+as awaiting a human decision.
 
 `mugicrew ps --stages [--json]` lists every open leaf stage with one status and cause:
 `ready-not-dispatched`, `running`, `awaiting-human-decision`, `awaiting-external-owner`,
