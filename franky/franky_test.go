@@ -650,8 +650,8 @@ func TestFrankyVerificationAdviceForSpec(t *testing.T) {
 			}
 			if slices.Contains(tc.want, story) {
 				for _, want := range []string{
-					`TARGET_URL="$storybook_url" pnpm exec test-storybook`,
-					`--config-dir libs/storybook-host/.storybook --maxWorkers 1 "$story_file_pattern"`,
+					`TARGET_URL="${storybook_url:?set the verified local Storybook URL}" pnpm exec test-storybook`,
+					`--config-dir libs/storybook-host/.storybook --maxWorkers 1 "${story_file_pattern:?set the story file path}"`,
 					"--listTests", "nonempty selection", "pnpm typecheck", "full Storybook CI job",
 				} {
 					if !strings.Contains(prompt, want) {

@@ -162,12 +162,12 @@ An interrupted log leaves verification pending.
 - CaseLaw Angular libraries: follow `libs/storybook-host/README.md`. For a
   focused run from the repository root, leave `CI` unset. Set `storybook_url`
   to your worktree's verified loopback URL and `story_file_pattern` to the
-  affected story's nonempty repo-relative file pattern.
+  repo-relative path of the affected `.stories.ts` file.
 
-      TARGET_URL="$storybook_url" pnpm exec test-storybook \
-        --config-dir libs/storybook-host/.storybook --maxWorkers 1 "$story_file_pattern"
+      TARGET_URL="${storybook_url:?set the verified local Storybook URL}" pnpm exec test-storybook \
+        --config-dir libs/storybook-host/.storybook --maxWorkers 1 "${story_file_pattern:?set the story file path}"
 
-  Pass the file pattern positionally. Avoid empty tag filters and `-t`. Use
+  Pass the file path positionally. Avoid empty tag filters and `-t`. Use
   `--listTests` for discovery if needed. Confirm the actual run executed the
   intended, nonempty selection. A new local snapshot compares nothing. Run
   final `pnpm typecheck` and keep the full Storybook CI job.
