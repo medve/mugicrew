@@ -71,9 +71,19 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
 3. **Prototype** the answer. For a technical proof, take the pass criteria from
    applicable decisions, run a bounded experiment with a relevant control when
    it clarifies the result, and capture the commands, inputs and observed
-   outcome. Stop only the servers you started for the proof once they are no
-   longer needed. When the human explicitly asks for an interactive demo, read
-   crew doc prototype.md for the exploration and handover instructions.
+   outcome. Follow repository setup instructions. Run ordinary dependency setup
+   directly by default. On Linux, use `flock /tmp/mugicrew-heavy.lock` only for
+   heavy work. Hold one lock through a heavy proof's required setup, run and
+   cleanup. Bound readiness waits and individual browser actions separately so a
+   missing control cannot consume the whole case timeout.
+
+   Follow background jobs by ID through completion. If the tool backgrounds the
+   job, keep the locked command or wrapper in its foreground without a trailing `&`.
+   Never poll by process name.
+   Capture the command's own exit status before shortening output. Stop only
+   servers you started for the proof once they are no longer needed, without
+   pattern-based kills. When the human explicitly asks for an interactive demo,
+   read crew doc prototype.md for the exploration and handover instructions.
 4. **Capture durable decisions as docs** on effort/%[1]s: an ADR (format:
    crew doc ADR-FORMAT.md, then crew doc sequence-number.md to number it) or a
    GLOSSARY.md edit. The throwaway *code* stays on
