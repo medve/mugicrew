@@ -136,9 +136,15 @@ arguments out of the label.
 Keep the lock through heavy completion. Follow the same tool job by ID to its
 completion notification and final status. Never poll for its wrapper marker in
 a second shell. In Claude, never wait on your own background task with a shell loop:
-end your turn, and its completion notification resumes you. A leftover loop keeps
-your finished session open. When every required check has finished, stop your remaining background tasks by ID, then report. For Project
-`--background` and `--full`, wait for `done: exit=N` in the native job log.
+end your turn while a tracked tool task is pending, and its completion notification
+resumes you. A leftover loop keeps your finished session open. When every required
+check has finished, stop your remaining background tasks by ID, then report.
+
+Project `--background` and `--full` detach and send no notification. Keep your turn
+open with repeated foreground calls, each with `timeout=600000` (ms) in Claude, until
+the native job log has `done: exit=N`:
+`tools/dev-helpers/wait-for.sh --grep 'done: exit=' <log> --timeout 540`.
+
 Record observed lock wait and total elapsed time in the existing evidence. Never
 rerun just to collect timing.
 On resume, check the job ID first. Rejoin a running check. Then check `test-db.*`

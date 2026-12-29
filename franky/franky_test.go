@@ -291,7 +291,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"broad suites such as Corpus `make check` and `make -j check`",
 				"`pnpm install --frozen-lockfile` without `flock`", "Use this Bash wrapper only for heavy work",
 				"Capture each check's output and exit status on the first run", "Use a separate log for each direct Nx comparison",
-				"never wait on your own background task with a shell loop: end your turn", "stop your remaining background tasks by ID, then report", "Cancel only your own job by ID", "Never poll by process name or kill by command pattern",
+				"never wait on your own background task with a shell loop: end your turn while a tracked tool task is pending", "stop your remaining background tasks by ID, then report", "detach and send no notification", "Cancel only your own job by ID", "Never poll by process name or kill by command pattern",
 				"Run Nx `ci-tags` directly with its `bddgen` dependency", "Playwright `--list` without starting a browser or server",
 				"a safe command or target label with scope", "Keep credentials and sensitive arguments out of the label",
 				"(( $# >= 2 ))", "target=$1 shift", "tested HEAD, command, scope and successful final exit",
