@@ -68,6 +68,10 @@ other beads Franky runs separately.
 
 {{end}}{{template "verification-scope" .}}
 
+For focused checks, use filters the runner supports. Verify unfamiliar filter
+syntax against the installed runner before queuing heavy work. Confirm the
+results cover the intended cases. Keep required full runs unfiltered.
+
 {{with .Checkpoint}}Before queuing a heavy check, read `bd show {{.}}`. If it closed
 `landed:` or you confirmed its MR merged, stop testing and leave the bead open.
 For a merge alone return `{"build_result":"hold","cause":"checkpoint-landed","detail":"<landed SHA, tested HEAD, results, receipts and missing scope>"}`.
