@@ -1245,6 +1245,12 @@ func (l *Loop) dispatch(b bd.Bead) {
 	if refused != nil {
 		return
 	}
+	if late, err := lateBlocked(b); err != nil || late {
+		if err != nil {
+			slog.Error("loop.tick_failed", "err", err.Error())
+		}
+		return
+	}
 	hold, err := claimBead(b)
 	if err != nil {
 		return
@@ -1281,6 +1287,24 @@ func (l *Loop) dispatch(b bd.Bead) {
 		}
 		l.tellLocked(l.snapshotLocked())
 	}()
+}
+
+// lateBlocked re-reads the blockers of a stage a worker runs just before its claim. A tick
+// can take a minute, so a blocks edge added after its ready read would otherwise start a
+// run whose result Franky then refuses. A Checkpoint is left out: Readmit admits one
+// under a land-only hold on purpose.
+func lateBlocked(b bd.Bead) (bool, error) {
+	switch b.Kind {
+	case contract.KindBuild, contract.KindCritique, contract.KindConflict, contract.KindResearch:
+	default:
+		return false, nil
+	}
+	open, err := openBlockers(b.ID)
+	if err != nil || len(open) == 0 {
+		return false, err
+	}
+	slog.Info("progression.waiting", append(eventlog.BeadAttrs(b), "cause", "blocked-by-prerequisite", "holder", open[0].ID)...)
+	return true, nil
 }
 
 // stampChecked records a latch's, Landing's, MR Watch's or Rollback's effort end, pass or
@@ -1501,6 +1525,7 @@ func pauseContexts(lists ...[]bd.Bead) {
 // lookup, so drain/force and the pause are testable with no live bd or subprocess.
 var (
 	claimBead, runEffort = dispatch.Claim, dispatch.Dispatch
+	openBlockers         = bd.OpenBlockers
 	declaredContexts     = contexts.Contexts
 	declaredRepos        = contexts.Repos
 	rootHasBranch        = git.Repo("").HasBranch
