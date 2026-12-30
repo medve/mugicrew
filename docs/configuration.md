@@ -189,7 +189,8 @@ With routine Survey processing also enabled, a stale Chart may receive one
 With `routine = true`, a Signal session also settles routing without a human: its
 placement in an Initiative, FAST LANE for a small settled change in one repository,
 REROUTE to the one Checkpoint that holds the code, and REJECT when the evidence shows
-nothing is left to do. A Survey may leave out work that mainline already has or that a
+nothing is left to do. A Signal that only names a Jira key is not a Jira mirror, and it can
+start the Chart of the next phase that its Initiative already lists. A Survey may leave out work that mainline already has or that a
 recorded decision excludes. Product behavior, scope, price, access, spending, deployed
 changes, infrastructure, permissions, new Initiatives and waived checks still go to
 the human. A packet starts with `Owner: human`, or with `Owner: operator` for a technical

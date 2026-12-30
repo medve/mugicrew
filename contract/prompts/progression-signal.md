@@ -1,11 +1,18 @@
 ### Signal triage without a human
 
-{{if .}}- Inspect the Signal's external reference first. A Jira mirror cannot use
-  ACCEPT. Only for an assigned open-sprint mirror with explicit authorization
-  to proceed on this record, verify the current issue, its history, duplicates,
-  existing owners and blockers. If unowned and the granted scope and phase one
-  are unambiguous, use the native **INITIATIVE** steps with the same scope and
-  priority. File just its first member. Never reparent work or drop a wait.
+{{if .}}- Inspect the Signal's external reference first. Only a Signal whose `external_ref`
+  starts with `jira-` is a Jira mirror. One that just names a Jira key is not: the
+  mirror limits below do not apply to it. As a member of an open Initiative it can
+  take ACCEPT under Placement. A phase the Initiative body already lists needs no new
+  yes from a human once the phases before it are done, unless a human parked it or a
+  recorded limit holds it. Then make its line live and ACCEPT, where `mugicrew triage
+  member` says to park a later phase. Never FAST LANE it on this ground. Copy the
+  Initiative's recorded authority limits, such as "plan only", into the Chart Notes.
+- A Jira mirror cannot use ACCEPT. Only for an assigned open-sprint mirror with
+  explicit authorization to proceed on this record, verify the current issue, its
+  history, duplicates, existing owners and blockers. If unowned and the granted
+  scope and phase one are unambiguous, use the native **INITIATIVE** steps with
+  the same scope and priority. File just its first member. Never reparent work or drop a wait.
   A duplicate still needs the proof below. Otherwise record the missing
   decision. An intake or verification request alone grants no implementation.
 {{end}}{{if .}}- A Jira mirror cannot use FAST LANE, REROUTE or adoption either.
