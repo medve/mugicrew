@@ -326,7 +326,8 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
 	projectGuidance := []string{
 		"first verify your worktree's server is ready",
-		"`pnpm nx run caselaw:responsive-css`: the same CI job runs it",
+		"pnpm nx run-many -t stylelint,lint,typecheck --projects=<changed projects>",
+		"-t typescript-standards,moved-trees,responsive-css --projects=caselaw", "do not report type errors in specs",
 		"E2E_TARGET=local",
 		"`scripts/worktree-refresh.sh` without `flock` on the clean linked worktree before tracked edits",
 		"Return `retry` for a missing install only when that script fails",
