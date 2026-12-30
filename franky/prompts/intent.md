@@ -111,7 +111,8 @@ Run required typechecks on final inputs after any watch has stopped.
 Capture each check's output and exit status on the first run, before cleanup or
 log display. Never pipe a check into `tail`, `head` or `grep`: the pipe returns
 their status, so a failed check looks passed. Use
-`log=$(mktemp); <check> > "$log" 2>&1; rc=$?; tail -n 20 "$log"; echo "exit=$rc"`.
+`log=$(mktemp); <check> > "$log" 2>&1; rc=$?; tail -n 20 "$log"; echo "exit=$rc log=$log"; (exit "$rc")`.
+If the tail does not show the error, search that log instead of rerunning the check.
 Report a check as passed only after you have seen its own zero exit status.
 Record expected control failures and propagate unexpected failures through the
 wrapper's exit status. Keep failure details before a shared runner
@@ -218,7 +219,7 @@ An interrupted log leaves verification pending.
         CI_MERGE_REQUEST_DIFF_HEAD_SHA="$(git rev-parse HEAD)" bash scripts/ci/consumer-checks.sh
 
   Keep both SHAs: without them the policies misread a merge commit.
-  When CSS or templates of `caselaw-web-app` changed, also run
+  When any file under `apps/caselaw-web-app/src` or `public` changed, also run
   `pnpm nx run caselaw:responsive-css`: the same CI job runs it, that script does not.
   {{if .Combined}}Report a failure without editing files.{{else}}Fix a failure your branch causes and rerun. Record any other failure in the
   check evidence and continue.{{end}}
