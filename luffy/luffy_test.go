@@ -16,6 +16,7 @@ import (
 	"jayulabs.org/mugicrew/contexts"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/git/gittest"
 	"jayulabs.org/mugicrew/promptguard"
 	"jayulabs.org/mugicrew/registry"
 )
@@ -1141,6 +1142,45 @@ func TestStaleUnattendedApprovalReturnsToReview(t *testing.T) {
 				}
 			} else if err != nil || got.Open() || got.ApprovedClosed() {
 				t.Fatal("stale receipt still active", got, err)
+			}
+		})
+	}
+}
+
+// A Critique can move the Checkpoint while its Review still runs. The Approval of the old
+// commit retires at once: retried, it failed three times and was left for a human.
+func TestApprovalOfAMovedCheckpointRetires(t *testing.T) {
+	gittest.InScratchRepo(t)
+	if out, err := exec.Command("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "tip").CombinedOutput(); err != nil {
+		t.Fatalf("git commit: %v\n%s", err, out)
+	}
+	tip, err := git.Head("HEAD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		branch, pin string
+		retired     bool
+	}{
+		"tip moved":       {"checkpoint/ws-cp", afkPin, true},
+		"tip unreadable":  {"other", afkPin, false},
+		"tip still there": {"checkpoint/ws-cp", tip, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if out, err := exec.Command("git", "branch", "-f", c.branch).CombinedOutput(); err != nil {
+				t.Fatalf("git branch: %v\n%s", err, out)
+			}
+			t.Cleanup(func() { _ = exec.Command("git", "branch", "-D", c.branch).Run() })
+			r := &afkRun{initial: git.CommitPin(c.pin) + "\n" + bd.ReceiptPrefix + "{}"}
+			stubAFK(t, r)
+			err := runAFK(r)
+			got := r.f.Bead("ws-appr")
+			if c.retired {
+				if err != nil || got.Open() || got.ApprovedClosed() || len(r.runs) != 0 {
+					t.Errorf("err %v, approval %s %q, sessions %d; want it retired without a session", err, got.Status, got.CloseReason, len(r.runs))
+				}
+			} else if !got.Open() || err == nil || errors.Is(err, errMovedTip) {
+				t.Errorf("err %v, approval %s; want it left open on another error", err, got.Status)
 			}
 		})
 	}
