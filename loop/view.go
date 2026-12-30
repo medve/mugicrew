@@ -2,6 +2,7 @@ package loop
 
 import (
 	"errors"
+	"log/slog"
 	"sync"
 
 	"jayulabs.org/mugicrew/bd"
@@ -128,6 +129,7 @@ func (v *liveView) preloadChildren(ids []string) {
 	}
 	kids, err := v.reads.ChildrenOf(ids)
 	if err != nil {
+		slog.Warn("loop.children_batch_failed", "containers", len(ids), "err", err.Error())
 		return
 	}
 	v.mu.Lock()
