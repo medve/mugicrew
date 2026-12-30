@@ -290,7 +290,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"its listener is gone", "at once when the server process has exited", "before another heavy job", "typechecks on final inputs after any watch has stopped",
 				"broad suites such as Corpus `make check` and `make -j check`",
 				"`pnpm install --frozen-lockfile` without `flock`", "Use this Bash wrapper only for heavy work",
-				"Capture each check's output and exit status on the first run", "Use a separate log for each direct Nx comparison",
+				"Capture each check's output and exit status on the first run", "the pipe returns their status, so a failed check looks passed", "only after you have seen its own zero exit status", "Use a separate log for each direct Nx comparison",
 				"never wait on your own background task with a shell loop: end your turn while a tracked tool task is pending", "stop your remaining background tasks by ID, cancel a pending ScheduleWakeup, then report", "detach and send no notification", "Cancel only your own job by ID", "Never poll by process name or kill by command pattern",
 				"Run Nx `ci-tags` directly with its `bddgen` dependency", "Playwright `--list` without starting a browser or server",
 				"a safe command or target label with scope", "Keep credentials and sensitive arguments out of the label",
@@ -326,6 +326,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
 	projectGuidance := []string{
 		"first verify your worktree's server is ready",
+		"`pnpm nx run caselaw:responsive-css`: the same CI job runs it",
 		"E2E_TARGET=local",
 		"`scripts/worktree-refresh.sh` without `flock` on the clean linked worktree before tracked edits",
 		"Return `retry` for a missing install only when that script fails",
