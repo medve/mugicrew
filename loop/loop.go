@@ -960,6 +960,9 @@ func mechanical(b bd.Bead) bool {
 // or filing fails the tick, never a silent "not paused" or "not landed".
 func (l *Loop) candidates(ready, known []bd.Bead, repair *repairRebase) ([]bd.Bead, error) {
 	view := newLiveView(tickEfforts, known, ready)
+	if p, ok := view.(interface{ preloadChildren([]string) }); ok && !l.limitHeld() {
+		p.preloadChildren(childReads(ready))
+	}
 	// known holds every paused bead, so without a manual or context pause there, no
 	// bead inherits one and the ancestor walk is skipped.
 	in := Inputs{Paced: l.paceNotDue, NoInheritable: !slices.ContainsFunc(slices.Concat(known, ready), func(b bd.Bead) bool {
@@ -997,6 +1000,27 @@ func (l *Loop) candidates(ready, known []bd.Bead, repair *repairRebase) ([]bd.Be
 		l.rebaseBehind(behind, known, out, view, repair)
 	}
 	return out, nil
+}
+
+// childReads is the ids whose children Judge reads for the ready beads: each container, and the
+// container of each Critique.
+func childReads(ready []bd.Bead) []string {
+	var ids []string
+	for _, b := range ready {
+		if bd.Paused(b) { // refused before its children are read
+			continue
+		}
+		id := b.ID
+		if b.Kind == contract.KindCritique {
+			id = b.Parent
+		} else if !isContainer(b) {
+			continue
+		}
+		if id != "" && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }
 
 // mrWatchObserver is Jinbe's read-only status check, outside the claimed

@@ -558,6 +558,66 @@ func ListByID(ids []string) ([]Bead, error) {
 	return core.List(Query{All: true, IDs: ids})
 }
 
+// ChildrenOf is ListChildren for many parents in two reads: the edges from one Skeleton, then
+// every child once by id. One bd children costs seconds on a large graph, so a poll that asks
+// about each container in turn spends most of its time here. A parent with no child maps to an
+// empty list. A parent is absent, and its caller reads it alone, when the two reads do not show
+// one moment (a child moved, was deleted or changed status in between, so a sibling born then
+// would be missing) or when bd children would find a child by its dotted id with no parent edge.
+func ChildrenOf(parents []string) (map[string][]Bead, error) {
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	sk, err := core.Skeleton()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]Bead, len(parents))
+	for _, id := range parents {
+		out[id] = []Bead{}
+	}
+	want, parented, status := map[string]int{}, map[string]bool{}, map[string]string{}
+	var ids []string
+	for _, e := range sk.Edges {
+		if e.Type != "parent-child" {
+			continue
+		}
+		parented[e.From] = true
+		if _, ok := out[e.To]; ok {
+			want[e.To]++
+			ids = append(ids, e.From)
+		}
+	}
+	torn := map[string]bool{}
+	for _, b := range sk.Beads {
+		status[b.ID] = b.Status
+		if parented[b.ID] {
+			continue
+		}
+		for id := range out {
+			if strings.HasPrefix(b.ID, id+".") {
+				torn[id] = true
+			}
+		}
+	}
+	rows, err := ListByID(ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range rows {
+		if _, ok := out[b.Parent]; ok {
+			out[b.Parent] = append(out[b.Parent], b)
+			torn[b.Parent] = torn[b.Parent] || b.Status != status[b.ID]
+		}
+	}
+	for id := range out {
+		if torn[id] || len(out[id]) != want[id] {
+			delete(out, id)
+		}
+	}
+	return out, nil
+}
+
 // SearchClosed finds the closed beads whose title and id contain every word of
 // words: `bd search` on the longest word (a multi-word bd search is a phrase
 // match, and bd query cannot match inside an id), the remaining words matched

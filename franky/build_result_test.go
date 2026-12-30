@@ -534,3 +534,15 @@ func TestBuildPromptRunsStaticPolicies(t *testing.T) {
 		}
 	}
 }
+
+// A focused pgTAP run has its own Postgres and uses about one core, so only
+// caselaw-project's test-run.sh form is exempt from the heavy lock.
+func TestFocusedPgtapNeedsNoHeavyLockOnlyInProject(t *testing.T) {
+	const line = "lists only a few named pgTAP files needs\nno lock"
+	for _, repo := range []string{"caselaw-project", "caselaw-corpus", "caselaw-manage", ""} {
+		p := implementPrompt(promptArgs{BeadID: "mc-x", Checkpoint: "ws-cp", VerificationRepo: repo})
+		if got := strings.Contains(p, line); got != (repo == "caselaw-project") {
+			t.Errorf("%q: exemption present = %v", repo, got)
+		}
+	}
+}

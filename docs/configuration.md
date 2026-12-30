@@ -381,7 +381,8 @@ and heavy integration or browser stacks. On Linux, workers cooperate using
 `time flock --verbose /tmp/mugicrew-heavy.lock <command>` for heavy work only.
 This serializes participating commands across worktrees sharing /tmp.
 Keep inseparable heavy setup, run and cleanup under the lock. Finish separable
-heavy setup and release its lock before running focused checks.
+heavy setup and release its lock before running focused checks. In caselaw-project
+a `test-run.sh --files` run of a few named pgTAP files takes no lock.
 
 Run lightweight serving and compatible focused browser checks directly. Use a
 verified bundle from the worker's worktree if available and its build inputs
