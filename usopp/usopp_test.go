@@ -166,7 +166,7 @@ func TestReviewPromptShowsVerificationPlan(t *testing.T) {
 			"focused regression check", "Do not assign the same final run to every Critique",
 			"Corpus `make check` and `make -j check` are broad", "If several fixes share a required final run",
 			"the next Review on the integrated pin", "only if proof is still missing",
-			"existing test the requirements name against the receipts for the pin", "exact command, build configuration and scope",
+			"naming files, search the pin for all that match", "List every gap at once", "exact command, build configuration and scope",
 			"closed sibling that delivered the scope", "owner and next step", "Pending checks count as unproven here",
 			"Finish background checks before reporting", "reassess the verdict", "complete JSON proof again as the last line",
 		} {
