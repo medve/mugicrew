@@ -223,10 +223,12 @@ An interrupted log leaves verification pending.
   final committed tree, for the projects you changed in any language, specs included.
   They usually take one to two minutes and need no lock:
 
-      export CI_MERGE_REQUEST_DIFF_BASE_SHA="$(git merge-base origin/master HEAD)"
-      pnpm nx run-many -t stylelint,lint,typecheck --projects=<changed projects>
-      pnpm nx run-many -t typescript-standards,moved-trees,responsive-css --projects=caselaw
+      CI_MERGE_REQUEST_DIFF_BASE_SHA="$(git merge-base origin/master HEAD)" \
+        pnpm nx run-many -t stylelint,lint,typecheck --projects=<changed projects>
+      CI_MERGE_REQUEST_DIFF_BASE_SHA="$(git merge-base origin/master HEAD)" \
+        pnpm nx run-many -t typescript-standards,moved-trees,responsive-css --projects=caselaw
 
+  If no project changed, skip the first command: an empty `--projects` selects all of them.
   Without the base SHA `moved-trees` reports files that master deleted. Unit specs and a
   development build do not report type errors in specs. Leave dependent projects to CI.
   {{if .Combined}}Report a failure without editing files.{{else}}Fix a failure your branch causes and rerun. Record any other failure in the
