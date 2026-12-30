@@ -106,7 +106,7 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
    your own background task with a shell loop: end your turn while a tracked tool task
    is pending, and its completion notification resumes you. A leftover loop keeps your
    finished session open. When every required check has finished, stop your remaining
-   background tasks by ID, then report.
+   background tasks by ID, cancel a pending ScheduleWakeup, then report.
    Capture the command's own exit status before shortening output. Stop only
    your server and confirm its listener is gone when the cycle ends, before
    another heavy job, unrelated work or idle waits. Run required typechecks on

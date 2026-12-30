@@ -76,6 +76,14 @@ func (h briefHarness) LaunchCommand(inv Invocation) (LaunchCommand, error) {
 	if h.routine && inv.BeadID != "" && (h.kind == KindSignal || h.kind == KindGrilling || h.kind == KindPrototype) {
 		inv.Allow = append(inv.Allow, "Bash(bd update "+inv.BeadID+" --add-label progression:decision --append-notes:*)")
 	}
+	if h.routine && inv.BeadID != "" {
+		switch h.kind { // the outcomes only the routine brief lets a session take alone
+		case KindSignal:
+			inv.Allow = append(inv.Allow, "Bash(bd close "+inv.BeadID+" --reason:*)", "Bash(mugicrew initiative adopt "+inv.BeadID+":*)", "Bash(mugicrew triage locate:*)")
+		case KindSurvey:
+			inv.Allow = append(inv.Allow, "Bash(mugicrew signal offshoot:*)")
+		}
+	}
 	return h.Harness.LaunchCommand(inv)
 }
 
@@ -91,6 +99,9 @@ func (h briefHarness) LaunchCommand(inv Invocation) (LaunchCommand, error) {
 // `mugicrew signal offshoot` is not bound to the bead, because the brief lets the
 // session file an offshoot Signal whose cause is the bead and the verb carries its own
 // refusals. A Survey runs none of these and gets none, and an empty id gets no rule.
+// A routine launch adds its own few (briefHarness): there `bd close <id> --reason` is a
+// prefix too, so the brief is what keeps other bead ids out of it, and a Survey may file
+// an offshoot Signal.
 func ProgressionAllow(kind Kind, id string) []string {
 	if id == "" {
 		return nil

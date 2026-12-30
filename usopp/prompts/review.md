@@ -257,9 +257,10 @@ a crash fills gaps rather than laying a second copy:
 
 Finish background checks before reporting. In Claude, never wait on your own background
 task with a shell loop: end your turn while a tracked tool task is pending, and its
-completion notification resumes you. A leftover loop keeps your finished session open,
-so stop it by ID. If a late result arrives, reassess the verdict. When a JSON proof is required and the review is
-still clean, give the complete JSON proof again as the last line.
+completion notification resumes you. A leftover loop or a pending
+ScheduleWakeup keeps your finished session open, so stop it first.
+If a late result arrives, reassess the verdict. When a JSON proof is required and the
+review is still clean, give the complete JSON proof again as the last line.
 
 {{if .SpecID -}}
 After you have filed your critique beads and/or pivot (or nothing on a clean

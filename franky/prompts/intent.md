@@ -138,7 +138,8 @@ completion notification and final status. Never poll for its wrapper marker in
 a second shell. In Claude, never wait on your own background task with a shell loop:
 end your turn while a tracked tool task is pending, and its completion notification
 resumes you. A leftover loop keeps your finished session open. When every required
-check has finished, stop your remaining background tasks by ID, then report.
+check has finished, stop your remaining background tasks by ID, cancel a pending
+ScheduleWakeup, then report.
 
 Project `--background` and `--full` detach and send no notification. Keep your turn
 open with repeated foreground calls, each with `timeout=600000` (ms) in Claude, until

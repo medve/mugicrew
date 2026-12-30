@@ -145,7 +145,7 @@ harness adds it to the `--settings` it already passes:
 |---|---|
 | Signal | `Bash(mugicrew reconcile <id>:*)`, `Bash(mugicrew duplicate <id>:*)`, `Bash(bd comments add <id>:*)`, `Bash(mugicrew signal offshoot:*)` |
 | Errand | `Bash(bd close <id> --reason completed)`, `Bash(bd comments add <id>:*)`, `Bash(mugicrew signal offshoot:*)` |
-| Survey | none |
+| Survey | none; with `routine = true`, `mugicrew signal offshoot` |
 
 These are the commands the brief tells the session to run, each bound to its own bead
 where the command names one, so a rule never lets a session reconcile, comment on or close

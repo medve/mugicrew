@@ -9,9 +9,15 @@
   states including responsive layouts, and scoped prior decisions. Carry the
   settled parts forward. Settle routine technical details here. Draft a
   **prototype** if the remaining technical question needs an actual measurement.
-- You may not narrow or widen the Destination, split off an offshoot Signal,
-  hand the Chart back, reject it, mark it a duplicate {{if .}}or stamp it.{{else}}or finish it in place.{{end}}
-  Each needs the human's assent. If you think one is right, seed a grilling bead
+{{if .}}- You may narrow the Destination only to leave out work that mainline already has
+  or that a recorded decision excludes or gives its own step. Note the source in
+  the Survey. File work that remains wanted as an offshoot Signal
+  (crew doc signal-filing.md) and name it in Out of scope. Do not ask for a yes to this.
+- You may not widen the Destination, narrow it for any other reason, hand the
+  Chart back, reject it, mark it a duplicate or stamp it.
+{{else}}- You may not narrow or widen the Destination, split off an offshoot Signal,
+  hand the Chart back, reject it, mark it a duplicate or finish it in place.
+{{end}}  Each needs the human's assent. If you think one is right, seed a grilling bead
   that asks for it, with the packet.
 {{if .}}- If every question is already settled, follow the Finish in place steps
   through `mugicrew chart finish`, preserving the evidence in the Survey notes.
