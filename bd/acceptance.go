@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/git"
 	"regexp"
@@ -484,12 +485,34 @@ func PacketProof(a Bead) (string, error) {
 		}
 	}
 	if raw, ok := a.Metadata[ReviewProof]; ok {
-		if json.Unmarshal(raw, &saved) != nil || saved == "" || written != "" && written != saved {
+		if json.Unmarshal(raw, &saved) != nil || saved == "" || written != "" && !sameJSON(written, saved) {
 			return "", fmt.Errorf("approval changed the reviewed proof")
 		}
 		return saved, nil
 	}
 	return written, nil
+}
+
+// sameJSON ignores escaping and spacing: a rewritten packet can turn \u003c into <
+// without changing the proof. It compares tokens, because a parsed map hides a
+// duplicate key. Text that is not JSON must match exactly.
+func sameJSON(a, b string) bool {
+	if a == b {
+		return true
+	}
+	x, y := json.NewDecoder(strings.NewReader(a)), json.NewDecoder(strings.NewReader(b))
+	x.UseNumber()
+	y.UseNumber()
+	for {
+		s, errX := x.Token()
+		t, errY := y.Token()
+		if errX != nil || errY != nil {
+			return errX == io.EOF && errY == io.EOF
+		}
+		if s != t {
+			return false
+		}
+	}
 }
 
 func HasLocalMethod(plan []PlannedCheck) bool {
