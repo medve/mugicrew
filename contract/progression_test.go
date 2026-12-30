@@ -111,7 +111,7 @@ func TestRoutineSignalSectionSettlesRoutingAndKeepsMaterialChoices(t *testing.T)
 		"no infrastructure, access, new service or large data migration",
 		"Never change Done when, and never undo or advance a phase a human parked",
 		"**REJECT** only when nothing is left to do",
-		"recorded its review and named each unproven criterion for QA, or found its ticket already in testing or done",
+		"recorded an independent review, routed every defect and left only checks that need a sign-in to QA",
 		"A changed requirement is a human's",
 		"A human still decides: product behavior, scope or acceptance criteria that no source settles; price, billing or access rules; spending; a production or staging change; a message to a person; infrastructure or a permission; dropping wanted work; waiving a check; any other **INITIATIVE**; and lifting a hold",
 		"It is not a source for new behavior, scope or acceptance criteria",
