@@ -282,7 +282,7 @@ func TestFrankyPromptsScopeVerification(t *testing.T) {
 				"Keep incompatible fixtures in separate stacks", "Never share a mutable stack across worktrees", "outer `exec` more time", "same cell",
 				"reproduce the failing check first", "required combined coverage once on the final tree", "only failed, missing or invalidated checks",
 				"Run ordinary checks directly by default, including Corpus `make check-repository`",
-				"release its lock before running focused checks", "Before a required full run, record in the check evidence",
+				"release its lock before running focused checks", "Before a required full run, record in the check evidence", "A tool that ships only in the CI image is no reason for `retry` or `hold`", "write `left to CI: <job>, <check>` in the check evidence. Never report it as passed", "This covers no missing install, image, server or credential",
 				"Run lightweight serving and compatible focused browser checks directly", "across test-only changes",
 				"if available and its build inputs match", "hold the heavy lock only to compile, not to serve the bundle or run filters", "Broad suites and inseparable stacks stay under the lock",
 				"only when the check needs the dev server itself", "`timeout --foreground -k 30s 10m pnpm exec <command>`", "without reacquiring the lock",

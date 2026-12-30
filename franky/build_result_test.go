@@ -495,6 +495,7 @@ func TestBuildPromptChecksForMovedCheckpoint(t *testing.T) {
 	}
 	plain := strings.Join(strings.Fields(inv.Prompt), " ")
 	for _, want := range []string{check, "before each heavy final check and again right before your result",
+		"A hold accepts only `technical-repair` or `checkpoint-landed` there; omit `cause` from any other hold",
 		" HEAD` with `git merge-base ", "then merge the tip into your effort branch in this session", "rerun the checks whose inputs changed, under the reuse rules above, and report the new HEAD",
 		"start no heavy check and return `retry` with cause `local-check`"} {
 		if !strings.Contains(plain, want) {

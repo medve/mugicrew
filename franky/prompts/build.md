@@ -194,7 +194,8 @@ verification retry. The required fields, by result:
   command run and what it observed. {{if .Combined}}`full_suite.status` must be `passed`.{{else if .DeferredSuite}}Follow the legacy `full_suite` exception in Verification scope.{{end}} There is
   no `reason` field: the explanation goes in `evidence`.
 - {{if and .Base (not .Combined)}}`retry` and `hold`{{else}}`retry`, `hold` and `behind-mainline`{{end}}: `build_result` and `detail`, plus `cause` for a
-  retry or a technical hold.
+  retry or a technical hold. A hold accepts only `technical-repair` or
+  `checkpoint-landed` there; omit `cause` from any other hold.
   Keep detail under 1024 bytes. Name the blocker and next action. Cite saved
   evidence by receipt ID instead of repeating logs or the full plan.
 
