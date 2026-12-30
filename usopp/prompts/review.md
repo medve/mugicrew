@@ -122,6 +122,11 @@ If the check needs the dev server itself, start it under the lock with
 `timeout --foreground -k 30s 10m pnpm exec <command>` and stop it before you analyze
 results. Rerun a check interrupted by exit 124 or 137. Verify that the listener serves
 your tree. End a readiness wait at once when the server process has exited.
+Stop only your own server: find the listener on your port with
+`lsof -nP -t -iTCP:<port> -sTCP:LISTEN`, check that it serves your tree, and kill that
+PID. Killing a `flock` or `timeout` wrapper leaves the server and the lock behind.
+Never kill by command pattern (`pkill -f`): other workers' command lines can contain
+their prompts, so a server path can match and stop them.
 Build the base tree only if the finding or a required control depends on comparing the
 two. Every Claude Bash call that takes the lock needs `run_in_background=true` and
 `timeout=7200000` (ms): the limit also counts the queue.

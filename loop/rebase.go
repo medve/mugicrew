@@ -70,9 +70,7 @@ func (l *Loop) rebaseBehind(behind, known, runnable []bd.Bead, view View, repair
 			delete(l.rebaseCurrent, b.Parent)
 		}
 		l.markChecked(key)
-		seams := rebase.Real
-		seams.Fetch = git.Repo.FetchForAutoRebase
-		out, err := rebase.Automatic(seams, b.Parent, tip, required)
+		out, err := rebase.Automatic(rebase.Real, b.Parent, tip, required)
 		if fromRecovery && (err != nil || out.Result == rebase.Refused || out.Result == rebase.AlreadyOnMain) {
 			r := l.sprint.board.Recovery[repair.ticket]
 			r.Result = "check-checkpoint"

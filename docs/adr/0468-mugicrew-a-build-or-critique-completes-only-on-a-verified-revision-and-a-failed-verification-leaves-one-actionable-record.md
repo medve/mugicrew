@@ -58,7 +58,9 @@ evidence). The controller publishes that exact tree itself. Gaps remained.
    invalid result, a stale integration, a worker that closed its own Build) sets
    `build:verification-incomplete`. A close clears it: a verified integration, a
    Conflict resolved, or a valid verdict, sweep or withdrawal close seen by
-   `FinishBuildTree`.
+   `FinishBuildTree`. A Critique closed `duplicate: <id>` counts as valid when
+   <id> is another member of its Checkpoint, not itself a duplicate, and the
+   effort has no commits or local edits (added 2026-12-30).
 3. **One record and one event per hold.** `session.HoldBuild` pauses `not-built`,
    writes one comment that begins `Not built:` (so ADR 0104's readers still match)
    with Cause, Evidence, Attempted, Outcome, Blocker and Next trigger lines, and

@@ -243,3 +243,13 @@ func TestForgeReviewPromptListsOpenCritiquesFromElsewhere(t *testing.T) {
 		t.Errorf("close = %q, want %q", r.closeReason(), want)
 	}
 }
+
+func TestForgeReviewPromptGroupsOnlyCritiques(t *testing.T) {
+	const group = "asks that touch the same files"
+	if p := forgeReviewPrompt(forgeArgs{ContainerID: "ws-cp", FiledKind: contract.KindCritique}); !strings.Contains(p, group) {
+		t.Error("a Checkpoint's prompt must group asks on the same files")
+	}
+	if p := forgeReviewPrompt(forgeArgs{ContainerID: "ws-ch", FiledKind: contract.KindGrilling}); strings.Contains(p, group) {
+		t.Error("a grilling holds one decision, so a Chart's prompt must not group by file")
+	}
+}

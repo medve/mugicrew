@@ -381,8 +381,19 @@ func validUnverifiedClose(b bd.Bead, wt string) bool {
 		return false
 	}
 	verdict, detail, _ := strings.Cut(b.CloseReason, ":")
-	if !slices.Contains([]string{"accepted", "rejected", "deferred"}, verdict) || strings.TrimSpace(detail) == "" {
+	detail = strings.TrimSpace(detail)
+	if !slices.Contains([]string{"accepted", "rejected", "deferred", "duplicate"}, verdict) || detail == "" {
 		return false
+	}
+	// Someone can close a running Critique as a duplicate. Reopening it would put a
+	// settled ask back in front of the Checkpoint's Approval. The original must carry
+	// the ask itself, so two duplicates cannot name each other.
+	if verdict == "duplicate" {
+		original, err := bd.Show(detail)
+		if err != nil || original.ID == b.ID || original.Parent != b.Parent ||
+			!bd.IsMember(original.Kind) || strings.HasPrefix(original.CloseReason, bd.DuplicateReason) {
+			return false
+		}
 	}
 	repo, _, err := buildRepo(b, wt)
 	if err != nil {

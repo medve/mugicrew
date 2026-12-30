@@ -346,3 +346,66 @@ func TestBehindReportWithStaleLocalMain(t *testing.T) {
 		}
 	}
 }
+
+// A person can close a running Critique as a duplicate. The close stands when it names
+// another member of the Checkpoint and the effort holds no work of its own.
+func TestFinishBuildTreeKeepsADuplicateClose(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		kind         contract.Kind
+		commit       bool
+		dirty        bool
+		stands       bool
+	}{
+		{name: "duplicate of a sibling", reason: "duplicate: ws-o", kind: contract.KindCritique, stands: true},
+		{name: "effort has a commit", reason: "duplicate: ws-o", kind: contract.KindCritique, commit: true},
+		{name: "effort has local edits", reason: "duplicate: ws-o", kind: contract.KindCritique, dirty: true},
+		{name: "duplicate of itself", reason: "duplicate: ws-b", kind: contract.KindCritique},
+		{name: "original on another Checkpoint", reason: "duplicate: ws-x", kind: contract.KindCritique},
+		{name: "original is itself a duplicate", reason: "duplicate: ws-d", kind: contract.KindCritique},
+		{name: "original is not a member", reason: "duplicate: ws-a", kind: contract.KindCritique},
+		{name: "unknown original", reason: "duplicate: ws-none", kind: contract.KindCritique},
+		{name: "no original", reason: "duplicate:", kind: contract.KindCritique},
+		{name: "a Build", reason: "duplicate: ws-o", kind: contract.KindBuild},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			eventlogtest.Capture(t)
+			b := bdtest.Claimed(bd.Bead{ID: "ws-b", Kind: tc.kind, Parent: "ws-cp"})
+			b.Status, b.CloseReason = "closed", tc.reason
+			g := bdtest.New(t, b,
+				bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open"},
+				bd.Bead{ID: "ws-o", Kind: contract.KindCritique, Parent: "ws-cp", Status: "open"},
+				bd.Bead{ID: "ws-d", Kind: contract.KindCritique, Parent: "ws-cp", Status: "closed", CloseReason: "duplicate: ws-b"},
+				bd.Bead{ID: "ws-a", Kind: contract.KindApproval, Parent: "ws-cp", Status: "open"},
+				bd.Bead{ID: "ws-x", Kind: contract.KindCritique, Parent: "ws-cp2", Status: "open"})
+			repo := t.TempDir()
+			projecttest.Git(t, repo, "init", "-b", "main", "--template=")
+			projecttest.WriteFile(t, filepath.Join(repo, "work.txt"), "initial")
+			projecttest.Commit(t, repo)
+			projecttest.Git(t, repo, "branch", "checkpoint/ws-cp")
+			t.Chdir(repo)
+			wt, teardown, err := git.NewEffortWorktree(b.ID, "checkpoint/ws-cp", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(teardown)
+			if tc.commit || tc.dirty {
+				projecttest.WriteFile(t, filepath.Join(wt, "work.txt"), "changed")
+			}
+			if tc.commit {
+				projecttest.Commit(t, wt)
+			}
+			held, err := FinishBuildTree(b, wt, func() {}, bd.UnderHold(b.ID, func() bool { return true }), false)
+			got := g.Bead(b.ID)
+			if tc.stands {
+				if held || err != nil || got.Status != "closed" || bd.Paused(got) {
+					t.Fatalf("held=%v err=%v status=%s labels=%v, want the close to stand", held, err, got.Status, got.Labels)
+				}
+				return
+			}
+			if got.Status != "open" || !bd.PausedBy(got, bd.PausedNotBuilt) {
+				t.Fatalf("status=%s labels=%v, want reopened and paused", got.Status, got.Labels)
+			}
+		})
+	}
+}
