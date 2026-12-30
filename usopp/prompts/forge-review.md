@@ -46,8 +46,11 @@ itself says its own earlier finding is fixed.
 
 ## Merging (many-to-many)
 
-- One note may yield several beads, one per distinct ask. Several notes asking
-  the same thing become one bead listing all of them.
+- Beads run at the same time, each with its own build and verification. Put the
+  asks that touch the same files or the same behavior into one bead, as a numbered
+  list, even when they come from several notes. File a separate bead only for an
+  ask that another worker can do without touching those files.
+- Several notes asking the same thing become one item listing all of them.
 - A bot's summary that only points at its own diff thread is that thread's
   duplicate.
 - A note that repeats an OPEN already-filed bead below folds into it.

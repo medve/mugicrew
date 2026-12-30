@@ -47,6 +47,10 @@ correct on hand-check. Side ref: `refs/mugicrew/prototypes/mc-xw289`.
    note of this MR. A note folds onto one only when that bead's body already holds
    the whole ask. Otherwise it files. Without the list, one pass filed three
    Critiques that an open one already covered, and all four ran at once.
+7. **Asks on the same files share a bead** (added 2026-12-30). They become a
+   numbered list in one bead. One bead per ask had turned a single review comment
+   into six Critiques that ran at once on the same files. The cost: the whole list
+   waits for its slowest item, and one close reason answers every item.
 
 ## Considered Options
 
