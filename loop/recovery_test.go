@@ -150,7 +150,7 @@ func TestRecoverySignal(t *testing.T) {
 				if err != nil || signal.Parent != owner || signal.Kind != contract.KindSignal {
 					t.Fatal(signal, err)
 				}
-				for _, instruction := range []string{"bounded read-only observation", "existing authorization", "browser observation", "actual result and any gap on this Signal", "required independent post-merge review", "No new authority"} {
+				for _, instruction := range []string{"bounded read-only observation", "existing authorization", "browser observation", "actual result and any gap on this Signal", "required independent post-merge review", "already moved to testing or done, its hand-off owns the remaining checks", "start one fresh reviewer subagent on the merged diff", "File no Chart, research, Spec or merge request for a review or evidence alone", "Apart from a sign-in check left to QA below, leave work open", "No new authority"} {
 					if !strings.Contains(signal.Description, instruction) {
 						t.Errorf("recovery Signal omitted %q", instruction)
 					}

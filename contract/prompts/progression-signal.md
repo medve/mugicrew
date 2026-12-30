@@ -51,10 +51,12 @@
     covers the Signal exactly. Put the target id and that evidence in the close reason.
   - **REJECT** only when nothing is left to do: you checked that mainline already
     has the work, that a recorded decision dropped or replaced it, or that a
-    verification Signal found every criterion met. Close it with
+    verification Signal found all product work delivered, recorded its review and
+    named each unproven criterion for QA, or found its ticket already in testing or
+    done. Close it with
     `bd close <signal-id> --reason "rejected: <what you checked, with the revision or link>"`.
     Name no other bead in that command.
-    A defect you could not reproduce, a missing check and work you judge not worth
+    A defect you could not reproduce, a missing check of any other kind and work you judge not worth
     doing are not proof that nothing is left.
   - **REROUTE** when `mugicrew triage locate` prints `only <id>` and the change
     restores what that Checkpoint's Spec already requires. A changed requirement is a human's.
