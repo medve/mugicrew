@@ -115,6 +115,8 @@ below; `evidence` is where an explanation goes (there is no `reason` field):
   `{"build_result":"verified","head":"<full git rev-parse HEAD>","checks":[{"name":"<check>","status":"passed","evidence":"<command and observed result>"}],"build_check":{"status":"passed","evidence":"<typecheck or build result>"},"full_suite":{"status":"passed","evidence":"<required local scope and result>"},"self_review":{"status":"passed","evidence":"<completed self-review>"}}`.
   Use `not-applicable` with the concrete reason only when no such check applies.
   Never report a reused check as a fresh execution.
+  `checks` is never empty. When the rebase had nothing to replay, list the Git
+  commands that show HEAD equals the pinned base and the tree is clean.
 - For an authorized recoverable local failure, return
   `{"build_result":"retry","cause":"test-environment","detail":"<failed or missing check, observed cause, authorized next action>"}`
   (`test-environment`, `migration-conflict` or `local-check`). Franky resumes the

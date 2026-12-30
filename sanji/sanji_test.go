@@ -117,7 +117,7 @@ func TestPrototypePromptSeparatesHeavySetupFromFocusedChecks(t *testing.T) {
 		"After changing app build inputs", "verify the changed behavior", "fresh browser state and assertions",
 		"its listener is gone", "at once when the server process has exited", "before another heavy job", "typechecks on final inputs after any watch has stopped",
 		"Follow background jobs by ID through completion",
-		"never wait on your own background task with a shell loop: end your turn while a tracked tool task is pending", "stop your remaining background tasks by ID, then report",
+		"never wait on your own background task with a shell loop: end your turn while a tracked tool task is pending", "stop your remaining background tasks by ID, cancel a pending ScheduleWakeup, then report",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("prototype prompt misses verification guidance %q", want)
