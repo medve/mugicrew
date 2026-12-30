@@ -1247,7 +1247,7 @@ func (l *Loop) dispatch(b bd.Bead) {
 	}
 	if late, err := lateBlocked(b); err != nil || late {
 		if err != nil {
-			slog.Error("loop.tick_failed", "err", err.Error())
+			slog.Error("loop.tick_failed", append(eventlog.BeadAttrs(b), "err", err.Error())...)
 		}
 		return
 	}
@@ -1291,8 +1291,9 @@ func (l *Loop) dispatch(b bd.Bead) {
 
 // lateBlocked re-reads the blockers of a stage a worker runs just before its claim. A tick
 // can take a minute, so a blocks edge added after its ready read would otherwise start a
-// run whose result Franky then refuses. A Checkpoint is left out: Readmit admits one
-// under a land-only hold on purpose.
+// run whose result Franky then refuses. For a Build or Critique that includes a blocker on
+// its Checkpoint, unless it only holds the land. A Checkpoint itself is left out: Readmit
+// admits one under a land-only hold on purpose.
 func lateBlocked(b bd.Bead) (bool, error) {
 	switch b.Kind {
 	case contract.KindBuild, contract.KindCritique, contract.KindConflict, contract.KindResearch:
@@ -1300,10 +1301,19 @@ func lateBlocked(b bd.Bead) (bool, error) {
 		return false, nil
 	}
 	open, err := openBlockers(b.ID)
-	if err != nil || len(open) == 0 {
+	if err != nil {
 		return false, err
 	}
-	slog.Info("progression.waiting", append(eventlog.BeadAttrs(b), "cause", "blocked-by-prerequisite", "holder", open[0].ID)...)
+	if len(open) == 0 && b.Parent != "" && (b.Kind == contract.KindBuild || b.Kind == contract.KindCritique) {
+		if open, err = openBlockers(b.Parent); err != nil {
+			return false, err
+		}
+		open = slices.DeleteFunc(open, func(x bd.Bead) bool { return x.Kind.AdmitsLandOnlyHold() })
+	}
+	if len(open) == 0 {
+		return false, nil
+	}
+	slog.Info("progression.waiting", append(eventlog.BeadAttrs(b), "status", string(StatusAwaitingPrerequisite), "cause", "blocked-by-prerequisite", "holders", strings.Join(bd.IDs(open), " "))...)
 	return true, nil
 }
 

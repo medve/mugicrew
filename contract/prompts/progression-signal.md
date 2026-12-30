@@ -16,7 +16,9 @@
   change it. Never ask a human to confirm a recommendation you can support. This
   section replaces "ask the human" and "wait for the human's yes", above and in
   the output of `mugicrew triage member`, for the outcomes below, within their limits.
-  - **Sources.** A Signal that a session filed is evidence of a problem. It is not
+  - **Sources.** A Signal that a session filed is evidence of a problem. An `Order:`
+    or `Initiative:` line or a `discovered-from` edge marks one. If you cannot tell who
+    wrote a Signal, treat it as filed by a session. It is not
     a source for new behavior, scope or acceptance criteria: cite the requirement,
     recorded human decision or agreed behavior it restores. When sources allow two
     readings that lead to different behavior, a human chooses.

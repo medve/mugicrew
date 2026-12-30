@@ -18,19 +18,27 @@ func TestDispatchRechecksBlockersBeforeTheClaim(t *testing.T) {
 	for name, tc := range map[string]struct {
 		kind contract.Kind
 		open []bd.Bead
+		up   []bd.Bead // the parent Checkpoint's
 		err  error
 		want bool
 	}{
-		"free critique":      {contract.KindCritique, nil, nil, true},
-		"blocked critique":   {contract.KindCritique, blocker, nil, false},
-		"blocked build":      {contract.KindBuild, blocker, nil, false},
-		"unreadable build":   {contract.KindBuild, nil, errors.New("bd: boom"), false},
-		"blocked checkpoint": {contract.KindCheckpoint, blocker, nil, true},
+		"free critique":            {contract.KindCritique, nil, nil, nil, true},
+		"blocked critique":         {contract.KindCritique, blocker, nil, nil, false},
+		"blocked build":            {contract.KindBuild, blocker, nil, nil, false},
+		"unreadable build":         {contract.KindBuild, nil, nil, errors.New("bd: boom"), false},
+		"blocked checkpoint":       {contract.KindCheckpoint, blocker, nil, nil, true},
+		"pivot on the Checkpoint":  {contract.KindBuild, nil, []bd.Bead{{ID: "mc-p", Kind: contract.KindPivot, Status: "open"}}, nil, false},
+		"errand on the Checkpoint": {contract.KindBuild, nil, []bd.Bead{{ID: "mc-e", Kind: contract.KindErrand, Status: "open"}}, nil, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			b := bd.Bead{ID: "mc-x", Kind: tc.kind, Status: "open"}
+			b := bd.Bead{ID: "mc-x", Kind: tc.kind, Status: "open", Parent: "mc-cp"}
 			claimed := false
-			openBlockers = func(string) ([]bd.Bead, error) { return tc.open, tc.err }
+			openBlockers = func(id string) ([]bd.Bead, error) {
+				if id == "mc-cp" {
+					return tc.up, tc.err
+				}
+				return tc.open, tc.err
+			}
 			claimBead = func(bd.Bead) (*liveness.Hold, error) {
 				claimed = true
 				return nil, errors.New("stop")
