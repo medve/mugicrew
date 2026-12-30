@@ -85,7 +85,8 @@ func TestForgeReviewPromptCarriesSnapshotFiledBeadsDraftBlockAndRubric(t *testin
 	for _, want := range []string{
 		frSnapshot, "ws-c1", "closed", "not needed: by design", "700", "ws-c2", "open", "701", "ws-c4", "702",
 		"drafted-by:ws-fr", "kind:critique", "--parent ws-cp", "discovered-from:ws-fr",
-		"Judged: unsure", "Source: !<iid> <discussion-id> <note-id>", "<note-id> file", "<note-id> fold", "<note-id> skip",
+		"Skip a bot's remark when the bot itself says it is no defect", "A diff thread still needs a reply",
+		"names wrong behavior is a defect whatever the bot calls it", "Judged: unsure", "Source: !<iid> <discussion-id> <note-id>", "<note-id> file", "<note-id> fold", "<note-id> skip",
 		"git diff", "ws-fr",
 	} {
 		if !strings.Contains(p, want) {

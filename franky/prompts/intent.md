@@ -216,8 +216,10 @@ An interrupted log leaves verification pending.
   Keep both SHAs: without them the policies misread a merge commit.
   {{if .Combined}}Report a failure without editing files.{{else}}Fix a failure your branch causes and rerun. Record any other failure in the
   check evidence and continue.{{end}}
-  If Nx is needed and the install is missing or stale, run `scripts/worktree-refresh.sh`
-  without `flock` on the clean linked worktree before tracked edits. Reuse valid installs
+  If any check needs the install (Nx, tsc, prettier) and it is missing or stale, run
+  `scripts/worktree-refresh.sh` without `flock` on the clean linked worktree before
+  tracked edits. Return `retry` for a missing install only when that
+  script fails, and quote its error. Reuse valid installs
   and preserve existing edits.
   For mocked cases with relative navigation, first verify your worktree's server
   is ready. Then prefix only the focused Nx command with `E2E_TARGET=local` and

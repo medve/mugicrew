@@ -35,11 +35,17 @@ Don't file: praise, LGTM, approvals, or "nothing to comment on"; bot summaries,
 overviews, and status or notice posts; the MR author's own replies and
 explanations; a reviewer's report of what they checked and found fine.
 
+**Skip a bot's remark when the bot itself says it is no defect** (not a regression,
+optional, low confidence, an improvement for later) and the note is not a diff
+thread. Give the bot's own words as the reason in the ledger. A fix would send the
+whole Merge Request through review and CI again. A diff thread still needs a reply,
+and a remark that names wrong behavior is a defect whatever the bot calls it.
+
 A later note saying an ask was done, even from the reviewer who asked, doesn't
 stop you filing it. File it as asked and quote the later note in the body, so the
 fixer can close it as already fixed.
 
-**When unsure, file it anyway**, with a line `Judged: unsure — <one-line why>`
+**When unsure about anything else, file it**, with a line `Judged: unsure — <one-line why>`
 in the body. A wrong filing costs one close; a missed one loses the feedback.
 Never skip a note because you think it is already addressed, unless the note
 itself says its own earlier finding is fixed.
