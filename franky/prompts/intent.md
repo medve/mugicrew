@@ -219,15 +219,16 @@ An interrupted log leaves verification pending.
         CI_MERGE_REQUEST_DIFF_HEAD_SHA="$(git rev-parse HEAD)" bash scripts/ci/consumer-checks.sh
 
   Keep both SHAs: without them the policies misread a merge commit.
-  The same job also runs Nx targets which that script leaves out. When TypeScript, CSS
-  or templates changed, specs included, run them once on the final committed tree, for
-  the projects you changed. They take one to two minutes and need no lock:
+  The same job also runs Nx targets which that script leaves out. Run them once on the
+  final committed tree, for the projects you changed in any language, specs included.
+  They usually take one to two minutes and need no lock:
 
+      export CI_MERGE_REQUEST_DIFF_BASE_SHA="$(git merge-base origin/master HEAD)"
       pnpm nx run-many -t stylelint,lint,typecheck --projects=<changed projects>
       pnpm nx run-many -t typescript-standards,moved-trees,responsive-css --projects=caselaw
 
-  Lint, unit specs and a development build do not report type errors in specs. Leave
-  dependent projects to CI.
+  Without the base SHA `moved-trees` reports files that master deleted. Unit specs and a
+  development build do not report type errors in specs. Leave dependent projects to CI.
   {{if .Combined}}Report a failure without editing files.{{else}}Fix a failure your branch causes and rerun. Record any other failure in the
   check evidence and continue.{{end}}
   If any check needs the install (Nx, tsc, prettier) and it is missing or stale, run

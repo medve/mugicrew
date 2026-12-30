@@ -327,7 +327,8 @@ func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
 	projectGuidance := []string{
 		"first verify your worktree's server is ready",
 		"pnpm nx run-many -t stylelint,lint,typecheck --projects=<changed projects>",
-		"-t typescript-standards,moved-trees,responsive-css --projects=caselaw", "do not report type errors in specs",
+		"-t typescript-standards,moved-trees,responsive-css --projects=caselaw", "do not report type errors in specs", "for the projects you changed in any language, specs included",
+		"export CI_MERGE_REQUEST_DIFF_BASE_SHA=\"$(git merge-base origin/master HEAD)\" pnpm nx run-many",
 		"E2E_TARGET=local",
 		"`scripts/worktree-refresh.sh` without `flock` on the clean linked worktree before tracked edits",
 		"Return `retry` for a missing install only when that script fails",
