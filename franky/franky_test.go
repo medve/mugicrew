@@ -329,6 +329,7 @@ func TestFrankyLocalBrowserRecipeScope(t *testing.T) {
 		"E2E_TARGET=local",
 		"`scripts/worktree-refresh.sh` without `flock` on the clean linked worktree before tracked edits",
 		"Return `retry` for a missing install only when that script fails",
+		"With edits already made, commit them first",
 		"build it with the heavy wrapper and the cacheable CI command `pnpm nx run caselaw-web-app:build-ng:development --source-map=false`",
 		"import `reqHandler`",
 		"`dist/apps/caselaw-web-app/server/server.mjs`",

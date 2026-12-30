@@ -218,7 +218,8 @@ An interrupted log leaves verification pending.
   check evidence and continue.{{end}}
   If any check needs the install (Nx, tsc, prettier) and it is missing or stale, run
   `scripts/worktree-refresh.sh` without `flock` on the clean linked worktree before
-  tracked edits. Return `retry` for a missing install only when that
+  tracked edits. With edits already made, commit them first: the script refuses a
+  dirty tree. Return `retry` for a missing install only when that
   script fails, and quote its error. Reuse valid installs
   and preserve existing edits.
   For mocked cases with relative navigation, first verify your worktree's server

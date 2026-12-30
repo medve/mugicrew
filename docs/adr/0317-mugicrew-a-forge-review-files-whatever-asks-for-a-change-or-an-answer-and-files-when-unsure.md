@@ -25,8 +25,8 @@ exists to stop review feedback from being lost.
    body. Whoever picks it up may close it as not needed. That counts as
    closed with no fix, so it is closed out at its close.
    **Amended 2026-12-30:** a bot's remark outside a diff thread is skipped when
-   the bot itself says it is no defect (not a regression, optional, low
-   confidence). The ledger quotes the bot. Fixing one sends the whole Merge
+   the bot itself says it is no defect (not a regression, optional). Low
+   confidence still means unsure, so it is filed. The ledger quotes the bot. Fixing one sends the whole Merge
    Request through review and CI again, so a wrong filing cost more than one
    close. A remark that names wrong behavior is still filed, and so is
    everything from a human.
