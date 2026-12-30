@@ -186,6 +186,14 @@ filters apply. Generic build failures never trigger it. See [ADR 0474](adr/0474-
 With routine Survey processing also enabled, a stale Chart may receive one
 [rebase after failed MR CI](adr/0476-chart-ci-rebase.md) against a verified green target.
 
+With `routine = true`, a Signal session also settles routing without a human: its
+placement in an Initiative, FAST LANE for a small settled change in one repository,
+REROUTE to the one Checkpoint that holds the code, and REJECT when the evidence shows
+nothing is left to do. A Survey may leave out work that mainline already has or that a
+recorded decision excludes. Product behavior, scope, price, access, spending, deployed
+changes, infrastructure and waived checks still go to the human. A packet starts with
+`Owner: human` or `Owner: operator`.
+
 With `routine = true`, a Survey with no remaining questions submits its map
 to the normal Chart judge. The Survey policy also covers Grilling records
 from a closed Forge Review on that Chart and records with an explicit

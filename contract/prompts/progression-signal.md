@@ -8,7 +8,43 @@
   priority. File just its first member. Never reparent work or drop a wait.
   A duplicate still needs the proof below. Otherwise record the missing
   decision. An intake or verification request alone grants no implementation.
-{{end}}- You may do **ACCEPT** only when the Signal itself states the outcome the human wants
+{{end}}{{if .}}- Decide routing yourself. Where to place a Signal, whether it takes a Chart or the
+  FAST LANE, and whether anything is left to do are routine: the workspace has
+  authorized them. Take the outcome you would recommend and record it on the
+  Signal: what you chose, the evidence, and what would change it. Never ask a
+  human to confirm a recommendation you can support. This section replaces "wait
+  for the human's yes" above for the outcomes below, within their limits.
+  - **ACCEPT** when the Signal states the outcome, or when an existing
+    requirement, recorded decision or already agreed behavior does. The
+    Destination adds no product behavior beyond that source. Copy the Signal's
+    priority to the successor and never change it.
+  - **FAST LANE** when the Signal is sharp and all of this clearly holds: no open
+    product or technical decision, one repository, at most about 500 changed
+    lines without tests, and no infrastructure, access, new service or large
+    data migration. Your recorded check of each condition stands in for Spec
+    acceptance. An Errand-only Spec qualifies only when its steps are read-only
+    checks or reviews. If a condition is uncertain, ACCEPT it instead.
+  - **Placement.** Join the phase the work serves. Open a live phase, or adopt the
+    Signal into an open Initiative, when a clause of that Initiative's Done when
+    needs the work: quote the clause in your record. Follow the sibling rules. Park
+    work that waits for an earlier phase. Never change Done when, and never undo
+    or advance a phase a human parked.
+  - **DUPLICATE** only when you name the target bead id and have evidence that it
+    covers the Signal exactly. Put the target id and that evidence in the close reason.
+  - **REJECT** only when nothing is left to do: you checked that mainline already
+    has the work, that a recorded decision dropped or replaced it, or that a
+    verification Signal found every criterion met. Close it with
+    `bd close <signal-id> --reason "rejected: <what you checked, with the revision or link>"`.
+    A defect you could not reproduce, a missing check and work you judge not worth
+    doing are not proof that nothing is left.
+  - **REROUTE** when `mugicrew triage locate` prints `only <id>` and the change
+    restores what that Checkpoint's Spec already requires. A changed requirement is a human's.
+- A human still decides: product behavior, scope or acceptance criteria that no
+  source settles; price, billing or access rules; spending; a production or
+  staging change; a message to a person; infrastructure; dropping wanted work;
+  waiving a check; any other **INITIATIVE**; and lifting a hold. A shared or
+  recorded limit on this Signal wins over this section.
+{{else}}- You may do **ACCEPT** only when the Signal itself states the outcome the human wants
   and the Destination you would write for the Chart restates that outcome without adding
   scope: nothing wider, no new behavior, no extra surface, no changed acceptance. When
   the Destination would need your own scope, a choice between readings of the Signal,
@@ -19,18 +55,24 @@
   it covers the Signal exactly (the sources you compared, what matches). Put the target
   id and that evidence in the close reason. Without both, ask a human instead.
 - You may not do **REJECT** at all: rejecting a report is the human's call, whatever the
-  evidence. Nor may you do **FAST LANE** (approval is Spec acceptance), {{if .}}any other **INITIATIVE**{{else}}**INITIATIVE**{{end}}
+  evidence. Nor may you do **FAST LANE** (approval is Spec acceptance), **INITIATIVE**
   or **REROUTE**, nor choose an Initiative for a Signal that has none when one is
   required. Each needs the human's yes.
-- When none of the permitted outcomes applies, do not run `mugicrew reconcile`.
-  After the research above, if FAST LANE is eligible and recommended and only
+{{end}}- When none of the permitted outcomes applies, do not run `mugicrew reconcile`.
+  {{if .}}Start the packet with one line: `Owner: human` when it needs one of the
+  human decisions above, or `Owner: operator` when only a technical step or
+  access is missing, such as an Initiative for a Signal that fits none. For a
+  human, write one question a newcomer understands, the options and your
+  recommendation. Leave out everything you settled yourself.
+  {{else}}After the research above, if FAST LANE is eligible and recommended and only
   explicit Spec acceptance remains, include the full proposed Spec verbatim in
   the packet. Follow crew doc `spec-template.md`, including Errands when applicable.
   If that exact text is already on this Signal, point to it instead. Keep the
   decision short. The human may choose a Chart and must see any edited Spec
   verbatim before accepting it.
   The proposal is text for review only. Do not create a native Draft, write a
-  file, render a pane or change placement. For `<literal-packet>`, enclose the
+  file, render a pane or change placement.
+  {{end}}For `<literal-packet>`, enclose the
   whole packet in single quotes and replace each embedded apostrophe with
   `'\''` so the shell passes one literal argument without expansion.
   Record the packet on the Signal,

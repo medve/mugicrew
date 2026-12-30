@@ -95,6 +95,56 @@ func TestProgressionSignalSectionNarrowsAcceptDuplicateReject(t *testing.T) {
 	}
 }
 
+// A routine workspace lets the session settle routing: it takes the outcome it would
+// recommend, within limits, and keeps the material choices for the human. The plain
+// policy keeps its narrow section and gets none of the extra command rules.
+func TestRoutineSignalSectionSettlesRoutingAndKeepsMaterialChoices(t *testing.T) {
+	routine := strings.Join(strings.Fields(ProgressionBrief(KindSignal, true)), " ")
+	plain := strings.Join(strings.Fields(ProgressionBrief(KindSignal, false)), " ")
+	for _, want := range []string{
+		"Never ask a human to confirm a recommendation you can support",
+		"stands in for Spec acceptance",
+		"no infrastructure, access, new service or large data migration",
+		"Never change Done when, and never undo or advance a phase a human parked",
+		"**REJECT** only when nothing is left to do",
+		"A changed requirement is a human's",
+		"A human still decides: product behavior, scope or acceptance criteria that no source settles; price, billing or access rules; spending; a production or staging change; a message to a person; infrastructure; dropping wanted work; waiving a check; any other **INITIATIVE**; and lifting a hold",
+		"`Owner: human`", "`Owner: operator`",
+	} {
+		if !strings.Contains(routine, want) {
+			t.Errorf("the routine Signal section lacks %q", want)
+		}
+		if strings.Contains(plain, want) {
+			t.Errorf("the plain Signal section gained %q", want)
+		}
+	}
+	for _, gone := range []string{"You may not do **REJECT** at all", "only explicit Spec acceptance remains", "nor choose an Initiative"} {
+		if strings.Contains(routine, gone) || !strings.Contains(plain, gone) {
+			t.Errorf("%q must be in the plain section only", gone)
+		}
+	}
+	survey := strings.Join(strings.Fields(ProgressionBrief(KindSurvey, true)), " ")
+	if !strings.Contains(survey, "narrow the Destination only to leave out work that mainline already has") || !strings.Contains(survey, "You may not widen the Destination") {
+		t.Error("the routine Survey section lacks the bounded narrowing")
+	}
+	allow := func(kind Kind, routine bool) []string {
+		h := &recordingHarness{}
+		if _, err := WithProgressionBrief(harnessCtx{h}, kind, routine).Harness().LaunchCommand(Invocation{BeadID: "amw-s1", Prompt: "P"}); err != nil {
+			t.Fatal(err)
+		}
+		return h.inv.Allow
+	}
+	extra := []string{"Bash(bd close amw-s1 --reason:*)", "Bash(mugicrew initiative adopt amw-s1:*)", "Bash(mugicrew triage locate:*)"}
+	for _, rule := range extra {
+		if !slices.Contains(allow(KindSignal, true), rule) || slices.Contains(allow(KindSignal, false), rule) {
+			t.Errorf("rule %q must come with the routine Signal only", rule)
+		}
+	}
+	if got := allow(KindSurvey, true); !slices.Equal(got, []string{"Bash(mugicrew signal offshoot:*)"}) {
+		t.Errorf("routine Survey allow = %v", got)
+	}
+}
+
 // The Errand section limits a session nobody attends to steps that need no human
 // authority, names every kind of action it may never take, and routes a step that
 // needs one to a comment on the Errand with the Errand left open.

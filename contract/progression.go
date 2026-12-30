@@ -76,6 +76,14 @@ func (h briefHarness) LaunchCommand(inv Invocation) (LaunchCommand, error) {
 	if h.routine && inv.BeadID != "" && (h.kind == KindSignal || h.kind == KindGrilling || h.kind == KindPrototype) {
 		inv.Allow = append(inv.Allow, "Bash(bd update "+inv.BeadID+" --add-label progression:decision --append-notes:*)")
 	}
+	if h.routine && inv.BeadID != "" {
+		switch h.kind { // the outcomes only the routine brief lets a session take alone
+		case KindSignal:
+			inv.Allow = append(inv.Allow, "Bash(bd close "+inv.BeadID+" --reason:*)", "Bash(mugicrew initiative adopt "+inv.BeadID+":*)", "Bash(mugicrew triage locate:*)")
+		case KindSurvey:
+			inv.Allow = append(inv.Allow, "Bash(mugicrew signal offshoot:*)")
+		}
+	}
 	return h.Harness.LaunchCommand(inv)
 }
 
