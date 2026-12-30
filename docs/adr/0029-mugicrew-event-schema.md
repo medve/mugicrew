@@ -108,6 +108,7 @@ failed-session stderr-tail research §5).
    | `adoption.skipped` | Warn | `source` (the discovered-from bead whose climb failed; absent when the Signal itself failed to read), `err` (Luffy's best-effort Adoption offer lookup failed; `bead` is the Signal) |
    | `loop.no_owner` | Warn | |
    | `loop.tick_failed` | Error | `err` |
+   | `loop.children_batch_failed` | Warn | `containers`, `err` (the one read of all containers' children failed; the tick reads each alone) |
    | `loop.started` | Info | `detached` (re-exec'd by `loop start`); `restarted=true` in a restart's new image (ADR 0062 §5) |
    | `loop.draining` | Info | `inflight`, `beads`; `restart_to` (rev) on a restart drain (ADR 0062 §8) |
    | `loop.restarting` | Info | `rev`, `store_path`, `dur_ms` (old image's uptime); written just before a restart's exec |
