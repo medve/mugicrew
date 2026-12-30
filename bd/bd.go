@@ -558,6 +558,48 @@ func ListByID(ids []string) ([]Bead, error) {
 	return core.List(Query{All: true, IDs: ids})
 }
 
+// ChildrenOf is ListChildren for many parents in two reads: the edges from one Skeleton, then
+// every child once by id. One bd children costs seconds on a large graph, so a poll that asks
+// about each container in turn spends most of its time here. A parent with no child maps to an
+// empty list. A parent is absent when a child its edges name did not come back under it (closed
+// away, moved or deleted between the reads); the caller reads that one alone.
+func ChildrenOf(parents []string) (map[string][]Bead, error) {
+	if len(parents) == 0 {
+		return nil, nil
+	}
+	sk, err := core.Skeleton()
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]Bead, len(parents))
+	for _, id := range parents {
+		out[id] = []Bead{}
+	}
+	want := map[string]int{}
+	var ids []string
+	for _, e := range sk.Edges {
+		if _, ok := out[e.To]; ok && e.Type == "parent-child" {
+			want[e.To]++
+			ids = append(ids, e.From)
+		}
+	}
+	rows, err := ListByID(ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, b := range rows {
+		if _, ok := out[b.Parent]; ok {
+			out[b.Parent] = append(out[b.Parent], b)
+		}
+	}
+	for id, n := range want {
+		if len(out[id]) != n {
+			delete(out, id)
+		}
+	}
+	return out, nil
+}
+
 // SearchClosed finds the closed beads whose title and id contain every word of
 // words: `bd search` on the longest word (a multi-word bd search is a phrase
 // match, and bd query cannot match inside an id), the remaining words matched

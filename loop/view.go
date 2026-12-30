@@ -21,8 +21,11 @@ var (
 // test can run the real adapter over stubs; NewLiveView fills them with the package's own.
 type LiveReads struct {
 	ListChildren func(id string) ([]bd.Bead, error)
-	LandedBase   func(trailer string) (string, error)
-	Head         func(ref string) (string, error)
+	// ChildrenOf reads many parents at once; nil, an error or an absent parent leaves the
+	// single read to answer.
+	ChildrenOf func(ids []string) (map[string][]bd.Bead, error)
+	LandedBase func(trailer string) (string, error)
+	Head       func(ref string) (string, error)
 	// Blockers is one edge read split by status; the closed half is used only for a Build.
 	Blockers func(id string) (open, closed []bd.Bead, err error)
 	// Contains answers in the repo of the Checkpoint it is given; nil reads as contained, so
@@ -37,6 +40,7 @@ type LiveReads struct {
 func seamReads() LiveReads {
 	return LiveReads{
 		ListChildren: func(id string) ([]bd.Bead, error) { return bd.ListChildren(id) },
+		ChildrenOf:   func(ids []string) (map[string][]bd.Bead, error) { return bd.ChildrenOf(ids) },
 		LandedBase:   func(t string) (string, error) { return landedBase(t) },
 		Head:         func(r string) (string, error) { return headOf(r) },
 		Blockers:     func(id string) (open, closed []bd.Bead, err error) { return bd.SplitBlockers(id) },
@@ -113,6 +117,26 @@ func (v *liveView) Children(id string) ([]bd.Bead, error) {
 	}
 	v.children[id] = kids
 	return kids, nil
+}
+
+// preloadChildren reads the children of every container in ids at once, so a tick over many
+// containers does not pay one slow bd read for each. It only fills the memo: whatever it could
+// not read, Children reads alone and reports.
+func (v *liveView) preloadChildren(ids []string) {
+	if len(ids) < 2 || v.reads.ChildrenOf == nil {
+		return
+	}
+	kids, err := v.reads.ChildrenOf(ids)
+	if err != nil {
+		return
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	for id, k := range kids {
+		if _, ok := v.children[id]; !ok {
+			v.children[id] = k
+		}
+	}
 }
 
 // Efforts is the supplied set, called once; a nil set (a failed memo read) is read afresh
