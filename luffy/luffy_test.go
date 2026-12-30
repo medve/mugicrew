@@ -205,8 +205,9 @@ type afkRun struct {
 	body    string // the Approval description after the session
 	out     string
 	err     error
-	closed  bool // the Approval is closed before Run
-	swept   bool // the Approval is closed once the session has run
+	closed  bool   // the Approval is closed before Run
+	swept   bool   // the Approval is closed once the session has run
+	during  func() // runs inside the session
 	runs    []contract.Invocation
 	closes  []string // the Approval's close, id+" "+reason, once runAFK has returned
 }
@@ -239,6 +240,9 @@ type afkHarness struct{ r *afkRun }
 
 func (h afkHarness) Run(_ contract.Ctx, inv contract.Invocation) (contract.Result, error) {
 	h.r.runs = append(h.r.runs, inv)
+	if h.r.during != nil {
+		h.r.during()
+	}
 	h.r.f.Mutate("ws-appr", func(b *bd.Bead) {
 		b.Description = h.r.body
 		if h.r.swept {
@@ -1147,40 +1151,61 @@ func TestStaleUnattendedApprovalReturnsToReview(t *testing.T) {
 	}
 }
 
-// A Critique can move the Checkpoint while its Review still runs. The Approval of the old
-// commit retires at once: retried, it failed three times and was left for a human.
+// A Critique can move the Checkpoint while its Review or its Approval still runs. The Approval
+// of the old commit retires at once: retried, it failed three times and was left for a human.
+// A pin the session altered is its own mistake, not a move, and stays open for the failure limit.
 func TestApprovalOfAMovedCheckpointRetires(t *testing.T) {
 	gittest.InScratchRepo(t)
-	if out, err := exec.Command("git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "tip").CombinedOutput(); err != nil {
-		t.Fatalf("git commit: %v\n%s", err, out)
+	run := func(args ...string) {
+		t.Helper()
+		if out, err := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
 	}
-	tip, err := git.Head("HEAD")
-	if err != nil {
-		t.Fatal(err)
+	move := func() {
+		run("commit", "-q", "--allow-empty", "-m", "tip")
+		run("branch", "-f", "checkpoint/ws-cp")
 	}
 	for name, c := range map[string]struct {
-		branch, pin string
-		retired     bool
+		before, during func()
+		writes         func(pin string) string
+		sessions       int
+		retired        bool
 	}{
-		"tip moved":       {"checkpoint/ws-cp", afkPin, true},
-		"tip unreadable":  {"other", afkPin, false},
-		"tip still there": {"checkpoint/ws-cp", tip, false},
+		"moved before the session": {before: move, retired: true},
+		"moved during the session": {during: move, sessions: 1, retired: true},
+		"tip unreadable":           {before: func() { run("branch", "-D", "checkpoint/ws-cp") }},
+		"session altered the pin":  {writes: func(pin string) string { return pin[:8] }, sessions: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if out, err := exec.Command("git", "branch", "-f", c.branch).CombinedOutput(); err != nil {
-				t.Fatalf("git branch: %v\n%s", err, out)
+			move()
+			pin, err := git.Head("checkpoint/ws-cp")
+			if err != nil {
+				t.Fatal(err)
 			}
-			t.Cleanup(func() { _ = exec.Command("git", "branch", "-D", c.branch).Run() })
-			r := &afkRun{initial: git.CommitPin(c.pin) + "\n" + bd.ReceiptPrefix + "{}"}
+			if c.before != nil {
+				c.before()
+			}
+			written := pin
+			if c.writes != nil {
+				written = c.writes(pin)
+			}
+			proof := bd.ReceiptPrefix + fmt.Sprintf(`{"head":%q,"suite":"passed focused tests","evidence":{}}`, pin)
+			r := &afkRun{initial: git.CommitPin(pin) + "\n" + proof, body: afkPacket(written, afkLine) + proof, out: "Approved: x", during: c.during}
 			stubAFK(t, r)
-			err := runAFK(r)
-			got := r.f.Bead("ws-appr")
-			if c.retired {
-				if err != nil || got.Open() || got.ApprovedClosed() || len(r.runs) != 0 {
-					t.Errorf("err %v, approval %s %q, sessions %d; want it retired without a session", err, got.Status, got.CloseReason, len(r.runs))
+			for try := range 2 {
+				err = runAFK(r)
+				got := r.f.Bead("ws-appr")
+				if c.retired {
+					if err != nil || got.Open() || got.ApprovedClosed() {
+						t.Errorf("try %d: err %v, approval %s %q; want it retired", try, err, got.Status, got.CloseReason)
+					}
+				} else if !got.Open() || err == nil || errors.Is(err, errMovedTip) {
+					t.Errorf("try %d: err %v, approval %s; want it left open on another error", try, err, got.Status)
 				}
-			} else if !got.Open() || err == nil || errors.Is(err, errMovedTip) {
-				t.Errorf("err %v, approval %s; want it left open on another error", err, got.Status)
+			}
+			if len(r.runs) != c.sessions {
+				t.Errorf("sessions = %d, want %d", len(r.runs), c.sessions)
 			}
 		})
 	}
