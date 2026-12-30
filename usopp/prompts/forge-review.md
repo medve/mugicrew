@@ -51,6 +51,9 @@ itself says its own earlier finding is fixed.
 - A bot's summary that only points at its own diff thread is that thread's
   duplicate.
 - A note that repeats an OPEN already-filed bead below folds into it.
+- A note whose whole ask is already in the body of an open bead from elsewhere,
+  listed below, folds into that bead. Read the body with `bd show` first. If the
+  bead covers only part of the ask, or you are unsure, file the note.
 - A note from a **human** that repeats a CLOSED already-filed bead files fresh;
   mention the closed bead in the new bead's body.
 - A note from a **bot** that repeats a CLOSED already-filed bead folds onto it.
@@ -113,6 +116,16 @@ crew doc signal-filing.md, discovered-from {{.ReviewID}}.
 {{if .Filed -}}
 {{range .Filed -}}
 - {{.ID}} [{{.Status}}{{if .CloseReason}}: {{.CloseReason}}{{end}}] source notes: {{range $i, $n := .Notes}}{{if $i}}, {{end}}{{$n}}{{end}}
+{{end -}}
+{{- else -}}
+None.
+{{- end}}
+
+## Open beads from elsewhere on this container
+
+{{if .Open -}}
+{{range .Open -}}
+- {{.ID}} [{{.Status}}] {{.Title}}
 {{end -}}
 {{- else -}}
 None.
