@@ -47,7 +47,7 @@ type Seams struct {
 	Show       func(id string) (bd.Bead, error)
 	Repo       func(b bd.Bead) (git.Repo, string) // the bead's repo, "" for the cwd's
 	Strategy   func() (string, error)
-	Fetch      func(r git.Repo) error // FetchMainline, gitlab only
+	Fetch      func(r git.Repo) error // gitlab only
 	FetchPush  func(r git.Repo) error // FetchMainlineAt(push): helper-free, no answer proceeds on local main
 	Landed     func(r git.Repo, trailer string) (bool, error)
 	HasBranch  func(r git.Repo, name string) bool
@@ -63,10 +63,11 @@ type Seams struct {
 
 // Real is the production wiring.
 var Real = Seams{
-	Show:      bd.Show,
-	Repo:      contexts.RepoDirOf,
-	Strategy:  git.LandStrategyName,
-	Fetch:     func(r git.Repo) error { _, err := r.FetchMainline(); return err },
+	Show: bd.Show,
+	Repo: contexts.RepoDirOf,
+	// Called late: loop wires LandStrategyName after this var is built, so a copy stays local.
+	Strategy:  func() (string, error) { return git.LandStrategyName() },
+	Fetch:     git.Repo.FetchForAutoRebase, // bounded: it holds the land lock
 	FetchPush: func(r git.Repo) error { _, err := r.FetchMainlineAt(git.LandStrategyPush); return err },
 	HasBranch: func(r git.Repo, n string) bool { return r.HasBranch(n) },
 	Landed: func(r git.Repo, trailer string) (bool, error) {

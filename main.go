@@ -45,6 +45,7 @@ import (
 	"jayulabs.org/mugicrew/cfglayer"
 	"jayulabs.org/mugicrew/chopper"
 	"jayulabs.org/mugicrew/claudecode"
+	"jayulabs.org/mugicrew/contexts"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/dispatch"
 	"jayulabs.org/mugicrew/eventlog"
@@ -2428,6 +2429,12 @@ func runDuplicate(argv []string, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(out, "duplicate", dup+": closed duplicate of", original)
+	if bd.IsMember(d.Kind) {
+		// Only the Checkpoint names the repo its members' branches live in.
+		if efforts, err := contexts.RepoOfID(d.Parent, bd.Show).EffortRefs(); err == nil && efforts.Held(dup) {
+			fmt.Fprintln(out, "warning:", bd.HeldHint([]bd.Bead{d}))
+		}
+	}
 	if len(moved) > 0 {
 		fmt.Fprintf(out, "carried %d onto %s\n", len(moved), head)
 	}

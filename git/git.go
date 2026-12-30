@@ -1506,7 +1506,7 @@ func (r Repo) fetchFFFor(remote, strategy string) (string, error) {
 	return r.fastForwardTracking(remote, tracking)
 }
 
-// FetchForAutoRebase bounds only the loop’s GitLab read. Landing retains its normal fetch policy.
+// FetchForAutoRebase bounds the GitLab read of a requested or automatic rebase. Landing retains its normal fetch policy.
 func (r Repo) FetchForAutoRebase() error {
 	_, err := withLandLock(func() (string, error) {
 		remote := r.ForgeRemote()

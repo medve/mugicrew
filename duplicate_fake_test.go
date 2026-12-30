@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"io"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -11,6 +12,9 @@ import (
 	"jayulabs.org/mugicrew/bd/bdtest"
 	"jayulabs.org/mugicrew/contract"
 	"jayulabs.org/mugicrew/eventlog/eventlogtest"
+	"jayulabs.org/mugicrew/git"
+	"jayulabs.org/mugicrew/internal/projecttest"
+	"jayulabs.org/mugicrew/rebase"
 )
 
 // heldType is the edge type from → to in the fake graph, "" for none.
@@ -175,4 +179,55 @@ func TestRunDuplicateOnFake(t *testing.T) {
 			t.Error("duplicate closed or superseded despite the failure")
 		}
 	})
+}
+
+// An aborted Critique's effort branch keeps the Checkpoint undrained after the close.
+func TestRunDuplicateNamesAHeldEffortBranch(t *testing.T) {
+	for _, tc := range []struct{ commit, nested bool }{{true, false}, {false, false}, {true, true}, {false, true}} {
+		eventlogtest.Capture(t)
+		bdtest.New(t,
+			bd.Bead{ID: "ws-b", Status: "open", Kind: contract.KindCritique, Parent: "ws-cp"},
+			bd.Bead{ID: "ws-o", Status: "open", Kind: contract.KindCritique, Parent: "ws-cp"},
+			bd.Bead{ID: "ws-cp", Status: "open", Kind: contract.KindCheckpoint, Labels: []string{"context:kid"}})
+		workspace := t.TempDir()
+		projecttest.Git(t, workspace, "init", "-b", "main", "--template=")
+		repo := workspace
+		if tc.nested {
+			projecttest.WriteFile(t, filepath.Join(workspace, ".mugicrew", "config.toml"), "[context.kid]\nrepo = \"kid\"\n")
+			projecttest.Commit(t, workspace)
+			repo = filepath.Join(workspace, "kid")
+			projecttest.Git(t, workspace, "init", "-b", "main", "--template=", "kid")
+		}
+		projecttest.WriteFile(t, filepath.Join(repo, "work.txt"), "initial")
+		projecttest.Commit(t, repo)
+		projecttest.Git(t, repo, "branch", "checkpoint/ws-cp")
+		t.Chdir(repo)
+		wt, teardown, err := git.NewEffortWorktree("ws-b", "checkpoint/ws-cp", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.commit {
+			projecttest.WriteFile(t, filepath.Join(wt, "work.txt"), "changed")
+			projecttest.Commit(t, wt)
+		}
+		teardown()
+		t.Chdir(workspace)
+		var out strings.Builder
+		if err := runDuplicate([]string{"ws-b", "ws-o"}, &out); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out.String(), "warning: ws-b closed with unintegrated work on effort/ws-b"); got != tc.commit {
+			t.Errorf("%+v: output %q", tc, out.String())
+		}
+	}
+}
+
+// rebase.Real is a package var, built before loop wires the configured strategy.
+func TestRebaseReadsTheConfiguredLandStrategy(t *testing.T) {
+	old := git.LandStrategyName
+	t.Cleanup(func() { git.LandStrategyName = old })
+	git.LandStrategyName = func() (string, error) { return git.LandStrategyGitlab, nil }
+	if name, err := rebase.Real.Strategy(); err != nil || name != git.LandStrategyGitlab {
+		t.Fatalf("rebase strategy = %q, %v, want gitlab", name, err)
+	}
 }
