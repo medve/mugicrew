@@ -67,10 +67,13 @@ acceptance criterion requires it and why focused checks and retained evidence
 fall short.
 
 A tool that ships only in the CI image is no reason for `retry` or `hold`. Confirm that
-a named job of the Merge Request pipeline runs the same check, run every other step of
-that script here, and write `left to CI: <job>, <check>` in the check evidence. Never
-report it as passed. This covers no missing install, image, server or credential, which
-you repair or report as a technical repair, and no check that you can run another way.
+a named job of the Merge Request pipeline runs the same check and blocks the merge. Run
+every other step of that script here, and the check itself if there is another way to
+run it. Write `left to CI: <job>, <check>` in `full_suite.evidence`, with no entry in
+`checks`, and say there if your diff changes files that the check covers. This does not
+apply to a check that the Spec or bead requires you to run, to evidence-only work, or to
+a missing install, image, server or access: for those follow the rules on failed
+verification.
 
 Run ordinary checks directly by default, including Corpus `make check-repository`,
 Python unit tests, focused specs, lightweight Bats, lint and typechecks.
