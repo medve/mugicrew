@@ -76,7 +76,10 @@ migrations, broad suites such as Corpus `make check` and `make -j check`, and
 heavy integration or browser stacks. Keep inseparable heavy setup, run and
 cleanup under the lock. Finish separable heavy setup and release its lock
 before running focused checks.
-Check existing runner evidence first. Group compatible HTTP and browser scenarios
+{{if eq .VerificationRepo "caselaw-project"}}A `test-run.sh --files` run whose dry run lists only a few named pgTAP files needs
+no lock: its throwaway Postgres uses about one core, while a slow file would hold the
+lock for many minutes. A run that also builds an app or lists every file needs it.
+{{end}}Check existing runner evidence first. Group compatible HTTP and browser scenarios
 on the same HEAD in one focused run when the runner supports it. Preserve phase
 order and cleanup. Keep incompatible fixtures in separate stacks. Never share a
 mutable stack across worktrees.
