@@ -108,8 +108,10 @@ func TestRoutineSignalSectionSettlesRoutingAndKeepsMaterialChoices(t *testing.T)
 		"Never change Done when, and never undo or advance a phase a human parked",
 		"**REJECT** only when nothing is left to do",
 		"A changed requirement is a human's",
-		"A human still decides: product behavior, scope or acceptance criteria that no source settles; price, billing or access rules; spending; a production or staging change; a message to a person; infrastructure; dropping wanted work; waiving a check; any other **INITIATIVE**; and lifting a hold",
-		"`Owner: human`", "`Owner: operator`",
+		"A human still decides: product behavior, scope or acceptance criteria that no source settles; price, billing or access rules; spending; a production or staging change; a message to a person; infrastructure or a permission; dropping wanted work; waiving a check; any other **INITIATIVE**; and lifting a hold",
+		"It is not a source for new behavior, scope or acceptance criteria",
+		"above and in the output of `mugicrew triage member`",
+		"a new Initiative or new access. Use `Owner: operator` only for a technical failure that needs no new permission",
 	} {
 		if !strings.Contains(routine, want) {
 			t.Errorf("the routine Signal section lacks %q", want)

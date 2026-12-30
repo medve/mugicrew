@@ -191,8 +191,9 @@ placement in an Initiative, FAST LANE for a small settled change in one reposito
 REROUTE to the one Checkpoint that holds the code, and REJECT when the evidence shows
 nothing is left to do. A Survey may leave out work that mainline already has or that a
 recorded decision excludes. Product behavior, scope, price, access, spending, deployed
-changes, infrastructure and waived checks still go to the human. A packet starts with
-`Owner: human` or `Owner: operator`.
+changes, infrastructure, permissions, new Initiatives and waived checks still go to
+the human. A packet starts with `Owner: human`, or with `Owner: operator` for a technical
+failure or a settled small change that fits no Initiative.
 
 With `routine = true`, a Survey with no remaining questions submits its map
 to the normal Chart judge. The Survey policy also covers Grilling records

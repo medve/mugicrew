@@ -99,6 +99,9 @@ func (h briefHarness) LaunchCommand(inv Invocation) (LaunchCommand, error) {
 // `mugicrew signal offshoot` is not bound to the bead, because the brief lets the
 // session file an offshoot Signal whose cause is the bead and the verb carries its own
 // refusals. A Survey runs none of these and gets none, and an empty id gets no rule.
+// A routine launch adds its own few (briefHarness): there `bd close <id> --reason` is a
+// prefix too, so the brief is what keeps other bead ids out of it, and a Survey may file
+// an offshoot Signal.
 func ProgressionAllow(kind Kind, id string) []string {
 	if id == "" {
 		return nil
