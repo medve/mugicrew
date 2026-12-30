@@ -52,8 +52,8 @@
   - **REJECT** only when nothing is left to do: you checked that mainline already
     has the work, that a recorded decision dropped or replaced it, or that a
     verification Signal found all product work delivered, recorded an independent
-    review, routed every defect and left only checks that need a sign-in to QA.
-    Close it with
+    review, routed every defect and left only checks that need a sign-in to QA or,
+    for a ticket already in testing or done, the checks its hand-off owns. Close it with
     `bd close <signal-id> --reason "rejected: <what you checked, with the revision or link>"`.
     Name no other bead in that command.
     A defect you could not reproduce, any other missing check and work you judge not
