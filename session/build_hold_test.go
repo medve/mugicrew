@@ -362,6 +362,8 @@ func TestFinishBuildTreeKeepsADuplicateClose(t *testing.T) {
 		{name: "effort has local edits", reason: "duplicate: ws-o", kind: contract.KindCritique, dirty: true},
 		{name: "duplicate of itself", reason: "duplicate: ws-b", kind: contract.KindCritique},
 		{name: "original on another Checkpoint", reason: "duplicate: ws-x", kind: contract.KindCritique},
+		{name: "original is itself a duplicate", reason: "duplicate: ws-d", kind: contract.KindCritique},
+		{name: "original is not a member", reason: "duplicate: ws-a", kind: contract.KindCritique},
 		{name: "unknown original", reason: "duplicate: ws-none", kind: contract.KindCritique},
 		{name: "no original", reason: "duplicate:", kind: contract.KindCritique},
 		{name: "a Build", reason: "duplicate: ws-o", kind: contract.KindBuild},
@@ -373,6 +375,8 @@ func TestFinishBuildTreeKeepsADuplicateClose(t *testing.T) {
 			g := bdtest.New(t, b,
 				bd.Bead{ID: "ws-cp", Kind: contract.KindCheckpoint, Status: "open"},
 				bd.Bead{ID: "ws-o", Kind: contract.KindCritique, Parent: "ws-cp", Status: "open"},
+				bd.Bead{ID: "ws-d", Kind: contract.KindCritique, Parent: "ws-cp", Status: "closed", CloseReason: "duplicate: ws-b"},
+				bd.Bead{ID: "ws-a", Kind: contract.KindApproval, Parent: "ws-cp", Status: "open"},
 				bd.Bead{ID: "ws-x", Kind: contract.KindCritique, Parent: "ws-cp2", Status: "open"})
 			repo := t.TempDir()
 			projecttest.Git(t, repo, "init", "-b", "main", "--template=")

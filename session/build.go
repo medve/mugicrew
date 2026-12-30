@@ -386,10 +386,12 @@ func validUnverifiedClose(b bd.Bead, wt string) bool {
 		return false
 	}
 	// Someone can close a running Critique as a duplicate. Reopening it would put a
-	// settled ask back in front of the Checkpoint's Approval.
+	// settled ask back in front of the Checkpoint's Approval. The original must carry
+	// the ask itself, so two duplicates cannot name each other.
 	if verdict == "duplicate" {
 		original, err := bd.Show(detail)
-		if err != nil || original.ID == b.ID || original.Parent != b.Parent {
+		if err != nil || original.ID == b.ID || original.Parent != b.Parent ||
+			!bd.IsMember(original.Kind) || strings.HasPrefix(original.CloseReason, bd.DuplicateReason) {
 			return false
 		}
 	}
