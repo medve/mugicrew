@@ -103,6 +103,8 @@ func TestRoutineSignalSectionSettlesRoutingAndKeepsMaterialChoices(t *testing.T)
 	plain := strings.Join(strings.Fields(ProgressionBrief(KindSignal, false)), " ")
 	for _, want := range []string{
 		"Never ask a human to confirm a recommendation you can support",
+		"Only a Signal whose `external_ref` starts with `jira-` is a Jira mirror. One that just names a Jira key is not",
+		"needs no new yes from a human once the phases before it are done, unless a human parked it or a recorded limit holds it",
 		"stands in for Spec acceptance",
 		"no infrastructure, access, new service or large data migration",
 		"Never change Done when, and never undo or advance a phase a human parked",
