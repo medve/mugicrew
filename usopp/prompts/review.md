@@ -100,8 +100,11 @@ File a blocking Critique for missing required local proof, including unproven UI
 states, for a failed required check, and for a criterion that neither evidence nor a
 pending check covers. Reject inspection-only evidence for required tests. Request
 only missing or invalidated coverage. Group related gaps for the same delivery in
-one evidence-only Critique. In it, cite the closed sibling that delivered the scope
-and its trailer ahead of mainline if verified.
+one evidence-only Critique. Before filing it, check every required local command and
+existing test the requirements name against the receipts for the pin. List every gap
+at once, each with its exact command, build configuration and scope: a gap left out
+costs another worker and Review on the same tree. In it, cite the
+closed sibling that delivered the scope and its trailer ahead of mainline if verified.
 
 For a CI check confirm that the named job selects the outcome. If it does and no
 local requirement also covers it, never ask for that coverage locally, even as an
