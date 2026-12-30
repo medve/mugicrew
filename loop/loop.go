@@ -1300,12 +1300,12 @@ func lateBlocked(b bd.Bead) (bool, error) {
 	default:
 		return false, nil
 	}
-	open, err := openBlockers(b.ID)
+	open, err := bd.OpenBlockers(b.ID)
 	if err != nil {
 		return false, err
 	}
 	if len(open) == 0 && b.Parent != "" && (b.Kind == contract.KindBuild || b.Kind == contract.KindCritique) {
-		if open, err = openBlockers(b.Parent); err != nil {
+		if open, err = bd.OpenBlockers(b.Parent); err != nil {
 			return false, err
 		}
 		open = slices.DeleteFunc(open, func(x bd.Bead) bool { return x.Kind.AdmitsLandOnlyHold() })
@@ -1313,7 +1313,7 @@ func lateBlocked(b bd.Bead) (bool, error) {
 	if len(open) == 0 {
 		return false, nil
 	}
-	slog.Info("progression.waiting", append(eventlog.BeadAttrs(b), "status", string(StatusAwaitingPrerequisite), "cause", "blocked-by-prerequisite", "holders", strings.Join(bd.IDs(open), " "))...)
+	slog.Info("progression.waiting", append(eventlog.BeadAttrs(b), "status", string(StatusAwaitingPrerequisite), "cause", "blocked-by-prerequisite", "holders", strings.Join(bd.IDs(open), ","))...)
 	return true, nil
 }
 
@@ -1535,7 +1535,6 @@ func pauseContexts(lists ...[]bd.Bead) {
 // lookup, so drain/force and the pause are testable with no live bd or subprocess.
 var (
 	claimBead, runEffort = dispatch.Claim, dispatch.Dispatch
-	openBlockers         = bd.OpenBlockers
 	declaredContexts     = contexts.Contexts
 	declaredRepos        = contexts.Repos
 	rootHasBranch        = git.Repo("").HasBranch
