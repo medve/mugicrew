@@ -1640,6 +1640,81 @@ type MRPresentation struct {
 	Title, Body string
 	Draft       bool
 	Undraft     bool // a reused Draft MR is rewritten ready (an auto-approved Approval's open)
+	// Handled says a foreign Forge tip was already brought into the branch (or judged moot),
+	// so the push may overwrite it. Nil: none is. Git knows nothing of beads; the caller does.
+	Handled func(tip string) (bool, error)
+}
+
+// ForeignCommit is one commit on the Forge branch that someone else pushed.
+type ForeignCommit struct{ Sha, Author, Subject string }
+
+// ForeignCommits refuses a land's forced push: the Forge branch carries commits of other
+// authors that the pin lacks, and the push would erase them. Authors are names, never emails.
+type ForeignCommits struct {
+	Branch, Tip string
+	Commits     []ForeignCommit
+}
+
+func (e *ForeignCommits) Error() string {
+	return fmt.Sprintf("git: %d commit(s) by others on %s at %s are not in the pin; not overwriting them", len(e.Commits), e.Branch, e.Tip)
+}
+
+// refuseForeign is nil when the forced push of pin over the Forge branch's tip may go on:
+// the tip was handled, or every commit on it that pin lacks is ours. It fetches the fetched
+// mainline (so a mainline commit is never read as foreign) and the tip's objects only (no
+// ref moves) and lists the commits on tip, not on pin or mainline, that are not
+// patch-equivalent to one on pin. One whose author or committer email differs
+// (case-insensitively) from the repository's user.email is foreign, a colleague's amend of
+// our commit included; a merge counts only when its remerge diff is not empty (a conflict
+// resolution or an extra edit), so a clean merge of mainline does not. The result is
+// *ForeignCommits. Our own identity rewrites its branches all the time. A failed read is
+// returned, never pushed over.
+func (r Repo) refuseForeign(remote, branch, tip, pin string, handled func(string) (bool, error)) error {
+	if handled != nil {
+		if ok, err := handled(tip); err != nil || ok {
+			return err
+		}
+	}
+	me, err := r.run("config", "user.email")
+	if err != nil {
+		return err
+	}
+	mainline, err := r.fetchTracking(remote, LandStrategyGitlab)
+	if err != nil {
+		return err
+	}
+	// An empty refmap keeps the fetch from creating a remote-tracking ref for the branch.
+	if _, err := r.runForge(remote, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--refmap=", remote, "refs/heads/"+branch); err != nil {
+		return err
+	}
+	if _, err := r.run("cat-file", "-e", tip+"^{commit}"); err != nil { // the branch moved after ls-remote
+		return fmt.Errorf("git: forge tip %s of %s is not fetched: %w", tip, branch, err)
+	}
+	out, err := r.run("log", "--right-only", "--cherry-pick", "--format=%H%x1f%ae%x1f%ce%x1f%an%x1f%s%x1f%P", pin+"..."+tip, "^"+mainline)
+	if err != nil {
+		return err
+	}
+	var foreign []ForeignCommit
+	for _, line := range strings.Split(out, "\n") {
+		f := strings.Split(line, "\x1f")
+		if len(f) != 6 || strings.EqualFold(f[1], me) && strings.EqualFold(f[2], me) {
+			continue
+		}
+		if len(strings.Fields(f[5])) > 1 { // a merge
+			diff, err := r.run("show", "--remerge-diff", "--format=", f[0])
+			if err != nil {
+				return err
+			}
+			if diff == "" {
+				continue
+			}
+		}
+		foreign = append(foreign, ForeignCommit{Sha: f[0], Author: f[3], Subject: f[4]})
+	}
+	if len(foreign) == 0 {
+		return nil
+	}
+	return &ForeignCommits{Branch: branch, Tip: tip, Commits: foreign}
 }
 
 // description is the MR description: the human body, a blank line, then block (always last).
@@ -1755,7 +1830,16 @@ func (r Repo) landGitlabAt(branch string, pres MRPresentation, trailer, pin stri
 			return "", err
 		}
 		checked = true
-		if _, err := r.runForge(remote, "push", "--force", remote, pin+":refs/heads/"+branch); err != nil {
+		forgeTip := ""
+		if len(f) > 0 {
+			forgeTip = f[0]
+			if err := r.refuseForeign(remote, branch, forgeTip, pin, pres.Handled); err != nil {
+				return "", err
+			}
+		}
+		// The lease names the tip read above (empty: no branch), so a push that landed
+		// since then is refused, not erased; the next tick reads again.
+		if _, err := r.runForge(remote, "push", "--force-with-lease=refs/heads/"+branch+":"+forgeTip, remote, pin+":refs/heads/"+branch); err != nil {
 			return "", err
 		}
 		pending.Pushed = true
@@ -2349,7 +2433,7 @@ func landLineageGitlab(branch string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := Repo("").runForge(remote, "push", "--force", remote, tip+":refs/heads/"+branch); err != nil {
+	if err := Repo("").pushLeased(remote, branch, tip, nil); err != nil {
 		return "", err
 	}
 	mr, err = forge.CreateMR(proj, branch, Mainline(), title, body, 0, false)
@@ -4584,3 +4668,24 @@ func (r Repo) args(a ...string) []string {
 }
 
 func (r Repo) runRaw(args ...string) (string, error) { return runRaw(r.args(args...)...) }
+
+// pushLeased is the forced push of pin to the Forge branch for a caller with no ls-remote of
+// its own (the lineage MR): it reads the tip, refuses foreign commits on it, and pushes with a
+// lease on that tip.
+func (r Repo) pushLeased(remote, branch, pin string, handled func(string) (bool, error)) error {
+	out, err := r.runForge(remote, "ls-remote", remote, "refs/heads/"+branch)
+	if err != nil {
+		return err
+	}
+	forgeTip := ""
+	if f := strings.Fields(out); len(f) > 0 {
+		forgeTip = f[0]
+	}
+	if forgeTip != "" && forgeTip != pin {
+		if err := r.refuseForeign(remote, branch, forgeTip, pin, handled); err != nil {
+			return err
+		}
+	}
+	_, err = r.runForge(remote, "push", "--force-with-lease=refs/heads/"+branch+":"+forgeTip, remote, pin+":refs/heads/"+branch)
+	return err
+}

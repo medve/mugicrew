@@ -1725,3 +1725,19 @@ func IsResearchedReason(reason string) bool {
 	slug := path[i+len(researchDir):]
 	return strings.HasSuffix(slug, ".md") && len(slug) > len(".md") && !strings.Contains(slug, "/")
 }
+
+// ClosedErrandWithKey is whether a closed blocking Errand of containerID carries key: a hold
+// that was filed and then handled.
+func ClosedErrandWithKey(containerID, key string) (bool, error) {
+	_, ok, err := latestClosedWithKey(containerID, key)
+	return ok, err
+}
+
+// ForeignTipPrefix opens the key line of a hold that waits on commits a colleague pushed to a
+// container's Forge branch; the loop reads it to keep an Approval from running beside the hold.
+const ForeignTipPrefix = "Foreign tip: "
+
+// HasForeignTip is whether body carries a Foreign tip: key line.
+func HasForeignTip(body string) bool {
+	return strings.Contains("\n"+body, "\n"+ForeignTipPrefix)
+}

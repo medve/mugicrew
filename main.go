@@ -88,7 +88,7 @@ func main() {
 		return luffy.AutoApprove{On: a.On, Source: a.Source}
 	}
 	loop.ClearHolds = jinbe.ClearHolds
-	luffy.ApprovalMR = luffy.MRPort{Open: jinbe.OpenApprovalMR, Draft: jinbe.ApprovalMRDraft}
+	luffy.ApprovalMR = luffy.MRPort{Open: jinbe.OpenApprovalMR, Draft: jinbe.ApprovalMRDraft, Head: jinbe.ApprovalBranchHead}
 	if len(os.Args) > 1 && os.Args[1] == "hitl-hook" { // hidden: a HITL pane's Claude Code hook (ADR 0099)
 		session.HitlHook(os.Stdin, autoExitAt, backgroundGraceAt) // first, before anything that can fail: it always exits 0
 		return

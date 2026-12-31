@@ -703,9 +703,12 @@ func reconcileLandingOnce(l bd.Bead) (nested []any, _ error) {
 	}
 	if name == git.LandStrategyGitlab {
 		// push and stamp the Landing's pin, not whatever the branch is by the lock (FR 9)
-		strategy = pinnedGitlab(lg.repo, pin, git.MRPresentation{Title: subject, Body: body})
+		strategy = pinnedGitlab(lg.repo, pin, git.MRPresentation{Title: subject, Body: body, Handled: foreignHandled(cp)})
 	}
 	sha, err := lg.land(branch, trailer, strategy)
+	if held, herr := foreignHeld(l, cp, pin, err, lg); held {
+		return nested, herr
+	}
 	var pending *git.LandPending
 	if errors.As(err, &pending) {
 		eventlog.RecordLandPending(l, branch, pending.MR, pending.Pushed, pending.Opened, lg.attrs...)
@@ -1429,7 +1432,14 @@ func OpenApprovalMR(container, approval bd.Bead, draft bool) error {
 	}
 	branch, trailer := git.BranchName(string(container.Kind), container.ID), git.TrailerFor(string(container.Kind), container.ID)
 	subject := git.LandSubject(string(container.Kind), container.Title, bd.ContextOf(container), key, branch)
-	pres := git.MRPresentation{Title: subject, Body: git.DecisionPacket(approval.Description), Draft: draft, Undraft: !draft}
+	// A tip that moved (a Critique's fix) leaves this Approval stale until the new Review retires it:
+	// pushing its pin could erase a colleague's change a closed hold marked handled.
+	if head, err := lg.head("refs/heads/" + branch); err != nil {
+		return err
+	} else if head != pin {
+		return fmt.Errorf("jinbe.OpenApprovalMR: %s moved off approval %s's pin: no MR opened", branch, approval.ID)
+	}
+	pres := git.MRPresentation{Title: subject, Body: git.DecisionPacket(approval.Description), Draft: draft, Undraft: !draft, Handled: foreignHandled(container)}
 	if bd.ClaimTokenOf(approval) != "" && approval.Status == "in_progress" {
 		pres.CheckRetry = func() error {
 			// Only a recovered read pays for rechecking the original snapshot.
@@ -1460,6 +1470,7 @@ func OpenApprovalMR(container, approval bd.Bead, draft bool) error {
 	_, err = lg.land(branch, trailer, pinnedGitlab(lg.repo, pin, pres))
 	var pending *git.LandPending
 	if !errors.As(err, &pending) {
+		err = foreignHeldApproval(container, approval, pin, err, lg)
 		if err == nil {
 			err = fmt.Errorf("jinbe.OpenApprovalMR: %s's MR open reported no pending MR", container.ID)
 		}
