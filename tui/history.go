@@ -113,7 +113,7 @@ func historyRows(cs []git.MainlineCommit, beads []bd.Bead) []histRow {
 
 const revertPrefix = "revert: "
 
-var landPrefix = regexp.MustCompile(`^(feat|docs)(\([^)]*\))?: `)
+var landPrefix = regexp.MustCompile(`^(feat|docs|test)(\([^)]*\))?: `)
 
 // subjectTitle is the title a land or revert commit's subject carries (the shape
 // git.LandSubject writes, ADR 0426 §2), "" when the subject isn't that shape.

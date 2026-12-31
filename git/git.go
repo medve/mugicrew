@@ -24,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -739,7 +740,7 @@ func IntegrateSubject(kind, id, title, context string) string {
 // LandSubject is a land commit's subject (and a Land MR's title):
 // "<type>(<context>): <title> (<jiraKey>)", the scope dropped when context is "" and
 // the parenthesised key when jiraKey is "". The type is feat for a checkpoint and docs
-// for a chart; the title is used as is, and one empty after trimming falls back to
+// for a chart (PinnedGitlab retypes a docs-only or test-only checkpoint); the title is used as is, and one empty after trimming falls back to
 // "land <branch>". Pure.
 func LandSubject(kind, title, context, jiraKey, branch string) string {
 	if strings.TrimSpace(title) == "" {
@@ -1655,8 +1656,55 @@ func (p MRPresentation) description(block string) string {
 // Acting on r: its push, ls-remote, MR and target mainline are r's and its project's.
 func (r Repo) PinnedGitlab(pin string, pres MRPresentation) LandStrategy {
 	return func(branch, trailer string) (string, error) {
+		pres := pres
+		pres.Title = r.titleForDiff(pres.Title, pin)
 		return r.landGitlabAt(branch, pres, trailer, pin, true)
 	}
+}
+
+// titleForDiff retypes a "feat" Land MR title to "docs" or "test" when pin changes only
+// documentation or tests, so the project's release job cuts no version for it. The base
+// is the fetched mainline. An unreadable or empty diff keeps the title: a needless
+// release is cheaper than a missing one.
+func (r Repo) titleForDiff(title, pin string) string {
+	rest, ok := strings.CutPrefix(title, "feat")
+	if !ok || !strings.HasPrefix(rest, "(") && !strings.HasPrefix(rest, ":") {
+		return title
+	}
+	mb, err := r.run("merge-base", "refs/remotes/"+r.ForgeRemote()+"/"+r.mainline(), pin)
+	if err != nil {
+		return title
+	}
+	paths, err := r.PathsBetween(mb, pin)
+	if err != nil {
+		return title
+	}
+	if typ := unreleasedType(paths); typ != "" {
+		return typ + rest
+	}
+	return title
+}
+
+// unreleasedType is "docs" when every path is documentation, "test" when every path is
+// documentation or a test, else "". Markdown elsewhere may be product content, so only
+// docs/, a file at the root and the well-known names count. Pure.
+func unreleasedType(paths []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	typ := "docs"
+	for _, p := range paths {
+		dir, name := path.Split(p)
+		switch {
+		case strings.HasSuffix(name, ".md") && (dir == "" || strings.HasPrefix(p, "docs/") ||
+			name == "README.md" || name == "CLAUDE.md" || name == "AGENTS.md"):
+		case strings.HasSuffix(name, "_test.go"), strings.HasSuffix(name, ".spec.ts"), strings.Contains(dir, "-e2e/"):
+			typ = "test"
+		default:
+			return ""
+		}
+	}
+	return typ
 }
 
 // landGitlabAt pushes pin to branch and opens or reuses its MR presented as pres. withTip

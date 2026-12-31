@@ -101,6 +101,7 @@ func TestSubjectTitle(t *testing.T) {
 		{false, "feat(mugicrew): T", "T"},
 		{false, "docs(lineage): T", "T"},
 		{false, "feat: T", "T"},
+		{false, "test(app): T", "T"},
 		{false, "feat(old ctx): T (JIRA-1)", "T (JIRA-1)"},
 		{true, "revert: feat(mugicrew): T", "T"},
 		{true, "feat(mugicrew): T", ""},
