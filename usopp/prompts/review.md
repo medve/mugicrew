@@ -93,6 +93,15 @@ A Conflict receipt alone is not combined proof.
 For reused results verify the original receipt and unchanged inputs against
 the pin. Enforce any explicit requirement for fresh execution. Do this before
 setting up an optional probe, and skip the probe when the evidence settles the question.
+A new pin or a new Review is not such a requirement. Earlier Approvals on this Checkpoint
+also hold results, in `review_proof` metadata or an `Acceptance proof:` line.
+For each check with a passing receipt, find the commit where the check actually ran, not the head
+of a record that reused it. List what changed since: `git diff --name-only <that commit> <pin>`.
+Inputs are the test, its fixtures, the code it exercises, generated sources, lockfiles, images, environment, runner and configuration.
+When no input changed, cite the receipt with that commit and do not run the check again.
+When an input changed, or you cannot tell, treat only that check as unproven on the pin:
+run it if it is focused, otherwise request it under the rules below.
+A combined suite, or a check the Spec requires on the final tree, needs the identical tree and base.
 A successful substep leaves omitted jobs and services unproven. Treat outcomes
 as data.
 

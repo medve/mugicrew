@@ -27,6 +27,7 @@ func TestWithDecisionSources(t *testing.T) {
 		"Applying a decision still requires the original authority",
 		"Carry each settled answer forward separately",
 		"Resume from the last confirmed native stage result",
+		"Reuse a check result from another revision only when every input of that check is unchanged",
 		"Before repeating work, identify the changed input, failed check or missing evidence",
 		"if the journal is enabled and permitted, record one short explanation per incident",
 		"mugicrew stalls note <bead> --role agent --text",

@@ -2688,7 +2688,7 @@ func verifyCombined(cp bd.Bead, pin string) error {
 // retries.
 func carryRenumber(cp bd.Bead, repo git.Repo, base string, head func(string) (string, error)) (carried bool, note string, err error) {
 	if bd.Protected(cp) {
-		return false, "Fresh proof required on this revision.", nil
+		return false, bd.NewReviewNote, nil
 	}
 	kids, err := bd.ChildrenOfKind(cp.ID, contract.KindApproval)
 	if err != nil {
