@@ -1687,7 +1687,8 @@ func (r Repo) titleForDiff(title, pin string) string {
 
 // unreleasedType is "docs" when every path is documentation, "test" when every path is
 // documentation or a test, else "". Markdown elsewhere may be product content, so only
-// docs/, a file at the root and the well-known names count. Pure.
+// docs/, a file at the root and the well-known names count. An -e2e directory counts only
+// under apps/: caselaw-ci ships scripts/browser-e2e to other projects. Pure.
 func unreleasedType(paths []string) string {
 	if len(paths) == 0 {
 		return ""
@@ -1698,7 +1699,7 @@ func unreleasedType(paths []string) string {
 		switch {
 		case strings.HasSuffix(name, ".md") && (dir == "" || strings.HasPrefix(p, "docs/") ||
 			name == "README.md" || name == "CLAUDE.md" || name == "AGENTS.md"):
-		case strings.HasSuffix(name, "_test.go"), strings.HasSuffix(name, ".spec.ts"), strings.Contains(dir, "-e2e/"):
+		case strings.HasSuffix(name, "_test.go"), strings.HasSuffix(name, ".spec.ts"), strings.HasPrefix(p, "apps/") && strings.Contains(dir, "-e2e/"):
 			typ = "test"
 		default:
 			return ""

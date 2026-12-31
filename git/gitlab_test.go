@@ -1115,6 +1115,8 @@ func TestUnreleasedType(t *testing.T) {
 		{"", []string{"docs/openapi.yaml"}},
 		{"", []string{".gitlab-ci.yml"}},
 		{"", []string{"apps/web-e2e.yaml"}},
+		{"", []string{"scripts/browser-e2e/run.sh"}},
+		{"", []string{"templates/browser-e2e/template.yml"}},
 	} {
 		if got := unreleasedType(tc.paths); got != tc.want {
 			t.Errorf("unreleasedType(%v) = %q, want %q", tc.paths, got, tc.want)
@@ -1125,7 +1127,7 @@ func TestUnreleasedType(t *testing.T) {
 func TestPinnedGitlabTypesTheTitleFromTheDiff(t *testing.T) {
 	for _, tc := range []struct{ name, file, title, want string }{
 		{"docs", "docs/note.md", "feat(app): Ship it (K-1)", "title=docs(app): Ship it (K-1)"},
-		{"tests", "app-e2e/src/a.spec.ts", "feat: Ship it", "title=test: Ship it"},
+		{"tests", "apps/app-e2e/src/a.ts", "feat: Ship it", "title=test: Ship it"},
 		{"code", "main.go", "feat(app): Ship it", "title=feat(app): Ship it"},
 		{"another title", "docs/note.md", "features list", "title=features list"},
 	} {

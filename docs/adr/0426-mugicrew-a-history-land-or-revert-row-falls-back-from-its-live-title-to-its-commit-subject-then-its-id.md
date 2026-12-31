@@ -21,7 +21,7 @@ back to the commit subject before it falls back to the id.
    A row that shows a title today keeps it. The subject is used only once the bead
    has left the snapshot.
 2. **Strip rule.** The subject-derived title is the subject with
-   `^(feat|docs)(\([^)]*\))?: ` removed. On a revert row, `^revert: ` is removed
+   `^(feat|docs|test)(\([^)]*\))?: ` removed. On a revert row, `^revert: ` is removed
    first. The pattern is generic, not built from the declared context names, so a
    row landed under a context that was later renamed or removed still matches.
 3. **No match, no title.** A subject the pattern doesn't match (legacy
