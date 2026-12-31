@@ -66,6 +66,15 @@ Before a required full run, record in the check evidence which workflow rule or
 acceptance criterion requires it and why focused checks and retained evidence
 fall short.
 
+A tool that ships only in the CI image is no reason for `retry` or `hold`. Confirm that
+a named job of the Merge Request pipeline runs the same check and blocks the merge. Run
+every other step of that script here, and the check itself if there is another way to
+run it. Write `left to CI: <job>, <check>` in `full_suite.evidence`, with no entry in
+`checks`, and say there if your diff changes files that the check covers. This does not
+apply to a check that the Spec or bead requires you to run, to evidence-only work, or to
+a missing install, image, server or access: for those follow the rules on failed
+verification.
+
 Run ordinary checks directly by default, including Corpus `make check-repository`,
 Python unit tests, focused specs, lightweight Bats, lint and typechecks.
 Run worktree setup such as `pnpm install --frozen-lockfile` without `flock`. Run Nx
