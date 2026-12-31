@@ -1097,3 +1097,65 @@ case "$*" in
 esac
 case "$0" in */git) exec "$REAL_git" "$@";; *) exec "$REAL_glab" "$@";; esac
 `
+
+// A Checkpoint that changes only documentation or tests must not ask for a release.
+func TestUnreleasedType(t *testing.T) {
+	for _, tc := range []struct {
+		want  string
+		paths []string
+	}{
+		{"docs", []string{"CLAUDE.md", "docs/adr/0006-x.md"}},
+		{"docs", []string{"apps/web/README.md"}},
+		{"test", []string{"apps/web-e2e/src/accounts.spec.ts"}},
+		{"test", []string{"docs/a.md", "git/git_test.go", "libs/x/a.spec.ts"}},
+		{"", nil},
+		{"", []string{"docs/a.md", "apps/web/main.ts"}},
+		{"", []string{"apps/web/content/terms.md"}},
+		{"", []string{"usopp/prompts/review.md"}},
+		{"", []string{"docs/openapi.yaml"}},
+		{"", []string{".gitlab-ci.yml"}},
+		{"", []string{"apps/web-e2e.yaml"}},
+		{"", []string{"scripts/browser-e2e/run.sh"}},
+		{"", []string{"templates/browser-e2e/template.yml"}},
+	} {
+		if got := unreleasedType(tc.paths); got != tc.want {
+			t.Errorf("unreleasedType(%v) = %q, want %q", tc.paths, got, tc.want)
+		}
+	}
+}
+
+func TestPinnedGitlabTypesTheTitleFromTheDiff(t *testing.T) {
+	for _, tc := range []struct{ name, file, title, want string }{
+		{"docs", "docs/note.md", "feat(app): Ship it (K-1)", "title=docs(app): Ship it (K-1)"},
+		{"tests", "apps/app-e2e/src/a.ts", "feat: Ship it", "title=test: Ship it"},
+		{"code", "main.go", "feat(app): Ship it", "title=feat(app): Ship it"},
+		{"another title", "docs/note.md", "features list", "title=features list"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, argv := gitlabForge(t)
+			main := mustGit(t, "rev-parse", "HEAD")
+			mustGit(t, "update-ref", "refs/remotes/origin/main", main)
+			mustGit(t, "checkout", "-q", "-b", "checkpoint/x")
+			if err := os.MkdirAll(filepath.Dir(tc.file), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(tc.file, []byte("x\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			mustGit(t, "add", tc.file)
+			mustGit(t, "commit", "-q", "-m", "x")
+			pin := mustGit(t, "rev-parse", "HEAD")
+			mustGit(t, "checkout", "-q", "-")
+			if _, err := Land("checkpoint/x", "Checkpoint: x", Repo("").PinnedGitlab(pin, MRPresentation{Title: tc.title})); !errors.Is(err, ErrLandPending) {
+				t.Fatal(err)
+			}
+			if a, _ := os.ReadFile(argv); !strings.Contains(string(a), tc.want) {
+				t.Errorf("create argv = %s, want %q", a, tc.want)
+			}
+		})
+	}
+	// An unreadable base keeps the title.
+	if got := Repo("").titleForDiff("feat: Ship it", "0000000000000000000000000000000000000001"); got != "feat: Ship it" {
+		t.Errorf("title = %q", got)
+	}
+}
