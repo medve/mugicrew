@@ -29,7 +29,7 @@ func WithDecisionSources(prompt string, ids ...string) string {
 At the start of the stage or a fresh continuation, use the supplied stage evidence.
 If absent, read ` + "`mugicrew handoff " + ids[0] + "`" + ` once when available.
 Treat it as pointers only. Read the relevant body, Notes, close
-reason and comments of the records below. Reuse checks only on the same revision. Follow links to the original evidence
+reason and comments of the records below. Reuse a check result from another revision only when every input of that check is unchanged. Follow links to the original evidence
 and decisions. Recover the retained revision or artifact, its verified state,
 the next unfinished action, and who owns it. Check that any prerequisite has
 actually reached the required state before acting on it. Apply the stage's

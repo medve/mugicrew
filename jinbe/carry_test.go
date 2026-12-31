@@ -210,7 +210,12 @@ func TestProtectedRevisionRequiresReview(t *testing.T) {
 	if err := reconcileCheckpoint(cp); err != nil {
 		t.Fatal(err)
 	}
-	if len(*calls) != 0 || len(childrenOf(t, contract.KindReview)) != 1 {
+	rs := childrenOf(t, contract.KindReview)
+	if len(*calls) != 0 || len(rs) != 1 {
 		t.Fatal("carried across a changed revision")
+	}
+	// The note must not read as an order to run every check again.
+	if !strings.HasSuffix(rs[0].Description, "\n"+bd.NewReviewNote) || strings.Contains(strings.ToLower(rs[0].Description), "fresh") {
+		t.Fatalf("description = %q", rs[0].Description)
 	}
 }

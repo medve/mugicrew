@@ -162,6 +162,8 @@ func TestReviewPromptShowsVerificationPlan(t *testing.T) {
 			"`verification_checks` on the contributing Builds, Critiques and Conflicts", "required jobs or services on the pinned tree",
 			"required tree, base, scope, inputs and environment", "A Conflict receipt alone is not combined proof",
 			"test-run.sh", "Never run a full suite during Review",
+			"A new pin or a new Review is not such a requirement", "`git diff --name-only <receipt head> <pin>`",
+			"cite the receipt with its head and do not run the check again", "or you cannot tell, run only that check on the pin",
 			"A successful substep leaves omitted jobs and services unproven", "one evidence-only Critique",
 			"focused regression check", "Do not assign the same final run to every Critique",
 			"Corpus `make check` and `make -j check` are broad", "If several fixes share a required final run",

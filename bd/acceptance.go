@@ -357,6 +357,10 @@ func (a Acceptance) Check(packet Bead, pin string, deferred bool) error {
 
 const ReceiptPrefix = "Acceptance proof: "
 
+// NewReviewNote says why a Checkpoint with required proof gets a Review instead of a
+// carried Approval. It asks for a verdict on the new revision, not for new test runs.
+const NewReviewNote = "Review this revision: no earlier Approval carries over. A check result carries over when its inputs are unchanged."
+
 type AcceptanceProof struct {
 	Scope    string            `json:"scope,omitempty"`
 	Head     string            `json:"head"`
