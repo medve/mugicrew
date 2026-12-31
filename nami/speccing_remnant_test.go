@@ -116,3 +116,14 @@ func TestChartRemnantParagraphRespinWithOwnRemnantRendersBoth(t *testing.T) {
 		}
 	}
 }
+
+// A Spec that asks for the same repository-wide check locally and in CI makes one Build hold the
+// heavy lock for a result the merge request pipeline already gives.
+func TestSpeccingPromptLeavesRepositoryWideChecksToCI(t *testing.T) {
+	p := speccingPrompt("mc-x")
+	for _, want := range []string{"give it one ci row naming the job and no full local run", "focused local rows", "only when repository policy demands it"} {
+		if !strings.Contains(p, want) {
+			t.Errorf("speccing prompt lacks %q", want)
+		}
+	}
+}
