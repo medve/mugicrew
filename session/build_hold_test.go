@@ -347,9 +347,10 @@ func TestBehindReportWithStaleLocalMain(t *testing.T) {
 	}
 }
 
-// A person can close a running Critique as a duplicate. The close stands when it names
-// another member of the Checkpoint and the effort holds no work of its own.
-func TestFinishBuildTreeKeepsADuplicateClose(t *testing.T) {
+// A Critique can be closed with a verdict and no change: the worker answers it, or a person
+// marks it a duplicate. An answer needs a text, and a duplicate must name
+// another member of the Checkpoint. Neither stands when the effort holds work of its own.
+func TestFinishBuildTreeKeepsAVerdictClose(t *testing.T) {
 	for _, tc := range []struct {
 		name, reason string
 		kind         contract.Kind
@@ -367,6 +368,11 @@ func TestFinishBuildTreeKeepsADuplicateClose(t *testing.T) {
 		{name: "unknown original", reason: "duplicate: ws-none", kind: contract.KindCritique},
 		{name: "no original", reason: "duplicate:", kind: contract.KindCritique},
 		{name: "a Build", reason: "duplicate: ws-o", kind: contract.KindBuild},
+		{name: "answered", reason: "answered: production is not on per_page", kind: contract.KindCritique, stands: true},
+		{name: "answered without a text", reason: "answered:", kind: contract.KindCritique},
+		{name: "answered after a commit", reason: "answered: done", kind: contract.KindCritique, commit: true},
+		{name: "answered with local edits", reason: "answered: done", kind: contract.KindCritique, dirty: true},
+		{name: "an answered Build", reason: "answered: done", kind: contract.KindBuild},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			eventlogtest.Capture(t)

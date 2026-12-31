@@ -382,7 +382,7 @@ func validUnverifiedClose(b bd.Bead, wt string) bool {
 	}
 	verdict, detail, _ := strings.Cut(b.CloseReason, ":")
 	detail = strings.TrimSpace(detail)
-	if !slices.Contains([]string{"accepted", "rejected", "deferred", "duplicate"}, verdict) || detail == "" {
+	if !slices.Contains([]string{"accepted", "rejected", "answered", "deferred", "duplicate"}, verdict) || detail == "" {
 		return false
 	}
 	// Someone can close a running Critique as a duplicate. Reopening it would put a
