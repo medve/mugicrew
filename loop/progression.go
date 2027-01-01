@@ -239,9 +239,19 @@ type ProgressionEnv struct {
 
 // idleWaiting is whether a live session sits on the human: a prompt is up, or its turn
 // ended with no closing line armed. It does no work until the human answers, so it holds
-// no pool slot. A turn that armed Auto-exit is about to exit and still counts as working.
-func idleWaiting(s session.Info) bool {
-	return s.State == session.Alive && !s.Closing && (s.Waiting == session.WaitAsk || (s.Waiting == session.WaitTurn && !s.Armed()))
+// no pool slot. A turn that armed Auto-exit is about to exit and still counts as working,
+// and so does a lapsed wait on background work (backgroundWait).
+func idleWaiting(s session.Info, b bd.Bead) bool {
+	return s.State == session.Alive && !s.Closing && !backgroundWait(s, b) && (s.Waiting == session.WaitAsk || (s.Waiting == session.WaitTurn && !s.Armed()))
+}
+
+// backgroundWait is whether s's turn bit is a lapsed background_grace (ADR 0447, 0478): its
+// last Stop left work pending and nobody has answered since. Its command uses the machine, so
+// the session is working, not idle on a human. A question the agent raised (the decision label)
+// keeps it a human wait, a prompt up (ask) is no turn bit, and an armed Auto-exit or a close
+// is read as before.
+func backgroundWait(s session.Info, b bd.Bead) bool {
+	return s.Waiting == session.WaitTurn && s.Background && !s.Armed() && !s.Closing && !b.HasLabel(DecisionLabel)
 }
 
 // policySplit is the alive policy sessions of a session table, working and idle-waiting,
@@ -250,7 +260,7 @@ func policySplit(open map[string]bd.Bead, sessions map[string]session.Info) (wor
 	for id, s := range sessions {
 		switch {
 		case s.State != session.Alive:
-		case idleWaiting(s):
+		case idleWaiting(s, open[id]):
 			if open[id].HasLabel(ProgressionLaunchedLabel) {
 				waiting++
 			}

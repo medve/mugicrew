@@ -620,3 +620,102 @@ func TestHitlHookRecordsTurnStartAndAskKindRealTmux(t *testing.T) {
 		t.Errorf("after the next prompt submit: %+v, want a later turn start", s)
 	}
 }
+
+// ADR 0478 against real tmux: a lapsed grace period marks @bgwork beside @waiting=turn; every
+// edge that ends the state clears it; an ask at the deadline and a deadline not yet passed
+// mark nothing; a respawned pane starts clean.
+func TestHitlHookBgworkRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	origSock := socket
+	socket = func() (string, error) { return sock, nil }
+	t.Cleanup(func() { socket = origSock; tmuxCmd(sock, "kill-server").Run() })
+	pane, err := tmuxCmd(sock, "-f", "/dev/null", "new-session", "-d", "-s", "mc-b", "-P", "-F", "#{pane_id}",
+		";", "set-option", "-t", "=mc-b:", "@bead", "mc-b").CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmux new-session: %v: %s", err, pane)
+	}
+	p := strings.TrimSpace(string(pane))
+	t.Setenv(paneVar, sock+","+p)
+	grace := func(string) time.Duration { return time.Hour }
+	hook := func(ev string) { HitlHook(strings.NewReader(ev), noAutoExit, grace) }
+	info := func() Info {
+		s, err := Sessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s["mc-b"]
+	}
+	pending := `{"hook_event_name":"Stop","background_tasks":[{"id":"b1"}]}`
+	lapse := func() { // the deadline passes: hitl-run's own tick
+		tmuxCmd(sock, "set-option", "-t", p, "@grace", "1").Run()
+		graceTick(sock, p)
+	}
+
+	hook(pending)
+	if i := info(); i.Background || i.Waiting != NotWaiting {
+		t.Fatalf("before the lapse: %+v, want neither waiting nor background", i)
+	}
+	tmuxCmd(sock, "set-option", "-t", p, "@grace", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)).Run()
+	graceTick(sock, p) // control: deadline ahead
+	if i := info(); i.Background || i.Waiting != NotWaiting {
+		t.Fatalf("deadline ahead: %+v, want nothing marked", i)
+	}
+	tmuxCmd(sock, "set-option", "-t", p, "@waiting", "ask").Run()
+	lapse() // control: an ask at the deadline
+	if i := info(); i.Background || i.Waiting != WaitAsk {
+		t.Fatalf("ask at the deadline: %+v, want ask and no background", i)
+	}
+	hook(`{"hook_event_name":"PostToolUse"}`) // the ask is answered
+	lapse()
+	if i := info(); !i.Background || i.Waiting != WaitTurn {
+		t.Fatalf("after the lapse: %+v, want turn with background", i)
+	}
+	hook(`{"hook_event_name":"PermissionRequest"}`)
+	hook(`{"hook_event_name":"PostToolUse"}`)
+	if out, _ := tmuxCmd(sock, "show-options", "-v", "-t", p, "@bgwork").Output(); strings.TrimSpace(string(out)) == "" {
+		// an ask raised and answered is not an edge that ends the state; the bit itself is unset, so Info reads not waiting
+		t.Error("PermissionRequest and a tool run cleared @bgwork, want kept")
+	}
+	for _, ev := range []string{
+		`{"hook_event_name":"UserPromptSubmit"}`,
+		`{"hook_event_name":"Stop"}`,
+		`{"hook_event_name":"StopFailure","background_tasks":[{"id":"b1"}]}`,
+		pending, // a Stop with pending work starts a new period with the bit unset
+	} {
+		hook(pending)
+		lapse()
+		if !info().Background {
+			t.Fatalf("setup before %s: not background", ev)
+		}
+		hook(ev)
+		if out, _ := tmuxCmd(sock, "show-options", "-v", "-t", p, "@bgwork").Output(); strings.TrimSpace(string(out)) != "" {
+			t.Errorf("after %s: @bgwork still set", ev)
+		}
+	}
+	hook(pending)
+	lapse()
+	if err := runTmux(sock, unmarkArgs("mc-b")[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := tmuxCmd(sock, "show-options", "-v", "-t", p, "@bgwork").Output(); strings.TrimSpace(string(out)) != "" {
+		t.Error("after a respawn: @bgwork still set")
+	}
+}
+
+// Control for the mapping: the option alone marks nothing once the bit is not turn.
+func TestParseListBackground(t *testing.T) {
+	row := func(id, w, bg string) string {
+		f := make([]string, 18)
+		f[0], f[3], f[6], f[17] = id, "0", w, bg
+		return strings.Join(f, "\t") + "\n"
+	}
+	got := parseList(row("a", "turn", "1") + row("b", "turn", "") + row("c", "ask", "1") + row("d", "", "1"))
+	for id, want := range map[string]bool{"a": true, "b": false, "c": false, "d": false} {
+		if got[id].Background != want {
+			t.Errorf("%s Background = %v, want %v", id, got[id].Background, want)
+		}
+	}
+}

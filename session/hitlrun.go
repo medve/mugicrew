@@ -464,7 +464,8 @@ var (
 	}
 	// The grace clock's reads and write (ADR 0447 §2): the @grace deadline and
 	// @waiting bit (a failed read is no deadline), and its one write, @waiting=turn
-	// with @grace unset.
+	// with @grace unset and @bgwork set: the period lapsed on work the last Stop left pending
+	// (ADR 0478), so the turn that now reads as the human's is the work's.
 	readGrace = func(sock, pane string) (time.Time, Waiting) {
 		out, err := tmuxCmd(sock, "display-message", "-p", "-t", pane, "#{@grace}\t#{@waiting}").Output()
 		if err != nil {
@@ -478,7 +479,7 @@ var (
 		return time.Unix(n, 0), Waiting(w)
 	}
 	settleGrace = func(sock, pane string) {
-		tmuxCmd(sock, "set-option", "-t", pane, "@waiting", string(WaitTurn), ";", "set-option", "-u", "-t", pane, "@grace").Run()
+		tmuxCmd(sock, "set-option", "-t", pane, "@waiting", string(WaitTurn), ";", "set-option", "-t", pane, "@bgwork", "1", ";", "set-option", "-u", "-t", pane, "@grace").Run()
 	}
 )
 

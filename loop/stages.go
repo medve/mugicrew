@@ -114,6 +114,8 @@ func (e ProgressionEnv) runningHITL(b bd.Bead) Stage {
 			return Stage{Status: StatusAwaitingHumanDecision, Cause: "prompt-up" + auto, Locator: sessionLocator(b.ID)}
 		case s.Waiting == session.WaitTurn && s.Armed():
 			return Stage{Status: StatusRunning, Cause: "closing:auto-exit-armed" + auto}
+		case backgroundWait(s, b):
+			return Stage{Status: StatusRunning, Cause: "background-work-pending" + auto}
 		case s.Waiting == session.WaitTurn:
 			return Stage{Status: e.unfinishedTurn(b), Cause: "turn-ended-no-closing-line" + auto, Locator: sessionLocator(b.ID)}
 		}

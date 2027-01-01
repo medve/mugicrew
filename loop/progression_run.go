@@ -623,7 +623,7 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 	for id, s := range env.Sessions {
 		b, ok := env.Open[id]
 		armed := s.Waiting == session.WaitTurn && s.Armed() && !s.Closing
-		if !ok || !b.HasLabel(ProgressionLaunchedLabel) || (!idleWaiting(s) && !armed) {
+		if !ok || !b.HasLabel(ProgressionLaunchedLabel) || (!idleWaiting(s, b) && !armed) {
 			delete(l.noticed, id)
 			continue
 		}
@@ -739,11 +739,19 @@ func (l *Loop) watch(env ProgressionEnv) {
 		var cause string
 		var since time.Time
 		var extra []any
+		limit := stallAfter
 		switch {
 		case s.Closing || s.Waiting == session.WaitTurn && !s.Armed() && !b.HasLabel(DecisionLabel):
 			cause, since = "turn-ended-without-closing-line", s.TurnAt
 			if s.Closing { // A decision may have waited hours before the human closed it.
 				cause, since = "session-closing", time.Time{}
+			}
+			if backgroundWait(s, b) { // ADR 0478: a lapsed wait on work, not on the human; it is stalled only past max_turn_minutes from the turn's end
+				cause, limit = "background-work-too-long", time.Duration(env.Policy.MaxTurnMin)*time.Minute
+				if env.Policy.MaxTurnMin < 1 {
+					delete(l.turnFirst, id)
+					continue
+				}
 			}
 			if since.IsZero() {
 				if l.turnFirst == nil {
@@ -758,7 +766,7 @@ func (l *Loop) watch(env ProgressionEnv) {
 			} else {
 				delete(l.turnFirst, id)
 			}
-			if now().Sub(since) < stallAfter {
+			if now().Sub(since) < limit {
 				continue
 			}
 		case s.Waiting == session.NotWaiting && !s.Armed():
