@@ -130,8 +130,8 @@ func TestPrototypePromptSeparatesHeavySetupFromFocusedChecks(t *testing.T) {
 func TestPrototypePromptBoundsTimingExperiments(t *testing.T) {
 	flat := strings.Join(strings.Fields(prototypePrompt("ws-proto", "/tmp/mugicrew-wt-1/wt")), " ")
 	for _, want := range []string{
-		"timeout of a small multiple of the pass limit", "record a result over it as a miss", "Catch the timeout so the remaining cases still run",
-		"get that once, separately", "estimate the whole run", "take the lock once per variant", "unless the variants must share one uninterrupted run",
+		"if there is none, write down the limit you assume", "timeout of about ten times that limit", "so the remaining cases still run", "get that once, separately",
+		"estimate the total with setup", "take the lock once per variant, with that variant's setup and cleanup", "Repeat one identical control case in every hold",
 	} {
 		if !strings.Contains(flat, want) {
 			t.Errorf("prototype prompt misses timing guidance %q", want)
