@@ -125,6 +125,20 @@ func TestPrototypePromptSeparatesHeavySetupFromFocusedChecks(t *testing.T) {
 	}
 }
 
+// A prototype's timing script held the heavy lock with an 1800s query timeout against a
+// 1.5 s pass limit, while six other workers waited (amw-ov7.21.7, 2027-01-01).
+func TestPrototypePromptBoundsTimingExperiments(t *testing.T) {
+	flat := strings.Join(strings.Fields(prototypePrompt("ws-proto", "/tmp/mugicrew-wt-1/wt")), " ")
+	for _, want := range []string{
+		"timeout of a small multiple of the pass limit", "record a result over it as a miss", "Catch the timeout so the remaining cases still run",
+		"get that once, separately", "estimate the whole run", "take the lock once per variant", "unless the variants must share one uninterrupted run",
+	} {
+		if !strings.Contains(flat, want) {
+			t.Errorf("prototype prompt misses timing guidance %q", want)
+		}
+	}
+}
+
 // Spec mc-3cnhf.70 FR3, FR8, FR10: the prototype's defog create is born discovered-from
 // the prototype, with ordering written in the same create.
 func TestPrototypePromptDefogCreateCarriesDiscoveredFrom(t *testing.T) {

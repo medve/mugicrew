@@ -79,6 +79,16 @@ Read crew doc defog-session.md and run its skeleton over this bead, in order:
    required full run, name the workflow rule or acceptance criterion that requires
    it and explain why focused checks and retained evidence fall short.
 
+   Bound a timing experiment from the pass criterion before you start it, because
+   every other worker waits while it holds the lock. Set a per-query or
+   per-request timeout of a small multiple of the pass limit, and record a
+   result over it as a miss: the exact time of a run that already failed adds
+   nothing. Catch the timeout so the remaining cases still run. If the decision
+   needs the slow case's exact time or its output, get that once, separately.
+   Time one small case first and estimate the whole run. If it exceeds about 10
+   minutes, take the lock once per variant, so others can run in between, unless
+   the variants must share one uninterrupted run; then say why in the result.
+
    Run lightweight serving and compatible focused browser checks directly. Use
    a verified bundle from your worktree if available and its build inputs match.
    For browser checks, hold the heavy lock only to compile, not to serve the
