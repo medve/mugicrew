@@ -35,6 +35,8 @@ func wireForge(t *testing.T, r Repo, path string) (bare string) {
 			t.Fatal(err)
 		}
 	}
+	// The Forge has its mainline, as a real one always does (refuseForeign fetches it).
+	r.run("push", "-q", "origin", "main") //nolint:errcheck // a repo without main has nothing to publish
 	return bare
 }
 

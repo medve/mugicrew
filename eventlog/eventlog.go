@@ -378,11 +378,12 @@ const (
 	LandClosed         LandOutcome = "closed"
 	LandPipelineFailed LandOutcome = "pipeline_failed"
 	LandLanded         LandOutcome = "landed"
-	LandStalled        LandOutcome = "stalled" // a failed pipeline on an older head, the new head with none
+	LandStalled        LandOutcome = "stalled"         // a failed pipeline on an older head, the new head with none
+	LandForeignCommits LandOutcome = "foreign_commits" // the Forge branch carries commits by others; the push is refused
 )
 
 // RecordLandOutcome records a gitlab Forge outcome of a Landing as land.<outcome>
-// (retried, conflict, closed, pipeline_failed, landed, stalled) with the MR iid when it
+// (retried, conflict, closed, pipeline_failed, landed, stalled, foreign_commits) with the MR iid when it
 // has one (mr 0 omits it). retried and landed are Info; the rest, which end or hold the
 // Landing, are Warn.
 func RecordLandOutcome(b bd.Bead, outcome LandOutcome, mr int, extra ...any) {

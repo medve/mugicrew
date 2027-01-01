@@ -3165,6 +3165,7 @@ func TestGitlabLandingPresentsTheMR(t *testing.T) {
 			if tc.jira != "" {
 				wantTitle += " (" + tc.jira + ")"
 			}
+			got.Handled = nil // a func is never equal
 			if want := (git.MRPresentation{Title: wantTitle, Body: tc.want}); !reflect.DeepEqual(got, want) {
 				t.Errorf("presentation = %+v, want %+v", got, want)
 			}
@@ -3450,7 +3451,7 @@ func TestTrailerlessRevertBodyHasNoClashLine(t *testing.T) {
 // OpenApprovalMR pushes the Approval's pin with the Packet as body, records MR:/MR link:
 // once however often it runs, and spawns the MR Watch (the Landing's later spawn is a no-op).
 func TestOpenApprovalMRRecordsTheMRAndSpawnsTheWatchOnce(t *testing.T) {
-	r := &jinbeSeamRec{landErr: &git.LandPending{MR: 5, WebURL: "https://gl/ns/p/-/merge_requests/5", Opened: true}}
+	r := &jinbeSeamRec{head: "cafef00d", landErr: &git.LandPending{MR: 5, WebURL: "https://gl/ns/p/-/merge_requests/5", Opened: true}}
 	approval := bd.Bead{ID: "ws-appr", Kind: contract.KindApproval, Status: "open", Parent: "ws-cp",
 		Description: git.CommitPin("cafef00d") + "\n\n### Decision Packet\nWhy it ships.\n"}
 	g := seedJinbe(t, r, approval, openCheckpoint())
@@ -3490,7 +3491,7 @@ func TestOpenApprovalMRRecordsTheMRAndSpawnsTheWatchOnce(t *testing.T) {
 // A Chart's MR body is its Approval's Chart Packet too (pin lines dropped), never the
 // mechanical ChartSummary of its body.
 func TestOpenApprovalMRChartBodyIsTheChartPacket(t *testing.T) {
-	r := &jinbeSeamRec{landErr: &git.LandPending{MR: 5, WebURL: "https://gl/ns/p/-/merge_requests/5", Opened: true}}
+	r := &jinbeSeamRec{head: "cafef00d", landErr: &git.LandPending{MR: 5, WebURL: "https://gl/ns/p/-/merge_requests/5", Opened: true}}
 	chart := bd.Bead{ID: "ws-ch", Kind: contract.KindChart, Status: "open", Title: "Chart it",
 		Description: "## Destination\nSummary-only text.\n"}
 	approval := bd.Bead{ID: "ws-appr", Kind: contract.KindApproval, Status: "open", Parent: "ws-ch",
@@ -3517,7 +3518,7 @@ func TestOpenApprovalMRSpawnsTheWatchBeforeRecordingTheMRLine(t *testing.T) {
 		Description: git.CommitPin("cafef00d") + "\n\n### Decision Packet\nWhy it ships.\n"}
 	pending := &git.LandPending{MR: 5, WebURL: "https://gl/ns/p/-/merge_requests/5", Opened: true}
 	t.Run("spawn fails", func(t *testing.T) {
-		g := seedJinbe(t, &jinbeSeamRec{landErr: pending}, approval, openCheckpoint())
+		g := seedJinbe(t, &jinbeSeamRec{head: "cafef00d", landErr: pending}, approval, openCheckpoint())
 		g.FailOn("Create", "*", errors.New("1213 lock retry exhausted"))
 		if err := OpenApprovalMR(openCheckpoint(), g.Bead("ws-appr"), true); err == nil {
 			t.Fatal("a failed Watch spawn must fail OpenApprovalMR")
@@ -3527,7 +3528,7 @@ func TestOpenApprovalMRSpawnsTheWatchBeforeRecordingTheMRLine(t *testing.T) {
 		}
 	})
 	t.Run("line write fails", func(t *testing.T) {
-		g := seedJinbe(t, &jinbeSeamRec{landErr: pending}, approval, openCheckpoint())
+		g := seedJinbe(t, &jinbeSeamRec{head: "cafef00d", landErr: pending}, approval, openCheckpoint())
 		g.FailOn("SetField", "ws-appr", errors.New("write failed"))
 		if err := OpenApprovalMR(openCheckpoint(), g.Bead("ws-appr"), true); err == nil {
 			t.Fatal("a failed MR: write must fail OpenApprovalMR")
@@ -3541,7 +3542,7 @@ func TestOpenApprovalMRSpawnsTheWatchBeforeRecordingTheMRLine(t *testing.T) {
 		// lines take the land lock: an unclaimed Approval takes them, and the lines land.
 		rec := &refusals{TB: t}
 		g := bdtest.New(rec, approval, openCheckpoint()) // the Approval is not Claimed
-		stubJinbeGitSeams(t, &jinbeSeamRec{landErr: pending})
+		stubJinbeGitSeams(t, &jinbeSeamRec{head: "cafef00d", landErr: pending})
 		if err := OpenApprovalMR(openCheckpoint(), g.Bead("ws-appr"), true); err != nil {
 			t.Fatal(err)
 		}

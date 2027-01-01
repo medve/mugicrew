@@ -425,6 +425,19 @@ func leafArm(b bd.Bead, view View) (Verdict, error) {
 			return Verdict{Cause: CauseCheckpointLanded, Holders: []Holder{{Bead: cp}}}, nil
 		}
 	}
+	// An Approval beside a hold on a colleague's pushed commits cannot publish its MR: running it
+	// would burn a session a tick. The hold's close (or the new tip's Review) frees it.
+	if b.Kind == contract.KindApproval && b.Parent != "" {
+		kids, err := view.Children(b.Parent)
+		if err != nil {
+			return Verdict{}, err
+		}
+		if held := filter(kids, func(k bd.Bead) bool {
+			return k.Open() && (k.Kind == contract.KindCritique || k.Kind == contract.KindErrand) && bd.HasForeignTip(k.Description)
+		}); len(held) > 0 {
+			return Verdict{Cause: CauseDefectOpen, Holders: holders(held)}, nil
+		}
+	}
 	return runnable(ActionRun), nil
 }
 

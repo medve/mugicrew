@@ -323,6 +323,8 @@ var ReadAutoApprove = func() AutoApprove { return AutoApprove{Source: "default"}
 type MRPort struct {
 	Open  func(container, approval bd.Bead, draft bool) error
 	Draft func(container bd.Bead) (open, draft bool, err error)
+	// Head is the container branch's head, "" when it cannot be read (nothing is then retired).
+	Head func(container bd.Bead) (string, error)
 }
 
 // ApprovalMR is wired by main to jinbe's (luffy and jinbe do not import each other) and faked
@@ -332,6 +334,7 @@ var ApprovalMR = MRPort{
 		return fmt.Errorf("luffy: ApprovalMR.Open is not wired")
 	},
 	Draft: func(container bd.Bead) (open, draft bool, err error) { return false, false, nil },
+	Head:  func(bd.Bead) (string, error) { return "", nil },
 }
 
 // afkHistoryLine picks the closing History line from one read: on from the machine-
@@ -544,6 +547,14 @@ func runApproval(ctx contract.Ctx, bead contract.Bead) error {
 	if err != nil {
 		return fmt.Errorf("luffy.Run: %w", err)
 	}
+	// A tip that moved (a hold's fix, a Critique's) strands this Approval: retire it before a session
+	// burns on it. Paused, awaiting-undraft and unreadable heads stay as they are; OpenApprovalMR
+	// refuses the same pin as a backstop. Review (Checkpoint) or gateChart (Chart) files what follows.
+	if !bd.Paused(parent) && !bd.Paused(a) && !bd.AwaitingUndraft(a) {
+		if head, err := approvalHead(parent); err == nil && head != "" && head != pin {
+			return bd.CloseOnPublish(ctx, a.ID, bd.ApprovalObsoletedReason, nil)
+		}
+	}
 	if err := checkAcceptance(parent, a, specID); err != nil {
 		return staleApproval(ctx, parent, a, err)
 	}
@@ -692,4 +703,12 @@ func checkPacket(body, pin, patchID, line string) error {
 func historyEndsAny(body string) bool {
 	last, _ := bd.ApprovalHistoryLast(body)
 	return strings.HasPrefix(last, bd.AutoApprovedPrefix)
+}
+
+// approvalHead is ApprovalMR.Head, "" for a port without one.
+func approvalHead(container bd.Bead) (string, error) {
+	if ApprovalMR.Head == nil {
+		return "", nil
+	}
+	return ApprovalMR.Head(container)
 }

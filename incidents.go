@@ -20,6 +20,8 @@ func failureCause(e eventlog.Event) string {
 		return "waiting_for_decision"
 	case e.Msg == "land.pipeline_failed":
 		return "pipeline_failed"
+	case e.Msg == "land.foreign_commits":
+		return "foreign_commits"
 	case strings.Contains(errText, "workspace routing discovery timed out"):
 		return "provider_timeout"
 	case strings.Contains(errText, "checkpoint needs a mainline rebase"):
