@@ -303,7 +303,7 @@ func newProgressionEnv(pol Progression, open []bd.Bead, sessions map[string]sess
 	for _, b := range open {
 		env.Open[b.ID] = b
 	}
-	working, waiting, other := policySplit(env.Open, sessions)
+	working, waiting, other := policySplit(env.Open, sessions, backgroundLimit(pol.MaxTurnMin))
 	env.Working, env.Waiting = working, waiting
 	env.Free = Pool(".") - afkBusy - working - other
 	return env
@@ -623,7 +623,7 @@ func (l *Loop) noticeTurns(env ProgressionEnv) {
 	for id, s := range env.Sessions {
 		b, ok := env.Open[id]
 		armed := s.Waiting == session.WaitTurn && s.Armed() && !s.Closing
-		if !ok || !b.HasLabel(ProgressionLaunchedLabel) || (!idleWaiting(s, b) && !armed) {
+		if !ok || !b.HasLabel(ProgressionLaunchedLabel) || (!idleWaiting(s, b, backgroundLimit(env.Policy.MaxTurnMin)) && !armed) {
 			delete(l.noticed, id)
 			continue
 		}
@@ -746,12 +746,10 @@ func (l *Loop) watch(env ProgressionEnv) {
 			if s.Closing { // A decision may have waited hours before the human closed it.
 				cause, since = "session-closing", time.Time{}
 			}
-			if backgroundWait(s, b) { // ADR 0478: a lapsed wait on work, not on the human; it is stalled only past max_turn_minutes from the turn's end
-				cause, limit = "background-work-too-long", time.Duration(env.Policy.MaxTurnMin)*time.Minute
-				if env.Policy.MaxTurnMin < 1 {
-					delete(l.turnFirst, id)
-					continue
-				}
+			if rawBackground(s, b) {
+				// ADR 0478: keyed on the raw mark, so the one report survives the fall back to a human wait at the
+				// same limit and the lapse never also reads as turn-ended-without-closing-line.
+				cause, since, limit = "background-work-too-long", backgroundSince(s), backgroundLimit(env.Policy.MaxTurnMin)
 			}
 			if since.IsZero() {
 				if l.turnFirst == nil {

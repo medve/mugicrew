@@ -288,9 +288,10 @@ an outside owner or a prerequisite), an earlier policy launch, the priority thre
 or scope, a usage limit, a full pool, or `auto_exit = "0"`. Capacity is the shared AFK pool
 (`concurrency`, and the machine-local `afk-pool-cap`) minus the AFK efforts, minus the
 policy sessions that are working, minus a human's live sessions. A working policy
-session holds a pool slot, and the AFK dispatch counts it too. So does a policy session whose `background_grace` lapsed while its last turn left background
-work pending (ADR 0478): its command uses the machine. `ps --stages` shows it as running (`background-work-pending`), and it is
-reported `progression.stalled` only after `max_turn_minutes` from the turn's end. A policy session whose
+session holds a pool slot, and the AFK dispatch counts it too. So does a session (a human's too) whose `background_grace` lapsed while its last turn left background
+work pending (ADR 0478): its command uses the machine, for `max_turn_minutes` from the turn's end (default 90 if unset),
+after which it is an idle wait again. `ps --stages` shows it as running (`background-work-pending`), and it is
+reported `progression.stalled` (`background-work-too-long`) when that limit passes. `background_grace = 0` never marks it. A policy session whose
 turn ended with no closing line, or that has a prompt up, or carries the decision label, is idle on a human's decision:
 it holds no slot and blocks no other launch. `max_waiting` caps those idle sessions; at
 the cap no further policy launch starts and the waiting beads record

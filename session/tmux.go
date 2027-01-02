@@ -1252,6 +1252,7 @@ type Info struct {
 	TurnStart         time.Time // when its human last submitted a prompt, @turnstart (the hook): the working turn's start; zero before the first
 	AskKind           string    // what the up prompt is, @askkind: "permission" or "elicitation" (an MCP server's question); "" when unknown
 	Background        bool      // @bgwork (hitl-run): the grace period lapsed on background work the last Stop left pending, so a turn-bit is that work's, not the human's (ADR 0478)
+	BackgroundAt      time.Time // the lapse, @bgwork's unix nanoseconds; zero for a mark without a time
 }
 
 // Waiting is a session's waiting bit, its @waiting option (ADR 0099 §3): what the
@@ -1389,6 +1390,9 @@ func parseList(out string) map[string]Info {
 		}
 		s.AskKind = f[16]
 		s.Background = s.Waiting == WaitTurn && f[17] != ""
+		if n, err := strconv.ParseInt(f[17], 10, 64); err == nil && n > 1 && s.Background {
+			s.BackgroundAt = time.Unix(0, n)
+		}
 		m[f[0]] = s
 	}
 	return m
