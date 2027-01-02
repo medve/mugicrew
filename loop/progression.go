@@ -569,7 +569,7 @@ func (e ProgressionEnv) order(bs []bd.Bead) []bd.Bead {
 // open beads, read for the launch label; a session idle on a human's decision, an
 // exited pane and a human's own session are not counted. The loop's AFK dispatch, the
 // policy's capacity, the TUI's run-now gate and its in-flight gauge all read this one count.
-func PolicyWorking(beads []bd.Bead, sessions map[string]session.Info) int {
+func PolicyWorking(root string, beads []bd.Bead, sessions map[string]session.Info) int {
 	byID := map[string]bd.Bead{}
 	for _, b := range beads {
 		if b.HasLabel(ProgressionLaunchedLabel) {
@@ -582,7 +582,7 @@ func PolicyWorking(beads []bd.Bead, sessions map[string]session.Info) int {
 	var limit time.Duration
 	for _, s := range sessions {
 		if s.Background {
-			limit = backgroundLimit(ProgressionSetting(".").MaxTurnMin)
+			limit = backgroundLimit(ProgressionSetting(root).MaxTurnMin)
 			break
 		}
 	}

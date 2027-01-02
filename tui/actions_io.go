@@ -202,7 +202,7 @@ func claimRunNow(ctx contract.Ctx, b bd.Bead, crews map[string]contract.Crewmate
 	root, _ := git.RepoRoot() // unresolved ⇒ "" ⇒ the layers read relative to cwd, never a refusal
 	working := 0
 	if sessions, err := readSessions(); err == nil { // an unreadable table counts none, as the loop's does
-		working = loop.PolicyWorking(open, sessions)
+		working = loop.PolicyWorking(root, open, sessions)
 	}
 	if n, pool := loop.CountInflight(inProgress, readOrphans(inProgress))+working, loop.Pool(root); n >= pool {
 		return refuse(fmt.Sprintf("AFK pool full (%d/%d) — %s will run once an AFK effort finishes", n, pool, b.ID))

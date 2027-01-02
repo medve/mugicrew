@@ -283,7 +283,7 @@ func (l *Loop) policyWorking(open []bd.Bead) int {
 	if err != nil {
 		return 0
 	}
-	return PolicyWorking(open, sessions)
+	return PolicyWorking(".", open, sessions)
 }
 
 func slicesAnyLabelled(open []bd.Bead) bool {

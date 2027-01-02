@@ -64,9 +64,12 @@ func HitlHook(stdin io.Reader, autoExit, grace func(sock string) time.Duration) 
 		return *graceOnce
 	}
 	var args []string
-	if next := waitEdge(event, cur, setting); next == NotWaiting && cur != NotWaiting {
+	// A Stop, a StopFailure and a prompt always write the bit, so a stale read cannot leave a working
+	// session turn (or a waiting one unset).
+	force := endsTurnOrStartsOne(event)
+	if next := waitEdge(event, cur, setting); next == NotWaiting && (cur != NotWaiting || force) {
 		args = append(args, ";", "set-option", "-u", "-t", pane, "@waiting")
-	} else if next != cur {
+	} else if next != NotWaiting && (next != cur || force) {
 		args = append(args, ";", "set-option", "-t", pane, "@waiting", string(next))
 	}
 	if d, change := autoExitEdge(event, func() time.Duration { return autoExit(sock) }); change && d > 0 {
@@ -89,6 +92,18 @@ func HitlHook(stdin io.Reader, autoExit, grace func(sock string) time.Duration) 
 	if len(args) > 0 {
 		tmuxCmd(sock, args[1:]...).Run()
 	}
+}
+
+// endsTurnOrStartsOne is whether event is a Stop, a StopFailure or a UserPromptSubmit: the edges
+// that write @waiting whatever the earlier read said.
+func endsTurnOrStartsOne(event []byte) bool {
+	var e struct {
+		Name string `json:"hook_event_name"`
+	}
+	if json.Unmarshal(event, &e) != nil {
+		return false
+	}
+	return e.Name == "Stop" || e.Name == "StopFailure" || e.Name == "UserPromptSubmit"
 }
 
 // turnStartEdge is the working turn's start a hook event records (ADR 0471): a

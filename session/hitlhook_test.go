@@ -750,13 +750,26 @@ func TestBgworkInterleavingsRealTmux(t *testing.T) {
 
 	// The clock writes after a hook cleared @grace: the guarded write does nothing.
 	tmuxCmd(sock, "set-option", "-u", "-t", p, "@grace").Run()
-	settleGrace(sock, p)
+	settleGrace(sock, p, time.Unix(1, 0))
 	if opt("@bgwork") != "" || opt("@waiting") != "" {
 		t.Errorf("settle after the deadline was cleared set @bgwork=%q @waiting=%q, want nothing", opt("@bgwork"), opt("@waiting"))
 	}
 	// Control: with the deadline still set it writes the lapse time and the turn bit, and unsets @grace.
+	// An ask raised between the clock's re-read and its write stays showing, mark unset, deadline kept.
+	tmuxCmd(sock, "set-option", "-t", p, "@grace", "1", ";", "set-option", "-t", p, "@waiting", "ask").Run()
+	settleGrace(sock, p, time.Unix(1, 0))
+	if opt("@waiting") != "ask" || opt("@bgwork") != "" || opt("@grace") != "1" {
+		t.Errorf("settle over an ask: @waiting=%q @bgwork=%q @grace=%q, want ask, none, 1", opt("@waiting"), opt("@bgwork"), opt("@grace"))
+	}
+	// A new pending Stop moved the deadline: the old deadline's write does nothing.
+	tmuxCmd(sock, "set-option", "-t", p, "@grace", "5000000000", ";", "set-option", "-u", "-t", p, "@waiting").Run()
+	settleGrace(sock, p, time.Unix(1, 0))
+	if opt("@waiting") != "" || opt("@bgwork") != "" || opt("@grace") != "5000000000" {
+		t.Errorf("settle over a moved deadline: @waiting=%q @bgwork=%q @grace=%q, want untouched", opt("@waiting"), opt("@bgwork"), opt("@grace"))
+	}
+	// Control: the deadline that was read, no ask.
 	tmuxCmd(sock, "set-option", "-t", p, "@grace", "1").Run()
-	settleGrace(sock, p)
+	settleGrace(sock, p, time.Unix(1, 0))
 	if n, _ := strconv.ParseInt(opt("@bgwork"), 10, 64); n <= 1 || opt("@waiting") != "turn" || opt("@grace") != "" {
 		t.Errorf("settle with the deadline set: @bgwork=%q @waiting=%q @grace=%q", opt("@bgwork"), opt("@waiting"), opt("@grace"))
 	}
@@ -766,11 +779,20 @@ func TestBgworkInterleavingsRealTmux(t *testing.T) {
 	orig := readHookOptions
 	t.Cleanup(func() { readHookOptions = orig })
 	readHookOptions = func(string, string) (time.Time, Waiting) { return time.Time{}, NotWaiting }
-	for _, ev := range []string{`{"hook_event_name":"Stop"}`, `{"hook_event_name":"StopFailure"}`, `{"hook_event_name":"UserPromptSubmit"}`} {
+	for _, c := range []struct{ ev, waiting string }{
+		{`{"hook_event_name":"Stop"}`, "turn"},
+		{`{"hook_event_name":"StopFailure"}`, "turn"},
+		{`{"hook_event_name":"UserPromptSubmit"}`, ""},
+		{`{"hook_event_name":"Stop","background_tasks":[{"id":"b"}]}`, ""},
+	} {
+		ev := c.ev
 		tmuxCmd(sock, "set-option", "-t", p, "@bgwork", "1760000000000000000", ";", "set-option", "-t", p, "@grace", "1", ";", "set-option", "-t", p, "@waiting", "turn").Run()
 		HitlHook(strings.NewReader(ev), noAutoExit, grace)
-		if opt("@bgwork") != "" || opt("@grace") != "" {
+		if opt("@bgwork") != "" || (opt("@grace") != "") != strings.Contains(ev, "background_tasks") {
 			t.Errorf("%s with a stale read left @bgwork=%q @grace=%q", ev, opt("@bgwork"), opt("@grace"))
+		}
+		if got := opt("@waiting"); got != c.waiting {
+			t.Errorf("%s with a stale read left @waiting=%q, want %q", ev, got, c.waiting)
 		}
 	}
 }

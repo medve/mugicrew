@@ -9,7 +9,9 @@ the mark is never set after it. The last Stop left background work pending, and
 nobody has answered since. `session.Info.Background` reads the option, only
 while the bit is `turn`; `BackgroundAt` is the lapse time (zero for a bare mark).
 `background_grace = 0` never sets `@grace`, so it never sets the mark: those
-sessions stay human waits, counted by `max_waiting`, as before.
+sessions stay human waits, counted by `max_waiting`, as before. If
+`background_grace` is at least `max_turn_minutes`, the session becomes a human wait as soon as the
+grace period lapses.
 
 Every edge that changes the grace clock clears the mark and `@grace`, with
 unconditional `set-option -u` in the same hook call, never decided from an

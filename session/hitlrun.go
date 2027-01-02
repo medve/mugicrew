@@ -478,12 +478,14 @@ var (
 		}
 		return time.Unix(n, 0), Waiting(w)
 	}
-	settleGrace = func(sock, pane string) {
-		// One tmux call, guarded by if-shell -F on @grace: a hook that cleared the deadline between
-		// the re-read and this write wins, and the mark is never set after it (ADR 0478).
+	settleGrace = func(sock, pane string, dl time.Time) {
+		// One tmux call, guarded by if-shell -F on the deadline graceTick read and on the bit not being
+		// ask: a hook that cleared or moved the deadline, or an ask raised, between that read and this
+		// write wins, and the mark is never set over it (ADR 0478).
 		cmd := "set-option -t " + pane + " @waiting " + string(WaitTurn) + " ; set-option -t " + pane + " @bgwork " +
 			strconv.FormatInt(clockNow().UnixNano(), 10) + " ; set-option -u -t " + pane + " @grace"
-		tmuxCmd(sock, "if-shell", "-F", "-t", pane, "#{@grace}", cmd).Run()
+		guard := "#{&&:#{==:#{@grace}," + strconv.FormatInt(dl.Unix(), 10) + "},#{!=:#{@waiting},ask}}"
+		tmuxCmd(sock, "if-shell", "-F", "-t", pane, guard, cmd).Run()
 	}
 )
 
@@ -499,7 +501,7 @@ func graceTick(sock, pane string) {
 		return
 	}
 	if dl, w := readGrace(sock, pane); !dl.IsZero() && w != WaitAsk {
-		settleGrace(sock, pane)
+		settleGrace(sock, pane, dl)
 	}
 }
 

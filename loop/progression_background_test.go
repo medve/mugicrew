@@ -222,3 +222,21 @@ func TestBackgroundWaitStallReport(t *testing.T) {
 		})
 	}
 }
+
+// PolicyWorking reads max_turn_minutes from the root it is given, not from the cwd (the TUI can
+// start in a subdirectory): a 30-minute limit in that root ends a 40-minute-old background wait.
+func TestPolicyWorkingReadsTheLimitFromTheGivenRoot(t *testing.T) {
+	pinClock(t, bgEnd)
+	root := gitRepo(t)
+	writeConfig(t, root, "[progression]\nenabled = true\nmax_turn_minutes = 30\ninitiatives = [\"i\"]\nlabels = [\"a\"]\n")
+	t.Chdir(t.TempDir()) // not the root
+	b := policyBead("x")
+	s := map[string]session.Info{"x": bgInfo(40*time.Minute, true)}
+	if got := PolicyWorking(root, []bd.Bead{b}, s); got != 0 {
+		t.Errorf("PolicyWorking = %d, want 0: past the root's 30-minute limit", got)
+	}
+	s["x"] = bgInfo(20*time.Minute, true)
+	if got := PolicyWorking(root, []bd.Bead{b}, s); got != 1 {
+		t.Errorf("PolicyWorking = %d, want 1: within the limit", got)
+	}
+}
