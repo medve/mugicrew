@@ -39,7 +39,9 @@ func CalledByAgent() bool { return os.Getenv(eventlog.EffortEnv) != "" || InPane
 // human owes a reply to (ADR 0447 (mugicrew-pending-background-work-holds-waiting-back…) §1):
 // it unsets the waiting bit and records a @grace deadline for hitl-run's clock, the
 // period being the Workspace's background_grace setting (grace, resolved from the
-// pane's socket like autoExit) and read once, only on such a Stop.
+// pane's socket like autoExit) and read once, only on such a Stop. When the period lapses hitl-run
+// sets @bgwork beside @waiting=turn (ADR 0478), so a lapsed wait on background work reads
+// apart from a human wait; every edge that resets @grace clears it.
 func HitlHook(stdin io.Reader, autoExit, grace func(sock string) time.Duration) {
 	sock, pane, ok := strings.Cut(os.Getenv(paneVar), ",")
 	if !ok || sock == "" || pane == "" {
@@ -52,7 +54,7 @@ func HitlHook(stdin io.Reader, autoExit, grace func(sock string) time.Duration) 
 	// ponytail: read-then-set, so two hooks racing (a tool run's clear against a Stop)
 	// can drop an edge; make the clear an if-shell -F inside tmux if that shows up.
 	// hitl-run's re-read at the deadline is Auto-exit's backstop (Spec D3).
-	armed, graced, cur := readHookOptions(sock, pane)
+	armed, cur := readHookOptions(sock, pane)
 	var graceOnce *time.Duration
 	setting := func() time.Duration {
 		if graceOnce == nil {
@@ -62,9 +64,12 @@ func HitlHook(stdin io.Reader, autoExit, grace func(sock string) time.Duration) 
 		return *graceOnce
 	}
 	var args []string
-	if next := waitEdge(event, cur, setting); next == NotWaiting && cur != NotWaiting {
+	// A Stop, a StopFailure and a prompt always write the bit, so a stale read cannot leave a working
+	// session turn (or a waiting one unset).
+	force := endsTurnOrStartsOne(event)
+	if next := waitEdge(event, cur, setting); next == NotWaiting && (cur != NotWaiting || force) {
 		args = append(args, ";", "set-option", "-u", "-t", pane, "@waiting")
-	} else if next != cur {
+	} else if next != NotWaiting && (next != cur || force) {
 		args = append(args, ";", "set-option", "-t", pane, "@waiting", string(next))
 	}
 	if d, change := autoExitEdge(event, func() time.Duration { return autoExit(sock) }); change && d > 0 {
@@ -73,12 +78,8 @@ func HitlHook(stdin io.Reader, autoExit, grace func(sock string) time.Duration) 
 	} else if change && !armed.IsZero() {
 		args = append(args, ";", "set-option", "-u", "-t", pane, "@autofinish")
 	}
-	if d, change := graceEdge(event, setting); change && d > 0 {
-		// Every Stop with pending work restarts a full period.
-		args = append(args, ";", "set-option", "-t", pane, "@grace", strconv.FormatInt(time.Now().Add(d).Unix(), 10))
-	} else if change && !graced.IsZero() {
-		args = append(args, ";", "set-option", "-u", "-t", pane, "@grace")
-	}
+	d, graceChange := graceEdge(event, setting)
+	args = append(args, graceArgs(pane, d, graceChange)...)
 	if at, msg, ok := turnEdge(event, time.Now()); ok {
 		args = append(args, ";", "set-option", "-t", pane, "@turnat", at, ";", "set-option", "-t", pane, "@turnmsg", msg)
 	}
@@ -91,6 +92,18 @@ func HitlHook(stdin io.Reader, autoExit, grace func(sock string) time.Duration) 
 	if len(args) > 0 {
 		tmuxCmd(sock, args[1:]...).Run()
 	}
+}
+
+// endsTurnOrStartsOne is whether event is a Stop, a StopFailure or a UserPromptSubmit: the edges
+// that write @waiting whatever the earlier read said.
+func endsTurnOrStartsOne(event []byte) bool {
+	var e struct {
+		Name string `json:"hook_event_name"`
+	}
+	if json.Unmarshal(event, &e) != nil {
+		return false
+	}
+	return e.Name == "Stop" || e.Name == "StopFailure" || e.Name == "UserPromptSubmit"
 }
 
 // turnStartEdge is the working turn's start a hook event records (ADR 0471): a
@@ -130,15 +143,30 @@ func askKindEdge(event []byte) (kind string, ok bool) {
 	return "", false
 }
 
-// readHookOptions reads, in one tmux call, the session's @autofinish and @grace
-// deadlines (zero when unset or unreadable) and its waiting bit.
-func readHookOptions(sock, pane string) (autofinish, grace time.Time, w Waiting) {
-	out, err := tmuxCmd(sock, "display-message", "-p", "-t", pane, "#{@autofinish}\t#{@grace}\t#{@waiting}").Output()
+// graceArgs is the ;-led tmux argv of the @grace and @bgwork edge (ADR 0447 §2, ADR 0478): a Stop with
+// pending work (d > 0) sets a new deadline and clears the mark, any other edge that changes the
+// grace clock (d = 0) unsets both. The unsets are unconditional, never decided from an earlier read,
+// which the grace clock could overtake.
+func graceArgs(pane string, d time.Duration, change bool) []string {
+	if !change {
+		return nil
+	}
+	args := []string{";", "set-option", "-u", "-t", pane, "@bgwork"}
+	if d > 0 {
+		return append(args, ";", "set-option", "-t", pane, "@grace", strconv.FormatInt(time.Now().Add(d).Unix(), 10))
+	}
+	return append(args, ";", "set-option", "-u", "-t", pane, "@grace")
+}
+
+// readHookOptions reads, in one tmux call, the session's @autofinish deadline and its waiting
+// bit (a var so a test can stand for a stale read).
+var readHookOptions = func(sock, pane string) (autofinish time.Time, w Waiting) {
+	out, err := tmuxCmd(sock, "display-message", "-p", "-t", pane, "#{@autofinish}\t#{@waiting}").Output()
 	if err != nil {
 		return
 	}
-	parts := strings.SplitN(strings.TrimSuffix(string(out), "\n"), "\t", 3)
-	if len(parts) != 3 {
+	parts := strings.SplitN(strings.TrimSuffix(string(out), "\n"), "\t", 2)
+	if len(parts) != 2 {
 		return
 	}
 	at := func(s string) time.Time {
@@ -147,7 +175,7 @@ func readHookOptions(sock, pane string) (autofinish, grace time.Time, w Waiting)
 		}
 		return time.Time{}
 	}
-	return at(parts[0]), at(parts[1]), Waiting(parts[2])
+	return at(parts[0]), Waiting(parts[1])
 }
 
 // pendingWork reports whether a Stop event left background_tasks or session_crons

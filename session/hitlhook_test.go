@@ -620,3 +620,179 @@ func TestHitlHookRecordsTurnStartAndAskKindRealTmux(t *testing.T) {
 		t.Errorf("after the next prompt submit: %+v, want a later turn start", s)
 	}
 }
+
+// ADR 0478 against real tmux: a lapsed grace period marks @bgwork beside @waiting=turn; every
+// edge that ends the state clears it; an ask at the deadline and a deadline not yet passed
+// mark nothing; a respawned pane starts clean.
+func TestHitlHookBgworkRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	origSock := socket
+	socket = func() (string, error) { return sock, nil }
+	t.Cleanup(func() { socket = origSock; tmuxCmd(sock, "kill-server").Run() })
+	pane, err := tmuxCmd(sock, "-f", "/dev/null", "new-session", "-d", "-s", "mc-b", "-P", "-F", "#{pane_id}",
+		";", "set-option", "-t", "=mc-b:", "@bead", "mc-b").CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmux new-session: %v: %s", err, pane)
+	}
+	p := strings.TrimSpace(string(pane))
+	t.Setenv(paneVar, sock+","+p)
+	grace := func(string) time.Duration { return time.Hour }
+	hook := func(ev string) { HitlHook(strings.NewReader(ev), noAutoExit, grace) }
+	info := func() Info {
+		s, err := Sessions()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s["mc-b"]
+	}
+	pending := `{"hook_event_name":"Stop","background_tasks":[{"id":"b1"}]}`
+	lapse := func() { // the deadline passes: hitl-run's own tick
+		tmuxCmd(sock, "set-option", "-t", p, "@grace", "1").Run()
+		graceTick(sock, p)
+	}
+
+	hook(pending)
+	if i := info(); i.Background || i.Waiting != NotWaiting {
+		t.Fatalf("before the lapse: %+v, want neither waiting nor background", i)
+	}
+	tmuxCmd(sock, "set-option", "-t", p, "@grace", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10)).Run()
+	graceTick(sock, p) // control: deadline ahead
+	if i := info(); i.Background || i.Waiting != NotWaiting {
+		t.Fatalf("deadline ahead: %+v, want nothing marked", i)
+	}
+	tmuxCmd(sock, "set-option", "-t", p, "@waiting", "ask").Run()
+	lapse() // control: an ask at the deadline
+	if i := info(); i.Background || i.Waiting != WaitAsk {
+		t.Fatalf("ask at the deadline: %+v, want ask and no background", i)
+	}
+	hook(`{"hook_event_name":"PostToolUse"}`) // the ask is answered
+	lapse()
+	if i := info(); !i.Background || i.Waiting != WaitTurn {
+		t.Fatalf("after the lapse: %+v, want turn with background", i)
+	}
+	hook(`{"hook_event_name":"PermissionRequest"}`)
+	hook(`{"hook_event_name":"PostToolUse"}`)
+	if out, _ := tmuxCmd(sock, "show-options", "-v", "-t", p, "@bgwork").Output(); strings.TrimSpace(string(out)) == "" {
+		// an ask raised and answered is not an edge that ends the state; the bit itself is unset, so Info reads not waiting
+		t.Error("PermissionRequest and a tool run cleared @bgwork, want kept")
+	}
+	for _, ev := range []string{
+		`{"hook_event_name":"UserPromptSubmit"}`,
+		`{"hook_event_name":"Stop"}`,
+		`{"hook_event_name":"StopFailure","background_tasks":[{"id":"b1"}]}`,
+		pending, // a Stop with pending work starts a new period with the bit unset
+	} {
+		hook(pending)
+		lapse()
+		if !info().Background {
+			t.Fatalf("setup before %s: not background", ev)
+		}
+		hook(ev)
+		if out, _ := tmuxCmd(sock, "show-options", "-v", "-t", p, "@bgwork").Output(); strings.TrimSpace(string(out)) != "" {
+			t.Errorf("after %s: @bgwork still set", ev)
+		}
+	}
+	hook(pending)
+	lapse()
+	if err := runTmux(sock, unmarkArgs("mc-b")[1:]); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := tmuxCmd(sock, "show-options", "-v", "-t", p, "@bgwork").Output(); strings.TrimSpace(string(out)) != "" {
+		t.Error("after a respawn: @bgwork still set")
+	}
+}
+
+// Control for the mapping: the option alone marks nothing once the bit is not turn.
+func TestParseListBackground(t *testing.T) {
+	row := func(id, w, bg string) string {
+		f := make([]string, 18)
+		f[0], f[3], f[6], f[17] = id, "0", w, bg
+		return strings.Join(f, "\t") + "\n"
+	}
+	got := parseList(row("a", "turn", "1") + row("b", "turn", "") + row("c", "ask", "1") + row("d", "", "1"))
+	if at := parseList(row("t", "turn", "1760000000123456789"))["t"]; !at.Background || !at.BackgroundAt.Equal(time.Unix(0, 1760000000123456789)) {
+		t.Errorf("lapse time = %+v, want the mark's nanoseconds", at)
+	}
+	if at := got["a"]; !at.BackgroundAt.IsZero() {
+		t.Errorf("a bare mark has lapse time %v, want none", at.BackgroundAt)
+	}
+	for id, want := range map[string]bool{"a": true, "b": false, "c": false, "d": false} {
+		if got[id].Background != want {
+			t.Errorf("%s Background = %v, want %v", id, got[id].Background, want)
+		}
+	}
+}
+
+// ADR 0478, the two interleavings of the hook and the grace clock, on a private socket.
+func TestBgworkInterleavingsRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux not on PATH")
+	}
+	sock := filepath.Join(t.TempDir(), "s.sock")
+	origSock := socket
+	socket = func() (string, error) { return sock, nil }
+	t.Cleanup(func() { socket = origSock; tmuxCmd(sock, "kill-server").Run() })
+	pane, err := tmuxCmd(sock, "-f", "/dev/null", "new-session", "-d", "-s", "mc-i", "-P", "-F", "#{pane_id}",
+		";", "set-option", "-t", "=mc-i:", "@bead", "mc-i").CombinedOutput()
+	if err != nil {
+		t.Fatalf("tmux new-session: %v: %s", err, pane)
+	}
+	p := strings.TrimSpace(string(pane))
+	t.Setenv(paneVar, sock+","+p)
+	opt := func(name string) string {
+		out, _ := tmuxCmd(sock, "show-options", "-v", "-t", p, name).Output()
+		return strings.TrimSpace(string(out))
+	}
+	grace := func(string) time.Duration { return time.Hour }
+
+	// The clock writes after a hook cleared @grace: the guarded write does nothing.
+	tmuxCmd(sock, "set-option", "-u", "-t", p, "@grace").Run()
+	settleGrace(sock, p, time.Unix(1, 0))
+	if opt("@bgwork") != "" || opt("@waiting") != "" {
+		t.Errorf("settle after the deadline was cleared set @bgwork=%q @waiting=%q, want nothing", opt("@bgwork"), opt("@waiting"))
+	}
+	// Control: with the deadline still set it writes the lapse time and the turn bit, and unsets @grace.
+	// An ask raised between the clock's re-read and its write stays showing, mark unset, deadline kept.
+	tmuxCmd(sock, "set-option", "-t", p, "@grace", "1", ";", "set-option", "-t", p, "@waiting", "ask").Run()
+	settleGrace(sock, p, time.Unix(1, 0))
+	if opt("@waiting") != "ask" || opt("@bgwork") != "" || opt("@grace") != "1" {
+		t.Errorf("settle over an ask: @waiting=%q @bgwork=%q @grace=%q, want ask, none, 1", opt("@waiting"), opt("@bgwork"), opt("@grace"))
+	}
+	// A new pending Stop moved the deadline: the old deadline's write does nothing.
+	tmuxCmd(sock, "set-option", "-t", p, "@grace", "5000000000", ";", "set-option", "-u", "-t", p, "@waiting").Run()
+	settleGrace(sock, p, time.Unix(1, 0))
+	if opt("@waiting") != "" || opt("@bgwork") != "" || opt("@grace") != "5000000000" {
+		t.Errorf("settle over a moved deadline: @waiting=%q @bgwork=%q @grace=%q, want untouched", opt("@waiting"), opt("@bgwork"), opt("@grace"))
+	}
+	// Control: the deadline that was read, no ask.
+	tmuxCmd(sock, "set-option", "-t", p, "@grace", "1").Run()
+	settleGrace(sock, p, time.Unix(1, 0))
+	if n, _ := strconv.ParseInt(opt("@bgwork"), 10, 64); n <= 1 || opt("@waiting") != "turn" || opt("@grace") != "" {
+		t.Errorf("settle with the deadline set: @bgwork=%q @waiting=%q @grace=%q", opt("@bgwork"), opt("@waiting"), opt("@grace"))
+	}
+
+	// The clock fires between the hook's read and its write: the read was stale (nothing set), the
+	// write still clears the mark and the deadline.
+	orig := readHookOptions
+	t.Cleanup(func() { readHookOptions = orig })
+	readHookOptions = func(string, string) (time.Time, Waiting) { return time.Time{}, NotWaiting }
+	for _, c := range []struct{ ev, waiting string }{
+		{`{"hook_event_name":"Stop"}`, "turn"},
+		{`{"hook_event_name":"StopFailure"}`, "turn"},
+		{`{"hook_event_name":"UserPromptSubmit"}`, ""},
+		{`{"hook_event_name":"Stop","background_tasks":[{"id":"b"}]}`, ""},
+	} {
+		ev := c.ev
+		tmuxCmd(sock, "set-option", "-t", p, "@bgwork", "1760000000000000000", ";", "set-option", "-t", p, "@grace", "1", ";", "set-option", "-t", p, "@waiting", "turn").Run()
+		HitlHook(strings.NewReader(ev), noAutoExit, grace)
+		if opt("@bgwork") != "" || (opt("@grace") != "") != strings.Contains(ev, "background_tasks") {
+			t.Errorf("%s with a stale read left @bgwork=%q @grace=%q", ev, opt("@bgwork"), opt("@grace"))
+		}
+		if got := opt("@waiting"); got != c.waiting {
+			t.Errorf("%s with a stale read left @waiting=%q, want %q", ev, got, c.waiting)
+		}
+	}
+}

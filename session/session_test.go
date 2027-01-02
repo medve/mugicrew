@@ -259,7 +259,7 @@ func graceRun(t *testing.T, now time.Time, autoDeadline time.Time, reads ...optR
 		reads = reads[1:]
 		return r.deadline, r.waiting
 	}
-	settleGrace = func(string, string) { settles++ }
+	settleGrace = func(string, string, time.Time) { settles++ }
 	fire, done, ended := make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
 	go func() { autoExitClock("/s", "%3", "mc-x", fire, done); close(ended) }()
 	<-drained

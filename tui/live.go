@@ -869,7 +869,15 @@ func (m Model) fold(msg tea.Msg) (tea.Model, tea.Cmd, bool) {
 		}
 		// The gauge is the pool's in-flight total: the AFK efforts plus the policy sessions
 		// that are working, the count the loop and run-now gate on (ADR 0471).
-		m.inflight = loop.CountInflight(inProgress, msg.orphans) + loop.PolicyWorking(msg.beads, msg.sessions)
+		// The root is resolved (a git call) only when a background wait needs the limit from its layers.
+		root := ""
+		for _, s := range msg.sessions {
+			if s.Background {
+				root, _ = git.RepoRoot()
+				break
+			}
+		}
+		m.inflight = loop.CountInflight(inProgress, msg.orphans) + loop.PolicyWorking(root, msg.beads, msg.sessions)
 		m.orphaned = loop.CountOrphaned(inProgress, msg.orphans)
 		m.orphans = msg.orphans
 		oldInits := m.tabAt(tabInits).(initsTab).rows()

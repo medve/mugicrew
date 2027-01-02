@@ -1267,22 +1267,22 @@ func TestTmuxFailureLeavesNoHandoffFiles(t *testing.T) {
 // under hitl-run, which exits 128+n for it), and an untagged
 // session is skipped (ADR 0036 §1).
 func TestParseList(t *testing.T) {
-	out := "ws-1.2\tsid-a\t/wt/a\t0\t\t\t\t\t\t\t\t\t\t\t\t\t\n" +
-		"ws-3\tsid-b\t\t1\t2\t\t\t\t\t\t\t\t\t\t\t\t\n" +
-		"ws-4\tsid-c\t\t1\t\t9\t\t\t\t\t\t\t\t\t\t\t\n" +
-		"ws-5\tsid-d\t\t1\t143\t\t\t\t\t\t\t\t\t\t\t\t\n" +
-		"ws-6\tsid-e\t\t1\t255\t\t\t\t\t\t\t\t\t\t\t\t\n" +
-		"ws-7\tsid-f\t\t0\t\t\tturn\t\t\t\t\t\t\t\t\t\t\n" +
-		"ws-8\tsid-g\t\t0\t\t\task\t\t\t\t\t\t\t\t\t\t\n" +
-		"ws-9\tsid-h\t\t0\t\t\tbogus\t\t\t\t\t\t\t\t\t\t\n" +
-		"ws-10\tsid-i\t\t0\t\t\tturn\t1\t\t\t\t\t\t\t\t\t\n" +
-		"ws-11\tsid-j\t\t1\t1\t\t\t1\t\t\t\t\t\t\t\t\t\n" +
-		"ws-12\tsid-k\t\t0\t\t\tturn\t\t1760000000\t\t\t\t\t\t\t\t\n" +
-		"ws-13\tsid-l\t\t1\t1\t\t\t\t\tdeepseek\t\t\t\t\t\t\t\n" +
-		"ws-14\tsid-m\t\t0\t\t\tturn\t\t\t\t1760000000123456789\tAsk Anton: scope or not?\t1759999000\t1760000100\t\t\t\n" +
-		"\t\t\t0\t\t\t\t\t\t\t\t\t\t\t\t\t\n" +
-		strings.Join([]string{"ws-15", "", "", "0", "", "", "", "", "", "", "", "", "", "", "1", "", ""}, "\t") + "\n" +
-		strings.Join([]string{"ws-16", "sid-p", "", "0", "", "", "ask", "", "", "", "", "", "", "", "1760000000500000000", "1760000001000000000", "elicitation"}, "\t") + "\n"
+	out := "ws-1.2\tsid-a\t/wt/a\t0\t\t\t\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-3\tsid-b\t\t1\t2\t\t\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-4\tsid-c\t\t1\t\t9\t\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-5\tsid-d\t\t1\t143\t\t\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-6\tsid-e\t\t1\t255\t\t\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-7\tsid-f\t\t0\t\t\tturn\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-8\tsid-g\t\t0\t\t\task\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-9\tsid-h\t\t0\t\t\tbogus\t\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-10\tsid-i\t\t0\t\t\tturn\t1\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-11\tsid-j\t\t1\t1\t\t\t1\t\t\t\t\t\t\t\t\t\t\n" +
+		"ws-12\tsid-k\t\t0\t\t\tturn\t\t1760000000\t\t\t\t\t\t\t\t\t\n" +
+		"ws-13\tsid-l\t\t1\t1\t\t\t\t\tdeepseek\t\t\t\t\t\t\t\t\n" +
+		"ws-14\tsid-m\t\t0\t\t\tturn\t\t\t\t1760000000123456789\tAsk Anton: scope or not?\t1759999000\t1760000100\t\t\t\t\n" +
+		"\t\t\t0\t\t\t\t\t\t\t\t\t\t\t\t\t\t\n" +
+		strings.Join([]string{"ws-15", "", "", "0", "", "", "", "", "", "", "", "", "", "", "1", "", "", ""}, "\t") + "\n" +
+		strings.Join([]string{"ws-16", "sid-p", "", "0", "", "", "ask", "", "", "", "", "", "", "", "1760000000500000000", "1760000001000000000", "elicitation", ""}, "\t") + "\n"
 	got := parseList(out)
 	want := map[string]Info{
 		"ws-1.2": {Session: "sid-a", Worktree: "/wt/a", State: Alive},
@@ -1314,7 +1314,7 @@ func TestParseList(t *testing.T) {
 		t.Errorf("parseList = %+v, want %+v", got, want)
 	}
 	// A live TUI session carries no @bead: not listed, not counted (ADR 0065 §3).
-	if n := Live(parseList(out + "\t\t\t0\t\t\t\t\t\t\t\t\t\t\n")); n != 9 {
+	if n := Live(parseList(out + "\t\t\t0\t\t\t\t\t\t\t\t\t\t\t\n")); n != 9 {
 		t.Errorf("Live = %d, want 9: an untagged session must not count", n)
 	}
 	if len(parseList("")) != 0 {

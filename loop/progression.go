@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"time"
 
 	"jayulabs.org/mugicrew/bd"
 	"jayulabs.org/mugicrew/cfglayer"
@@ -239,18 +240,54 @@ type ProgressionEnv struct {
 
 // idleWaiting is whether a live session sits on the human: a prompt is up, or its turn
 // ended with no closing line armed. It does no work until the human answers, so it holds
-// no pool slot. A turn that armed Auto-exit is about to exit and still counts as working.
-func idleWaiting(s session.Info) bool {
-	return s.State == session.Alive && !s.Closing && (s.Waiting == session.WaitAsk || (s.Waiting == session.WaitTurn && !s.Armed()))
+// no pool slot. A turn that armed Auto-exit is about to exit and still counts as working,
+// and so does a lapsed wait on background work (backgroundWait).
+func idleWaiting(s session.Info, b bd.Bead, limit time.Duration) bool {
+	return s.State == session.Alive && !s.Closing && !backgroundWait(s, b, limit) && (s.Waiting == session.WaitAsk || (s.Waiting == session.WaitTurn && !s.Armed()))
+}
+
+// rawBackground is whether s's turn bit carries the @bgwork mark of a lapsed background_grace
+// (ADR 0447, 0478): its last Stop left work pending and nobody has answered since. A question the
+// agent raised (the decision label) keeps a session a human wait, a prompt up (ask) is no turn bit,
+// and an armed Auto-exit or a close is read as before.
+func rawBackground(s session.Info, b bd.Bead) bool {
+	return s.Waiting == session.WaitTurn && s.Background && !s.Armed() && !s.Closing && !b.HasLabel(DecisionLabel)
+}
+
+// backgroundSince is the clock of a background wait: the turn's end (@turnat), else the lapse the
+// mark itself carries. Zero when neither is known (a mark of an older shape).
+func backgroundSince(s session.Info) time.Time {
+	if !s.TurnAt.IsZero() {
+		return s.TurnAt
+	}
+	return s.BackgroundAt
+}
+
+// backgroundLimit is how long a background wait lasts: max_turn_minutes, the default when it is
+// below 1, so the state always ends.
+func backgroundLimit(maxTurnMin int) time.Duration {
+	if maxTurnMin < 1 {
+		maxTurnMin = DefaultProgressionMaxTurnMin
+	}
+	return time.Duration(maxTurnMin) * time.Minute
+}
+
+// backgroundWait is whether s is working on its background command, not idle on a human: the
+// mark is set and the turn ended less than limit ago. Its command uses the machine, so it holds a
+// pool slot. Past the limit, or with no clock, a dead command or a forgotten dev server must not
+// hold a slot forever: the session falls back to the human wait it would be without the mark.
+func backgroundWait(s session.Info, b bd.Bead, limit time.Duration) bool {
+	since := backgroundSince(s)
+	return rawBackground(s, b) && !since.IsZero() && now().Sub(since) < limit
 }
 
 // policySplit is the alive policy sessions of a session table, working and idle-waiting,
 // and the working sessions launched by a human. Only policy waits count toward max_waiting.
-func policySplit(open map[string]bd.Bead, sessions map[string]session.Info) (working, waiting, other int) {
+func policySplit(open map[string]bd.Bead, sessions map[string]session.Info, limit time.Duration) (working, waiting, other int) {
 	for id, s := range sessions {
 		switch {
 		case s.State != session.Alive:
-		case idleWaiting(s):
+		case idleWaiting(s, open[id], limit):
 			if open[id].HasLabel(ProgressionLaunchedLabel) {
 				waiting++
 			}
@@ -532,7 +569,7 @@ func (e ProgressionEnv) order(bs []bd.Bead) []bd.Bead {
 // open beads, read for the launch label; a session idle on a human's decision, an
 // exited pane and a human's own session are not counted. The loop's AFK dispatch, the
 // policy's capacity, the TUI's run-now gate and its in-flight gauge all read this one count.
-func PolicyWorking(beads []bd.Bead, sessions map[string]session.Info) int {
+func PolicyWorking(root string, beads []bd.Bead, sessions map[string]session.Info) int {
 	byID := map[string]bd.Bead{}
 	for _, b := range beads {
 		if b.HasLabel(ProgressionLaunchedLabel) {
@@ -542,6 +579,13 @@ func PolicyWorking(beads []bd.Bead, sessions map[string]session.Info) int {
 	if len(byID) == 0 {
 		return 0
 	}
-	working, _, _ := policySplit(byID, sessions)
+	var limit time.Duration
+	for _, s := range sessions {
+		if s.Background {
+			limit = backgroundLimit(ProgressionSetting(root).MaxTurnMin)
+			break
+		}
+	}
+	working, _, _ := policySplit(byID, sessions, limit)
 	return working
 }

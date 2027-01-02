@@ -687,6 +687,7 @@ func unmarkArgs(sess string) []string {
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@closing",
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@autofinish",
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@grace",
+		";", "set-option", "-u", "-t", exact(sess) + ":", "@bgwork",
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnat",
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnmsg",
 		";", "set-option", "-u", "-t", exact(sess) + ":", "@turnstart",
@@ -1250,6 +1251,8 @@ type Info struct {
 	ResumedAt         time.Time // when it was resumed, @resumed's nanoseconds: the clock a resumed pane's stall is measured from; zero for an older mugicrew's flag
 	TurnStart         time.Time // when its human last submitted a prompt, @turnstart (the hook): the working turn's start; zero before the first
 	AskKind           string    // what the up prompt is, @askkind: "permission" or "elicitation" (an MCP server's question); "" when unknown
+	Background        bool      // @bgwork (hitl-run): the grace period lapsed on background work the last Stop left pending, so a turn-bit is that work's, not the human's (ADR 0478)
+	BackgroundAt      time.Time // the lapse, @bgwork's unix nanoseconds; zero for a mark without a time
 }
 
 // Waiting is a session's waiting bit, its @waiting option (ADR 0099 §3): what the
@@ -1282,7 +1285,7 @@ func Live(sessions map[string]Info) int {
 }
 
 // listFormat is the list-sessions -F row parseList reads, tab-separated.
-const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}\t#{@turnat}\t#{@turnmsg}\t#{session_created}\t#{window_activity}\t#{@resumed}\t#{@turnstart}\t#{@askkind}"
+const listFormat = "#{@bead}\t#{@session}\t#{@worktree}\t#{pane_dead}\t#{pane_dead_status}\t#{pane_dead_signal}\t#{@waiting}\t#{@closing}\t#{@autofinish}\t#{@profile}\t#{@turnat}\t#{@turnmsg}\t#{session_created}\t#{window_activity}\t#{@resumed}\t#{@turnstart}\t#{@askkind}\t#{@bgwork}"
 
 // Sessions reads the repo's mugicrew tmux server's session table, keyed by bead id
 // — the only liveness source (ADR 0036 §1, §4–5). No tmux, or a server that isn't
@@ -1346,7 +1349,7 @@ func parseList(out string) map[string]Info {
 	m := map[string]Info{}
 	for _, line := range strings.Split(out, "\n") {
 		f := strings.Split(line, "\t")
-		if len(f) != 17 || f[0] == "" {
+		if len(f) != 18 || f[0] == "" {
 			continue
 		}
 		s := Info{Session: f[1], Worktree: f[2], Profile: f[9], State: Alive}
@@ -1386,6 +1389,10 @@ func parseList(out string) map[string]Info {
 			s.TurnStart = time.Unix(0, n)
 		}
 		s.AskKind = f[16]
+		s.Background = s.Waiting == WaitTurn && f[17] != ""
+		if n, err := strconv.ParseInt(f[17], 10, 64); err == nil && n > 1 && s.Background {
+			s.BackgroundAt = time.Unix(0, n)
+		}
 		m[f[0]] = s
 	}
 	return m
